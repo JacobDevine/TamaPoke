@@ -9,7 +9,10 @@
 //    picture. Checked by palette, which Scale4x never changes, over every
 //    species and every form -- pixels, not pointers (CLAUDE.md § 3);
 //  - the CALLERS use it (trap 1): the HOME tab, rendered through the real
-//    sketch, must change when the HD files are taken away.
+//    sketch, must change when the HD files are taken away;
+//  - the ANIMATED sprite is smoothed the same way, as it is drawn, through
+//    drawPmdActFit(), and lands in the rect its blocks would have covered,
+//    so nothing laid out around the creature moves.
 //
 // Needs both files beside the sprites: `python3 tools/pack_forms.py --unpack`.
 #include "Arduino.h"
@@ -47,6 +50,11 @@ const uint8_t *thumbHdFor(const uint8_t *b);
 bool drawThumbHd(const uint8_t *lo, int dx, int dy, int dw, int dh, bool flip, int32_t sil);
 bool drawThumbHdAt(const uint8_t *b, int ox, int oy, int s, bool flip, int32_t sil);
 void drawThumb(const uint8_t *b, int x, int y, int s, bool sil);
+bool drawPmdFrameSmooth(const uint8_t *fr, int w, int h, const uint16_t *pal, int x0, int y0, int s, int32_t sil);
+void drawPmdActFit(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bool loop, bool sil,
+                   uint8_t maxS, int fitH, int capH);
+void ensureMon();
+extern PmdMon pmd;
 void emuAdvanceMs(uint32_t ms);
 void emuSetClockPaused(bool paused);
 
@@ -165,6 +173,45 @@ int main() {
     if (withHd[i] != without[i] && i / 466 >= tabTop) tabDiff++;
   CHECK(tabDiff > 20, "the HOME tab draws the HD art (%d pixels differ in the tab bar)", tabDiff);
   CHECK(frame() == withHd, "and puts it back once the file is there again");
+
+  // ---- the animated sprite ------------------------------------------------
+  ensureMon();
+  const PmdAct &a = pmd.acts[PMD_IDLE];
+  CHECK(pmd.loaded && a.frames && pmd.dex == 129, "MAGIKARP's PMD sprite is loaded");
+  struct Box { int x0 = 9999, y0 = 9999, x1 = -1, y1 = -1, off = 0; };
+  auto measure = [&]() {
+    Box b;
+    std::set<uint16_t> pal(pmd.pal, pmd.pal + pmd.palCount);
+    const uint16_t *f = gfx->buffer();
+    for (int y = 0; y < H; y++)
+      for (int x = 0; x < 466; x++) {
+        const uint16_t p = f[y * 466 + x];
+        if (!p) continue;
+        if (x < b.x0) b.x0 = x;
+        if (x > b.x1) b.x1 = x;
+        if (y < b.y0) b.y0 = y;
+        if (y > b.y1) b.y1 = y;
+        if (!pal.count(p)) b.off++;
+      }
+    return b;
+  };
+  forkSetFeatures(false);
+  CHECK(!drawPmdFrameSmooth(a.data, a.w, a.h, pmd.pal, 50, 50, 5, -1), "board: the animated frame is never smoothed");
+  gfx->fillScreen(0);
+  drawPmdActFit(pmd, PMD_IDLE, 233, 400, 0, true, false, 5, 170, 250);
+  const Box blocks = measure();
+  CHECK(blocks.x1 > 0 && blocks.off == 0, "board: drawPmdActFit paints the sprite's own colours (%d others)", blocks.off);
+  forkSetFeatures(true);
+  gfx->fillScreen(0);
+  drawPmdActFit(pmd, PMD_IDLE, 233, 400, 0, true, false, 5, 170, 250);
+  const Box smooth = measure();
+  CHECK(smooth.off > 20, "phone: drawPmdActFit blends the edges (%d blended pixels)", smooth.off);
+  // bilinear edges may bleed a pixel past the blocks or stop short of them
+  const int s5 = 5;
+  CHECK(abs(smooth.x0 - blocks.x0) <= s5 && abs(smooth.x1 - blocks.x1) <= s5 &&
+        abs(smooth.y0 - blocks.y0) <= s5 && abs(smooth.y1 - blocks.y1) <= s5,
+        "phone: and it covers the blocks' rect (%d,%d-%d,%d vs %d,%d-%d,%d)",
+        smooth.x0, smooth.y0, smooth.x1, smooth.y1, blocks.x0, blocks.y0, blocks.x1, blocks.y1);
 
   printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
   return fails ? 1 : 0;

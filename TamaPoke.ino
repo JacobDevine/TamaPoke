@@ -3163,6 +3163,7 @@ void drawForkThumbFacing(const uint8_t *b, int cx, int cy, int s, bool flip);
 // (always, on the board), and the caller draws its own way.
 bool drawThumbHd(const uint8_t *lo, int dx, int dy, int dw, int dh, bool flip, int32_t sil);
 bool drawThumbHdAt(const uint8_t *b, int ox, int oy, int s, bool flip, int32_t sil);
+bool drawPmdFrameSmooth(const uint8_t *fr, int w, int h, const uint16_t *pal, int x0, int y0, int s, int32_t sil);
 int forkThumbFeet(const uint8_t *b);
 
 // ANDROID FORK, step 12f: the ONE answer to "which thumbnail for this
@@ -15190,7 +15191,9 @@ void drawPmdActFit(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bo
   // anclar por los pies (a.base), no por el alto del lienzo: asi las acciones
   // con padding distinto (Hurt, Eat...) quedan todas a la misma altura de suelo
   int x0 = cx - a.w * s / 2, y0 = groundY - (a.base ? a.base : a.h) * s;
-  for (int r = 0; r < a.h; r++) {
+  // ANDROID FORK: smoothed on the phone, the same rect either way
+  const bool smooth = drawPmdFrameSmooth(fr, a.w, a.h, m.pal, x0, y0, s, sil ? INK_K : -1);
+  for (int r = 0; !smooth && r < a.h; r++) {
     const uint8_t *row = fr + r * a.w;
     for (int c = 0; c < a.w; c++) {
       uint8_t idx = row[c];
@@ -16819,74 +16822,130 @@ static bool thumbBBox(const uint8_t *b, int *x0, int *y0, int *bw, int *bh) {
   return true;
 }
 
-// Draws the HD twin of `lo` so its creature fills (dx, dy, dw, dh) -- the
-// rect the low-res creature's painted pixels would have covered. Area-averaged
-// when shrinking, bilinear when growing, both with premultiplied coverage so
-// the edge blends into whatever is behind it. `sil` >= 0 paints that colour
-// instead (the unregistered silhouettes). False if there is no HD art, and the
-// caller draws the old way.
-bool drawThumbHd(const uint8_t *lo, int dx, int dy, int dw, int dh, bool flip, int32_t sil) {
-  const uint8_t *hd = thumbHdFor(lo);
-  if (!hd || dw <= 0 || dh <= 0) return false;
+// Paints an indexed image (W x H, 0xFF clear, `pal` RGB565) so it fills
+// (dx, dy, dw, dh) on the canvas. Area-averaged when shrinking, bilinear when
+// growing, both with premultiplied coverage so the edge blends into whatever
+// is behind it. `sil` >= 0 paints that colour instead (the silhouettes).
+// Integer maths, and a clear source pixel costs four byte reads: the pet is
+// redrawn every frame, and most of its rect is the scene behind it.
+static void blitSmooth(const uint8_t *d, int W, int H, const uint16_t *pal, bool flip, int32_t sil,
+                       int dx, int dy, int dw, int dh) {
   uint16_t *fb = gfx->getFramebuffer();
-  if (!fb) return false;
-  const int W = hd[0], H = hd[1];
-  const uint8_t *pal = hd + 3;
-  const uint8_t *d = pal + hd[2] * 2;
-  const float sx = (float)W / dw, sy = (float)H / dh;
-  float pr, pg, pb, pa;   // premultiplied accumulators, channels 0..1
-  auto take = [&](int c, int r, float wgt) {
+  if (!fb || W <= 0 || H <= 0 || dw <= 0 || dh <= 0) return;
+  const bool shrink = W > dw || H > dh;
+  int32_t pr, pg, pb, pa;   // premultiplied sums: colour x weight
+  auto take = [&](int c, int r, int32_t wgt) {
     if (flip) c = W - 1 - c;
     const uint8_t idx = d[r * W + c];
-    if (idx == 0xFF) return;
-    const uint16_t col = sil >= 0 ? (uint16_t)sil : (uint16_t)(pal[idx * 2] | (pal[idx * 2 + 1] << 8));
-    pr += wgt * ((col >> 11) & 31) / 31.f;
-    pg += wgt * ((col >> 5) & 63) / 63.f;
-    pb += wgt * (col & 31) / 31.f;
+    if (idx == 0xFF || wgt <= 0) return;
+    const uint16_t col = sil >= 0 ? (uint16_t)sil : pal[idx];
+    pr += wgt * ((col >> 11) & 31);
+    pg += wgt * ((col >> 5) & 63);
+    pb += wgt * (col & 31);
     pa += wgt;
   };
   for (int j = 0; j < dh; j++) {
     const int cy = dy + j + gGfxOriginY;
     if (cy < 0 || cy >= gPanelH) continue;
+    uint16_t *row = fb + (size_t)cy * 466;
+    // source rows, 16.16 fixed point
+    const int64_t v0 = (int64_t)j * H * 65536 / dh, v1 = (int64_t)(j + 1) * H * 65536 / dh;
+    int64_t vc = ((int64_t)(2 * j + 1) * H * 65536 / (2 * dh)) - 32768;
+    if (vc < 0) vc = 0;
+    const int r0 = (int)(vc >> 16), r1 = r0 + 1 < H ? r0 + 1 : r0, fv = (int)((vc >> 8) & 255);
     for (int i = 0; i < dw; i++) {
       const int cx = dx + i;
       if (cx < 0 || cx >= 466) continue;
       pr = pg = pb = pa = 0;
-      float total = 0;
-      if (sx > 1.f || sy > 1.f) {          // shrinking: the source area under this pixel
-        const float u0 = i * sx, u1 = u0 + sx, v0 = j * sy, v1 = v0 + sy;
-        for (int r = (int)v0; r < H && r < v1; r++) {
-          const float wy = fminf(v1, r + 1.f) - fmaxf(v0, (float)r);
-          for (int c = (int)u0; c < W && c < u1; c++) {
-            const float wgt = wy * (fminf(u1, c + 1.f) - fmaxf(u0, (float)c));
-            take(c, r, wgt);
-            total += wgt;
+      int32_t total;
+      if (shrink) {                        // the source area under this pixel, in 1/256ths
+        const int64_t u0 = (int64_t)i * W * 65536 / dw, u1 = (int64_t)(i + 1) * W * 65536 / dw;
+        total = 0;
+        for (int r = (int)(v0 >> 16); r < H && ((int64_t)r << 16) < v1; r++) {
+          const int64_t top = (int64_t)r << 16, bot = top + 65536;
+          const int32_t wy = (int32_t)(((bot < v1 ? bot : v1) - (top > v0 ? top : v0)) >> 8);
+          for (int c = (int)(u0 >> 16); c < W && ((int64_t)c << 16) < u1; c++) {
+            const int64_t lft = (int64_t)c << 16, rgt = lft + 65536;
+            const int32_t wx = (int32_t)(((rgt < u1 ? rgt : u1) - (lft > u0 ? lft : u0)) >> 8);
+            take(c, r, wy * wx >> 8);
+            total += wy * wx >> 8;
           }
         }
-      } else {                             // growing: bilinear between four
-        float u = (i + .5f) * sx - .5f, v = (j + .5f) * sy - .5f;
-        if (u < 0) u = 0;
-        if (v < 0) v = 0;
-        const int c0 = (int)u, r0 = (int)v;
-        const int c1 = c0 + 1 < W ? c0 + 1 : c0, r1 = r0 + 1 < H ? r0 + 1 : r0;
-        const float fu = u - c0, fv = v - r0;
-        take(c0, r0, (1 - fu) * (1 - fv));
-        take(c1, r0, fu * (1 - fv));
-        take(c0, r1, (1 - fu) * fv);
+      } else {                             // bilinear between four
+        int64_t uc = ((int64_t)(2 * i + 1) * W * 65536 / (2 * dw)) - 32768;
+        if (uc < 0) uc = 0;
+        const int c0 = (int)(uc >> 16), c1 = c0 + 1 < W ? c0 + 1 : c0, fu = (int)((uc >> 8) & 255);
+        const int s0 = flip ? W - 1 - c0 : c0, s1 = flip ? W - 1 - c1 : c1;
+        if (d[r0 * W + s0] == 0xFF && d[r0 * W + s1] == 0xFF &&
+            d[r1 * W + s0] == 0xFF && d[r1 * W + s1] == 0xFF) continue;
+        take(c0, r0, (256 - fu) * (256 - fv));
+        take(c1, r0, fu * (256 - fv));
+        take(c0, r1, (256 - fu) * fv);
         take(c1, r1, fu * fv);
-        total = 1;
+        total = 65536;
       }
-      if (total <= 0) continue;
-      const float a = pa / total;
-      if (a < 1.f / 32) continue;
-      uint16_t &p = fb[(size_t)cy * 466 + cx];
-      const float k = 1 - a, inv = 1 / total;
-      const float r = pr * inv + k * ((p >> 11) & 31) / 31.f;
-      const float g = pg * inv + k * ((p >> 5) & 63) / 63.f;
-      const float bl = pb * inv + k * (p & 31) / 31.f;
-      p = (uint16_t)(((int)(r * 31 + .5f) << 11) | ((int)(g * 63 + .5f) << 5) | (int)(bl * 31 + .5f));
+      if (total <= 0 || pa * 32 < total) continue;   // under 1/32 covered: leave it
+      uint16_t &p = row[cx];
+      const int64_t a = (int64_t)pa * 256 / total, k = 256 - a;
+      const int r = (int)(((int64_t)pr * 256 / total + k * ((p >> 11) & 31) + 128) >> 8);
+      const int g = (int)(((int64_t)pg * 256 / total + k * ((p >> 5) & 63) + 128) >> 8);
+      const int b = (int)(((int64_t)pb * 256 / total + k * (p & 31) + 128) >> 8);
+      p = (uint16_t)(((r > 31 ? 31 : r) << 11) | ((g > 63 ? 63 : g) << 5) | (b > 31 ? 31 : b));
     }
   }
+}
+
+// Draws the HD twin of `lo` so its creature fills (dx, dy, dw, dh) -- the
+// rect the low-res creature's painted pixels would have covered. False if
+// there is no HD art, and the caller draws the old way.
+bool drawThumbHd(const uint8_t *lo, int dx, int dy, int dw, int dh, bool flip, int32_t sil) {
+  const uint8_t *hd = thumbHdFor(lo);
+  if (!hd || dw <= 0 || dh <= 0 || !gfx->getFramebuffer()) return false;
+  uint16_t pal[256];
+  for (int i = 0; i < hd[2]; i++) pal[i] = (uint16_t)(hd[3 + i * 2] | (hd[4 + i * 2] << 8));
+  blitSmooth(hd + 3 + hd[2] * 2, hd[0], hd[1], pal, flip, sil, dx, dy, dw, dh);
+  return true;
+}
+
+// AdvMAME2x / EPX, the same rule make_thumbs_hd.py bakes into the thumbnails:
+// copies colours, never invents one, and rounds the steps on a diagonal.
+// Outside the image counts as clear, so the silhouette rounds too.
+static void scale2xIdx(const uint8_t *g, int w, int h, uint8_t *out) {
+  auto at = [&](int r, int c) -> uint8_t { return (r >= 0 && r < h && c >= 0 && c < w) ? g[r * w + c] : 0xFF; };
+  const int ow = 2 * w;
+  for (int r = 0; r < h; r++)
+    for (int c = 0; c < w; c++) {
+      const uint8_t e = g[r * w + c], b = at(r - 1, c), dd = at(r, c - 1), f = at(r, c + 1), hh = at(r + 1, c);
+      uint8_t *o = out + (2 * r) * ow + 2 * c;
+      o[0] = (dd == b && b != f && dd != hh) ? dd : e;
+      o[1] = (b == f && b != dd && f != hh) ? f : e;
+      o[ow] = (dd == hh && dd != b && hh != f) ? dd : e;
+      o[ow + 1] = (hh == f && dd != hh && b != f) ? f : e;
+    }
+}
+
+// ANDROID FORK: an animated PMD frame, smoothed. The board draws it as s x s
+// blocks; here the frame is Scale4x'd as it is drawn (a frame is a few
+// thousand pixels, so there is nothing to cache and nothing to go stale when
+// the next species lands at the same address) and resampled into exactly the
+// rect those blocks would have covered, so the feet, the head note and every
+// layout around the creature stay where they were. False on the board, and
+// the caller draws its blocks.
+bool drawPmdFrameSmooth(const uint8_t *fr, int w, int h, const uint16_t *pal, int x0, int y0, int s, int32_t sil) {
+  if (!forkFeatures() || w <= 0 || h <= 0 || !gfx->getFramebuffer()) return false;
+  static uint8_t *buf = nullptr;
+  static size_t cap = 0;
+  const size_t need = (size_t)w * h * 20;   // 2x (4 w h) then 4x (16 w h)
+  if (need > cap) {
+    uint8_t *nb = (uint8_t *)realloc(buf, need);
+    if (!nb) return false;
+    buf = nb;
+    cap = need;
+  }
+  uint8_t *x2 = buf, *x4 = buf + (size_t)w * h * 4;
+  scale2xIdx(fr, w, h, x2);
+  scale2xIdx(x2, 2 * w, 2 * h, x4);
+  blitSmooth(x4, 4 * w, 4 * h, pal, false, sil, x0, y0, w * s, h * s);
   return true;
 }
 
