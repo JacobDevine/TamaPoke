@@ -330,7 +330,13 @@ bool Pet::loadPlayerSnapshot() {
   return true;
 }
 
+// Every sound the creature makes goes through here: see `owned` in pet.h.
+void Pet::sfx(uint8_t id) const {
+  if (owned) sfxPlay(id);
+}
+
 void Pet::begin() {
+  owned = true;
   // CHECKED. This used to set opened = true regardless, so a namespace that
   // would not open left every write failing forever with nothing to show for it
   // -- getBool("init") returns its default, the player is handed a fresh egg,
@@ -552,7 +558,7 @@ void Pet::tick() {
     return;
   }
 
-  if (ageMinutes % MINUTES_PER_LEVEL == 0) sfxPlay(SFX_LEVEL);  // subio de nivel (despierto)
+  if (ageMinutes % MINUTES_PER_LEVEL == 0) sfx(SFX_LEVEL);  // subio de nivel (despierto)
 
   fullness = clamp100(fullness - 2);
   energy = clamp100(energy - 1);
@@ -1093,7 +1099,7 @@ void Pet::checkMedals() {
     for (uint16_t m = gained; m; m &= (m - 1)) totalMedals++;
     newMedal = gained;
     medalUntil = millis() + 4000;
-    if (!sleeping) sfxPlay(SFX_MEDAL);
+    if (!sleeping) sfx(SFX_MEDAL);
     save();
   }
 }
@@ -1527,7 +1533,7 @@ void Pet::startFarewell() {
   ceremony = CER_FAREWELL;
   ceremonyUntil = millis() + CEREMONY_MS;
   heartUntil = ceremonyUntil;  // corazones durante toda la despedida
-  sfxPlay(SFX_BYE);
+  sfx(SFX_BYE);
   save();
 }
 
@@ -1536,7 +1542,7 @@ void Pet::startRunaway() {
   lastEnd = CER_RUNAWAY;
   ceremony = CER_RUNAWAY;
   ceremonyUntil = millis() + CEREMONY_MS;
-  sfxPlay(SFX_BYE);
+  sfx(SFX_BYE);
   save();
 }
 
@@ -1546,7 +1552,7 @@ void Pet::release() {
   ceremony = CER_RELEASE;
   ceremonyUntil = millis() + CEREMONY_MS;
   heartUntil = ceremonyUntil;
-  sfxPlay(SFX_BYE);
+  sfx(SFX_BYE);
   save();
 }
 
@@ -1576,7 +1582,7 @@ void Pet::hatch() {
   lastLearnLevel = 0;
   checkLearnGates();
   checkMedals();     // por si nace ya en forma final (legendario)
-  sfxPlay(SFX_HATCH);
+  sfx(SFX_HATCH);
   save();
 }
 
@@ -1664,7 +1670,7 @@ void Pet::applyEvolution(int16_t next) {
   speciesId = next;
   registerSpecies(speciesId);
   checkLearnGates();   // the new form may gate a move at this very level
-  sfxPlay(SFX_EVOLVE);
+  sfx(SFX_EVOLVE);
   evolveUntil = millis() + EVOLVE_ANIM_MS;
   save();
 }

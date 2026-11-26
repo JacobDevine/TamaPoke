@@ -679,6 +679,14 @@ private:
   // Scratch pets used for opponents share the player's NVS namespace. Only a
   // Pet explicitly opened with begin() owns that persistent state.
   bool opened = false;
+  // ...and only that Pet has a VOICE. An opponent or an adventure loan is
+  // built by hatching a scratch Pet, and hatch() plays the hatch jingle and its
+  // medal check the medal fanfare. The adventure screens build their creatures
+  // on every frame, so those two queued back to back, every frame, for as long
+  // as the screen was open, and drained for seconds after it closed. Set by
+  // begin() whether or not NVS opened: a live pet with a broken save still sounds.
+  bool owned = false;
+  void sfx(uint8_t id) const;
   // Consecutive failed checkpoint writes. Reset by the first success, so it
   // measures "is saving broken NOW" rather than counting a lifetime.
   uint8_t saveFailures = 0;
