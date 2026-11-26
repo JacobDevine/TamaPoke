@@ -1532,7 +1532,9 @@ A tester's first session, seven notes. Six are fixed (branch
   the phone's pet screen and Pokedex entry (`gFitLine`, set only there and only
   with `forkFeatures()`) the scale now fits the rows the idle frame PAINTS to a
   share of the box by place in the line: 70% a first form, 85% a middle one,
-  the whole box a last one, 85% a species with no line. The cap grows with the
+  the whole box a last one, 85% a species with no line, unless it is
+  legendary or mythical, which gets the whole box (KYUREM at 85% drew at
+  156 px beside a 203 px CHARIZARD; it is 208 now). The cap grows with the
   box (a 24-row creature fills it). The entry uses the pet screen's 230 px box:
   in its own taller one the panel's width capped wide forms first (CHARIZARD
   under CHARMELEON, TINKATON under TINKATUFF). `smaller_test` draws every pair

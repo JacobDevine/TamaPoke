@@ -15127,7 +15127,9 @@ static int pmdActSpan(const PmdAct &a) {
 }
 // ANDROID FORK: the share of the box a species gets by where it stands in its
 // line: a first form 70%, a middle one 85%, a last one the whole box. A species
-// with no line at all sits in the middle. A creature then never draws smaller
+// with no line at all sits in the middle, unless it is legendary or mythical:
+// those get the whole box, as big as a final evolution (KYUREM drew at 156 px
+// beside a 203 px CHARIZARD). A creature then never draws smaller
 // than what it evolved from: fitting the canvas made 235 of the 458 evolutions
 // shrink (CHARMANDER into a smaller CHARMELEON); this leaves the two that are
 // a crowd (MAUSHOLD, CETITAN) at the 230 px box.
@@ -15138,7 +15140,7 @@ static int forkLineBoxPct(int16_t dex) {
   bool evolves = DEX_TBL[dex].evolvesTo != 0 || dex == 133;
   for (uint8_t i = 0; !evolves && i < EVO_BRANCH_COUNT; i++)
     evolves = EVO_BRANCHES[i].from == dex;
-  if (!evolves) return after ? 100 : 85;
+  if (!evolves) return after || DEX_TBL[dex].rarity == R_LEGENDARIO ? 100 : 85;
   return after ? 85 : 70;
 }
 // The smallest painted height that may fill a box. Below it a creature stops

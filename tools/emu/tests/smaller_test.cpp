@@ -588,6 +588,9 @@ int main() {
     CHECK(height(4) < height(5) && height(5) < height(6) && height(653) < height(654) && height(654) < height(655),
           "CHARMANDER %d < CHARMELEON %d < CHARIZARD %d; FENNEKIN %d < BRAIXEN %d < DELPHOX %d",
           height(4), height(5), height(6), height(653), height(654), height(655));
+    // A legendary with no line gets the whole box, as a final evolution does.
+    // At 85% KYUREM drew at 156 px beside a 203 px CHARIZARD.
+    CHECK(height(646) >= height(6), "KYUREM %d is as big as CHARIZARD %d", height(646), height(6));
 
     // The Pokedex entry, the other place a creature is drawn large: every pair again.
     auto entry = [&](int16_t d) {
