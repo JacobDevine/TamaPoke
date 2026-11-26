@@ -98,7 +98,8 @@ target_compile_definitions(main PRIVATE
   TAMA_HOST_WALLCLOCK      # the phone's real clock is the RTC
   TAMA_HOST_BATTERY        # and its battery is the PMU's
   SPRITE_DIR="mons"
-  TAMA_REAL_AUDIO)         # host_impl.cpp's silent stubs step aside for audio.cpp
+  TAMA_REAL_AUDIO          # host_impl.cpp's silent stubs step aside for audio.cpp
+  TAMA_MUSIC_PCT=60)       # the battle themes a few dB under the effects (audio.cpp)
 # -Ptamapoke.remindNow=true (build.gradle): the hunger reminder fires seconds
 # after leaving instead of when it is due -- for testing on a phone.
 if(TAMA_REMIND_NOW)
