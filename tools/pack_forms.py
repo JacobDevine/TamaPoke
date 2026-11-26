@@ -19,6 +19,9 @@ Every drawable row in fork_forms.h must have its file, and the pack carries
 nothing else: a missing sprite is a hard failure here, not a creature that
 draws as its base species on the phone and goes unnoticed.
 
+It also carries thumbshd.bin and formthumbshd.bin (make_thumbs_hd.py), the
+smoothly-scaled icons the phone draws in place of the 40 px thumbnails.
+
 It also writes formthumbs.bin into the pack (step 12f): the party, box, sheet
 and picker draw thumbnails, not PMD sprites, so a kept fusion needs one. Same
 TPTH format and the same shrink as make_thumbs.py's thumbs.bin, but indexed by
@@ -42,6 +45,7 @@ GITHUB_LIMIT = 100 * 1024 * 1024
 sys.path.insert(0, HERE)
 from pack_bundle import parse_pak, write_pak  # noqa: E402
 from make_thumbs import read_pmd_idle_frame0, shrink  # noqa: E402
+import make_thumbs_hd  # noqa: E402
 
 FORM_ROW = (r'^\s*\{ (\d+), (\d+), FK_\w+, "[^"]*", (?:\d+, ){6}'
             r'T_\w+, T_\w+, (\d), (\d) \}')
@@ -116,12 +120,15 @@ def main():
         sys.exit(f'{len(missing)} form sprites not packed yet (run pack_pmd.py forms): '
                  + ', '.join(missing[:8]))
     extra = sorted(set(os.path.basename(f) for f in glob.glob(os.path.join(MONS, 'f*.bin')))
-                   - set(names) - {THUMBS})
+                   - set(names) - {THUMBS, make_thumbs_hd.FORM_FILE})
     if extra:
         print('not in fork_forms.h, left out:', ', '.join(extra))
     thumbs = write_thumbs()
+    # The phone's smooth icons ride here too: Android only, like this pack, and
+    # the board's own thumbs.bin is left exactly as upstream builds it.
+    hd = [make_thumbs_hd.write_dex(), make_thumbs_hd.write_forms(rows())]
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    total = write_pak(OUT, [os.path.join(MONS, n) for n in sorted(names)] + [thumbs])
+    total = write_pak(OUT, [os.path.join(MONS, n) for n in sorted(names)] + [thumbs] + hd)
     size = os.path.getsize(OUT)
     if size > GITHUB_LIMIT:
         sys.exit(f'{OUT} is {size / 1048576:.1f} MB, over GitHub\'s 100 MB file limit')

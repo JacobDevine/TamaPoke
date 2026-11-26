@@ -3159,6 +3159,10 @@ void onSwipeV(int dir) {
 void drawThumbCentred(const uint8_t *b, int cx, int cy, int s);
 void drawForkVisitor();   // ANDROID FORK: fork.h section 13, beside forkDrawWeather()
 void drawForkThumbFacing(const uint8_t *b, int cx, int cy, int s, bool flip);
+// ANDROID FORK: smooth icons, beside drawForkThumbFacing(). False = no HD art
+// (always, on the board), and the caller draws its own way.
+bool drawThumbHd(const uint8_t *lo, int dx, int dy, int dw, int dh, bool flip, int32_t sil);
+bool drawThumbHdAt(const uint8_t *b, int ox, int oy, int s, bool flip, int32_t sil);
 int forkThumbFeet(const uint8_t *b);
 
 // ANDROID FORK, step 12f: the ONE answer to "which thumbnail for this
@@ -4977,6 +4981,7 @@ static void drawThumbFit(const uint8_t *b, int cx, int cy, int box) {
   const int big = bw > bh ? bw : bh;
   const int dw = bw * box / big, dh = bh * box / big;
   const int ox = cx - dw / 2, oy = cy - dh / 2;
+  if (drawThumbHd(b, ox, oy, dw, dh, false, -1)) return;   // ANDROID FORK: smooth icons
   for (int y = 0; y < dh; y++) {
     const int sr = y0 + y * bh / dh;
     for (int x = 0; x < dw; x++) {
@@ -5642,9 +5647,11 @@ static int advDrawHeader(bool bossShown) {
       const int s = 62 / (th[0] > th[1] ? th[0] : th[1]);
       const int ox = bx - th[0] * (s ? s : 1) / 2, oy = y + h / 2 - 6 - th[1] * (s ? s : 1) / 2;
       const uint8_t *d = th + 3 + th[2] * 2;
-      for (int r = 0; r < th[1]; r++)
-        for (int c = 0; c < th[0]; c++)
-          if (d[r * th[0] + c] != 0xFF) gfx->fillRect(ox + c * (s ? s : 1), oy + r * (s ? s : 1), s ? s : 1, s ? s : 1, INK_K);
+      if (!drawThumbHdAt(th, ox, oy, s ? s : 1, false, INK_K)) {   // ANDROID FORK: smooth icons
+        for (int r = 0; r < th[1]; r++)
+          for (int c = 0; c < th[0]; c++)
+            if (d[r * th[0] + c] != 0xFF) gfx->fillRect(ox + c * (s ? s : 1), oy + r * (s ? s : 1), s ? s : 1, s ? s : 1, INK_K);
+      }
     }
     gfx->setTextSize(1);
     gfx->setCursor(bx - (int)strlen(FT(FS_ADV_BOSS)) * 3, y + h - 14);
@@ -13739,6 +13746,7 @@ void drawThumb(const uint8_t *b, int x, int y, int s, bool sil) {
   const uint8_t *d = pal + n * 2;
   int ox = x + (GAL_CELL - w * s) / 2;
   int oy = y + (GAL_CELL - h * s) / 2;
+  if (drawThumbHdAt(b, ox, oy, s, false, sil ? INK_K : -1)) return;   // ANDROID FORK
   for (int r = 0; r < h; r++) {
     for (int c = 0; c < w; c++) {
       uint8_t idx = d[r * w + c];
@@ -16738,12 +16746,159 @@ void drawForkThumbFacing(const uint8_t *b, int cx, int cy, int s, bool flip) {
   const uint8_t *pal = b + 3;
   const uint8_t *d = pal + n * 2;
   const int ox = cx - w * s / 2, oy = cy - h * s / 2;
+  if (drawThumbHdAt(b, ox, oy, s, flip, -1)) return;
   for (int r = 0; r < h; r++)
     for (int c = 0; c < w; c++) {
       const uint8_t idx = d[r * w + (flip ? w - 1 - c : c)];
       if (idx == 0xFF) continue;
       gfx->fillRect(ox + c * s, oy + r * s, s, s, (uint16_t)(pal[idx * 2] | (pal[idx * 2 + 1] << 8)));
     }
+}
+
+// ANDROID FORK: smooth icons. thumbs.bin is 40 px nearest-neighbour art, and
+// the phone draws it at uneven ratios (1.9x in the tab bar, 8x in an
+// adventure), which doubles some pixel rows and not others. thumbshd.bin and
+// formthumbshd.bin (tools/make_thumbs_hd.py, in the forms pack) hold the same
+// creatures cropped and Scale4x'd, and drawThumbHd() resamples them to the box
+// with coverage blended into the canvas. Every thumbnail draw tries this first
+// and keeps its own nearest-neighbour code as the fallback, so the board --
+// where forkFeatures() is off and the files never load -- draws exactly as
+// before.
+SdThumbs thumbsHd, formThumbsHd;
+
+// Which slot of `t` the blob `b` is. Offsets ascend (every blob is at least
+// 3 bytes), so a binary search over the header finds it, or -1.
+static int thumbSlotOf(const SdThumbs &t, const uint8_t *b) {
+  if (!t.loaded || b < t.data) return -1;
+  const uint32_t off = (uint32_t)(b - t.data);
+  int lo = 0, hi = (int)t.count - 1;
+  while (lo <= hi) {
+    const int mid = (lo + hi) / 2;
+    uint32_t o;
+    memcpy(&o, t.data + 6 + 4 * mid, 4);
+    if (o == off) return mid;
+    if (o < off) lo = mid + 1; else hi = mid - 1;
+  }
+  return -1;
+}
+
+// The HD twin of a thumbs.bin / formthumbs.bin blob, or nullptr. Keyed on the
+// blob itself, so it follows creatureThumb()'s choice without a second copy of
+// it (CLAUDE.md trap 1).
+const uint8_t *thumbHdFor(const uint8_t *b) {
+  if (!forkFeatures() || !b) return nullptr;
+  static bool tried = false;
+  if (!tried && thumbs.loaded) {
+    tried = true;
+    thumbsHd.load("thumbshd.bin");
+    formThumbsHd.load("formthumbshd.bin");
+  }
+  const SdThumbs *hd = &thumbsHd;
+  int i = thumbSlotOf(thumbs, b);
+  if (i < 0) { i = thumbSlotOf(formThumbs, b); hd = &formThumbsHd; }
+  if (i < 0 || !hd->loaded) return nullptr;
+  const uint8_t *h = hd->get((int16_t)(i + 1));
+  return (h && h[0] && h[1]) ? h : nullptr;
+}
+
+// The painted pixels' box inside a low-res blob; false if it has none.
+static bool thumbBBox(const uint8_t *b, int *x0, int *y0, int *bw, int *bh) {
+  const int w = b[0], h = b[1];
+  const uint8_t *d = b + 3 + b[2] * 2;
+  int l = w, t = h, r = -1, btm = -1;
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++)
+      if (d[y * w + x] != 0xFF) {
+        if (x < l) l = x;
+        if (x > r) r = x;
+        if (y < t) t = y;
+        if (y > btm) btm = y;
+      }
+  if (r < 0) return false;
+  *x0 = l; *y0 = t; *bw = r - l + 1; *bh = btm - t + 1;
+  return true;
+}
+
+// Draws the HD twin of `lo` so its creature fills (dx, dy, dw, dh) -- the
+// rect the low-res creature's painted pixels would have covered. Area-averaged
+// when shrinking, bilinear when growing, both with premultiplied coverage so
+// the edge blends into whatever is behind it. `sil` >= 0 paints that colour
+// instead (the unregistered silhouettes). False if there is no HD art, and the
+// caller draws the old way.
+bool drawThumbHd(const uint8_t *lo, int dx, int dy, int dw, int dh, bool flip, int32_t sil) {
+  const uint8_t *hd = thumbHdFor(lo);
+  if (!hd || dw <= 0 || dh <= 0) return false;
+  uint16_t *fb = gfx->getFramebuffer();
+  if (!fb) return false;
+  const int W = hd[0], H = hd[1];
+  const uint8_t *pal = hd + 3;
+  const uint8_t *d = pal + hd[2] * 2;
+  const float sx = (float)W / dw, sy = (float)H / dh;
+  float pr, pg, pb, pa;   // premultiplied accumulators, channels 0..1
+  auto take = [&](int c, int r, float wgt) {
+    if (flip) c = W - 1 - c;
+    const uint8_t idx = d[r * W + c];
+    if (idx == 0xFF) return;
+    const uint16_t col = sil >= 0 ? (uint16_t)sil : (uint16_t)(pal[idx * 2] | (pal[idx * 2 + 1] << 8));
+    pr += wgt * ((col >> 11) & 31) / 31.f;
+    pg += wgt * ((col >> 5) & 63) / 63.f;
+    pb += wgt * (col & 31) / 31.f;
+    pa += wgt;
+  };
+  for (int j = 0; j < dh; j++) {
+    const int cy = dy + j + gGfxOriginY;
+    if (cy < 0 || cy >= gPanelH) continue;
+    for (int i = 0; i < dw; i++) {
+      const int cx = dx + i;
+      if (cx < 0 || cx >= 466) continue;
+      pr = pg = pb = pa = 0;
+      float total = 0;
+      if (sx > 1.f || sy > 1.f) {          // shrinking: the source area under this pixel
+        const float u0 = i * sx, u1 = u0 + sx, v0 = j * sy, v1 = v0 + sy;
+        for (int r = (int)v0; r < H && r < v1; r++) {
+          const float wy = fminf(v1, r + 1.f) - fmaxf(v0, (float)r);
+          for (int c = (int)u0; c < W && c < u1; c++) {
+            const float wgt = wy * (fminf(u1, c + 1.f) - fmaxf(u0, (float)c));
+            take(c, r, wgt);
+            total += wgt;
+          }
+        }
+      } else {                             // growing: bilinear between four
+        float u = (i + .5f) * sx - .5f, v = (j + .5f) * sy - .5f;
+        if (u < 0) u = 0;
+        if (v < 0) v = 0;
+        const int c0 = (int)u, r0 = (int)v;
+        const int c1 = c0 + 1 < W ? c0 + 1 : c0, r1 = r0 + 1 < H ? r0 + 1 : r0;
+        const float fu = u - c0, fv = v - r0;
+        take(c0, r0, (1 - fu) * (1 - fv));
+        take(c1, r0, fu * (1 - fv));
+        take(c0, r1, (1 - fu) * fv);
+        take(c1, r1, fu * fv);
+        total = 1;
+      }
+      if (total <= 0) continue;
+      const float a = pa / total;
+      if (a < 1.f / 32) continue;
+      uint16_t &p = fb[(size_t)cy * 466 + cx];
+      const float k = 1 - a, inv = 1 / total;
+      const float r = pr * inv + k * ((p >> 11) & 31) / 31.f;
+      const float g = pg * inv + k * ((p >> 5) & 63) / 63.f;
+      const float bl = pb * inv + k * (p & 31) / 31.f;
+      p = (uint16_t)(((int)(r * 31 + .5f) << 11) | ((int)(g * 63 + .5f) << 5) | (int)(bl * 31 + .5f));
+    }
+  }
+  return true;
+}
+
+// drawThumbHd() for a low-res blob drawn at (ox, oy) and scale `s`, the way
+// drawThumb() and drawForkThumbFacing() place it: its creature's box lands
+// where those would have painted it.
+bool drawThumbHdAt(const uint8_t *b, int ox, int oy, int s, bool flip, int32_t sil) {
+  if (!thumbHdFor(b)) return false;
+  int x0, y0, bw, bh;
+  if (!thumbBBox(b, &x0, &y0, &bw, &bh)) return true;   // nothing painted: nothing to draw
+  if (flip) x0 = b[0] - x0 - bw;
+  return drawThumbHd(b, ox + x0 * s, oy + y0 * s, bw * s, bh * s, flip, sil);
 }
 
 // A thumbnail's lowest opaque row + 1: where its feet are, under the padding
