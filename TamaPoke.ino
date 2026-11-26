@@ -3163,7 +3163,6 @@ void drawForkThumbFacing(const uint8_t *b, int cx, int cy, int s, bool flip);
 // (always, on the board), and the caller draws its own way.
 bool drawThumbHd(const uint8_t *lo, int dx, int dy, int dw, int dh, bool flip, int32_t sil);
 bool drawThumbHdAt(const uint8_t *b, int ox, int oy, int s, bool flip, int32_t sil);
-bool drawPmdFrameSmooth(const uint8_t *fr, int w, int h, const uint16_t *pal, int x0, int y0, int s, int32_t sil);
 int forkThumbFeet(const uint8_t *b);
 
 // ANDROID FORK, step 12f: the ONE answer to "which thumbnail for this
@@ -15191,9 +15190,7 @@ void drawPmdActFit(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bo
   // anclar por los pies (a.base), no por el alto del lienzo: asi las acciones
   // con padding distinto (Hurt, Eat...) quedan todas a la misma altura de suelo
   int x0 = cx - a.w * s / 2, y0 = groundY - (a.base ? a.base : a.h) * s;
-  // ANDROID FORK: smoothed on the phone, the same rect either way
-  const bool smooth = drawPmdFrameSmooth(fr, a.w, a.h, m.pal, x0, y0, s, sil ? INK_K : -1);
-  for (int r = 0; !smooth && r < a.h; r++) {
+  for (int r = 0; r < a.h; r++) {
     const uint8_t *row = fr + r * a.w;
     for (int c = 0; c < a.w; c++) {
       uint8_t idx = row[c];
@@ -16826,8 +16823,9 @@ static bool thumbBBox(const uint8_t *b, int *x0, int *y0, int *bw, int *bh) {
 // (dx, dy, dw, dh) on the canvas. Area-averaged when shrinking, bilinear when
 // growing, both with premultiplied coverage so the edge blends into whatever
 // is behind it. `sil` >= 0 paints that colour instead (the silhouettes).
-// Integer maths, and a clear source pixel costs four byte reads: the pet is
-// redrawn every frame, and most of its rect is the scene behind it.
+// Integer maths, and a clear source pixel costs four byte reads: a float
+// version was slow enough per frame to show in raidscreen_test's real-time
+// deadline.
 static void blitSmooth(const uint8_t *d, int W, int H, const uint16_t *pal, bool flip, int32_t sil,
                        int dx, int dy, int dw, int dh) {
   uint16_t *fb = gfx->getFramebuffer();
@@ -16904,48 +16902,6 @@ bool drawThumbHd(const uint8_t *lo, int dx, int dy, int dw, int dh, bool flip, i
   uint16_t pal[256];
   for (int i = 0; i < hd[2]; i++) pal[i] = (uint16_t)(hd[3 + i * 2] | (hd[4 + i * 2] << 8));
   blitSmooth(hd + 3 + hd[2] * 2, hd[0], hd[1], pal, flip, sil, dx, dy, dw, dh);
-  return true;
-}
-
-// AdvMAME2x / EPX, the same rule make_thumbs_hd.py bakes into the thumbnails:
-// copies colours, never invents one, and rounds the steps on a diagonal.
-// Outside the image counts as clear, so the silhouette rounds too.
-static void scale2xIdx(const uint8_t *g, int w, int h, uint8_t *out) {
-  auto at = [&](int r, int c) -> uint8_t { return (r >= 0 && r < h && c >= 0 && c < w) ? g[r * w + c] : 0xFF; };
-  const int ow = 2 * w;
-  for (int r = 0; r < h; r++)
-    for (int c = 0; c < w; c++) {
-      const uint8_t e = g[r * w + c], b = at(r - 1, c), dd = at(r, c - 1), f = at(r, c + 1), hh = at(r + 1, c);
-      uint8_t *o = out + (2 * r) * ow + 2 * c;
-      o[0] = (dd == b && b != f && dd != hh) ? dd : e;
-      o[1] = (b == f && b != dd && f != hh) ? f : e;
-      o[ow] = (dd == hh && dd != b && hh != f) ? dd : e;
-      o[ow + 1] = (hh == f && dd != hh && b != f) ? f : e;
-    }
-}
-
-// ANDROID FORK: an animated PMD frame, smoothed. The board draws it as s x s
-// blocks; here the frame is Scale4x'd as it is drawn (a frame is a few
-// thousand pixels, so there is nothing to cache and nothing to go stale when
-// the next species lands at the same address) and resampled into exactly the
-// rect those blocks would have covered, so the feet, the head note and every
-// layout around the creature stay where they were. False on the board, and
-// the caller draws its blocks.
-bool drawPmdFrameSmooth(const uint8_t *fr, int w, int h, const uint16_t *pal, int x0, int y0, int s, int32_t sil) {
-  if (!forkFeatures() || w <= 0 || h <= 0 || !gfx->getFramebuffer()) return false;
-  static uint8_t *buf = nullptr;
-  static size_t cap = 0;
-  const size_t need = (size_t)w * h * 20;   // 2x (4 w h) then 4x (16 w h)
-  if (need > cap) {
-    uint8_t *nb = (uint8_t *)realloc(buf, need);
-    if (!nb) return false;
-    buf = nb;
-    cap = need;
-  }
-  uint8_t *x2 = buf, *x4 = buf + (size_t)w * h * 4;
-  scale2xIdx(fr, w, h, x2);
-  scale2xIdx(x2, 2 * w, 2 * h, x4);
-  blitSmooth(x4, 4 * w, 4 * h, pal, false, sil, x0, y0, w * s, h * s);
   return true;
 }
 
