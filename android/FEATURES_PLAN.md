@@ -1501,6 +1501,44 @@ See `android/README.md` § "Adventures with other players".
 
 ---
 
+## Playtest notes (2026-11-26)
+
+A tester's first session, seven notes. Three were bugs with a clear cause and
+are fixed (branch `feat/smaller-ideas`):
+
+- **"The speed game crashes."** It was closing, not crashing. Game hits land at
+  touch-down on the phone, so a MISSED tap that slid on the way to the next
+  target lifted as a swipe, and every minigame quit on a swipe. On the phone a
+  game is now left only by the back arrow or the system Back
+  (`uiGameSwipeHeld()`, set apart by `gBackIntent`); the board's swipe exit is
+  unchanged. `tall_test` swipes four ways mid-session.
+- **"I cleaned my pokemon behind the evolve button."** The scrub (section 17)
+  takes every finger on the pet screen, including taps on the evolve, farewell
+  and runaway buttons drawn over the creature, so the button did nothing and
+  the rub went on under it. A TAP on a drawn button now stops the scrub (paying
+  what was wiped) and is answered; a rub across it is still a rub. Where those
+  buttons are is one function, `uiCtaAt()`, asked by `onTap()` and the scrub.
+  `smaller_test` covers it.
+- **"Worn out" notification after putting it to bed.** The reminder forecast
+  counted energy as a need while asleep. Sleep adds 6 a minute, so a creature
+  put to bed under 13 was still "worn out" at minute 2. The reminder fired
+  anyway, after REMIND_MIN_MINUTES or at 06:00, about a creature that had
+  rested by then. Asleep, energy is no longer a need. `phone_test`'s sweep
+  never went below 15, which is why it could not see this; it includes 5 now.
+
+Still open, planned:
+
+- **Sizes within an evolution line.** `pmdFitScale()` fits the sprite's CANVAS
+  height, padding included, to one box, so FENNEKIN draws at 140 px and
+  BRAIXEN at 108; CHARMELEON comes out smaller than CHARMANDER. Fit the
+  visible height instead, with a box that grows by evolution stage. Phone only.
+- **A way back from the starter screen**, and the region chooser showing each
+  region's three starters on the phone.
+- **One HUD for the three training games**: score, best score, time bar, as
+  the ball game has. Phone only.
+- **Training games that harden with level.** Needs a call on whether rewards
+  scale with it.
+
 ## Checklist
 
 - [x] 0.1 `forkFeatures()` switch, with tests able to turn it on

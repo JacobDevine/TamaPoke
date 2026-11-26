@@ -1779,9 +1779,27 @@ int main() {
     spdX = 233; spdY = 233;
     click(spdX + gameR(46 + 14) - 3, gameY(spdY));
     CHECK(spdOpen && spdHits == 1, "the target counts at its grown edge (%u)", spdHits);
+    // A MISSED tap that slides on the way to the next target lifts as a swipe.
+    // It used to close the game mid-session, which players read as a crash.
+    // Every direction, fast: the reaction test is where fingers move quickest.
+    spdX = 233; spdY = 233 - 150;   // the target out of the way: these all miss
+    {
+      const int y0 = gameY(300);
+      const int d[4][2] = { { 160, 0 }, { -160, 0 }, { 0, 160 }, { 0, -160 } };
+      for (auto &v : d) {
+        g_touchX = 233; g_touchY = y0; g_touchDown = true; emuFireInterrupt(); pump(1);
+        for (int i = 1; i <= 4; i++) {
+          g_touchX = 233 + v[0] * i / 4; g_touchY = y0 + v[1] * i / 4; emuFireInterrupt(); pump(1);
+        }
+        g_touchDown = false; emuFireInterrupt(); pump(2);
+      }
+      CHECK(spdOpen && spdHits == 1 && uiCurrentScreen() == 22,
+            "four fast swipes (left, right, down, up) leave the reaction test open (%d)", (int)spdOpen);
+    }
     uiBackKey();
     pump(2);
     CHECK(!spdOpen, "Back leaves the reaction test");
+    CHECK(pet.spdHi >= 1, "...keeping what was earned (record %u)", pet.spdHi);
     // the type quiz: an answer responds where it is drawn, at its grown height
     startMemoGame();
     pump(2);

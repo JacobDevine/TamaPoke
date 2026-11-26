@@ -69,7 +69,9 @@ one at a time; `uiScreenTall()` is the one table of which:
   bigger, with the physics and their timing unchanged. A hit lands at
   touch-down and buzzes (`MainActivity.haptic()`, the vibrator's CLICK; not
   `performHapticFeedback`, which is silent when the phone's touch vibration is
-  off); a miss does nothing, and the back arrow leaves.
+  off); a miss does nothing, and the back arrow or the system Back leaves. A
+  swipe does NOT: a missed tap that slid toward the next target lifted as one
+  and closed the game mid-session, which read as a crash.
 - **Any screen not converted** draws in a 466 square centred on the canvas
   (none is, today; this is the fallback for one upstream adds). Menu
   screens fill the whole canvas with their page colour (`uiPanelBg()`); the
@@ -247,7 +249,9 @@ two run out in the same minute it names the one the game would, in
 - Not at night: due inside the night window (`NIGHT_START`..`NIGHT_END`), it
   waits for the window's end.
 - None while asleep (every floor is over the line), for an egg, or in a
-  farewell.
+  farewell. Asleep, low energy is not a need at all: sleep is restoring it, 6
+  a minute, and counting it sent "Worn out..." about a creature put to bed
+  tired, delivered once it had already rested.
 - The alarm is exact (`setExactAndAllowWhileIdle`, `USE_EXACT_ALARM`, granted
   at install on Android 13+). The first build used an inexact one, which Android
   may deliver ~15 minutes late; with the old 20-minute floor a hungry creature's
@@ -756,7 +760,11 @@ While a scrub runs it takes every finger on the pet screen, so a wide rub is
 never read as a swipe to the next tab or as a stroke. A finger that began on
 the scrub stays the scrub's until it lifts, even if the last spot goes under
 it; the first version handed the rest of that rub to the gesture code, which
-read it as a swipe up and opened the card. The board keeps its instant bath.
+read it as a swipe up and opened the card. The one exception is a TAP on the
+evolve, farewell or runaway button, which is drawn over the creature: it stops
+the scrub (paying what was wiped) and is answered. Swallowing it let a player
+scrub on "behind" an evolve button that did nothing. The board keeps its
+instant bath.
 
 ### The help
 

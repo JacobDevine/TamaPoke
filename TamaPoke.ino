@@ -330,6 +330,15 @@ void onRim(int dir);
 bool uiSwipePage(int dir);
 bool uiPageDrag(int dx, int dy);
 void uiBackKey();
+// ANDROID FORK: set only while uiBackKey() runs -- the back arrow or the
+// system Back, never a swipe. See uiGameSwipeHeld().
+static bool gBackIntent = false;
+// ANDROID FORK: on a phone a minigame is left by the back arrow or the system
+// Back, never by a swipe. Its hits land at touch-down, so a fast tap that slid
+// on the way to the next target lifted as a swipe and closed the game mid-
+// session -- reported as the reaction test "crashing". False on the board,
+// whose swipe exit is unchanged.
+bool uiGameSwipeHeld();
 // Smooth scrolling on a rectangle, defined at the end of the sketch where every
 // screen's layout is in scope. All are no-ops on the round board.
 void uiRimSetView(int v);
@@ -737,6 +746,7 @@ void drawForkReact(int cx, int topY, uint32_t now);
 void drawForkSay(int cx, int topY, uint32_t now);   // ANDROID FORK: a speech bubble (fork.h section 10)
 void drawForkAcc(uint8_t a);   // ANDROID FORK: an accessory on the head last drawn (section 14)
 void drawForkScrub();          // ANDROID FORK: the scrub's dirt (section 17)
+void onTap(int16_t x, int16_t y);   // ANDROID FORK: the scrub hands a CTA tap on (section 17)
 void renderForkHelp();         // ANDROID FORK: the help (section 18)
 void openForkHelp();
 void closeForkHelp();
@@ -1873,6 +1883,25 @@ void uiStarterRowRect(int i, int *x, int *y, int *w, int *h) {
 #define FAR_BTN_X (CX - FAR_BTN_W / 2)
 #define FAR_BTN_Y 176
 
+// Which call-to-action button a tap at (x, sy) -- sy in the scene's
+// coordinates -- lands on. In the drawing's own order: only ONE of the three is
+// ever drawn (evolve, else the runaway, else the farewell), so only that one
+// answers. Asked by onTap() and by the scrub, which must let these through --
+// one answer, so the two cannot disagree about where a button is.
+enum : uint8_t { UI_CTA_NONE = 0, UI_CTA_EVOLVE, UI_CTA_RUNAWAY, UI_CTA_FAREWELL };
+uint8_t uiCtaAt(int x, int sy) {
+  if (pet.ceremony || pet.isEgg()) return UI_CTA_NONE;
+  if (pet.wantEvolveButton())
+    return x >= EVO_BTN_X && x <= EVO_BTN_X + EVO_BTN_W &&
+           sy >= EVO_BTN_Y && sy <= EVO_BTN_Y + EVO_BTN_H ? UI_CTA_EVOLVE : UI_CTA_NONE;
+  const bool inFar = x >= FAR_BTN_X && x <= FAR_BTN_X + FAR_BTN_W &&
+                     sy >= FAR_BTN_Y && sy <= FAR_BTN_Y + FAR_BTN_H;
+  if (!inFar) return UI_CTA_NONE;
+  if (pet.canRunawayNow()) return UI_CTA_RUNAWAY;
+  if (pet.wantFarewellButton()) return UI_CTA_FAREWELL;
+  return UI_CTA_NONE;
+}
+
 // The food popup. It had its rectangle written out twice -- once where it is
 // drawn and once in the tap handler -- which is the shape that drifts the
 // moment either moves, and it had to move: the home row grew up into it.
@@ -2839,8 +2868,9 @@ void handleTouch() {
   // The minigames on a phone. A hit lands when the finger goes DOWN, inside the
   // game's square, and that finger is then spent: it cannot also turn into a
   // swipe out of the game. Any other press is an ordinary gesture, so the back
-  // arrow, Back and a swipe down still leave, keeping what was earned -- and a
-  // tap that is neither does nothing (onTap()). Nothing outside the square ends
+  // arrow and Back still leave, keeping what was earned -- but no swipe does
+  // (uiGameSwipeHeld()): a MISSED tap that slid lifted as one -- and a tap
+  // that is neither does nothing (onTap()). Nothing outside the square ends
   // a game: the board's quit strip at the top (y < 72) used to extend over the
   // whole band above the square, so a stray tap there threw a session away.
   static bool gameFingerHit = false;
@@ -2864,6 +2894,12 @@ void handleTouch() {
   // the scrub stays the scrub's until it lifts, even if the last spot goes (or
   // the time runs out) under it: the rest of that rub would otherwise arrive as
   // a gesture with no beginning, and it opened the card. Never on the board.
+  //
+  // The one exception is a TAP on a call-to-action button (evolve, farewell,
+  // runaway): those are drawn over the creature, on top of the dirt, and
+  // swallowing their taps let a player scrub away "behind" an evolve button
+  // that did nothing. Such a tap stops the scrub, keeping what was wiped, and
+  // is then answered as an ordinary tap.
   static bool scrubFinger = false;
   static int16_t scrubX0 = 0, scrubY0 = 0, scrubXl = 0, scrubYl = 0;
   const bool scrubbing = forkScrubActive() && uiCurrentScreen() == SCR_MAIN && !screenOff && dimStage == 0;
@@ -2876,8 +2912,14 @@ void handleTouch() {
       lastInteract = millis();
     } else if (scrubFinger) {
       scrubFinger = false;
-      if (scrubbing && abs(scrubXl - scrubX0) < 30 && abs(scrubYl - scrubY0) < 30 &&
-          !inPetZone(scrubX0, scrubY0 - uiSceneOy()))
+      const bool still = abs(scrubXl - scrubX0) < 30 && abs(scrubYl - scrubY0) < 30;
+      if (scrubbing && still && uiCtaAt(scrubX0, scrubY0 - uiSceneOy())) {
+        forkScrubStop(pet);
+        wasPressed = pressed;
+        onTap(scrubX0, scrubY0);
+        return;
+      }
+      if (scrubbing && still && !inPetZone(scrubX0, scrubY0 - uiSceneOy()))
         forkScrubStop(pet);
     }
     wasPressed = pressed;
@@ -3018,6 +3060,7 @@ void onSwipeV(int dir) {
   // Either minigame exits on a swipe, keeping what was earned. A swipe cannot
   // be confused with a ball hit -- the gesture resolver separates them -- which
   // the header tap no longer could once the ball became hittable up there.
+  if (uiGameSwipeHeld()) return;   // ANDROID FORK: Back only, on a phone
   if (gameOpen) { leaveGame(); return; }
   if (sackOpen) { leaveSack(); return; }
   if (spdOpen)  { leaveSpeed(); return; }
@@ -3693,6 +3736,7 @@ void onSwipe(int dir) {
     if (boxJumpOpen) { boxJumpOpen = false; return; }
     boxOpen = false; boxSel = 0; return;
   }
+  if (uiGameSwipeHeld()) return;   // ANDROID FORK: Back only, on a phone
   if (gameOpen) { leaveGame(); return; }   // swipe out, keeping what you earned
   if (spdOpen) { leaveSpeed(); return; }
   if (memoOpen) { leaveMemo(); return; }
@@ -4156,8 +4200,8 @@ void onTap(int16_t x, int16_t y) {
     return;
   }
   // boton de evolucion: abre el dialogo evolucionar/mantener
-  if (pet.wantEvolveButton() && x >= EVO_BTN_X && x <= EVO_BTN_X + EVO_BTN_W &&
-      sy >= EVO_BTN_Y && sy <= EVO_BTN_Y + EVO_BTN_H) {
+  const uint8_t cta = uiCtaAt(x, sy);
+  if (cta == UI_CTA_EVOLVE) {
     choiceKind = 1; choiceUntil = millis() + 12000;
     return;
   }
@@ -4168,11 +4212,8 @@ void onTap(int16_t x, int16_t y) {
   // What was actually wrong is that a night's sleep could reach this state at
   // all -- fixed where it belongs, in the drain, by having the creature put
   // itself to bed (Pet::tick, autoSleep).
-  if (x >= FAR_BTN_X && x <= FAR_BTN_X + FAR_BTN_W &&
-      sy >= FAR_BTN_Y && sy <= FAR_BTN_Y + FAR_BTN_H) {
-    if (pet.canRunawayNow()) { pet.startRunaway(); return; }
-    if (pet.wantFarewellButton()) { choiceKind = 2; choiceUntil = millis() + 12000; return; }
-  }
+  if (cta == UI_CTA_RUNAWAY) { pet.startRunaway(); return; }
+  if (cta == UI_CTA_FAREWELL) { choiceKind = 2; choiceUntil = millis() + 12000; return; }
   for (int i = 0; i < BTN_COUNT; i++) {
     int bcx, bcy;
     uiButtonAt(i, &bcx, &bcy, nullptr);
@@ -4730,7 +4771,13 @@ void uiBackKey() {
   screenOff = false;
   lastInteract = millis();
   if (swallow) return;
+  gBackIntent = true;    // ANDROID FORK: a deliberate Back, which may leave a game
   onSwipeV(1);
+  gBackIntent = false;
+}
+
+bool uiGameSwipeHeld() {
+  return uiTallFor(SCR_GAME) && (gameOpen || sackOpen || spdOpen || memoOpen) && !gBackIntent;
 }
 
 // Show view v of the current paged screen, silently: the scroller's setter.

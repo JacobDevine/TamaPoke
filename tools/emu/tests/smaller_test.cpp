@@ -61,6 +61,7 @@ uint8_t uiRimPages();
 int uiTapFinger();
 int uiTabBarTop();
 int uiPetX();
+uint8_t uiCtaAt(int x, int sy);
 
 static const int H = 1010;
 static int fails = 0;
@@ -452,6 +453,33 @@ int main() {
     }
     CHECK(forkScrubActive() && still, "and it stops for ten seconds of scrub (x %d -> %d)", sx0, uiPetX());
     tap(30, uiSceneOy() + 150);
+  }
+  {
+    // A scrub under an evolve button. The button is drawn over the creature, on
+    // top of the dirt, and the scrub used to swallow every finger -- so its taps
+    // did nothing and a player cleaned "behind" it. A TAP on it now stops the
+    // scrub and opens the dialog; a RUB across it is still a rub.
+    healthyPet();
+    pet.ageMinutes = 20 * 60;          // level 21: CHARMANDER evolves at 16
+    pet.careMistakes = 0;
+    pet.hygiene = 40;
+    step(2);
+    CHECK(pet.wantEvolveButton(), "the control: CHARMANDER at level %u wants to evolve", pet.level());
+    const int ex = 233, ey = uiSceneOy() + 172 + 32;   // EVO_BTN's middle, where it is drawn
+    CHECK(uiCtaAt(ex, ey - uiSceneOy()), "...and its button answers there");
+    tap(bx, by);
+    CHECK(forkScrubActive() && choiceKind == 0, "BATH starts a scrub with the evolve button up");
+    drag(ex - 80, ey, ex + 80, ey);
+    CHECK(forkScrubActive() && choiceKind == 0, "a rub across the button is still the scrub's");
+    tap(ex, ey);
+    CHECK(!forkScrubActive(), "a tap on the button stops the scrub");
+    CHECK(choiceKind == 1, "...and opens the evolve dialog (choiceKind %u)", choiceKind);
+    choiceKind = 0;
+
+    healthyPet();
+    pet.hygiene = 100;
+    pet.ageMinutes = 60;
+    step(2);
   }
   {
     // The board keeps its instant bath.

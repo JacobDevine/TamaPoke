@@ -13,7 +13,9 @@
 // thing: for every starting state it checks, the forecast minute is the first
 // at which syncClock() itself leaves the creature in need, the minute before is
 // not, and the need named is the one statusMsg() names. Change the drain in
-// pet.cpp and that test fails here.
+// pet.cpp and that test fails here. One exception: asleep, low energy is not
+// forecast at all (it recovers before any reminder could be posted), and the
+// test checks that at REMIND_MIN_MINUTES, the earliest a reminder can come.
 //
 // No Android dependency, so tools/emu/tests/phone_test.cpp links it as is.
 #include <stdint.h>
