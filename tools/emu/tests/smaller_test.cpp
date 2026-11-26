@@ -62,6 +62,23 @@ int uiTapFinger();
 int uiTabBarTop();
 int uiPetX();
 uint8_t uiCtaAt(int x, int sy);
+bool uiBackArrowOn();
+void uiBackArrowRect(int *x, int *y, int *w, int *h);
+void uiBackKey();
+void galleryOpenEntry(int16_t dex);
+extern PmdMon pmd, galleryPmd;
+extern bool galleryOpen;
+int gameY(int y);
+int gameR(int n);
+int gameTs(int n);
+void startGame();
+void startSack();
+void startSpeedGame();
+void leaveGame();
+void leaveSack();
+void leaveSpeed();
+void spdSpawn();
+extern int16_t spdX, spdY;
 
 static const int H = 1010;
 static int fails = 0;
@@ -207,6 +224,36 @@ int main() {
 
   // ---- the help: a new save's first look ----
   CHECK(pet.awaitingStarter() && !helpOpen, "a new save starts on the starter screen, with no help over it");
+
+  // ---- first boot: the region chooser shows starters, and the starters go back ----
+  {
+    CHECK(!strcmp(scr(), "region") && !uiBackArrowOn(), "first boot opens on the region chooser, with no back arrow");
+    // Each row carries its region's starters at its right: thumbnails, so ink
+    // where the board leaves a blank row. Measured against the row's own fill.
+    const std::vector<uint16_t> f = frame();
+    const int cy = uiRegionRowCenterY(0), x0 = uiRegionRowX();
+    const uint16_t fill = f[cy * 466 + x0 - 120];   // inside the row, left of the thumbnails
+    int ink = 0;
+    for (int y = cy - 30; y <= cy + 30; y++)
+      for (int x = x0 + 10; x < x0 + 190; x++) ink += f[y * 466 + x] != fill;
+    CHECK(ink > 600, "KANTO's row shows its starters at the right (%d px of art)", ink);
+    tap(uiRegionRowX(), uiRegionRowCenterY(1));   // JOHTO
+    step(2);
+    CHECK(!strcmp(scr(), "starter") && pet.region == 1 && uiBackArrowOn(),
+          "JOHTO opens its starters, with a back arrow (%s, region %u)", scr(), pet.region);
+    uiBackKey();
+    step(2);
+    CHECK(!strcmp(scr(), "region") && pet.awaitingStarter(), "Back returns to the region chooser, nothing chosen (%s)", scr());
+    tap(uiRegionRowX(), uiRegionRowCenterY(1));
+    step(2);
+    int ax, ay, aw, ah;
+    uiBackArrowRect(&ax, &ay, &aw, &ah);
+    tap(ax + aw / 2, ay + ah / 2);
+    CHECK(!strcmp(scr(), "region") && pet.awaitingStarter(), "and so does the arrow (%s)", scr());
+    uiBackKey();
+    step(2);
+    CHECK(!strcmp(scr(), "region") && pet.awaitingStarter(), "Back on the region chooser goes nowhere: it is the root");
+  }
   tap(uiRegionRowX(), uiRegionRowCenterY(0));   // KANTO
   step(2);
   CHECK(!strcmp(scr(), "starter"), "on the starter cards (%s)", scr());
@@ -490,6 +537,138 @@ int main() {
     CHECK(!forkScrubActive() && bathUntil != 0, "switch off: BATH is upstream's instant bath");
     step(200);
     forkSetFeatures(true);
+  }
+
+  // ---- sizes within an evolution line (playtest notes, 2026-11-26) ----
+  {
+    // What the pet screen DRAWS, read back from the draw itself (the head note
+    // records the scale), times the rows the idle frame paints. Fitting the
+    // canvas made 235 of 458 evolutions smaller than what they came from
+    // (CHARMANDER into a smaller CHARMELEON). Two are crowds whose sprite is a
+    // group, not a creature: MAUSHOLD and CETITAN's flat wide pose.
+    healthyPet();
+    pet.ageMinutes = 60;
+    auto painted = [](const PmdMon &m) {
+      const PmdAct &a = m.acts[PMD_IDLE];
+      int top = a.h;
+      for (int f = 0; f < a.frames; f++)
+        for (int r = 0; r < top; r++) {
+          const uint8_t *row = a.data + ((uint32_t)f * a.h + r) * a.w;
+          for (int c = 0; c < a.w; c++) if (row[c] != 0xFF) { top = r; break; }
+        }
+      return (a.base ? a.base : a.h) - top;
+    };
+    auto drawn = [&](int16_t d) {
+      pet.dbgHatchAs(d, false);
+      pet.ageMinutes = 60;
+      healthyPet();
+      step(2);
+      forkHeadClear();
+      render();
+      const ForkHead h = forkHeadLast();
+      if (strcmp(scr(), "main") || !pmd.loaded || pmd.dex != d || !h.ok || !pmd.acts[PMD_IDLE].h) return -1;
+      return painted(pmd) * h.s;
+    };
+    static int16_t memo[DEX_COUNT + 1];
+    for (int d = 0; d <= DEX_COUNT; d++) memo[d] = -2;
+    auto height = [&](int16_t d) { if (memo[d] == -2) memo[d] = (int16_t)drawn(d); return (int)memo[d]; };
+    int pairs = 0, smaller = 0;
+    for (int16_t d = 1; d <= DEX_COUNT; d++) {
+      int16_t pre[1];
+      if (!preEvolutions(d, pre, 1)) continue;
+      const int a = height(pre[0]), b = height(d);
+      if (a < 0 || b < 0) continue;
+      pairs++;
+      if (b < a && d != 925 && d != 975) {
+        printf("  %s %d px -> %s %d px\n", DEX_TBL[pre[0]].name, a, DEX_TBL[d].name, b);
+        smaller++;
+      }
+    }
+    CHECK(pairs > 400 && smaller == 0, "on the pet screen no evolution draws smaller than its pre-evolution (%d pairs)", pairs);
+    CHECK(height(4) < height(5) && height(5) < height(6) && height(653) < height(654) && height(654) < height(655),
+          "CHARMANDER %d < CHARMELEON %d < CHARIZARD %d; FENNEKIN %d < BRAIXEN %d < DELPHOX %d",
+          height(4), height(5), height(6), height(653), height(654), height(655));
+
+    // The Pokedex entry, the other place a creature is drawn large: every pair again.
+    auto entry = [&](int16_t d) {
+      galleryOpen = true;
+      galleryOpenEntry(d);
+      step(1);
+      forkHeadClear();
+      render();
+      const ForkHead h = forkHeadLast();
+      if (!h.ok || !galleryPmd.loaded || galleryPmd.dex != d || !galleryPmd.acts[PMD_IDLE].h) return -1;
+      return painted(galleryPmd) * h.s;
+    };
+    for (int d = 0; d <= DEX_COUNT; d++) memo[d] = -2;
+    registerFirst(DEX_COUNT);
+    int epairs = 0, esmaller = 0;
+    for (int16_t d = 1; d <= DEX_COUNT; d++) {
+      int16_t pre[1];
+      if (!preEvolutions(d, pre, 1)) continue;
+      if (memo[pre[0]] == -2) memo[pre[0]] = (int16_t)entry(pre[0]);
+      if (memo[d] == -2) memo[d] = (int16_t)entry(d);
+      const int a = memo[pre[0]], b = memo[d];
+      if (a < 0 || b < 0) continue;
+      epairs++;
+      if (b < a && d != 925 && d != 975) {
+        printf("  entry: %s %d px -> %s %d px\n", DEX_TBL[pre[0]].name, a, DEX_TBL[d].name, b);
+        esmaller++;
+      }
+    }
+    CHECK(epairs > 400 && esmaller == 0, "nor on the Pokedex entry (%d pairs; CHARMANDER %d, CHARMELEON %d, CHARIZARD %d)",
+          epairs, memo[4], memo[5], memo[6]);
+    galleryOpen = false;
+    step(2);
+  }
+
+  // ---- one HUD for the three training games (playtest notes, 2026-11-26) ----
+  {
+    // The ball game had a score, its record and a time bar at the top; the bag
+    // had a count under the bag and no record, the reaction test a seconds
+    // count. On the phone all three draw the ball game's. Compared row by row
+    // against the ball game itself, so the HUD is one, not three alike.
+    healthyPet();
+    pet.gameHi = pet.strHi = pet.spdHi = 7;
+    emuSetClockPaused(true);
+    const int scoreY = gameY(30), scoreH = gameTs(4) * 8;
+    const int barY = gameY(124), barH = gameR(10);
+    auto band = [](const std::vector<uint16_t> &f, int y0, int h) {
+      return std::vector<uint16_t>(f.begin() + y0 * 466, f.begin() + (y0 + h) * 466);
+    };
+    startGame();
+    const std::vector<uint16_t> ball = frame();
+    leaveGame();
+    startSack();
+    const std::vector<uint16_t> bag = frame();
+    leaveSack();
+    startSpeedGame();
+    spdX = 233; spdY = 300;   // a target where it cannot touch the HUD
+    const std::vector<uint16_t> spd = frame();
+    leaveSpeed();
+    emuSetClockPaused(false);
+    CHECK(band(bag, scoreY, scoreH) == band(ball, scoreY, scoreH) &&
+          band(spd, scoreY, scoreH) == band(ball, scoreY, scoreH),
+          "the bag and the reaction test show the score where the ball game does");
+    CHECK(band(bag, barY, barH) == band(ball, barY, barH) && band(spd, barY, barH) == band(ball, barY, barH),
+          "and its time bar, full at the start");
+    const int recY = gameY(76), recH = gameTs(2) * 8;
+    int ink = 0;
+    for (int i = recY * 466; i < (recY + recH) * 466; i++) ink += bag[i] != bag[recY * 466];
+    CHECK(ink > 100 && band(bag, recY, recH) == band(spd, recY, recH),
+          "and the record under it, the same in both (%d px)", ink);
+    // Nothing of either game reaches into the HUD: the bag hangs below the bar
+    // (down to it, the bag's frame is the reaction test's, whose target is
+    // low), and a target is never spawned over it.
+    CHECK(band(bag, 0, barY + barH) == band(spd, 0, barY + barH), "the bag hangs below the HUD");
+    int over = 0;
+    startSpeedGame();
+    for (int i = 0; i < 2000; i++) {
+      spdSpawn();
+      if (gameY(spdY) - gameR(46) <= barY + barH) over++;
+    }
+    leaveSpeed();
+    CHECK(over == 0, "no reaction-test target spawns over the HUD (%d of 2000)", over);
   }
 
   printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);

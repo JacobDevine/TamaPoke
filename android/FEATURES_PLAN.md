@@ -1503,8 +1503,8 @@ See `android/README.md` § "Adventures with other players".
 
 ## Playtest notes (2026-11-26)
 
-A tester's first session, seven notes. Three were bugs with a clear cause and
-are fixed (branch `feat/smaller-ideas`):
+A tester's first session, seven notes. Six are fixed (branch
+`feat/smaller-ideas`):
 
 - **"The speed game crashes."** It was closing, not crashing. Game hits land at
   touch-down on the phone, so a MISSED tap that slid on the way to the next
@@ -1526,16 +1526,35 @@ are fixed (branch `feat/smaller-ideas`):
   rested by then. Asleep, energy is no longer a need. `phone_test`'s sweep
   never went below 15, which is why it could not see this; it includes 5 now.
 
+- **Sizes within an evolution line.** `pmdFitScale()` fitted the sprite's
+  CANVAS height, padding included, so FENNEKIN drew at 154 px and BRAIXEN at
+  108, and 235 of the 458 evolutions drew smaller than what they came from. On
+  the phone's pet screen and Pokedex entry (`gFitLine`, set only there and only
+  with `forkFeatures()`) the scale now fits the rows the idle frame PAINTS to a
+  share of the box by place in the line: 70% a first form, 85% a middle one,
+  the whole box a last one, 85% a species with no line. The cap grows with the
+  box (a 24-row creature fills it). The entry uses the pet screen's 230 px box:
+  in its own taller one the panel's width capped wide forms first (CHARIZARD
+  under CHARMELEON, TINKATON under TINKATUFF). `smaller_test` draws every pair
+  on both screens and reads the scale back from the draw; two stay smaller,
+  MAUSHOLD and CETITAN, whose sprites are a crowd and a flat pose. The board
+  is unchanged.
+- **A way back from the starter screen.** On the phone the starters have the
+  back arrow, and Back or the arrow returns to the region chooser; the chooser
+  stays the root. Each region's row shows its three starters at the right (the
+  board keeps its bare names, which avoid giving away the next screen).
+  `smaller_test` covers both.
+
+- **One HUD for the three training games.** On the phone the bag and the
+  reaction test draw the ball game's head-up display, through the one function
+  the ball game now draws it with (`drawGameHud()`): the score, the record
+  under it and the clock as a bar, amber in its last quarter. The bag hangs
+  below it and a target spawns below it, the same spread pressed into the rows
+  left. The board keeps its own layouts and its shots are byte-identical.
+  `smaller_test` compares the HUD's rows against the ball game's.
+
 Still open, planned:
 
-- **Sizes within an evolution line.** `pmdFitScale()` fits the sprite's CANVAS
-  height, padding included, to one box, so FENNEKIN draws at 140 px and
-  BRAIXEN at 108; CHARMELEON comes out smaller than CHARMANDER. Fit the
-  visible height instead, with a box that grows by evolution stage. Phone only.
-- **A way back from the starter screen**, and the region chooser showing each
-  region's three starters on the phone.
-- **One HUD for the three training games**: score, best score, time bar, as
-  the ball game has. Phone only.
 - **Training games that harden with level.** Needs a call on whether rewards
   scale with it.
 

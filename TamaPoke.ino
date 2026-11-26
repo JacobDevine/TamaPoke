@@ -392,6 +392,9 @@ int16_t gGfxOriginY = 0;
 // Set only while a full-height screen (the pet, a battle) draws a creature: it
 // has room for a bigger one. Never set on the board.
 bool gPetBoost = false;
+// ANDROID FORK: set only while a phone screen draws a creature sized by what it
+// paints and where it stands in its line (pmdLineScale()). Never set on the board.
+bool gFitLine = false;
 // Where this frame's 466 square sits on the canvas, or -1 for a full-height
 // frame. The host reads it to fill the bands around a square frame.
 int16_t gFrameSquareY = 0;
@@ -3036,7 +3039,16 @@ void handleTouch() {
 void openClock();  // prototipo
 
 void onSwipeV(int dir) {
-  if (pet.awaitingStarter()) return;  // bloqueado durante la eleccion de inicial
+  if (pet.awaitingStarter()) {  // bloqueado durante la eleccion de inicial
+    // ANDROID FORK: on the phone, Back from the starters returns to the region
+    // chooser, where the starters were chosen from. Nothing has been chosen
+    // yet, so there is nothing to undo. The region chooser stays the root.
+    if (dir > 0 && starterRegionDone && uiTallFor(SCR_STARTER)) {
+      starterRegionDone = false;
+      sfxPlay(SFX_TAP);
+    }
+    return;
+  }
   if (menuOpen) { menuOpen = false; return; }   // any swipe closes the menu
   if (battleOpen) return;   // no swiping out of a fight
   const bool back = dir > 0;
@@ -4833,10 +4845,12 @@ static inline uint16_t uiChromeInk() {
 // default. Not on a tile's root (the tab bar is its navigation), not in a fight
 // (no leaving mid-battle; its BACK button steps out of a submenu), not on the
 // sheets that close on a tap outside, the win screen, the learn prompt or a
-// minigame, and not at first boot, where there is nowhere to go back to.
+// minigame, and not on first boot's region chooser, where there is nowhere to
+// go back to. The starters after it go back to it.
 bool uiBackArrowOn() {
   if (gPanelRound || !uiTall()) return false;
   switch (uiCurrentScreen()) {
+    case SCR_STARTER:   // first boot: back to the region chooser
     case SCR_GYM:       // a ladder, back to its region chooser
     case SCR_GALLERY:   // the grid, back to its chooser; an entry, back to the grid
     case SCR_BOX:       // back to the party; a sheet, back to the box
@@ -6808,7 +6822,9 @@ void renderMainTall() {
     drawEggRegion();
   } else {
     gPetBoost = true;   // a bigger creature: the phone has the room
+    gFitLine = forkFeatures();   // ANDROID FORK: sized by its line, not its canvas
     drawPet();
+    gFitLine = false;
     gPetBoost = false;
     drawBath();
     drawForkScrub();   // ANDROID FORK: nothing unless a scrub is on (fork.h section 17)
@@ -7328,6 +7344,35 @@ void stepGame() {
   gamePetX += chase;
 }
 
+// The ball game's head-up display: the score, the record under it, the lives
+// if the game has them (lives < 0 when not), and the clock as a bar that turns
+// amber in its last quarter. The ball game draws it everywhere; ANDROID FORK:
+// on a phone the bag and the reaction test draw it too, so all three training
+// games read the same way (playtest notes, 2026-11-26). The board keeps their
+// own layouts.
+void drawGameHud(uint16_t score, uint16_t best, int8_t lives, uint32_t left, uint32_t total) {
+  const uint16_t ink = sceneNight() ? UI_INK_NIGHT : UI_INK;
+  char buf[8];
+  snprintf(buf, sizeof(buf), "%u", score);
+  gfx->setTextColor(ink);
+  gameTextC(buf, 30, 4);
+  char rec[12];
+  snprintf(rec, sizeof(rec), T(S_REC_FMT), best);
+  gameTextC(rec, 76, 2);
+  for (int i = 0; lives >= 0 && i < 3; i++) {
+    if (i < lives) gfx->fillCircle(gameXs(180 + i * 28), gameY(104), gameR(6), UI_BAR_BAD);
+    else gfx->drawCircle(gameXs(180 + i * 28), gameY(104), gameR(6), UI_TRACK);
+  }
+  // Thin and near the rim: the middle belongs to the game.
+  int bw = gameR(200), fw = (int)((uint32_t)bw * left / total);
+  gfx->fillRoundRect(CX - bw / 2, gameY(124), bw, gameR(10), gameR(4), UI_TRACK);
+  if (fw > 2)
+    gfx->fillRoundRect(CX - bw / 2, gameY(124), fw, gameR(10), gameR(4),
+                       left * 4 < total ? UI_BAR_WARN : UI_BAR_OK);
+}
+// The highest board row the game itself may use on a phone: below the HUD.
+#define GAME_HUD_BOTTOM 140
+
 // ---------- saco de entrenamiento (entrena la fuerza) ----------
 
 void startSack() {
@@ -7404,7 +7449,10 @@ void renderSack() {
   int off = (int)(sackShake * sinf(now * 0.05f));
   // gameY()/gameR() are the board's numbers on the board, and a bigger bag
   // hung lower on a phone
-  int sx = CX + gameR(off), top = gameY(86), hook = gameY(56);
+  // ANDROID FORK: on a phone the HUD takes the top, so the bag hangs below it.
+  const bool hud = gameTall();
+  int sx = CX + gameR(off), top = gameY(hud ? GAME_HUD_BOTTOM + 30 : 86),
+      hook = gameY(hud ? GAME_HUD_BOTTOM : 56);
   const int bw = gameR(84), bh = gameR(150), br = gameR(26);
   gfx->fillRect(CX - gameR(3), hook, gameR(6), top - hook, ink);          // gancho/cuerda
   gfx->fillRect(sx - gameR(4), top - gameR(30), gameR(8), gameR(34), ink);  // cadena
@@ -7413,6 +7461,13 @@ void renderSack() {
   gfx->drawRoundRect(sx - bw / 2, top, bw, bh, br, ink);
   gfx->fillRect(sx - bw / 2, top + gameR(70), bw, gameR(4), C565(0x7e, 0x28, 0x28));        // costura
 
+  if (hud) {
+    drawGameHud(sackHits, pet.strHi, -1, sackUntil - now, 10000);
+    gfx->setTextColor(ink);
+    gameTextC(T(S_HIT_FAST), 322, 2);
+    gfx->flush();
+    return;
+  }
   // contador de golpes
   char buf[8];
   snprintf(buf, sizeof(buf), "%u", sackHits);
@@ -7497,28 +7552,11 @@ void renderGame() {
   drawGameScene();
   gameAdvance();
 
-  // marcador, record y vidas
-  char buf[8];
-  snprintf(buf, sizeof(buf), "%u", gameScore);
-  gfx->setTextColor(ink);
-  gameTextC(buf, 30, 4);
-  char rec[12];
-  snprintf(rec, sizeof(rec), T(S_REC_FMT), pet.gameHi);
-  gameTextC(rec, 76, 2);
-  for (int i = 0; i < 3; i++) {
-    if (i < 3 - gameMisses) gfx->fillCircle(gameXs(180 + i * 28), gameY(104), gameR(6), UI_BAR_BAD);
-    else gfx->drawCircle(gameXs(180 + i * 28), gameY(104), gameR(6), UI_TRACK);
-  }
-  // The clock, drawn like the bag's and the reaction test's so all three games
-  // read the same way. Thin and near the rim: the middle belongs to the ball.
+  // marcador, record, vidas y reloj
   if (!gameOverUntil) {
-    uint32_t now2 = millis();
-    uint32_t left = (gameUntil > now2) ? gameUntil - now2 : 0;
-    int bw = gameR(200), fw = (int)((uint32_t)bw * left / GAME_MS);
-    gfx->fillRoundRect(CX - bw / 2, gameY(124), bw, gameR(10), gameR(4), UI_TRACK);
-    if (fw > 2)
-      gfx->fillRoundRect(CX - bw / 2, gameY(124), fw, gameR(10), gameR(4),
-                         left < 5000 ? UI_BAR_WARN : UI_BAR_OK);
+    const uint32_t now2 = millis();
+    drawGameHud(gameScore, pet.gameHi, (int8_t)(3 - gameMisses),
+                gameUntil > now2 ? gameUntil - now2 : 0, GAME_MS);
   }
 
   if (pmd.loaded) {
@@ -10554,6 +10592,12 @@ void spdSpawn() {
   float a = ang * 3.14159f / 180.0f;
   spdX = CX + (int)(cosf(a) * rad);
   spdY = CY + (int)(sinf(a) * rad);
+  // ANDROID FORK: on a phone the HUD takes the top, so the same spread is
+  // pressed into the rows below it (the bottom stays where it was).
+  if (gameTall()) {
+    const int lo = GAME_HUD_BOTTOM + SPD_R, top = CY - 150, bot = CY + 150;
+    spdY = lo + (spdY - top) * (bot - lo) / (bot - top);
+  }
   spdBorn = millis();
 }
 
@@ -10644,6 +10688,11 @@ void renderSpeed() {
   gfx->fillCircle(spdX, ty, r * 2 / 3, UI_WHITE);
   gfx->fillCircle(spdX, ty, r / 3, UI_BAR_BAD);
 
+  if (gameTall()) {   // ANDROID FORK: the training games' one HUD
+    drawGameHud(spdHits, pet.spdHi, -1, spdUntil > now ? spdUntil - now : 0, SPD_MS);
+    gfx->flush();
+    return;
+  }
   char b[12];
   snprintf(b, sizeof(b), "%u", spdHits);
   gfx->setTextColor(ink);
@@ -11786,6 +11835,16 @@ static void renderRegionPick(uint8_t mode) {
       gfx->setTextSize(2);
       gfx->setCursor(rx + rw - 18 - (int)strlen(sub) * 12, tall ? y + (rh - 16) / 2 : y + 22);
       gfx->print(sub);
+    } else if (tall && mode == RPICK_FOR_START) {
+      // ANDROID FORK: on the phone a first boot shows each region's starters
+      // at the row's right, so the region is chosen knowing what it offers.
+      // The board keeps its bare names (see above).
+      const int sc = rh >= 88 ? 2 : 1, cell = 40 * sc + 4;
+      const uint8_t n = starterCountShown(i);
+      for (uint8_t k = 0; k < n; k++) {
+        const uint8_t *th = thumbs.get(starterOf(i, k));
+        if (th) drawThumbCentred(th, rx + rw - 10 - cell * (n - k) + cell / 2, y + rh / 2, sc);
+      }
     }
   }
   if (forGyms) {
@@ -13628,6 +13687,7 @@ uint16_t galleryPerPage() {
 void drawPmdActFit(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bool loop, bool sil,
                    uint8_t maxS, int fitH, int capH);
 uint8_t pmdFitScale(PmdMon &m, uint8_t maxS, int fitH);
+static int pmdActSpan(const PmdAct &a);
 struct DexEntryLayout {
   bool tall;
   int headY, typeY, groundY, statY, backY;
@@ -14185,11 +14245,19 @@ void renderGallery() {
         // and never wider than the canvas: the scale is chosen by height
         int maxS = L.maxS;
         if (ia.w && (466 - 40) / ia.w < maxS) maxS = (466 - 40) / ia.w;
-        const int span = (ia.base ? ia.base : ia.h) * pmdFitScale(galleryPmd, (uint8_t)maxS, L.fitH);
+        // ANDROID FORK: sized by what it paints and its place in its line, as
+        // the pet screen does, so an evolution never reads smaller. In the pet
+        // screen's box, too: in this taller one the panel's WIDTH capped the
+        // wide forms first (CHARIZARD drew under CHARMELEON).
+        gFitLine = forkFeatures();
+        const int fitH = gFitLine && L.fitH > 230 ? 230 : L.fitH;
+        const int rows = gFitLine ? pmdActSpan(ia) : (ia.base ? ia.base : ia.h);
+        const int span = rows * pmdFitScale(galleryPmd, (uint8_t)maxS, fitH);
         int gy = L.groundY - L.boxH / 2 + span / 2;
         if (gy > L.groundY) gy = L.groundY;
         drawPmdActFit(galleryPmd, PMD_IDLE, CX, gy, reg ? millis() : 0, true, !reg,
-                      (uint8_t)maxS, L.fitH, L.boxH);
+                      (uint8_t)maxS, fitH, L.boxH);
+        gFitLine = false;
       }
       else
         drawPmdActM(galleryPmd, PMD_IDLE, CX, L.groundY, reg ? millis() : 0, true, !reg, 6);
@@ -14863,13 +14931,22 @@ void drawPet() {
 
 // ---------- escena de bano ----------
 
+// ANDROID FORK: the scale the pet screen draws its idle frame at, asked the
+// same way whether or not a draw is in progress (a tap's head test is not).
+static uint8_t petIdleScale() {
+  const bool tall = uiPetTall(), was = gFitLine;
+  gFitLine = tall && forkFeatures();
+  const uint8_t s = pmdFitScale(pmd, tall ? 7 : 5, tall ? 230 : 170);
+  gFitLine = was;
+  return s;
+}
 // ANDROID FORK: the scrub (fork.h section 17). Dirt spots on the creature's
 // own pixels, as offsets from its feet (beh.x, PET_GROUND) at the scale the pet
 // screen draws its idle frame. With no sprite, around the flash sprite's box.
 static uint8_t scrubPlaceSpots(int16_t *dx, int16_t *dy, uint8_t want) {
   const PmdAct &a = pmd.acts[PMD_IDLE];
   const bool sprite = pmd.loaded && a.w && a.h && a.frames && a.data;
-  const uint8_t s = sprite ? pmdFitScale(pmd, uiPetTall() ? 7 : 5, uiPetTall() ? 230 : 170) : 1;
+  const uint8_t s = sprite ? petIdleScale() : 1;
   const int base = sprite ? (a.base ? a.base : a.h) : 0;
   uint8_t n = 0;
   for (int tries = 0; tries < 400 && n < want; tries++) {
@@ -15023,7 +15100,66 @@ void drawPmdActM(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bool
 // The same, sized to a box of the caller's: the idle frame is scaled to about
 // fitH (at most maxS), and an action whose frame is larger shrinks to capH.
 // The scale drawPmdActFit() gives the idle frame for a fitH box.
+// ANDROID FORK: the first row an action paints in any frame. With a.base, the
+// rows a creature actually covers; the canvas above it is padding, and how much
+// differs by species, so the canvas height is no measure of the creature.
+// No cache: it reads only the empty rows above the creature, a few hundred
+// bytes a frame, and a cache keyed by the buffer was stale whenever the next
+// species' sprite was allocated at the same address.
+static uint8_t pmdActTop(const PmdAct &a) {
+  uint8_t top = a.h;
+  for (uint8_t f = 0; f < a.frames; f++) {
+    const uint8_t *fr = a.data + (uint32_t)f * a.w * a.h;
+    for (uint8_t r = 0; r < top; r++) {
+      const uint8_t *row = fr + (uint32_t)r * a.w;
+      int c = 0;
+      while (c < a.w && row[c] == 0xFF) c++;
+      if (c < a.w) { top = r; break; }
+    }
+  }
+  return top;
+}
+// ANDROID FORK: how many rows an action's creature covers, feet to head.
+static int pmdActSpan(const PmdAct &a) {
+  const int base = a.base ? a.base : a.h;
+  const int top = a.data ? pmdActTop(a) : 0;
+  return base > top ? base - top : a.h;
+}
+// ANDROID FORK: the share of the box a species gets by where it stands in its
+// line: a first form 70%, a middle one 85%, a last one the whole box. A species
+// with no line at all sits in the middle. A creature then never draws smaller
+// than what it evolved from: fitting the canvas made 235 of the 458 evolutions
+// shrink (CHARMANDER into a smaller CHARMELEON); this leaves the two that are
+// a crowd (MAUSHOLD, CETITAN) at the 230 px box.
+static int forkLineBoxPct(int16_t dex) {
+  if (dex < 1 || dex > DEX_COUNT) return 85;
+  int16_t pre[PRE_EVO_MAX];
+  const bool after = preEvolutions(dex, pre, PRE_EVO_MAX) > 0;
+  bool evolves = DEX_TBL[dex].evolvesTo != 0 || dex == 133;
+  for (uint8_t i = 0; !evolves && i < EVO_BRANCH_COUNT; i++)
+    evolves = EVO_BRANCHES[i].from == dex;
+  if (!evolves) return after ? 100 : 85;
+  return after ? 85 : 70;
+}
+// The smallest painted height that may fill a box. Below it a creature stops
+// growing, so a tiny one is not all blocks; and the cap grows with the box, so
+// a last form is never held below its middle one (a fixed cap of 9 drew
+// CHARIZARD under CHARMELEON in the Pokedex entry's taller box).
+#define PMD_LINE_MIN_ROWS 24
+// ANDROID FORK: the idle frame's scale on a phone screen (gFitLine): its
+// painted height fitted to the line's share of a fitH box, as wide as the
+// panel allows. The caller's maxS is the board's cap and is not consulted.
+static uint8_t pmdLineScale(PmdMon &m, int fitH) {
+  const PmdAct &a = m.acts[PMD_IDLE];
+  if (!a.h) return 5;
+  int s = fitH * forkLineBoxPct(m.dex) / 100 / pmdActSpan(a);
+  if (s > fitH / PMD_LINE_MIN_ROWS) s = fitH / PMD_LINE_MIN_ROWS;
+  if (a.w && s > (LCD_WIDTH - 40) / a.w) s = (LCD_WIDTH - 40) / a.w;
+  if (s < 2) s = 2;
+  return (uint8_t)s;
+}
 uint8_t pmdFitScale(PmdMon &m, uint8_t maxS, int fitH) {
+  if (gFitLine) return pmdLineScale(m, fitH);   // ANDROID FORK: a phone screen
   uint8_t sBase = m.acts[PMD_IDLE].h ? fitH / m.acts[PMD_IDLE].h : 5;
   if (sBase < 2) sBase = 2;
   if (sBase > maxS) sBase = maxS;
@@ -15035,7 +15171,10 @@ void drawPmdActFit(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bo
   if (!a.frames) return;
   const uint8_t sBase = pmdFitScale(m, maxS, fitH);
   uint8_t s = sBase;
-  while (s > 2 && a.h * s > capH) s--;  // acciones con frame grande (ataque)
+  // ANDROID FORK: on a phone screen an action is measured as the idle frame was,
+  // by what it paints, or a canvas padded for a jump shrinks the creature.
+  const int actH = gFitLine ? pmdActSpan(a) : a.h;
+  while (s > 2 && actH * s > capH) s--;  // acciones con frame grande (ataque)
   uint8_t fi = pmdFrameAt(a, t, loop);
   const uint8_t *fr = a.data + (uint32_t)fi * a.w * a.h;
   // anclar por los pies (a.base), no por el alto del lienzo: asi las acciones
@@ -15231,7 +15370,7 @@ int uiPetTopY() {
       firstRow++;
     }
   }
-  const uint8_t s = pmdFitScale(pmd, gPetBoost ? 7 : 5, gPetBoost ? 230 : 170);
+  const uint8_t s = petIdleScale();
   const int base = a.base ? a.base : a.h;
   return PET_GROUND - (base - firstRow) * s;
 }
