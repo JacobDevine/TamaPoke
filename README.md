@@ -1,35 +1,152 @@
-# TamaPoke
+# TamaPoke for Android
 
-[![Flash in browser](https://img.shields.io/badge/flash-in%20browser-FF6B00?logo=googlechrome&logoColor=white)](https://eperdeme.github.io/TamaPoke/web/)
-[![MakerWorld](https://img.shields.io/badge/MakerWorld-3D%20case-00AE42?logo=bambulab&logoColor=white)](https://makerworld.com/es/models/2937822-tamapoke-a-pokemon-pokeball-tamagotchi)
-![Board](https://img.shields.io/badge/board-ESP32--S3%20round%20AMOLED-E7352C?logo=espressif&logoColor=white)
-![Firmware](https://img.shields.io/badge/firmware-v4.3.0-8A2BE2)
+[![Download the app](https://img.shields.io/github/v/release/JacobDevine/TamaPoke?label=download&logo=android&logoColor=white&color=3DDC84)](https://github.com/JacobDevine/TamaPoke/releases/latest)
+![Android](https://img.shields.io/badge/Android-7.0%2B-3DDC84?logo=android&logoColor=white)
+![Firmware](https://img.shields.io/badge/game-v4.3.0-8A2BE2)
 ![Code](https://img.shields.io/badge/code-MIT-blue)
 ![Languages](https://img.shields.io/badge/languages-7-FFCB05)
-[![Stars](https://img.shields.io/github/stars/DylanPDao/TamaPoke?style=flat&logo=github&color=yellow)](https://github.com/DylanPDao/TamaPoke/stargazers)
 
-A gen-1-Pokémon-inspired tamagotchi for the
-**Waveshare ESP32-S3-Touch-AMOLED-1.75** (round 466×466 AMOLED, CO5300 driver
-over QSPI, CST9217 touch over I2C). Raise any of the 1025, evolve it, train it
-and complete them all (shinies included).
+A Pokémon tamagotchi on your phone. Hatch an egg, raise the creature inside,
+evolve it, train it, take it through nine regions' gym ladders and collect all
+1025 species (shinies included).
 
-> ### 🙏 This is a fork of [**socquique/TamaPoke**](https://github.com/socquique/TamaPoke) by **Quique Tortosa**
+TamaPoke started as firmware for a round ESP32 board you build yourself. This
+fork turns it into an **Android app**. The game itself is the **same firmware
+code, unmodified**, compiled for the phone. The app adds a layout made for a
+tall screen, plus a set of features the board can't have: steps, notifications,
+weather, Wi-Fi play with friends, and more.
+
+> ### 🙏 Built on other people's work
 >
-> Quique wrote the original TamaPoke — the firmware, the sprite pipeline, the
-> six-language UI, the web installer, the whole thing. This fork builds on that
-> work; it did not start it. If you like this, go **[star the
-> original](https://github.com/socquique/TamaPoke)**.
+> - **[socquique/TamaPoke](https://github.com/socquique/TamaPoke)** by
+>   **Quique Tortosa** is the original. Quique wrote TamaPoke: the firmware, the
+>   sprite pipeline, the UI and the web installer. Go
+>   **[star the original](https://github.com/socquique/TamaPoke)**.
+> - **[eperdeme/TamaPoke](https://github.com/eperdeme/TamaPoke)** is the board
+>   firmware this fork follows. Its changes are merged in regularly, so the
+>   game on the phone keeps up with the board.
 >
 > Original: MIT © 2026 Quique Tortosa. Changes in this fork are MIT on the same
 > terms.
 
-> **Personal, non-commercial fan project.** Code is MIT; the sprites are from
-> PMD SpriteCollab (CC BY-NC, Pokémon © Nintendo/Game Freak), and the 3D case is
-> CC BY-NC-SA. See **[License](#license)** and **Credits**.
+> **Personal, non-commercial fan project.** Code is MIT. The sprites are from
+> PMD SpriteCollab (CC BY-NC, Pokémon © Nintendo/Game Freak). This app is not on
+> any store and will not be. See **[License](#license)** and **Credits**.
 
-🔴 **3D-printed Pokéball case + print profiles → [on MakerWorld](https://makerworld.com/es/models/2937822-tamapoke-a-pokemon-pokeball-tamagotchi)** · flash it in your browser → **[web installer](https://eperdeme.github.io/TamaPoke/web/)**
+## Install
 
-## Screens
+1. Download `TamaPoke-<N>.apk` from the
+   **[latest release](https://github.com/JacobDevine/TamaPoke/releases/latest)**
+   on the phone. It is about 350 MB because every region's sprites are inside.
+2. Open it. Android will ask you to allow installs from your browser or file
+   manager the first time.
+3. That's it. **The app updates itself.** Once a day it checks this repo's
+   releases and offers the new version. Your save is kept across updates.
+
+Needs Android 7.0 or newer. Back up your save from **Settings → BACK UP**
+before anything drastic: it writes a `.tpsave` file you can keep anywhere, and
+that file also restores on a board.
+
+**What the app sends over the network:** one request a day to GitHub to check
+for updates, which carries nothing about you or your save. The **weather**
+(from [Open-Meteo](https://open-meteo.com)) is off until you turn it on, and
+then sends only the city of your time zone. Playing with friends stays on your
+local Wi-Fi. Nothing else leaves the phone.
+
+## On the phone
+
+All screenshots come straight from the game at phone size
+(`bash tools/make_phone_screens.sh`), not mockups.
+
+| Your creature | The pull-down menu | The party, and its farm | Your trainer card |
+|---|---|---|---|
+| <img src="docs/screens/phone/main.png" width="180"> | <img src="docs/screens/phone/menu.png" width="180"> | <img src="docs/screens/phone/party.png" width="180"> | <img src="docs/screens/phone/player.png" width="180"> |
+
+| Exploring | Expeditions | Adventures | An adventure's fight |
+|---|---|---|---|
+| <img src="docs/screens/phone/explore.png" width="180"> | <img src="docs/screens/phone/expedition.png" width="180"> | <img src="docs/screens/phone/adventure.png" width="180"> | <img src="docs/screens/phone/advfight.png" width="180"> |
+
+| Gym ladders | A battle | The Pokédex | Standby clock while charging |
+|---|---|---|---|
+| <img src="docs/screens/phone/gympick.png" width="180"> | <img src="docs/screens/phone/btlmenu.png" width="180"> | <img src="docs/screens/phone/gallery.png" width="180"> | <img src="docs/screens/phone/standby.png" width="180"> |
+
+A tab bar along the bottom moves between your trainer card, medals, party, the
+creature, exploring, gyms and the Pokédex. Drag down on the home screen for the
+menu, where HELP explains the gestures on every tab.
+
+## What's new on Android
+
+Everything in the board game is here. On top of it, only in the app:
+
+**Living with it**
+- **Touch it.** Stroke it, tickle it, poke its head or belly, double-tap to make
+  it hop, or shake the phone and make it dizzy.
+- **It has a life of its own.** It naps when tired, hops when happy, cleans up
+  its own mess, and takes medicine from the bag when it's sick.
+- **Natures.** Every creature is EASYGOING, GLUTTON, PLAYFUL, TIDY or LAZY. A
+  nature changes what it needs most and what it loves you for.
+- **Sickness, medicine and coins.** Neglect makes it ill. Coins from battles buy
+  medicine and items.
+- **A scrubbable bath.** Rub the dirt off with your finger.
+- **A daily type ritual.** Once a day it wants a little ritual that belongs to
+  its type: a sparkle by its side starts it.
+- **Care reminders.** A notification when it will next get hungry, dirty, tired
+  or bored. Never at night, never while it sleeps.
+
+**The real world**
+- **Steps.** Walking gives joy, bond, daily item milestones, trail ranks, and a
+  better chance at shinies and catches.
+- **Day, night and seasons** follow your time zone, with holidays, the moon's
+  phases, and a gift on your birthday (set it on your trainer card).
+- **Weather** in the scene and on the standby clock, if you switch it on.
+- **Standby clock.** Plug the phone in and leave it, and it becomes a bedside
+  clock with your creature asleep under it.
+
+**Going out**
+- **Expeditions.** Send it to the coast, a volcano and other places for 15, 30
+  or 60 minutes, and it comes back with items. Walking while it's out brings
+  back more.
+- **Adventures.** A five-stage run with a loan creature and four hearts. Catch
+  what you beat, swap it in, face a giant boss at the end (Megas, G-Max and
+  legendaries), and keep one creature you caught. On easy, normal and hard,
+  one free run a day.
+- **Play with friends on the same Wi-Fi.** Up to four phones on one adventure,
+  with AI companions filling the empty seats. The 1v1 LAN battle works phone
+  to phone too.
+
+**Collecting**
+- **Evolutions follow the games.** Friendship, day or night, training and
+  nature decide whether and how some creatures evolve. Eevee's eight forms
+  depend on its bond, the time of day and its nature.
+- **The farm.** The party screen's FARM tab shows your banked creatures
+  wandering a field. The album remembers every creature whose life ended.
+- **Accessories.** Eight hats and ornaments, found on expeditions and elsewhere.
+- **Card frames** for your trainer card, unlocked by your Pokédex count.
+
+**Your save is safe**
+- **Back up and restore** from Settings, as a `.tpsave` file the board's web
+  installer reads too.
+- **Updates itself** from this repo's releases.
+
+All the exact numbers, and how each feature works, are in
+**[android/README.md](android/README.md)** § "Fork rules".
+
+## Build it yourself
+
+See **[android/README.md](android/README.md)**. In short: the Android SDK and
+NDK, then `bash android/fetch_sdl.sh` and
+`./gradlew assembleDebug -Ptamapoke.regions=all`.
+
+---
+
+# The game, and the original board
+
+Everything below is the board firmware's README, kept as upstream writes it.
+The game rules, the numbers and the screens are the same on the phone. The
+parts about flashing, the web installer and the 3D case are only about the
+board.
+
+## Screens on the board
 
 All shots are straight off the 466x466 round panel, rendered headlessly by the
 emulator (`tools/emu/tamapoke-emu --shot <name>`), so they are exactly what the

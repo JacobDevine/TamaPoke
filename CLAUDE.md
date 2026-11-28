@@ -19,6 +19,14 @@ but it **keeps pulling upstream changes**. So:
   `TAMA_SKIP_FIRMWARE=1 TAMA_TEST_BACKEND=host bash tools/emu/tests/run.sh`
   (no `arduino-cli`, no `esp-emu`). An `arduino-cli` failure is not a blocker
   here; a host suite failure still is.
+- **The README's top half is this fork's** (the app, its install, its
+  features); everything from "The game, and the original board" down is
+  upstream's and merges as upstream writes it. Its phone screenshots are
+  `docs/screens/phone/`, made by `bash tools/make_phone_screens.sh`, whose
+  `SHOTS` list must match the README's `docs/screens/phone/` images. The
+  three-way check in § "Screenshots" reads basenames, so filter out paths
+  containing `/phone/` before running it, or it reports the phone images as
+  missing.
 - Board-only sections below (Releasing, Build & flash, the web installer,
   the hardware bring-up order) describe upstream, not work to do in this fork.
   The ASCII-only font rule, the i18n table and the save rules still apply: the
