@@ -45,6 +45,7 @@
 #include "evo_rules.h"   // the fork's evolution conditions (EVC_*)
 #include "fork_i18n.h"   // the fork's strings
 #include "fork_acc_art.h"   // the accessories' pixel art (fork.h section 14)
+#include "fork_ritual.h"   // the type ritual (section 19)
 
 // Version del firmware. Subir este numero en cada release (y manifest.json para
 // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
@@ -140,7 +141,7 @@ uint8_t cardPage = 0;         // 0 perfil, 1 stats+medallas
 // APPENDED so upstream's page numbers never move. Every place that counts the
 // card's pages asks this, never CARD_PAGES.
 // A WARDROBE page follows it (section 14), appended the same way.
-static uint8_t cardPageCount() { return CARD_PAGES + (forkFeatures() ? 2 : 0); }
+static uint8_t cardPageCount() { return CARD_PAGES + (forkFeatures() ? 3 : 0); }   // ANDROID FORK: evolution, wardrobe, charms
 // Menu overlay: opened by tapping the pet's name on the main screen. The
 // horizontal swipe is already taken by the Pokedex (it pages through 10 pages
 // internally), so a hub on that axis would be ambiguous; the header was inert
@@ -749,12 +750,18 @@ void drawForkReact(int cx, int topY, uint32_t now);
 void drawForkSay(int cx, int topY, uint32_t now);   // ANDROID FORK: a speech bubble (fork.h section 10)
 void drawForkAcc(uint8_t a);   // ANDROID FORK: an accessory on the head last drawn (section 14)
 void drawForkScrub();          // ANDROID FORK: the scrub's dirt (section 17)
+void drawForkRitual(uint32_t now);   // ANDROID FORK: the type ritual (section 19)
+static void ritZone(int *top, int *bot);   // ...where its fingers belong
+static bool ritSparkTap(int x, int sy);   // ...its sparkle
+static bool ritCloseHit(int x, int y);   // ...its close button
+void ritualLoop(uint32_t now);            // ...and its clock
 void onTap(int16_t x, int16_t y);   // ANDROID FORK: the scrub hands a CTA tap on (section 17)
 void renderForkHelp();         // ANDROID FORK: the help (section 18)
 void openForkHelp();
 void closeForkHelp();
 void startBath();
 static bool wardrobeTap(int x, int y);   // ANDROID FORK: the card's wardrobe page (section 14)
+static bool charmTap(int x, int y);     // ANDROID FORK: the card's charms page (fork_ritual.h)
 bool forkStepsAskHit(int16_t x, int16_t y);   // ANDROID FORK: the steps page's button
 // ANDROID FORK: expeditions (fork.h section 8), defined beside renderExplore().
 // All of them are inert on the board.
@@ -2371,6 +2378,8 @@ void loop() {
       gScrubPass = true;
       startBath();
     }
+    // ...and the type ritual (section 19): a sound for each beat, a pose at the end
+    ritualLoop(now);
   }
 
   updateBrightness(now);
@@ -2916,6 +2925,46 @@ void handleTouch() {
     gameFingerHit = false;
   }
 
+  // ANDROID FORK: the type ritual (fork_ritual.h, section 19) takes every
+  // finger on the pet screen while it runs, the way the scrub below does: one
+  // that goes down in the scene is the ritual's until it lifts, so a flick is
+  // never read as a swipe, a stroke or the hold. One that goes down anywhere
+  // else -- the header, the lower panel, the tab bar -- is swallowed, and if it
+  // is a tap, it stops the ritual. Never on the board.
+  {
+    static bool ritFinger = false, ritOff = false;
+    static int16_t ritX0 = 0, ritY0 = 0, ritXl = 0, ritYl = 0;
+    const bool riting = forkRitualActive() && uiCurrentScreen() == SCR_MAIN && !touchOnlyWakes();
+    if (riting || ritFinger || ritOff) {
+      const int16_t rx = (int16_t)(x - (int)beh.x), ry = (int16_t)(y - uiSceneOy() - PET_GROUND);
+      if (pressed) {
+        if (!wasPressed && riting) {
+          int zt, zb;
+          ritZone(&zt, &zb);
+          ritFinger = y >= zt && y < zb && !ritCloseHit(x, y);
+          ritOff = !ritFinger;   // off the scene, or on the close button
+          ritX0 = x; ritY0 = y;
+          if (ritFinger) forkRitualDown(rx, ry, millis());
+        } else if (ritFinger && riting) {
+          forkRitualMove(rx, ry, millis());
+        }
+        ritXl = x; ritYl = y;
+        lastInteract = millis();
+      } else {
+        const bool still = abs(ritXl - ritX0) < 30 && abs(ritYl - ritY0) < 30;
+        if (ritFinger && riting)
+          forkRitualUp((int16_t)(ritXl - (int)beh.x), (int16_t)(ritYl - uiSceneOy() - PET_GROUND), millis());
+        if (ritOff && riting && still) {
+          forkRitualCancel();
+          sfxPlay(SFX_TAP);
+        }
+        ritFinger = ritOff = false;
+      }
+      wasPressed = pressed;
+      return;
+    }
+  }
+
   // ANDROID FORK: the scrub (fork.h section 17) takes every finger on the pet
   // screen while it runs, so a rub is never read as a swipe or a stroke. A tap
   // off the creature stops it, keeping what was wiped. A finger that began on
@@ -3075,6 +3124,12 @@ void onSwipeV(int dir) {
     return;
   }
   if (menuOpen) { menuOpen = false; return; }   // any swipe closes the menu
+  // ANDROID FORK: a type ritual takes every finger in the scene, so only Back
+  // and the arrow arrive here while one runs. Both stop it (section 19).
+  if (forkRitualActive()) {
+    if (dir > 0) forkRitualCancel();
+    return;
+  }
   if (battleOpen) return;   // no swiping out of a fight
   const bool back = dir > 0;
   if (helpOpen) { if (back) closeForkHelp(); return; }   // ANDROID FORK: a modal, like the others
@@ -4132,6 +4187,8 @@ void onTap(int16_t x, int16_t y) {
       // ANDROID FORK: the wardrobe (section 14). A tile wears, takes off or
       // explains; anywhere else exits, like the moves page.
       if (!wardrobeTap(x, y)) cardOpen = false;
+    } else if (pg == CARD_PAGES + 2 && forkFeatures()) {
+      if (!charmTap(x, y)) cardOpen = false;   // ANDROID FORK: the charms, likewise
     } else {
       cardOpen = false;
     }
@@ -4281,6 +4338,8 @@ void onTap(int16_t x, int16_t y) {
     uiHaptic(HAPTIC_TICK);
     return;
   }
+  // ANDROID FORK: the type ritual's sparkle (section 19), beside the head
+  if (ritSparkTap(x, sy)) return;
   // tocar al bicho = caricia
   if (inPetZone(x, sy)) {
     // ANDROID FORK: a double tap hops, and where a tap lands picks a reaction
@@ -6861,6 +6920,7 @@ void renderMainTall() {
     drawBath();
     drawForkScrub();   // ANDROID FORK: nothing unless a scrub is on (fork.h section 17)
     drawPoops();
+    drawForkRitual(millis());   // ANDROID FORK: the sparkle, the glow or a ritual (section 19)
   }
 
   // the header, below the camera cutout
@@ -12317,7 +12377,7 @@ static void wardrobeTile(uint8_t a, int *x, int *y) {
 // The accessory whose tile holds (x, y), in the page's coordinates, or NONE.
 // Tests aim with uiWardrobeCenter() rather than restating the layout.
 uint8_t uiWardrobeAt(int x, int y) {
-  for (uint8_t a = 1; a < FORK_ACC_COUNT; a++) {
+  for (uint8_t a = 1; a < FORK_ACC_CHARM_FIRST; a++) {   // the charms have their own page
     int tx, ty;
     wardrobeTile(a, &tx, &ty);
     if (x >= tx && x < tx + WARD_TW && y >= ty && y < ty + WARD_TH) return a;
@@ -12340,7 +12400,7 @@ static void renderCardWardrobe() {
   gfx->setCursor(CX - (int)strlen(title) * 9, 52);
   gfx->print(title);
   const uint8_t worn = forkAccWorn(pet);
-  for (uint8_t a = 1; a < FORK_ACC_COUNT; a++) {
+  for (uint8_t a = 1; a < FORK_ACC_CHARM_FIRST; a++) {   // the charms have their own page
     int x, y;
     wardrobeTile(a, &x, &y);
     const bool own = forkAccOwned(a);
@@ -12354,7 +12414,7 @@ static void renderCardWardrobe() {
   }
   // The line: how to get the chosen tile, what is worn, or what to do.
   char line[40];
-  const bool locked = gWardSel && !forkAccOwned(gWardSel);
+  const bool locked = gWardSel && gWardSel < FORK_ACC_CHARM_FIRST && !forkAccOwned(gWardSel);
   if (locked) snprintf(line, sizeof(line), "%s", forkAccHint(gWardSel));
   else if (worn) snprintf(line, sizeof(line), FT(FS_ACC_WEARING_FMT), forkAccName(worn));
   else snprintf(line, sizeof(line), "%s", FT(FS_ACC_TAP));
@@ -12375,6 +12435,83 @@ static bool wardrobeTap(int x, int y) {
   return true;
 }
 
+// ANDROID FORK: the type charms (fork_ritual.h): six across, three down, one
+// per type in PkType order, and the ritual streak under them.
+#define CHARM_COLS 6
+#define CHARM_TW 66
+#define CHARM_GAP 6
+#define CHARM_TOP 100
+static void charmTile(uint8_t a, int *x, int *y) {
+  const int i = a - FORK_ACC_CHARM_FIRST, col = i % CHARM_COLS, row = i / CHARM_COLS;
+  const int total = CHARM_COLS * CHARM_TW + (CHARM_COLS - 1) * CHARM_GAP;
+  *x = CX - total / 2 + col * (CHARM_TW + CHARM_GAP);
+  *y = CHARM_TOP + row * (CHARM_TW + CHARM_GAP);
+}
+uint8_t uiCharmAt(int x, int y) {
+  for (uint8_t a = FORK_ACC_CHARM_FIRST; a < FORK_ACC_COUNT; a++) {
+    int tx, ty;
+    charmTile(a, &tx, &ty);
+    if (x >= tx && x < tx + CHARM_TW && y >= ty && y < ty + CHARM_TW) return a;
+  }
+  return FORK_ACC_NONE;
+}
+void uiCharmCenter(uint8_t a, int *x, int *y) {
+  charmTile(a, x, y);
+  *x += CHARM_TW / 2;
+  *y += CHARM_TW / 2;
+}
+uint8_t uiCardCharmsPage() { return CARD_PAGES + 2; }
+
+static void renderCardCharms() {
+  const char *title = FT(FS_CHARMS);
+  gfx->setTextColor(UI_INK);
+  gfx->setTextSize(3);
+  gfx->setCursor(CX - (int)strlen(title) * 9, 52);
+  gfx->print(title);
+  const uint8_t worn = forkAccWorn(pet);
+  for (uint8_t a = FORK_ACC_CHARM_FIRST; a < FORK_ACC_COUNT; a++) {
+    int x, y;
+    charmTile(a, &x, &y);
+    const bool own = forkAccOwned(a);
+    const uint8_t t = a - FORK_ACC_CHARM_FIRST;
+    gfx->fillRoundRect(x, y, CHARM_TW, CHARM_TW, 12, a == worn ? UI_BAR_OK : UI_TRACK);
+    // the type's colour along the bottom, so a locked one still says whose it is
+    gfx->fillRect(x + 10, y + CHARM_TW - 8, CHARM_TW - 20, 4, typeColor(t));
+    if (a == gWardSel) gfx->drawRoundRect(x, y, CHARM_TW, CHARM_TW, 12, UI_INK);
+    const ForkAccArt &art = FORK_ACC_ART[a];
+    int s = 5;
+    while (s > 1 && (art.w * s > CHARM_TW - 14 || art.h * s > CHARM_TW - 18)) s--;
+    drawForkAccMap(a, x + (CHARM_TW - art.w * s) / 2, y + (CHARM_TW - 8 - art.h * s) / 2, s,
+                   !own, UI_INK_SOFT);
+  }
+  char line[40];
+  snprintf(line, sizeof(line), FT(FS_RIT_CARD_FMT), (unsigned)forkRitualStreak(pet), (unsigned)forkRitualBest());
+  gfx->setTextColor(UI_INK);
+  gfx->setTextSize(2);
+  gfx->setCursor(CX - (int)strlen(line) * 6, 324);
+  gfx->print(line);
+  // the chosen tile's name or how to get it; else whether today's is done
+  const bool sel = gWardSel >= FORK_ACC_CHARM_FIRST && gWardSel < FORK_ACC_COUNT;
+  const bool locked = sel && !forkAccOwned(gWardSel);
+  if (locked) snprintf(line, sizeof(line), "%s", forkAccHint(gWardSel));
+  else if (sel) snprintf(line, sizeof(line), "%s", forkAccName(gWardSel));
+  else snprintf(line, sizeof(line), "%s", FT(forkRitualDoneToday(pet) ? FS_RIT_DONE_TODAY : FS_RIT_TODO));
+  gfx->setTextColor(locked ? UI_INK_SOFT : UI_INK);
+  gfx->setCursor(CX - (int)strlen(line) * 6, 352);
+  gfx->print(line);
+}
+
+// The wardrobe's rule for a charm: an owned one goes on or comes off; a locked
+// one says how to get it.
+static bool charmTap(int x, int y) {
+  const uint8_t a = uiCharmAt(x, y);
+  if (a == FORK_ACC_NONE) return false;
+  sfxPlay(SFX_TAP);
+  gWardSel = a;
+  if (forkAccOwned(a)) forkAccWear(pet, forkAccWorn(pet) == a ? FORK_ACC_NONE : a);
+  return true;
+}
+
 static void renderCardPage(uint8_t pg) {
   if (pg == 0) renderCardProfile();
   else if (pg == 1) renderCardStats();
@@ -12383,6 +12520,7 @@ static void renderCardPage(uint8_t pg) {
   // on. Anything else past the end stays upstream's progress page, as before.
   else if (pg == CARD_PAGES && forkFeatures()) renderCardEvolution();
   else if (pg == CARD_PAGES + 1 && forkFeatures()) renderCardWardrobe();
+  else if (pg == CARD_PAGES + 2 && forkFeatures()) renderCardCharms();
   else renderCardProgress();
 }
 
@@ -15062,6 +15200,629 @@ bool uiScrubSpotAt(uint8_t i, int *x, int *y) {
   return true;
 }
 
+// ---------- ANDROID FORK: the type ritual (fork_ritual.h, section 19) ----------
+//
+// The game logic lives in fork_ritual.cpp and works in offsets from the
+// creature's feet (beh.x, PET_GROUND); everything here only measures the scene
+// for it and draws what it reads back. Phone only: the sparkle asks uiPetTall(),
+// so the board -- and every board shot -- never sees any of it.
+
+// The creature's half-width at the scale the pet screen draws it, from the
+// columns its idle frame paints. Cached per species, like uiPetTopY().
+static int petBodyHalf() {
+  const PmdAct &a = pmd.acts[PMD_IDLE];
+  if (!pmd.loaded || !a.w || !a.h || !a.frames || !a.data) return 60;
+  static int16_t cachedDex = -1;
+  static int half = 0;
+  if (cachedDex != pmd.dex) {
+    cachedDex = pmd.dex;
+    int lo = a.w, hi = -1;
+    for (int r = 0; r < a.h; r++)
+      for (int c = 0; c < a.w; c++)
+        if (a.data[(uint32_t)r * a.w + c] != 0xFF) { if (c < lo) lo = c; if (c > hi) hi = c; }
+    half = hi < 0 ? 0 : max(a.w / 2 - lo, hi - a.w / 2);
+  }
+  return max(20, half * petIdleScale());
+}
+
+// The rows of the screen the ritual's fingers belong to: under the header,
+// above the lower panel. Screen coordinates.
+static void ritZone(int *top, int *bot) {
+  int hbTop, hbBot;
+  uiHeaderBand(&hbTop, &hbBot);
+  *top = hbBot;
+  *bot = uiPetTall() ? petTall().panelTop : 312;
+}
+
+#define RIT_HUD_GAP 34   // the header's chevron hangs this far below its band
+#define RIT_HUD_H   56   // the ritual's name, its progress and its clock
+static ForkRitGeom ritGeom() {
+  int top, bot;
+  ritZone(&top, &bot);
+  ForkRitGeom g;
+  g.head = (int16_t)(uiPetTopY() - PET_GROUND);
+  // room under the header (and its chevron) for the ritual's name and bars
+  g.sky = (int16_t)(top + RIT_HUD_GAP + RIT_HUD_H - uiSceneOy() - PET_GROUND);
+  g.half = (int16_t)(min((int)beh.x, LCD_WIDTH - (int)beh.x) - 16);
+  g.bodyHalf = (int16_t)petBodyHalf();
+  return g;
+}
+
+// The sparkle: at the creature's left, half way up -- the speech bubble and the
+// reactions use the space above its head, and banners its middle. In scene
+// coordinates. Shown only while today's ritual waits.
+#define RIT_SPARK_R 48   // the hit radius: a finger's width across (UI_TAP_FINGER)
+bool uiRitualSparkleOn() {
+  return uiPetTall() && uiCurrentScreen() == SCR_MAIN && forkRitualAvailable(pet) &&
+         !forkScrubActive() && !bathUntil && !pet.evolving() && !pet.eating() && !feedMenuUntil &&
+         !choiceUntil && !confirmUntil;
+}
+static void ritSparkPos(int *x, int *y) {
+  int sx = (int)beh.x - petBodyHalf() - 34;
+  if (sx < 50) sx = (int)beh.x + petBodyHalf() + 34;
+  *x = max(50, min(LCD_WIDTH - 50, sx));
+  *y = (uiPetTopY() + PET_GROUND) / 2;
+}
+// For tests: where the sparkle is, in screen coordinates.
+bool uiRitualSparkleAt(int *x, int *y) {
+  if (!uiRitualSparkleOn()) return false;
+  ritSparkPos(x, y);
+  *y += uiSceneOy();
+  return true;
+}
+// A ritual's offsets to the screen, for tests.
+void uiRitualToScreen(float dx, float dy, int *x, int *y) {
+  *x = (int)beh.x + (int)lroundf(dx);
+  *y = PET_GROUND + (int)lroundf(dy) + uiSceneOy();
+}
+
+// A tap on the sparkle starts the day's ritual. True if it took the tap.
+static bool ritSparkTap(int x, int sy) {
+  if (!uiRitualSparkleOn()) return false;
+  int px, py;
+  ritSparkPos(&px, &py);
+  const int dx = x - px, dy = sy - py;
+  if (dx * dx + dy * dy > RIT_SPARK_R * RIT_SPARK_R) return false;
+  // to the middle, so both sides have room; it stands still from here
+  beh.x = beh.targetX = CX;
+  beh.mode = 0;
+  if (!forkRitualBegin(pet, ritGeom(), millis())) return false;
+  sfxPlay(SFX_MEDAL);
+  uiHaptic(HAPTIC_TICK);
+  return true;
+}
+
+// Once a loop: moves the ritual on, with a sound for each beat, a buzz for a
+// miss, and the bath's happy pose when it is done.
+void ritualLoop(uint32_t now) {
+  static uint32_t lastEv = 0;
+  if (forkRitualActive()) {
+    const ForkRit &R = forkRitual();
+    if (R.evT && R.evT != lastEv) {
+      lastEv = R.evT;
+      if (R.ev == FORK_RIT_EV_GOOD) { sfxPlay(SFX_PLAY); uiHaptic(HAPTIC_TICK); }
+      else if (R.ev == FORK_RIT_EV_BAD) { sfxPlay(SFX_DENY); uiHaptic(HAPTIC_DENY); }
+      else sfxPlay(SFX_TAP);
+    }
+  }
+  const uint8_t r = forkRitualPoll(pet, !screenOff && uiCurrentScreen() == SCR_MAIN, now);
+  if (r == FORK_RIT_DONE) {
+    sfxPlay(SFX_MEDAL);
+    uiHaptic(HAPTIC_CONFIRM);
+    if (pmd.has(PMD_POSE)) {
+      beh.mode = 2;
+      beh.act = PMD_POSE;
+      beh.t0 = now;
+      beh.until = now + pmdActTotalMs(pmd.acts[PMD_POSE]) * 2;
+    }
+  } else if (r == FORK_RIT_FAILED) {
+    sfxPlay(SFX_DENY);
+  }
+}
+
+// A four-pointed twinkle.
+static void ritStar(int x, int y, int r, uint16_t c) {
+  if (r < 1) r = 1;
+  gfx->fillTriangle(x, y - r, x - r / 3 - 1, y, x + r / 3 + 1, y, c);
+  gfx->fillTriangle(x, y + r, x - r / 3 - 1, y, x + r / 3 + 1, y, c);
+  gfx->fillTriangle(x - r, y, x, y - r / 3 - 1, x, y + r / 3 + 1, c);
+  gfx->fillTriangle(x + r, y, x, y - r / 3 - 1, x, y + r / 3 + 1, c);
+}
+
+static void drawRitualSparkle(uint32_t now) {
+  if (!uiRitualSparkleOn()) return;
+  int x, y;
+  ritSparkPos(&x, &y);
+  const uint8_t t = forkRitualType(pet);
+  const uint16_t c = typeColor(t);
+  const int pulse = (int)(4 * sinf(now / 180.0f));
+  gfx->fillCircle(x, y, 24 + pulse / 2, C565(0x20, 0x20, 0x30));
+  gfx->drawCircle(x, y, 24 + pulse / 2, c);
+  gfx->drawCircle(x, y, 25 + pulse / 2, c);
+  ritStar(x, y, 17 + pulse, c);
+  ritStar(x, y, 8 + pulse / 2, UI_WHITE);
+  // two small ones circling it
+  for (int k = 0; k < 2; k++) {
+    const float a = now / 400.0f + k * 3.14159f;
+    ritStar(x + (int)(34 * cosf(a)), y + (int)(34 * sinf(a)), 5, c);
+  }
+}
+
+// The glow: the creature that did today's ritual has its type's twinkles
+// circling it for the rest of the day.
+static void drawRitualGlow(uint32_t now) {
+  if (!uiPetTall() || forkRitualActive() || !forkRitualGlowing(pet)) return;
+  const uint8_t t = forkRitualType(pet);
+  if (t >= TYPE_COUNT) return;
+  const uint16_t c = typeColor(t);
+  const int half = petBodyHalf() + 14, top = uiPetTopY(), mid = (top + PET_GROUND) / 2;
+  const int rh = (PET_GROUND - top) / 2 + 6;
+  for (int k = 0; k < 4; k++) {
+    const float a = now / 900.0f + k * 1.5708f;
+    const int x = (int)beh.x + (int)(half * cosf(a));
+    const int y = mid + (int)(rh * sinf(a) * 0.8f);
+    const int r = 5 + (int)(3 * (1 + sinf(now / 200.0f + k)));
+    ritStar(x, y, r + 3, c);
+    ritStar(x, y, r / 2 + 1, UI_WHITE);
+  }
+}
+
+static inline int RX(float dx) { return (int)beh.x + (int)lroundf(dx); }
+static inline int RY(float dy) { return PET_GROUND + (int)lroundf(dy); }
+
+// Dims every pixel of the scene outside a circle (the lantern), in place.
+static void ritDarken(int cx, int cy, int r, int y0, int y1) {
+  uint16_t *fb = gfx->getFramebuffer();
+  const int W = LCD_WIDTH, oy = gGfxOriginY;
+  y0 = max(0, y0 + oy);
+  y1 = min((int)gPanelH, y1 + oy);
+  cy += oy;
+  const int r2 = r * r, soft = (r + 26) * (r + 26);
+  for (int y = y0; y < y1; y++) {
+    uint16_t *row = fb + (size_t)y * W;
+    const int dy = y - cy;
+    for (int x = 0; x < W; x++) {
+      const int dx = x - cx, d = dx * dx + dy * dy;
+      if (r > 0 && d <= r2) continue;
+      const uint16_t p = row[x];
+      // a quarter of the light, or half at the lantern's soft edge
+      const int sh = (r > 0 && d <= soft) ? 1 : 2;
+      const uint16_t rr = ((p >> 11) & 31) >> sh, gg = ((p >> 5) & 63) >> sh, bb = (p & 31) >> sh;
+      row[x] = (uint16_t)((rr << 11) | (gg << 5) | bb);
+    }
+  }
+}
+
+static void ritWisp(int x, int y, uint16_t c) {
+  gfx->fillCircle(x, y, 11, c);
+  gfx->fillTriangle(x - 11, y, x + 11, y, x, y - 26, c);
+  gfx->fillCircle(x - 4, y - 1, 3, UI_WHITE);
+  gfx->fillCircle(x + 4, y - 1, 3, UI_WHITE);
+  gfx->fillCircle(x - 4, y, 1, UI_INK);
+  gfx->fillCircle(x + 4, y, 1, UI_INK);
+}
+
+static void ritFlame(int x, int y, int h, bool hot) {
+  if (h < 6) h = 6;
+  const int w = h / 2 + 4;
+  gfx->fillTriangle(x - w, y, x + w, y, x, y - h, C565(0xf0, 0x60, 0x20));
+  gfx->fillCircle(x, y - w / 2, w - 1, C565(0xf0, 0x60, 0x20));
+  gfx->fillTriangle(x - w * 2 / 3, y, x + w * 2 / 3, y, x, y - h * 2 / 3, C565(0xff, 0xc0, 0x30));
+  gfx->fillCircle(x, y - w / 3, w * 2 / 3, C565(0xff, 0xc0, 0x30));
+  if (hot) gfx->fillCircle(x, y - w / 3, w / 3, UI_WHITE);
+}
+
+// The HUD's close button, at the end of the progress bar, in screen
+// coordinates. A finger that goes down on it stops the ritual when it lifts.
+#define RIT_CLOSE_R 30   // hit radius; the drawn chip is smaller
+void uiRitualClose(int *x, int *y) {
+  int top, bot;
+  ritZone(&top, &bot);
+  *x = CX + 150 + 34;
+  *y = top + RIT_HUD_GAP + 4 + 22 + 7;
+}
+static bool ritCloseHit(int x, int y) {
+  int cx, cy;
+  uiRitualClose(&cx, &cy);
+  return (x - cx) * (x - cx) + (y - cy) * (y - cy) <= RIT_CLOSE_R * RIT_CLOSE_R;
+}
+// The top half of a disc: a mound standing on y. Nothing below the ground,
+// where the lower panel has already been drawn.
+static void ritMound(int x, int y, int r, uint16_t c) {
+  for (int dy = 0; dy <= r; dy++) {
+    const int hw = (int)sqrtf((float)(r * r - dy * dy));
+    gfx->drawFastHLine(x - hw, y - dy, 2 * hw + 1, c);
+  }
+}
+
+// The name, the progress and the time, under the header.
+static void drawRitualHud(const ForkRit &R, uint32_t now) {
+  const int top = RY(R.g.sky) - RIT_HUD_H + 4;
+  const uint16_t c = typeColor(R.type);
+  const char *name = forkRitualName(R.type);
+  gfx->setTextSize(2);
+  gfx->setTextColor(inkColor());
+  gfx->setCursor(CX - (int)strlen(name) * 6, top);
+  gfx->print(name);
+  const int bw = 300, bx = CX - bw / 2, by = top + 22;
+  gfx->fillRoundRect(bx, by, bw, 14, 7, UI_TRACK);
+  const int fw = (int)(bw * R.prog / 100.0f);
+  if (fw > 0) gfx->fillRoundRect(bx, by, max(14, fw), 14, 7, c);
+  gfx->drawRoundRect(bx, by, bw, 14, 7, inkColor());
+  const uint32_t left = forkRitualMsLeft(now);
+  const int tw = (int)((uint64_t)bw * left / FORK_RIT_MS);
+  gfx->fillRect(bx, by + 18, bw, 4, UI_TRACK);
+  gfx->fillRect(bx, by + 18, tw, 4, left < FORK_RIT_MS / 4 ? UI_BAR_WARN : inkColor());
+  // the close button: a cross in a ring
+  int cx, cy;
+  uiRitualClose(&cx, &cy);
+  cy -= uiSceneOy();
+  gfx->fillCircle(cx, cy, 16, UI_TRACK);
+  gfx->drawCircle(cx, cy, 16, inkColor());
+  for (int k = -1; k <= 1; k++) {
+    gfx->drawLine(cx - 6 + k, cy - 6, cx + 6 + k, cy + 6, inkColor());
+    gfx->drawLine(cx + 6 + k, cy - 6, cx - 6 + k, cy + 6, inkColor());
+  }
+}
+
+void drawForkRitual(uint32_t now) {
+  drawRitualGlow(now);
+  drawRitualSparkle(now);
+  if (!forkRitualActive()) return;
+  const ForkRit &R = forkRitual();
+  const uint16_t c = typeColor(R.type);
+  const bool recent = R.evT && now - R.evT < 350;
+  const uint16_t brown = C565(0x8a, 0x5a, 0x30), dark = C565(0x30, 0x24, 0x40);
+  switch (R.type) {
+    case T_NORMAL: {   // fetch: a ball to flick away, and back it comes
+      const ForkRitProp &b = R.p[0];
+      if (b.st == 2) {
+        // off after it: dust where it went
+        for (int k = 0; k < 3; k++) gfx->fillCircle(RX(b.x) + k * 9 - 9, RY(b.y), 4 + k, C565(0xc8, 0xb8, 0x98));
+        break;
+      }
+      const int x = RX(b.x), y = RY(b.y);
+      gfx->fillCircle(x, y, 17, UI_INK);
+      gfx->fillCircle(x, y, 15, C565(0xe0, 0x30, 0x30));
+      gfx->fillRect(x - 15, y + 1, 31, 15, UI_INK);
+      gfx->fillCircle(x, y, 15, UI_WHITE);
+      gfx->fillRect(x - 15, y - 16, 31, 16, UI_INK);
+      {
+        // the top half red again, over the white disc
+        for (int dy = 1; dy <= 15; dy++) {
+          const int hw = (int)sqrtf((float)(225 - dy * dy));
+          gfx->drawFastHLine(x - hw, y - dy, 2 * hw + 1, C565(0xe0, 0x30, 0x30));
+        }
+      }
+      gfx->drawFastHLine(x - 16, y, 33, UI_INK);
+      gfx->fillCircle(x, y, 5, UI_INK);
+      gfx->fillCircle(x, y, 3, UI_WHITE);
+      for (int k = 0; k < 4; k++)   // the four throws
+        gfx->fillCircle(x - 18 + k * 12, y + 24, 4, k < R.count ? c : UI_TRACK);
+      break;
+    }
+    case T_FIRE: {   // stoke: keep the heat in the band
+      const ForkRitProp &f = R.p[0];
+      const int x = RX(f.x), y = RY(f.y);
+      gfx->fillRect(x - 22, y - 6, 44, 8, brown);
+      gfx->fillRect(x - 16, y - 12, 32, 7, C565(0x6a, 0x40, 0x20));
+      const bool hot = R.a >= FORK_RIT_FIRE_LO && R.a <= FORK_RIT_FIRE_HI;
+      ritFlame(x, y - 10, 10 + (int)(R.a * 0.75f), hot);
+      if (recent && R.ev == FORK_RIT_EV_BAD)   // a flare: sparks everywhere
+        for (int k = 0; k < 8; k++) ritStar(x + (int)(50 * cosf(k * 0.785f)), y - 50 + (int)(40 * sinf(k * 0.785f)), 6, C565(0xff, 0xc0, 0x30));
+      // the thermometer, with its band
+      const int tx = x + 40, th = 110, ty = y - th;
+      gfx->fillRoundRect(tx, ty, 14, th, 7, UI_TRACK);
+      const int lo = ty + th - (int)(th * FORK_RIT_FIRE_HI / 100), hi = ty + th - (int)(th * FORK_RIT_FIRE_LO / 100);
+      gfx->fillRect(tx, lo, 14, hi - lo, C565(0x70, 0xc0, 0x70));
+      const int fh = (int)(th * min(100.0f, R.a) / 100);
+      gfx->fillRect(tx + 4, ty + th - fh, 6, fh, hot ? C565(0xff, 0x80, 0x20) : C565(0xd0, 0x40, 0x30));
+      gfx->drawRoundRect(tx, ty, 14, th, 7, inkColor());
+      break;
+    }
+    case T_WATER:   // bubbles rising
+      for (uint8_t i = 0; i < R.n; i++) {
+        const ForkRitProp &b = R.p[i];
+        const int x = RX(b.x), y = RY(b.y);
+        if (b.st == 1) {
+          gfx->drawCircle(x, y, 17, C565(0x60, 0xb0, 0xf0));
+          gfx->drawCircle(x, y, 16, C565(0xa0, 0xd8, 0xff));
+          gfx->fillCircle(x - 6, y - 6, 4, UI_WHITE);
+        } else if (b.st == 2) {
+          const int r = 14 + (int)((now - b.t) / 12);
+          for (int k = 0; k < 6; k++) {
+            const float a = k * 1.047f;
+            gfx->drawLine(x + (int)(r * 0.6f * cosf(a)), y + (int)(r * 0.6f * sinf(a)),
+                          x + (int)(r * cosf(a)), y + (int)(r * sinf(a)), C565(0xa0, 0xd8, 0xff));
+          }
+        }
+      }
+      break;
+    case T_GRASS: {   // the can over it, and a flower on its head
+      const int hx = RX(0), hy = RY(R.g.head);
+      const int stem = (int)(R.prog * 0.4f);
+      if (stem > 0) {
+        gfx->fillRect(hx - 1, hy - stem, 3, stem, C565(0x40, 0xa0, 0x40));
+        if (R.prog > 30) gfx->fillTriangle(hx, hy - stem / 2, hx + 12, hy - stem / 2 - 6, hx + 2, hy - stem / 2 + 2, C565(0x50, 0xc0, 0x50));
+        if (R.prog > 60) gfx->fillTriangle(hx, hy - stem / 3, hx - 12, hy - stem / 3 - 6, hx - 2, hy - stem / 3 + 2, C565(0x50, 0xc0, 0x50));
+        const int bloom = R.prog > 70 ? (int)((R.prog - 70) / 3) + 3 : 0;
+        if (bloom) {
+          for (int k = 0; k < 5; k++) {
+            const float a = k * 1.2566f;
+            gfx->fillCircle(hx + (int)(bloom * cosf(a)), hy - stem + (int)(bloom * sinf(a)), bloom * 2 / 3 + 1, C565(0xf0, 0x80, 0xb0));
+          }
+          gfx->fillCircle(hx, hy - stem, bloom / 2 + 1, C565(0xff, 0xd0, 0x40));
+        }
+      }
+      const ForkRitProp &k = R.p[0];
+      const int x = RX(k.x), y = RY(k.y);
+      if (R.a > 0)   // pouring
+        for (int d = 0; d < 4; d++) {
+          const int yy = y + 12 + (int)((now / 6 + d * 17) % 60);
+          gfx->fillCircle(x - 26 + d * 3, yy, 2, C565(0x60, 0xb0, 0xf0));
+        }
+      gfx->fillRoundRect(x - 4, y - 14, 28, 24, 5, C565(0x70, 0x90, 0xa8));
+      gfx->drawRoundRect(x - 4, y - 14, 28, 24, 5, UI_INK);
+      gfx->drawLine(x - 4, y - 4, x - 24, y + 8, UI_INK);
+      gfx->drawLine(x - 4, y - 2, x - 24, y + 10, UI_INK);
+      gfx->drawCircle(x + 10, y - 18, 8, UI_INK);
+      break;
+    }
+    case T_ELECTRIC: {   // rub fast: a battery fills, sparks fly
+      const int bx = RX(R.g.bodyHalf + 46), by = RY(R.g.head * 0.6f);
+      gfx->fillRoundRect(bx - 16, by - 40, 32, 80, 6, UI_TRACK);
+      gfx->fillRect(bx - 6, by - 46, 12, 6, inkColor());
+      const int fh = (int)(72 * R.a / 100);
+      gfx->fillRect(bx - 12, by + 36 - fh, 24, fh, c);
+      gfx->drawRoundRect(bx - 16, by - 40, 32, 80, 6, inkColor());
+      for (int i = 0; i < FORK_RIT_TRAIL; i++) {
+        if (!R.trT[i] || now - R.trT[i] > 300) continue;
+        const int x = RX(R.trX[i]), y = RY(R.trY[i]);
+        gfx->drawLine(x - 6, y - 8, x + 2, y, C565(0xff, 0xf0, 0x40));
+        gfx->drawLine(x + 2, y, x - 3, y + 2, C565(0xff, 0xf0, 0x40));
+        gfx->drawLine(x - 3, y + 2, x + 6, y + 10, C565(0xff, 0xf0, 0x40));
+      }
+      break;
+    }
+    case T_ICE: {   // pat the snow into a friend
+      const ForkRitProp &s = R.p[0];
+      const int x = RX(s.x), y = RY(s.y), n = R.count;
+      const uint16_t snow = UI_WHITE, edge = C565(0xa0, 0xc0, 0xe0);
+      if (n == 0) { ritMound(x, y + 4, 30, edge); ritMound(x, y + 4, 27, snow); break; }   // a heap of snow
+      const int r1 = min(26, 14 + n * 3);
+      gfx->fillCircle(x, y - r1 + 4, r1, edge);
+      gfx->fillCircle(x, y - r1 + 4, r1 - 2, snow);
+      if (n > 4) {
+        const int r2 = min(19, 8 + (n - 4) * 3);
+        gfx->fillCircle(x, y - 2 * r1 - r2 + 10, r2, edge);
+        gfx->fillCircle(x, y - 2 * r1 - r2 + 10, r2 - 2, snow);
+        if (n > 8) {
+          const int r3 = min(14, 6 + (n - 8) * 2), hy = y - 2 * r1 - 2 * r2 - r3 + 16;
+          gfx->fillCircle(x, hy, r3, edge);
+          gfx->fillCircle(x, hy, r3 - 2, snow);
+          if (n >= 12) {
+            gfx->fillCircle(x - 4, hy - 2, 2, UI_INK);
+            gfx->fillCircle(x + 4, hy - 2, 2, UI_INK);
+            gfx->fillTriangle(x, hy + 1, x, hy + 5, x + 10, hy + 3, C565(0xf0, 0x80, 0x20));
+          }
+        }
+      }
+      break;
+    }
+    case T_FIGHTING:   // spar: hit the pad that lights
+      for (uint8_t k = 0; k < 2; k++) {
+        const ForkRitProp &p = R.p[k];
+        const int x = RX(p.x), y = RY(p.y);
+        const bool lit = R.lit == (int8_t)k;
+        gfx->fillCircle(x, y, 38, lit ? c : C565(0x60, 0x60, 0x70));
+        gfx->fillCircle(x, y, 26, lit ? UI_WHITE : C565(0x80, 0x80, 0x90));
+        gfx->fillCircle(x, y, 14, lit ? c : C565(0x60, 0x60, 0x70));
+        gfx->drawCircle(x, y, 38, inkColor());
+        if (recent && R.evProp == (int8_t)k) {
+          if (R.ev == FORK_RIT_EV_GOOD) for (int s = 0; s < 6; s++) ritStar(x + (int)(48 * cosf(s * 1.047f)), y + (int)(48 * sinf(s * 1.047f)), 7, C565(0xff, 0xd0, 0x40));
+          else { gfx->drawLine(x - 14, y - 14, x + 14, y + 14, UI_BAR_WARN); gfx->drawLine(x + 14, y - 14, x - 14, y + 14, UI_BAR_WARN); }
+        }
+      }
+      break;
+    case T_POISON: {   // stir the brew
+      const ForkRitProp &p = R.p[0];
+      const int x = RX(p.x), y = RY(p.y);
+      for (int k = 0; k < 24; k++) {   // where to circle, dotted
+        const float a = k * 0.2618f;
+        gfx->fillCircle(x + (int)(70 * cosf(a)), y + (int)(70 * sinf(a)), 2, UI_TRACK);
+      }
+      gfx->fillCircle(x, y + 2, 28, UI_INK);
+      gfx->fillRect(x - 32, y - 10, 64, 8, UI_INK);
+      gfx->fillRect(x - 28, y - 8, 56, 6, C565(0x90, 0x40, 0xc0));
+      for (int k = 0; k < 3; k++) {
+        const int bt = (int)((now / 8 + k * 40) % 120);
+        gfx->drawCircle(x - 16 + k * 16, y - 8 - bt / 4, 3 + bt / 40, C565(0xc0, 0x80, 0xf0));
+      }
+      const float a = R.sum;
+      gfx->drawLine(x + (int)(20 * cosf(a)), y - 4 + (int)(8 * sinf(a)), x + (int)(36 * cosf(a)), y - 44, brown);
+      gfx->drawLine(x + 1 + (int)(20 * cosf(a)), y - 4 + (int)(8 * sinf(a)), x + 1 + (int)(36 * cosf(a)), y - 44, brown);
+      break;
+    }
+    case T_GROUND: {   // dig: a mound, a hole getting deeper, treasure
+      const ForkRitProp &p = R.p[0];
+      const int x = RX(p.x), y = RY(p.y);
+      ritMound(x, y + 6, 42, brown);
+      ritMound(x, y + 6, 34, C565(0x9a, 0x6a, 0x3a));
+      const int hole = (int)(R.prog * 0.26f);
+      if (hole > 0) ritMound(x, y + 6, hole, C565(0x40, 0x28, 0x18));
+      if (R.prog >= 80) ritStar(x, y, 6 + (int)(3 * sinf(now / 120.0f)), C565(0xff, 0xd0, 0x40));
+      const int ay = y - 70 + (int)((now / 10) % 24);   // an arrow: dig down
+      gfx->fillRect(x - 3, ay, 6, 18, inkColor());
+      gfx->fillTriangle(x - 9, ay + 18, x + 9, ay + 18, x, ay + 28, inkColor());
+      break;
+    }
+    case T_FLYING: {   // a pinwheel spun by side flicks
+      const ForkRitProp &p = R.p[0];
+      const int x = RX(p.x), y = RY(p.y);
+      gfx->fillRect(x - 2, y, 4, 90, brown);
+      const uint16_t cols[4] = { C565(0xe0, 0x40, 0x40), C565(0x40, 0x90, 0xe0), C565(0xf0, 0xd0, 0x40), C565(0x50, 0xc0, 0x60) };
+      for (int k = 0; k < 4; k++) {
+        const float a = R.b + k * 1.5708f;
+        const int x1 = x + (int)(34 * cosf(a)), y1 = y + (int)(34 * sinf(a));
+        const int x2 = x + (int)(28 * cosf(a + 0.6f)), y2 = y + (int)(28 * sinf(a + 0.6f));
+        gfx->fillTriangle(x, y, x1, y1, x2, y2, cols[k]);
+      }
+      gfx->fillCircle(x, y, 4, UI_WHITE);
+      if (R.a > 40)
+        for (int k = 0; k < 3; k++) {
+          const int ly = y - 30 + k * 30, lx = x + 50 + (int)((now / 3 + k * 40) % 80);
+          gfx->drawFastHLine(lx, ly, 26, UI_WHITE);
+        }
+      break;
+    }
+    case T_PSYCHIC:   // repeat the orbs' order
+      for (uint8_t k = 0; k < 4; k++) {
+        const ForkRitProp &p = R.p[k];
+        const int x = RX(p.x), y = RY(p.y);
+        uint16_t col = C565(0x50, 0x30, 0x70);
+        if (R.lit == (int8_t)k) col = c;
+        if (p.st == 1) col = C565(0x60, 0xd0, 0x80);
+        if (p.st == 2) col = UI_BAR_WARN;
+        if (R.lit == (int8_t)k || p.st) gfx->fillCircle(x, y, 38, C565(0x80, 0x50, 0xa0));
+        gfx->fillCircle(x, y, 30, col);
+        gfx->fillCircle(x - 9, y - 9, 6, UI_WHITE);
+        gfx->drawCircle(x, y, 30, inkColor());
+      }
+      if (R.phase == FORK_RIT_PH_INPUT)
+        for (uint8_t i = 0; i < R.len; i++)
+          gfx->fillCircle(CX - (R.len - 1) * 9 + i * 18, RY(R.g.sky) + 10, 5, i < R.pos ? c : UI_TRACK);
+      break;
+    case T_BUG: {   // join the fireflies in order
+      for (uint8_t i = 1; i < R.count && i < 5; i++)
+        gfx->drawLine(RX(R.p[i - 1].x), RY(R.p[i - 1].y), RX(R.p[i].x), RY(R.p[i].y), C565(0xff, 0xf0, 0x80));
+      if (R.down && R.count > 0 && R.count <= 5)
+        gfx->drawLine(RX(R.p[R.count - 1].x), RY(R.p[R.count - 1].y), RX(R.fx), RY(R.fy), C565(0xff, 0xf0, 0x80));
+      for (uint8_t i = 0; i < 5; i++) {
+        const ForkRitProp &p = R.p[i];
+        const int x = RX(p.x), y = RY(p.y);
+        const int glow = 12 + (int)(3 * sinf(now / 150.0f + i));
+        gfx->fillCircle(x, y, glow, i < R.count ? C565(0xd0, 0xd0, 0x40) : C565(0x50, 0x60, 0x30));
+        gfx->fillCircle(x, y, 7, C565(0xff, 0xf8, 0x90));
+        char d[2] = { (char)('1' + i), 0 };
+        gfx->setTextSize(2);
+        gfx->setTextColor(inkColor());
+        gfx->setCursor(x + 14, y - 22);
+        gfx->print(d);
+      }
+      break;
+    }
+    case T_ROCK: {   // stones onto the pile
+      const ForkRitProp &pile = R.p[3];
+      const int px = RX(pile.x), py = RY(pile.y);
+      gfx->fillRoundRect(px - 34, py - 4, 68, 10, 4, C565(0x70, 0x68, 0x60));
+      if (R.count < 3) {
+        const int gy = py - 16 - 24 * R.count;
+        gfx->drawRoundRect(px - 22, gy - 10, 44, 22, 10, UI_TRACK);
+      }
+      for (uint8_t i = 0; i < 3; i++) {
+        const ForkRitProp &s = R.p[i];
+        const int x = RX(s.x), y = RY(s.y);
+        const int w = 24 - i * 3;
+        gfx->fillRoundRect(x - w, y - 11, 2 * w, 22, 11, C565(0x90, 0x88, 0x80));
+        gfx->fillRoundRect(x - w + 4, y - 8, w, 6, 3, C565(0xb8, 0xb0, 0xa8));
+        gfx->drawRoundRect(x - w, y - 11, 2 * w, 22, 11, UI_INK);
+      }
+      break;
+    }
+    case T_GHOST: {   // a lantern in the dark
+      int top, bot;
+      ritZone(&top, &bot);
+      const int y0 = top - uiSceneOy(), y1 = bot - uiSceneOy();
+      for (uint8_t i = 0; i < R.n; i++)
+        if (!R.p[i].st) ritWisp(RX(R.p[i].x), RY(R.p[i].y), C565(0xa0, 0x80, 0xe0));
+      ritDarken(RX(R.fx), RY(R.fy), R.down ? 90 : 0, y0, y1);
+      for (uint8_t i = 0; i < R.n; i++)
+        if (R.p[i].st) ritWisp(RX(R.p[i].x), RY(R.p[i].y), c);
+      if (R.down) gfx->drawCircle(RX(R.fx), RY(R.fy), 90, C565(0xff, 0xe0, 0x90));
+      break;
+    }
+    case T_DRAGON: {   // hold, and let go in the band
+      const int gx = RX(R.g.bodyHalf + 50), gh = 140, gy = RY(R.g.head * 0.5f) - gh / 2;
+      gfx->fillRoundRect(gx - 9, gy, 18, gh, 9, UI_TRACK);
+      const int lo = gy + gh - (int)(gh * FORK_RIT_ROAR_HI / 100), hi = gy + gh - (int)(gh * FORK_RIT_ROAR_LO / 100);
+      gfx->fillRect(gx - 9, lo, 18, hi - lo, C565(0x70, 0xc0, 0x70));
+      const float lvl = forkRitualRoarLevel(now);
+      const int fh = (int)(gh * lvl / 100);
+      if (fh > 0) gfx->fillRect(gx - 5, gy + gh - fh, 10, fh, c);
+      gfx->drawRoundRect(gx - 9, gy, 18, gh, 9, inkColor());
+      if (recent || (R.evT && now - R.evT < 700 && R.ev == FORK_RIT_EV_GOOD)) {
+        const int hx = RX(0), hy = RY(R.g.head) + 20;
+        if (R.ev == FORK_RIT_EV_GOOD) {
+          const int len = 60 + (int)((now - R.evT) / 5);
+          gfx->fillTriangle(hx, hy, hx - len / 2, hy - len, hx + len / 2, hy - len, C565(0xf0, 0x70, 0x30));
+          gfx->fillTriangle(hx, hy, hx - len / 4, hy - len, hx + len / 4, hy - len, C565(0xff, 0xd0, 0x40));
+        } else {
+          for (int k = 0; k < 3; k++) gfx->drawCircle(hx - 10 + k * 10, hy - 20 - k * 8, 4 + k, UI_TRACK);   // a puff
+        }
+      }
+      for (int k = 0; k < 3; k++) gfx->fillCircle(gx - 12 + k * 12, gy + gh + 16, 4, k < R.count ? c : UI_TRACK);
+      break;
+    }
+    case T_DARK: {   // which shadow is it under?
+      for (uint8_t i = 0; i < 3; i++) {
+        const ForkRitProp &s = R.p[i];
+        const int x = RX(s.x), y = RY(s.y);
+        gfx->fillCircle(x - 18, y, 26, dark);
+        gfx->fillCircle(x + 18, y, 26, dark);
+        gfx->fillCircle(x, y - 12, 30, dark);
+        const bool eyes = i == (uint8_t)R.b && (R.phase == FORK_RIT_PH_SHOW || R.phase == FORK_RIT_PH_REVEAL);
+        if (eyes) {
+          gfx->fillCircle(x - 10, y - 6, 5, C565(0xff, 0xe0, 0x40));
+          gfx->fillCircle(x + 10, y - 6, 5, C565(0xff, 0xe0, 0x40));
+          gfx->fillRect(x - 11, y - 8, 2, 4, UI_INK);
+          gfx->fillRect(x + 9, y - 8, 2, 4, UI_INK);
+        }
+        if (R.phase == FORK_RIT_PH_REVEAL && R.lit == (int8_t)i && i != (uint8_t)R.b) {
+          gfx->drawLine(x - 14, y - 14, x + 14, y + 14, UI_BAR_WARN);
+          gfx->drawLine(x + 14, y - 14, x - 14, y + 14, UI_BAR_WARN);
+        }
+      }
+      for (int k = 0; k < 3; k++) gfx->fillCircle(CX - 12 + k * 12, RY(R.g.sky) + 10, 4, k < R.round ? c : UI_TRACK);
+      break;
+    }
+    case T_STEEL: {   // polish: dull smudges fade, glints where it was rubbed
+      for (int k = 0; k < 4; k++) {
+        const int sxk = RX(R.g.bodyHalf * (k & 1 ? 0.35f : -0.35f)), syk = RY(R.g.head * (k < 2 ? 0.35f : 0.65f));
+        const int rr = (int)(12 * (100 - R.prog) / 100);
+        if (rr > 1) gfx->fillCircle(sxk, syk, rr, C565(0x80, 0x80, 0x88));
+      }
+      for (int i = 0; i < FORK_RIT_TRAIL; i++) {
+        if (!R.trT[i] || now - R.trT[i] > 600) continue;
+        ritStar(RX(R.trX[i]), RY(R.trY[i]), 4 + (int)((600 - (now - R.trT[i])) / 120), UI_WHITE);
+      }
+      const int shine = (int)(R.prog / 12);
+      for (int k = 0; k < shine; k++) {
+        const float a = k * 2.4f + now / 1500.0f;
+        ritStar(RX(R.g.bodyHalf * 0.7f * cosf(a)), RY(R.g.head * (0.3f + 0.25f * (1 + sinf(a * 1.7f)))),
+                3 + (int)(3 * (1 + sinf(now / 150.0f + k))), C565(0xe0, 0xf0, 0xff));
+      }
+      break;
+    }
+    case T_FAIRY: {   // stardust across the sky
+      for (int i = 0; i < FORK_RIT_TRAIL; i++) {
+        if (!R.trT[i] || now - R.trT[i] > 1500) continue;
+        const int age = (int)(now - R.trT[i]);
+        const uint16_t col = (i & 1) ? C565(0xff, 0xb0, 0xe0) : C565(0xff, 0xf0, 0x90);
+        ritStar(RX(R.trX[i]), RY(R.trY[i]), 8 - age / 220, col);
+      }
+      const int line = RY(R.g.head - 5);   // paint above here
+      for (int x = 30; x < LCD_WIDTH - 30; x += 18) gfx->drawFastHLine(x, line, 8, inkColor());
+      for (int k = 0; k < 7; k++) {   // faint stars, waiting to be joined by the trail
+        const int x = 50 + (k * 61) % (LCD_WIDTH - 100), y = RY(R.g.sky) + 30 + (k * 47) % max(40, (int)(R.g.head - R.g.sky) - 60);
+        ritStar(x, y, 4 + (int)(2 * (1 + sinf(now / 300.0f + k))), C565(0xff, 0xe0, 0xf0));
+      }
+      break;
+    }
+    default: break;
+  }
+  drawRitualHud(R, now);
+}
+
 void drawBath() {
   uint32_t now = millis();
   if (now > bathUntil) {
@@ -15311,7 +16072,7 @@ void drawPetPMD() {
   } else {
     // contento: el planificador decide (idle / paseo / gesto)
     // ANDROID FORK: it stands still while it is scrubbed (fork.h section 17)
-    if (forkScrubActive()) { beh.mode = 0; beh.until = now + 500; }
+    if (forkScrubActive() || forkRitualActive()) { beh.mode = 0; beh.until = now + 500; }
     if (now > beh.until) behNext();
     if (beh.mode == 1) {
       float d = beh.targetX - beh.x;
@@ -15677,6 +16438,7 @@ const char *statusMsg() {
   if (pet.evolving()) return T(S_EVOLVING);
   if (forkAway(pet)) return FT(FS_EXP_AWAY);   // ANDROID FORK: false on the board
   if (forkScrubActive()) return FT(FS_SCRUB_SAY);   // ANDROID FORK: never on the board
+  if (forkRitualActive()) return forkRitualSay(forkRitual().type);   // ANDROID FORK: nor this
   if (bathUntil) return "Splish splash!";  // onomatopeya universal
   if (pet.sleeping) return "Zzz...";
   if (pet.eating()) return T(S_EATING);

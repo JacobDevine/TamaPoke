@@ -54,6 +54,15 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "ELIGE REGION CON < >", "TOCA FACIL/DIFICIL", "EXPLORAR: VER SALVAJES", "EXPEDICION: ENVIALO FUERA", "AVENTURA: VENCE A UN JEFE",
     "ELIGE PRIMERO UNA REGION", "TOCA UN LIDER PARA LUCHAR", "VENCELOS EN ORDEN", "DIFICIL LIMITA NIVEL Y EQUIPO", "AL FINAL, EL ALTO MANDO",
     "ELIGE PRIMERO UNA REGION", "DESLIZA ARRIBA: MAS", "TOCA UNO: SU ENTRADA", "ECLOSIONA O CAPTURA UNO", "MAS VISTOS, MEJORES MARCOS",
+    // the type ritual (section 19)
+    "AMULETO %s", "RACHA DE RITUAL 7 DIAS", "AMULETOS", "RITUAL HECHO!", "BRILLA TODO EL DIA", "RACHA: %u DIAS!",
+    "SE ACABO EL TIEMPO", "TOCA EL DESTELLO", "RACHA %u  MEJOR %u", "RITUAL DE HOY: HECHO", "HOY: TOCA EL DESTELLO", "A BUSCAR",
+    "AVIVA LA LLAMA", "BANO DE BURBUJAS", "CARGA", "RIEGALO", "MUNECO DE NIEVE", "ENTRENO",
+    "REMUEVE EL CALDO", "CAVA", "BRISA", "LAZO MENTAL", "LUCIERNAGAS", "APILA PIEDRAS",
+    "FAROL", "RUGIDO", "ESCONDITE", "PULIR", "POLVO ESTELAR", "Lanza la bola!",
+    "Arriba, mantenlo tibio!", "Revienta las burbujas!", "Frota rapido!", "Riega sobre su cabeza!", "Toca la nieve!", "Golpea el que brilla!",
+    "Gira en el caldero!", "Arrastra hacia abajo!", "Desliza a los lados!", "Repite el orden!", "Unelas del 1 al 5!", "Lleva piedras al monton",
+    "Busca las llamitas!", "Manten, suelta en verde!", "Donde se esconde?", "Frota en circulitos!", "Pinta el cielo!",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -105,6 +114,15 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "PICK A REGION WITH < >", "TAP EASY/HARD TO SWITCH", "EXPLORE: MEET WILD ONES", "EXPEDITION: SEND IT OFF", "ADVENTURE: BEAT A BOSS",
     "PICK A REGION FIRST", "TAP A LEADER TO FIGHT", "BEAT THEM IN ORDER", "HARD CAPS YOUR LEVEL+TEAM", "THE ELITE 4 COMES LAST",
     "PICK A REGION FIRST", "SWIPE UP FOR MORE", "TAP ONE FOR ITS ENTRY", "HATCH OR CATCH TO ADD ONE", "MORE SEEN, FINER FRAMES",
+    // the type ritual (section 19)
+    "%s CHARM", "7-DAY RITUAL STREAK", "CHARMS", "RITUAL DONE!", "IT GLOWS ALL DAY", "STREAK: %u DAYS!",
+    "OUT OF TIME", "TAP THE SPARKLE AGAIN", "STREAK %u  BEST %u", "TODAY'S RITUAL: DONE", "TODAY: TAP THE SPARKLE", "PLAY FETCH",
+    "STOKE THE FLAME", "BUBBLE BATH", "CHARGE UP", "WATER IT", "SNOW FRIEND", "SPARRING",
+    "STIR THE BREW", "DIG FOR TREASURE", "BREEZE", "MIND LINK", "FIREFLIES", "STACK STONES",
+    "LANTERN", "ROAR", "HIDE AND SEEK", "POLISH", "STARDUST", "Flick the ball away!",
+    "Flick up, keep it warm!", "Pop the bubbles!", "Rub it fast to charge!", "Hold the can over it!", "Tap the snow pile!", "Hit the pad that lights!",
+    "Circle the cauldron!", "Drag down on the mound!", "Flick side to side!", "Repeat the glow order!", "Join them 1 to 5!", "Drag stones to the pile!",
+    "Find the hidden wisps!", "Hold, let go on green!", "Where is it hiding?", "Rub in little circles!", "Paint the sky!",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -156,6 +174,15 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "CHOISIS LA REGION AVEC < >", "TOUCHE FACILE/DIFFICILE", "EXPLORER: DES SAUVAGES", "EXPEDITION: ENVOIE-LE", "AVENTURE: BATS UN BOSS",
     "CHOISIS D'ABORD UNE REGION", "TOUCHE UN CHAMPION: COMBAT", "BATS-LES DANS L'ORDRE", "DIFFICILE: NIVEAU+EQUIPE", "PUIS LE CONSEIL DES 4",
     "CHOISIS D'ABORD UNE REGION", "GLISSE EN HAUT: LA SUITE", "TOUCHE-EN UN: SA FICHE", "FAIS ECLORE OU CAPTURE", "PLUS VUS, PLUS BEAUX CADRES",
+    // the type ritual (section 19)
+    "CHARME %s", "RITUEL 7 JOURS DE SUITE", "CHARMES", "RITUEL ACCOMPLI!", "IL BRILLE TOUT LE JOUR", "SERIE: %u JOURS!",
+    "TEMPS ECOULE", "TOUCHE L'ETINCELLE", "SERIE %u  RECORD %u", "RITUEL DU JOUR: FAIT", "AUJOURD'HUI: L'ETINCELLE", "VA CHERCHER",
+    "ATTISE LA FLAMME", "BAIN MOUSSANT", "RECHARGE", "ARROSE-LE", "AMI DE NEIGE", "ENTRAINEMENT",
+    "REMUE LA POTION", "CREUSE", "BRISE", "LIEN MENTAL", "LUCIOLES", "EMPILE PIERRES",
+    "LANTERNE", "RUGISSEMENT", "CACHE-CACHE", "POLISSAGE", "POUSSIERE ETOILE", "Lance la balle!",
+    "Vers le haut, au chaud!", "Eclate les bulles!", "Frotte vite!", "Tiens l'arrosoir dessus!", "Tape le tas de neige!", "Frappe celui qui brille",
+    "Tourne dans le chaudron", "Glisse vers le bas!", "Glisse de cote a cote!", "Repete l'ordre!", "Relie-les de 1 a 5!", "Pierres sur le tas!",
+    "Trouve les feux follets", "Tiens, lache au vert!", "Ou se cache-t-il?", "Frotte en petits ronds!", "Peins le ciel!",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -207,6 +234,15 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "REGION MIT < > WAEHLEN", "LEICHT/SCHWER TIPPEN", "ERKUNDEN: WILDE TREFFEN", "EXPEDITION: LOSSCHICKEN", "ABENTEUER: BESIEGE DEN BOSS",
     "ZUERST EINE REGION WAEHLEN", "ARENALEITER TIPPEN: KAMPF", "BESIEGE SIE DER REIHE NACH", "SCHWER: LEVEL+TEAM BEGRENZT", "ZULETZT DIE TOP 4",
     "ZUERST EINE REGION WAEHLEN", "HOCH WISCHEN: MEHR", "EINEN TIPPEN: SEIN EINTRAG", "AUSBRUETEN ODER FANGEN", "MEHR GESEHEN, MEHR RAHMEN",
+    // the type ritual (section 19)
+    "%s AMULETT", "RITUAL 7 TAGE AM STUCK", "AMULETTE", "RITUAL GESCHAFFT!", "ES LEUCHTET DEN TAG", "SERIE: %u TAGE!",
+    "ZEIT ABGELAUFEN", "TIPPE DEN FUNKEN AN", "SERIE %u  BESTE %u", "HEUTIGES RITUAL: FERTIG", "HEUTE: TIPPE DEN FUNKEN", "HOL DEN BALL",
+    "FEUER SCHUEREN", "SCHAUMBAD", "AUFLADEN", "GIESSEN", "SCHNEEMANN", "SPARRING",
+    "TRANK RUEHREN", "GRABEN", "BRISE", "GEDANKENBAND", "GLUEHWUERMCHEN", "STEINE STAPELN",
+    "LATERNE", "BRUELLEN", "VERSTECKEN", "POLIEREN", "STERNENSTAUB", "Wirf den Ball!",
+    "Nach oben, schoen warm!", "Platz die Blasen!", "Schnell reiben!", "Kanne darueber halten!", "Tippe den Schnee an!", "Triff, was leuchtet!",
+    "Kreise im Kessel!", "Nach unten ziehen!", "Seitlich wischen!", "Wiederhole die Folge!", "Verbinde 1 bis 5!", "Steine zum Haufen!",
+    "Finde die Irrlichter!", "Halten, bei Gruen los!", "Wo versteckt es sich?", "In kleinen Kreisen!", "Male den Himmel!",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -258,6 +294,15 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "SCEGLI REGIONE CON < >", "TOCCA FACILE/DIFFICILE", "ESPLORA: INCONTRA SELVATICI", "SPEDIZIONE: MANDALO VIA", "AVVENTURA: BATTI UN BOSS",
     "PRIMA SCEGLI UNA REGIONE", "TOCCA UN CAPOPALESTRA", "BATTILI IN ORDINE", "DIFFICILE: LIVELLO+SQUADRA", "INFINE I SUPERQUATTRO",
     "PRIMA SCEGLI UNA REGIONE", "SCORRI SU: ALTRI", "TOCCANE UNO: LA SCHEDA", "SCHIUDI O CATTURA", "PIU VISTI, CORNICI MIGLIORI",
+    // the type ritual (section 19)
+    "AMULETO %s", "RITUALE 7 GIORNI DI FILA", "AMULETI", "RITUALE FATTO!", "BRILLA TUTTO IL GIORNO", "SERIE: %u GIORNI!",
+    "TEMPO SCADUTO", "TOCCA LA SCINTILLA", "SERIE %u  RECORD %u", "RITUALE DI OGGI: FATTO", "OGGI: TOCCA LA SCINTILLA", "RIPORTA",
+    "ATTIZZA IL FUOCO", "BAGNO DI BOLLE", "CARICA", "ANNAFFIALO", "PUPAZZO DI NEVE", "ALLENAMENTO",
+    "MESCOLA POZIONE", "SCAVA", "BREZZA", "LEGAME MENTALE", "LUCCIOLE", "IMPILA PIETRE",
+    "LANTERNA", "RUGGITO", "NASCONDINO", "LUCIDA", "POLVERE STELLARE", "Lancia la palla!",
+    "Su, tienilo caldo!", "Scoppia le bolle!", "Strofina veloce!", "Tieni l'annaffiatoio!", "Tocca la neve!", "Colpisci quello acceso",
+    "Gira nel calderone!", "Trascina in basso!", "Scorri di lato!", "Ripeti la sequenza!", "Uniscile da 1 a 5!", "Pietre sul mucchio!",
+    "Trova i fuochi fatui!", "Tieni, lascia sul verde", "Dove si nasconde?", "Strofina a cerchietti!", "Dipingi il cielo!",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -309,6 +354,15 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "ESCOLHE A REGIAO COM < >", "TOCA FACIL/DIFICIL", "EXPLORAR: VER SELVAGENS", "EXPEDICAO: ENVIA-O", "AVENTURA: VENCE UM CHEFE",
     "PRIMEIRO ESCOLHE A REGIAO", "TOCA NUM LIDER: COMBATE", "VENCE-OS POR ORDEM", "DIFICIL: NIVEL+EQUIPA", "NO FIM, A ELITE 4",
     "PRIMEIRO ESCOLHE A REGIAO", "DESLIZA PARA CIMA: MAIS", "TOCA NUM: A SUA ENTRADA", "CHOCA OU CAPTURA UM", "MAIS VISTOS, MAIS MOLDURAS",
+    // the type ritual (section 19)
+    "AMULETO %s", "RITUAL 7 DIAS SEGUIDOS", "AMULETOS", "RITUAL FEITO!", "BRILHA O DIA TODO", "SEQUENCIA: %u DIAS!",
+    "ACABOU O TEMPO", "TOQUE O BRILHO", "SEQ. %u  RECORDE %u", "RITUAL DE HOJE: FEITO", "HOJE: TOQUE O BRILHO", "BUSCA A BOLA",
+    "ATICE A CHAMA", "BANHO DE BOLHAS", "RECARGA", "REGUE-O", "BONECO DE NEVE", "TREINO",
+    "MEXA A POCAO", "CAVE", "BRISA", "ELO MENTAL", "VAGA-LUMES", "EMPILHE PEDRAS",
+    "LANTERNA", "RUGIDO", "ESCONDE-ESCONDE", "POLIR", "POEIRA ESTELAR", "Jogue a bola!",
+    "Para cima, aquecido!", "Estoure as bolhas!", "Esfregue rapido!", "Regador sobre ele!", "Toque na neve!", "Acerte o que acende!",
+    "Gire no caldeirao!", "Arraste para baixo!", "Deslize para os lados!", "Repita a ordem!", "Ligue de 1 a 5!", "Pedras para a pilha!",
+    "Ache as chamas!", "Segure, solte no verde!", "Onde ele se esconde?", "Esfregue em circulos!", "Pinte o ceu!",
   },
   { // NL
     "MEER BAND NODIG",
@@ -360,6 +414,15 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "KIES REGIO MET < >", "TIK MAKKELIJK/MOEILIJK", "VERKENNEN: WILDE ONTMOETEN", "EXPEDITIE: STUUR HEM WEG", "AVONTUUR: VERSLA EEN BAAS",
     "KIES EERST EEN REGIO", "TIK EEN LEIDER: GEVECHT", "VERSLA ZE OP VOLGORDE", "MOEILIJK: LEVEL+TEAM BEPERKT", "ALS LAATSTE DE ELITE 4",
     "KIES EERST EEN REGIO", "OMHOOG VEGEN: MEER", "TIK EEN: ZIJN KAART", "UITBROEDEN OF VANGEN", "MEER GEZIEN, MOOIERE RANDEN",
+    // the type ritual (section 19)
+    "%s AMULET", "RITUEEL 7 DAGEN OP RIJ", "AMULETTEN", "RITUEEL GEDAAN!", "HET GLOEIT DE HELE DAG", "REEKS: %u DAGEN!",
+    "TIJD IS OM", "TIK OP DE GLINSTER", "REEKS %u  BESTE %u", "RITUEEL VANDAAG: KLAAR", "VANDAAG: TIK DE GLINSTER", "APPORT",
+    "STOOK HET VUUR", "BELLENBAD", "OPLADEN", "WATER GEVEN", "SNEEUWVRIEND", "SPARREN",
+    "ROER HET DRANKJE", "GRAVEN", "BRIES", "GEDACHTENBAND", "VUURVLIEGJES", "STENEN STAPELEN",
+    "LANTAARN", "BRULLEN", "VERSTOPPERTJE", "POETSEN", "STERRENSTOF", "Gooi de bal weg!",
+    "Omhoog, houd het warm!", "Prik de bellen!", "Snel wrijven!", "Gieter erboven houden!", "Tik op de sneeuw!", "Raak wat oplicht!",
+    "Draai in de ketel!", "Sleep omlaag!", "Veeg heen en weer!", "Herhaal de volgorde!", "Verbind 1 tot 5!", "Stenen naar de stapel!",
+    "Vind de dwaallichtjes!", "Houd vast, los op groen", "Waar verstopt het zich?", "Wrijf in rondjes!", "Schilder de lucht!",
   },
 };
 

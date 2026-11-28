@@ -35,6 +35,7 @@ extern int16_t gPanelH, gInsetTop, gInsetBot, gGfxOriginY, gFrameSquareY;
 extern bool gPanelRound, playerOpen, menuOpen, helpOpen;
 extern bool cardOpen;
 extern uint8_t dimStage;
+bool forkRitualActive();
 extern uint8_t playerPage, helpPage;
 extern uint32_t bathUntil, choiceUntil;
 extern uint8_t choiceKind;
@@ -687,7 +688,7 @@ int main() {
     healthyPet();
     pet.hygiene = 80;
     step(5);
-    CHECK(!strcmp(scr(), "main") && !pet.isEgg() && !forkScrubActive(),
+    CHECK(!strcmp(scr(), "main") && !pet.isEgg() && !forkScrubActive() && !forkRitualActive(),
           "dim: starting on the pet screen, nothing over it (%s)", scr());
     for (int i = 0; i < 95; i++) step(1, 1000);
     CHECK(dimStage > 0, "dim: 95 s idle still counts as dimmed on the phone (it times the autosave)");

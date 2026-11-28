@@ -1501,6 +1501,32 @@ See `android/README.md` § "Adventures with other players".
 
 ---
 
+## Phase 13: the type ritual
+
+**Built (2026-11-26).** Asked for by a tester: a care mechanic that makes the
+creature happier, with a daily reward, that depends on its TYPE ("fire, you
+stoke the flames; grass, you water it"). The design, the table of all 18 and
+the numbers are in `android/README.md` § "The type ritual"; the code is
+`fork_ritual.h/.cpp` (section 19), drawn by the sketch beside the scrub.
+
+Settled with the owner:
+
+- **18 bespoke rituals**, one mechanic per type, not five gestures reskinned.
+- **Started from a sparkle on the creature**, once a day, not from a fifth care
+  button or the training menu.
+- **All four rewards**: joy and bond; a GLOW for the rest of the day (needs
+  drain about a third slower, care only); the ritual streak with weekly gifts
+  (coins, medicine); and a type CHARM on each streak's seventh day.
+- **A two-typed creature alternates** its two types by day.
+
+Decided while building: one ritual a day for the PLAYER, not per creature (it
+is a daily reward, and a swap must not refill it); running out of time pays and
+spends nothing, so it can be retried the same day; the glow is stamped by the
+creature's key like an expedition; the charms are new accessories appended after
+the SANTA HAT, past the sixteen bits of `accOwned`, in a second record word; no
+back arrow on the pet screen (the care streak's badge has that corner), a close
+button at the end of the progress bar instead.
+
 ## Playtest notes (2026-11-26)
 
 A tester's first session, seven notes. Six are fixed (branch
@@ -1584,6 +1610,7 @@ Still open, planned:
       12f kept forms at home, 12d AI companions, 12e phone-to-phone multiplayer
       (the LAN battle, the raid protocol, the screens). Known gap: NSD discovery
       between two REAL phones is unchecked; typed addresses are checked.
+- [x] 13 the type ritual (18 rituals, the glow, the streak and its gifts, 18 type charms)
 
 Each feature is done only when the host suites pass, the 466x466 board shots
 are byte-identical, and it has been checked on the S24.

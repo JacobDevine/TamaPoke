@@ -204,6 +204,25 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   FS_HELP_5_0, FS_HELP_5_1, FS_HELP_5_2, FS_HELP_5_3, FS_HELP_5_4,
   FS_HELP_6_0, FS_HELP_6_1, FS_HELP_6_2, FS_HELP_6_3, FS_HELP_6_4,
   FS_HELP_7_0, FS_HELP_7_1, FS_HELP_7_2, FS_HELP_7_3, FS_HELP_7_4,
+  // The type ritual (fork_ritual.h, section 19) and its charms (section 14).
+  FS_ACC_CHARM_FMT,     // "%s CHARM", a type name in it (at most 16 filled)
+  FS_ACCHINT_CHARM,     // how a charm is earned (at most 24)
+  FS_CHARMS,            // the charms page's title (at most 16)
+  FS_RIT_DONE,          // the banner's first line (at most 23)
+  FS_RIT_GLOW,          // ...and its second (at most 23)
+  FS_RIT_STREAK_FMT,    // "STREAK: %u DAYS!", a gift's banner (at most 23 filled)
+  FS_RIT_TIMEOUT,       // the time ran out (at most 23)
+  FS_RIT_AGAIN,         // ...it can be tried again (at most 23)
+  FS_RIT_CARD_FMT,      // "STREAK %u  BEST %u" on the charms page (at most 24 filled)
+  FS_RIT_DONE_TODAY,    // the charms page: done today (at most 24)
+  FS_RIT_TODO,          // ...not yet (at most 24)
+  // The rituals' names, PkType order (at most 16), then what each asks (at most 24).
+  FS_RIT_NAME_0, FS_RIT_NAME_1, FS_RIT_NAME_2, FS_RIT_NAME_3, FS_RIT_NAME_4, FS_RIT_NAME_5,
+  FS_RIT_NAME_6, FS_RIT_NAME_7, FS_RIT_NAME_8, FS_RIT_NAME_9, FS_RIT_NAME_10, FS_RIT_NAME_11,
+  FS_RIT_NAME_12, FS_RIT_NAME_13, FS_RIT_NAME_14, FS_RIT_NAME_15, FS_RIT_NAME_16, FS_RIT_NAME_17,
+  FS_RIT_SAY_0, FS_RIT_SAY_1, FS_RIT_SAY_2, FS_RIT_SAY_3, FS_RIT_SAY_4, FS_RIT_SAY_5,
+  FS_RIT_SAY_6, FS_RIT_SAY_7, FS_RIT_SAY_8, FS_RIT_SAY_9, FS_RIT_SAY_10, FS_RIT_SAY_11,
+  FS_RIT_SAY_12, FS_RIT_SAY_13, FS_RIT_SAY_14, FS_RIT_SAY_15, FS_RIT_SAY_16, FS_RIT_SAY_17,
   FS_COUNT
 };
 

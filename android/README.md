@@ -796,6 +796,82 @@ RETIRE still being RETIRE. Nine guards were broken on purpose and each failed
 it. The type minigame the plan listed was already upstream's: the training
 sheet's type quiz.
 
+### The type ritual
+
+Once a day the creature wants a little ritual that belongs to its type. A
+sparkle in its type's colour waits at its left, half way up; tapping it starts
+the day's ritual. The creature steps to the middle and stands still, the
+header says what to do, and the ritual's name, its progress and a 45 s clock
+sit under the header. Each type has its own:
+
+| Type | Ritual | What you do |
+|---|---|---|
+| Normal | Play fetch | flick the ball away; it is brought back, four times |
+| Fire | Stoke the flame | flick up to stoke; keep the heat in the green band 5 s, past 100 it flares and loses ground |
+| Water | Bubble bath | pop 10 rising bubbles |
+| Electric | Charge up | rub it fast (slow rubbing charges nothing) until the battery is full; it leaks meanwhile |
+| Grass | Water it | hold the can over its head 4 s; a flower grows there |
+| Ice | Snow friend | pat the snow pile 12 times into a snowman |
+| Fighting | Sparring | hit the pad that lights, 8 times; the dark one or a slow hit is a miss |
+| Poison | Stir the brew | three laps round the cauldron (wiping across it is not stirring) |
+| Ground | Dig for treasure | drag down from the mound until the treasure glints |
+| Flying | Breeze | flick side to side to keep the pinwheel spinning |
+| Psychic | Mind link | repeat the orbs' order, 3 then 4 then 5; a wrong orb shows it again |
+| Bug | Fireflies | join them 1 to 5 in one stroke; letting go starts again from 1 |
+| Rock | Stack stones | drag three stones onto the pile |
+| Ghost | Lantern | the scene goes dark; hold the light on each of three wisps |
+| Dragon | Roar | hold, and let go while the gauge is in the green, three times |
+| Dark | Hide and seek | watch which shadow it hides under, three rounds, faster each time |
+| Steel | Polish | rub in little circles (back and forth does nothing) until it shines |
+| Fairy | Stardust | paint a sparkle trail across the sky above its head |
+
+A two-typed creature alternates: its first type on even days, its second on
+odd ones. Each ritual is played with a finger, on the scene, around the creature;
+while it runs it takes every finger that starts on the scene, so a flick is never
+a tab swipe, a stroke or the hold.
+
+**Finishing it** pays, once a day for the player (whoever does it):
+
+- 20 joy and 3 bond, the bond inside upstream's daily cap. As the day's first
+  care it is also upstream's daily care, with that bond too.
+- **The glow** for the rest of the day: the creature that did it has its type's
+  twinkles circling it, and every 3 awake minutes a point of each need comes
+  back, so it drains about a third slower. Care only, like natures: no battle
+  stat. Stamped by its key, so another creature swapped in does not glow.
+- **The streak**: days in a row, kept with the best on the card's CHARMS page.
+  Missing a day starts it again at 1. On each week's 3rd day it gives 25 coins,
+  on the 5th a medicine, and on the 7th the **charm** of the type that day's
+  ritual was for, or 60 coins once that charm is owned.
+
+**Running out of time pays nothing and spends nothing**: a banner says so and
+the sparkle comes back. The close button at the end of the progress bar, a tap
+off the scene (the header, the lower panel, the tab bar), Back and leaving the
+pet screen all stop it the same way. There is no back arrow on the pet screen:
+its top-left corner holds the care streak's badge.
+
+**The charms** are 18 accessories, one per type (a party hat, a flame crown, a
+droplet, a bolt, a leaf crown, a snowflake, a headband, a mushroom cap, a miner's
+helmet, a feather, a gem circlet, antennae, a stone helm, a wisp, horns, a mask,
+a gear and a star tiara), worn like the others. They have their own card page
+after the wardrobe, six across and three down, each tile underlined in its
+type's colour. Their bits go in a second word of the record (the first sixteen
+accessories fill `accOwned`), so no existing accessory moves.
+
+Kept in the fork record: the day it was last done, the streak, the best and the
+glowing creature's key, and the charms' word. A record from before reads as
+never done.
+
+`ritual_test` covers it: the strings in seven languages; all 18 rituals finished
+by a player following each rule and NOT by one who does nothing (each runs out
+and pays nothing); a rule broken on purpose for every one of them (a flare, a
+wrong orb, a wrong shadow, letting the fireflies go, a slow rub, back-and-forth
+polishing...); what finishing pays, once a day; the glow measured through the
+real tick; the streak's reset and each weekly gift; the record and its prefix
+rule; and real fingers through the sketch: the sparkle, wide swipes that stay
+with the ritual, Back, the close button, a tap on the care buttons, one ritual
+played to the end, every ritual drawing its scene, and the charms page.
+Eight guards were broken on purpose (the glow, the streak's reset, once a day, the finger routing, the charm's type, the record's second word, ELECTRIC finishing, Back) and each failed it.
+
 ### LAN battle, phone to phone
 
 Upstream's LAN BATTLE (the button on the gym chooser) pairs two boards over

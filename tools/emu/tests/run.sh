@@ -110,11 +110,11 @@ bounded 60 -- node "$ROOT/tools/check_packs.mjs"
 
 # arrays, not a string: the sprite dir has to reach the compiler still quoted,
 # and passing these through eval silently strips them
-CORE=("$ROOT/gbsynth.cpp" "$ROOT/pet.cpp" "$ROOT/i18n.cpp" "$ROOT/party.cpp" "$ROOT/battle.cpp" "$ROOT/link.cpp" "$ROOT/save.cpp" "$ROOT/inventory.cpp" "$ROOT/wild.cpp" "$ROOT/fork.cpp" "$ROOT/fork_i18n.cpp" "$ROOT/fork_adv.cpp" "$ROOT/fork_raidnet.cpp")
+CORE=("$ROOT/gbsynth.cpp" "$ROOT/pet.cpp" "$ROOT/i18n.cpp" "$ROOT/party.cpp" "$ROOT/battle.cpp" "$ROOT/link.cpp" "$ROOT/save.cpp" "$ROOT/inventory.cpp" "$ROOT/wild.cpp" "$ROOT/fork.cpp" "$ROOT/fork_i18n.cpp" "$ROOT/fork_adv.cpp" "$ROOT/fork_raidnet.cpp" "$ROOT/fork_ritual.cpp")
 FLAGS=(-std=c++17 -O1 -w -I"$EMU" -I"$ROOT" -DSPRITE_DIR="\"$SPRITE_DIR\"")
 
 # these drive setup()/loop()/render(), so they need the sketch itself
-needs_sketch() { case "$1" in phone_test|touch_test|flush_test|joy_test|anim_test|swipe_test|lan_test|console_test|capture_test|hit_test|starter_test|release_test|focus_test|explore_test|evopick_test|view_test|transfer_test|tall_test|sick_test|steps_test|exped_test|gesture_test|behave_test|motion_test|polish_test|world_test|weather_test|farm_test|advscreen_test|keptform_test|formfight_test|netlan_test|raidscreen_test|acc_test|smaller_test|hdthumb_test) return 0;; *) return 1;; esac; }
+needs_sketch() { case "$1" in phone_test|touch_test|flush_test|joy_test|anim_test|swipe_test|lan_test|console_test|capture_test|hit_test|starter_test|release_test|focus_test|explore_test|evopick_test|view_test|transfer_test|tall_test|sick_test|steps_test|exped_test|gesture_test|behave_test|motion_test|polish_test|world_test|weather_test|farm_test|advscreen_test|keptform_test|formfight_test|netlan_test|raidscreen_test|acc_test|smaller_test|hdthumb_test|ritual_test) return 0;; *) return 1;; esac; }
 
 # and these are standalone: gbsynth.cpp has no Arduino dependency at all, which
 # is the point of it -- linking the game core in would only demand stubs for

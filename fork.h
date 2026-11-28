@@ -110,7 +110,15 @@ void forkSetFeatures(bool on);
 // Phase 11 (card frames). See section 16. Both are the PLAYER's.
 #define FORK_OFF_FRAME       93    // u8:  the frame chosen, FORK_FRAME_* + 1; 0 = the best unlocked
 #define FORK_OFF_FRAME_SEEN  94    // u8:  the best frame already announced
-#define FORK_BODY_LEN     95
+// The type ritual (section 19). The day and the streak are the PLAYER's; the
+// glow is one creature's, stamped by its key like an expedition.
+#define FORK_OFF_RIT_DAY     95    // u32: the local day (epoch / 86400) the ritual was last done
+#define FORK_OFF_RIT_STREAK  99    // u16: days in a row it has been done, ending on RIT_DAY
+#define FORK_OFF_RIT_BEST   101    // u16: the longest streak
+#define FORK_OFF_RIT_KEY    103    // u32: forkCreatureKey() of the creature that did it (the glow)
+// Accessories past the 16 bits of ACC_OWNED (section 14): bit (a - 17).
+#define FORK_OFF_ACC_OWNED_HI 107  // u32
+#define FORK_BODY_LEN     111
 
 // FORK_OFF_FLAGS bits. A save that predates a bit reads it as 0, so a bit
 // that turns something OFF is how a setting defaults to on.
@@ -167,7 +175,24 @@ struct ForkState {
   uint32_t accKey = 0;
   uint8_t frame = 0;
   uint8_t frameSeen = 0;
+  uint32_t ritDay = 0;
+  uint16_t ritStreak = 0;
+  uint16_t ritBest = 0;
+  uint32_t ritKey = 0;
+  uint32_t accOwnedHi = 0;
 };
+
+// Is accessory a owned in s: bit (a - 1) of accOwned for the first sixteen,
+// bit (a - 17) of accOwnedHi after them. The one place the split is known.
+inline bool forkAccBit(const ForkState &s, uint8_t a) {
+  if (a >= 1 && a <= 16) return (s.accOwned >> (a - 1)) & 1;
+  if (a >= 17 && a <= 48) return (s.accOwnedHi >> (a - 17)) & 1;
+  return false;
+}
+inline void forkAccBitSet(ForkState &s, uint8_t a) {
+  if (a >= 1 && a <= 16) s.accOwned |= (uint16_t)(1u << (a - 1));
+  else if (a >= 17 && a <= 48) s.accOwnedHi |= 1u << (a - 17);
+}
 
 class Fork {
 public:
@@ -374,6 +399,8 @@ bool forkBuyMedicine();
 uint32_t forkWinCoins(bool wild, bool hard, int8_t trainer);
 // Writes the record if anything marked it dirty.
 void forkFlush();
+// Queues a two-line banner on the pet screen (the fork's own queue).
+void forkBannerPush(const char *l1, const char *l2);
 // Tests only: a suite measuring ANOTHER feature's drain (fork_test's natures)
 // turns sickness off, or a creature it neglects falls sick and drains more.
 void forkTestSetSickness(bool on);
@@ -1186,8 +1213,32 @@ enum : uint8_t {
   FORK_ACC_CROWN,      // FORK_ACC_CROWN_DEX registered in the Pokedex
   FORK_ACC_GOGGLES,    // a volcano expedition
   FORK_ACC_SANTA,      // Christmas
+  // The type charms (section 19): one per type, in PkType order, given on every
+  // seventh day of a ritual streak for the type of that day's ritual. Shown on
+  // their own card page, after the wardrobe's eight.
+  FORK_ACC_CHARM_NORMAL,
+  FORK_ACC_CHARM_FIRE,
+  FORK_ACC_CHARM_WATER,
+  FORK_ACC_CHARM_ELECTRIC,
+  FORK_ACC_CHARM_GRASS,
+  FORK_ACC_CHARM_ICE,
+  FORK_ACC_CHARM_FIGHTING,
+  FORK_ACC_CHARM_POISON,
+  FORK_ACC_CHARM_GROUND,
+  FORK_ACC_CHARM_FLYING,
+  FORK_ACC_CHARM_PSYCHIC,
+  FORK_ACC_CHARM_BUG,
+  FORK_ACC_CHARM_ROCK,
+  FORK_ACC_CHARM_GHOST,
+  FORK_ACC_CHARM_DRAGON,
+  FORK_ACC_CHARM_DARK,
+  FORK_ACC_CHARM_STEEL,
+  FORK_ACC_CHARM_FAIRY,
   FORK_ACC_COUNT,
 };
+#define FORK_ACC_CHARM_FIRST FORK_ACC_CHARM_NORMAL
+// The charm for a type (PkType), or NONE for one that is not a type.
+uint8_t forkAccCharmFor(uint8_t type);
 // The chance an expedition brings back its site's accessory, by trip length
 // (FORK_EXP_MINUTES order), until it is owned.
 extern const uint8_t FORK_ACC_EXP_PCT[FORK_EXP_LENS];   // 5, 10, 20
@@ -1353,3 +1404,9 @@ void forkHelpMarkSeen();
 #define FORK_HELP_LINES 5
 const char *forkHelpTitle(uint8_t page);
 const char *forkHelpLine(uint8_t page, uint8_t line);
+
+// --- 19. the type ritual: see fork_ritual.h --------------------------------------
+//
+// Its own file because it is the size of a few sections together: 18 small
+// rituals, one per type. Its record fields are FORK_OFF_RIT_* above, and its
+// charms are the FORK_ACC_CHARM_* accessories of section 14.

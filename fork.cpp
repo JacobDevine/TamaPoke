@@ -1,10 +1,12 @@
 #include "fork.h"
 #include "ckpt.h"
 #include "fork_i18n.h"
+#include "fork_ritual.h"
 #include "party.h"
 #include "pet.h"
 #include "evo_rules.h"
 #include "battle.h"
+#include "types.h"
 #include "inventory.h"
 #include "wild.h"
 #include "link.h"
@@ -148,6 +150,13 @@ uint16_t Fork::encode(const ForkState &s, uint8_t *buf, size_t cap,
   ckptWr32(b + FORK_OFF_ACC_KEY, s.accKey);
   b[FORK_OFF_FRAME] = s.frame;
   b[FORK_OFF_FRAME_SEEN] = s.frameSeen;
+  ckptWr32(b + FORK_OFF_RIT_DAY, s.ritDay);
+  b[FORK_OFF_RIT_STREAK] = (uint8_t)s.ritStreak;
+  b[FORK_OFF_RIT_STREAK + 1] = (uint8_t)(s.ritStreak >> 8);
+  b[FORK_OFF_RIT_BEST] = (uint8_t)s.ritBest;
+  b[FORK_OFF_RIT_BEST + 1] = (uint8_t)(s.ritBest >> 8);
+  ckptWr32(b + FORK_OFF_RIT_KEY, s.ritKey);
+  ckptWr32(b + FORK_OFF_ACC_OWNED_HI, s.accOwnedHi);
   return ckptSeal(buf, bodyEnd, FORK_MAGIC, FORK_VERSION, generation);
 }
 
@@ -221,12 +230,19 @@ bool Fork::decode(const uint8_t *buf, uint16_t n, ForkState &out) {
   }
   if (stored >= FORK_OFF_ACC_OWNED + 2)
     s.accOwned = (uint16_t)(body[FORK_OFF_ACC_OWNED] | body[FORK_OFF_ACC_OWNED + 1] << 8);
+  // Read here, ahead of its place in the body, because what is worn below is
+  // checked against everything owned. Only the bits this build has accessories
+  // for: a later build's would otherwise count as owned here and be wearable.
+  if (stored >= FORK_OFF_ACC_OWNED_HI + 4) {
+    s.accOwnedHi = ckptRd32(body + FORK_OFF_ACC_OWNED_HI);
+    if (FORK_ACC_COUNT - 17 < 32) s.accOwnedHi &= (1u << (FORK_ACC_COUNT - 17)) - 1;
+  }
   // What is worn is whole or absent: a worn accessory with no wearer is
   // nobody's, and one this build does not know (or does not own) is not worn.
   if (stored >= FORK_OFF_ACC_KEY + 4) {
     s.accWorn = body[FORK_OFF_ACC_WORN];
     s.accKey = ckptRd32(body + FORK_OFF_ACC_KEY);
-    if (s.accWorn == 0 || s.accWorn >= FORK_ACC_COUNT || !((s.accOwned >> (s.accWorn - 1)) & 1)) {
+    if (s.accWorn == 0 || s.accWorn >= FORK_ACC_COUNT || !forkAccBit(s, s.accWorn)) {
       s.accWorn = 0;
       s.accKey = 0;
     }
@@ -240,6 +256,15 @@ bool Fork::decode(const uint8_t *buf, uint16_t n, ForkState &out) {
   if (stored >= FORK_OFF_FRAME_SEEN + 1) {
     s.frameSeen = body[FORK_OFF_FRAME_SEEN];
     if (s.frameSeen >= FORK_FRAME_COUNT) s.frameSeen = FORK_FRAME_COUNT - 1;
+  }
+  // The ritual's day and streak are whole or absent: a streak with no day is
+  // nobody's. The glow's key rides with them.
+  if (stored >= FORK_OFF_RIT_KEY + 4) {
+    s.ritDay = ckptRd32(body + FORK_OFF_RIT_DAY);
+    s.ritStreak = (uint16_t)(body[FORK_OFF_RIT_STREAK] | body[FORK_OFF_RIT_STREAK + 1] << 8);
+    s.ritBest = (uint16_t)(body[FORK_OFF_RIT_BEST] | body[FORK_OFF_RIT_BEST + 1] << 8);
+    s.ritKey = ckptRd32(body + FORK_OFF_RIT_KEY);
+    if (s.ritBest < s.ritStreak) s.ritBest = s.ritStreak;
   }
   out = s;
   return true;
@@ -356,6 +381,7 @@ static uint8_t natureLose(uint8_t v, bool offline) {
 
 void Pet::forkNatureTick(bool offline) {
   if (!forkFeatures() || isEgg() || sleeping) return;
+  forkRitualGlowTick(*this);   // the type ritual's glow (fork_ritual.h), any nature
   const uint8_t need = natureNeed(nature());
   if (need == NEED_NONE) return;
   gNatureMinutes++;
@@ -645,6 +671,8 @@ static void bannerPush(const char *l1, const char *l2) {
   snprintf(m.l1, sizeof(m.l1), "%s", l1);
   snprintf(m.l2, sizeof(m.l2), "%s", l2);
 }
+
+void forkBannerPush(const char *l1, const char *l2) { bannerPush(l1, l2); }
 
 bool forkBanner(const char **line1, const char **line2) {
   if (!forkFeatures()) return false;
@@ -2172,24 +2200,39 @@ uint8_t forkAccForSite(uint8_t site) {
   }
 }
 
+uint8_t forkAccCharmFor(uint8_t type) {
+  return type < TYPE_COUNT ? (uint8_t)(FORK_ACC_CHARM_FIRST + type) : FORK_ACC_NONE;
+}
+
 const char *forkAccName(uint8_t a) {
   if (a == FORK_ACC_NONE || a >= FORK_ACC_COUNT) return "";
+  if (a >= FORK_ACC_CHARM_FIRST) {
+    // "<TYPE> CHARM": the type's name is English in every language, as on
+    // every type chip in the game. Two buffers, so a caller may hold one name
+    // while asking for another.
+    static char buf[2][24];
+    static uint8_t k = 0;
+    k ^= 1;
+    snprintf(buf[k], sizeof(buf[k]), FT(FS_ACC_CHARM_FMT), typeName(a - FORK_ACC_CHARM_FIRST));
+    return buf[k];
+  }
   return FT((FStrId)(FS_ACC_BOW + a - FORK_ACC_BOW));
 }
 
 const char *forkAccHint(uint8_t a) {
   if (a == FORK_ACC_NONE || a >= FORK_ACC_COUNT) return "";
+  if (a >= FORK_ACC_CHARM_FIRST) return FT(FS_ACCHINT_CHARM);
   return FT((FStrId)(FS_ACCHINT_BOW + a - FORK_ACC_BOW));
 }
 
 bool forkAccOwned(uint8_t a) {
   if (a == FORK_ACC_NONE || a >= FORK_ACC_COUNT) return false;
-  return (forkData.st.accOwned >> (a - 1)) & 1;
+  return forkAccBit(forkData.st, a);
 }
 
 bool forkAccGive(uint8_t a) {
   if (!forkFeatures() || a == FORK_ACC_NONE || a >= FORK_ACC_COUNT || forkAccOwned(a)) return false;
-  forkData.st.accOwned |= (uint16_t)(1u << (a - 1));
+  forkAccBitSet(forkData.st, a);
   forkData.markDirty();
   forkFlush();
   bannerPush(FT(FS_ACC_NEW), forkAccName(a));
