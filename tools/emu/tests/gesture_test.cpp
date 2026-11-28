@@ -41,7 +41,8 @@ int uiTileNamed(const char *n);
 int uiTileIndex();
 int uiPetMidY();
 extern Pet pet;
-extern bool screenOff, menuOpen;
+extern bool screenOff, menuOpen, cardOpen;
+extern uint8_t dimStage;
 extern uint32_t confirmUntil, lastInteract;
 extern uint8_t choiceKind;
 void uiHeaderBand(int *top, int *bot);
@@ -159,6 +160,31 @@ int main() {
   shake();
   ck(forkReact(millis()) == FORK_REACT_NONE, "off: no reaction ever shows");
   ck(forkReactDx(millis()) == 0 && forkReactDy(millis()) == 0, "off: and nothing moves the creature");
+  // The board's panel visibly dims after 90 s idle, so the touch that wakes it
+  // does nothing else (touchOnlyWakes()). smaller_test holds the phone, which
+  // never draws the dim, to the opposite.
+  {
+    healthy();
+    cardOpen = false;
+    poll();
+    const auto swipeUp = [] {
+      down(233, 300);
+      for (int y = 270; y >= 150; y -= 30) move(233, y);
+      up();
+    };
+    swipeUp();
+    ck(cardOpen, "board: a swipe up on the pet screen opens the card");
+    cardOpen = false;
+    poll();
+    for (int i = 0; i < 95; i++) { emuAdvanceMs(1000); loop(); }
+    ck(dimStage > 0, "board: 95 s idle dims the panel");
+    swipeUp();
+    ck(!cardOpen, "board: the first swipe on a dimmed panel only wakes it");
+    swipeUp();
+    ck(cardOpen, "board: and the next one opens the card");
+    cardOpen = false;
+    poll();
+  }
 
   // ---- on: the phone ------------------------------------------------------------
   forkSetFeatures(true);

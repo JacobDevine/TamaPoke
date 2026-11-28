@@ -1982,6 +1982,14 @@ uint32_t lastRender = 0;
 // proteccion del AMOLED: atenuado por inactividad
 uint32_t lastInteract = 0;
 uint8_t dimStage = 0;        // 0 despierto, 1 atenuado (90s), 2 casi apagado (5min)
+// Whether a touch now only wakes the screen and does nothing else. On the board
+// a dimmed panel is visibly dim, so its first touch is spent waking it. The
+// phone never draws the dim steps (android_main.cpp blanks only at brightness
+// 0 and leaves dimming to the phone's own timeout), so swallowing there ate the
+// first gesture after 90 s idle with nothing on screen to say why -- "the swipe
+// up does not work sometimes". dimStage keeps running on the phone: it still
+// times the idle autosave and the idle frame rate. Every touch path asks this.
+bool touchOnlyWakes() { return screenOff || (gPanelRound && dimStage > 0); }
 
 // ---------------------------------------------------------------------------
 // BRIGHTNESS: the player's setting, and what the panel is actually showing.
@@ -2878,7 +2886,7 @@ void handleTouch() {
   // whole band above the square, so a stray tap there threw a session away.
   static bool gameFingerHit = false;
   if (uiTallFor(SCR_GAME) && uiCurrentScreen() == SCR_GAME) {
-    if (pressed && !wasPressed && dimStage == 0 && !screenOff) {
+    if (pressed && !wasPressed && !touchOnlyWakes()) {
       gameFingerHit = gamePress(x, y);
       if (gameFingerHit) lastInteract = millis();
     }
@@ -2905,7 +2913,7 @@ void handleTouch() {
   // is then answered as an ordinary tap.
   static bool scrubFinger = false;
   static int16_t scrubX0 = 0, scrubY0 = 0, scrubXl = 0, scrubYl = 0;
-  const bool scrubbing = forkScrubActive() && uiCurrentScreen() == SCR_MAIN && !screenOff && dimStage == 0;
+  const bool scrubbing = forkScrubActive() && uiCurrentScreen() == SCR_MAIN && !touchOnlyWakes();
   if (scrubbing || scrubFinger) {
     if (pressed) {
       const int16_t sx = (int16_t)(x - (int)beh.x), sy = (int16_t)(y - uiSceneOy() - PET_GROUND);
@@ -2954,7 +2962,7 @@ void handleTouch() {
     rimA0 = uiRimAngle(x, y);
     rimSteps = 0;
     rimMoved = false;
-    swallowGesture = (dimStage > 0) || screenOff || transferMode();  // waking or mid-transfer: no action
+    swallowGesture = touchOnlyWakes() || transferMode();  // waking or mid-transfer: no action
     uiScrollGrab(x, y, swallowGesture);           // a rectangle's list: catch a fling, maybe scroll
     uiMenuPullGrab(x, y, swallowGesture);         // the phone's pull-down menu, maybe
     forkStrokeBegin(x, y);   // ANDROID FORK: a stroke or a tickle (fork.h section 9); only tracks
@@ -4782,7 +4790,7 @@ bool uiSwipePage(int dir) {
 // uiSwipePage(). The wake rules are the finger's: a press that wakes a dimmed
 // or dark panel does nothing else, and nothing happens mid-transfer.
 void uiBackKey() {
-  const bool swallow = (dimStage > 0) || screenOff || transferMode();
+  const bool swallow = touchOnlyWakes() || transferMode();
   if (screenOff) pet.setScreenOff(false);
   screenOff = false;
   lastInteract = millis();

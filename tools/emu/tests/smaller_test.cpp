@@ -33,6 +33,8 @@ extern Pet pet;
 extern Arduino_Canvas *gfx;
 extern int16_t gPanelH, gInsetTop, gInsetBot, gGfxOriginY, gFrameSquareY;
 extern bool gPanelRound, playerOpen, menuOpen, helpOpen;
+extern bool cardOpen;
+extern uint8_t dimStage;
 extern uint8_t playerPage, helpPage;
 extern uint32_t bathUntil, choiceUntil;
 extern uint8_t choiceKind;
@@ -672,6 +674,32 @@ int main() {
     }
     leaveSpeed();
     CHECK(over == 0, "no reaction-test target spawns over the HUD (%d of 2000)", over);
+  }
+
+  // ---- the phone draws no dim, so no touch is spent waking it ----
+  // After 90 s idle the board dims and its next touch only wakes the panel. The
+  // phone never shows the dim, so that rule ate the first gesture after 90 s:
+  // "the swipe up does not work sometimes". touchOnlyWakes() keeps the board's
+  // rule on the board only; gesture_test holds the board to it.
+  {
+    emuSetClockPaused(true);
+    cardOpen = false;
+    healthyPet();
+    pet.hygiene = 80;
+    step(5);
+    CHECK(!strcmp(scr(), "main") && !pet.isEgg() && !forkScrubActive(),
+          "dim: starting on the pet screen, nothing over it (%s)", scr());
+    for (int i = 0; i < 95; i++) step(1, 1000);
+    CHECK(dimStage > 0, "dim: 95 s idle still counts as dimmed on the phone (it times the autosave)");
+    drag(233, 700, 233, 420);
+    CHECK(cardOpen, "dim: and yet the first swipe up after it opens the card");
+    cardOpen = true;   // on its own, whatever the swipe above did
+    step(3);
+    for (int i = 0; i < 95; i++) step(1, 1000);
+    CHECK(cardOpen && dimStage > 0, "dim: idle again, on the card");
+    uiBackKey();
+    step(3);
+    CHECK(!cardOpen, "dim: and the first Back closes it");
   }
 
   printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
