@@ -134,6 +134,7 @@ public class MainActivity extends SDLActivity {
             pendingInstall = null;
             try { startActivity(pi); } catch (Exception e) { Log.e(TAG, "update: no install prompt", e); }
         }
+        if (updater != null) updater.onResume();
         if (stepsLive == null) stepsLive = new Steps.Live(this);
         stepsLive.start();
         weather().resume();

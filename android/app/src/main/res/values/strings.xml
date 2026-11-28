@@ -22,4 +22,5 @@
     <string name="update_no">Not now</string>
     <string name="update_downloading">Downloading the update. Android will ask you to install it when it is done.</string>
     <string name="update_failed">The update could not be downloaded or installed. Nothing was changed.</string>
+    <string name="update_needs_permission">TamaPoke needs permission to install apps for the update. It will be offered again tomorrow.</string>
 </resources>

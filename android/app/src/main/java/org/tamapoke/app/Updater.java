@@ -57,8 +57,9 @@ import java.util.regex.Pattern;
 // appears. The download goes to the cache, its SHA-256 is checked against the
 // digest GitHub publishes for the asset (and its length against the asset's
 // size), and it is handed to PackageInstaller -- Android then shows its own
-// install prompt, which a sideloaded app can never skip. The first time,
-// Android also asks the player to allow TamaPoke to install apps.
+// install prompt, which a sideloaded app can never skip. The first time, the
+// player is sent to allow TamaPoke to install apps BEFORE the download (see
+// start()), because granting it mid-install aborts that install.
 //
 // The save is untouched: an update keeps the app's data, and the game flushes
 // its save when it goes to the background, which the install prompt causes.
@@ -197,7 +198,7 @@ final class Updater {
         new AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(c.getString(R.string.update_title))
             .setMessage(c.getString(R.string.update_message, r.name, mb))
-            .setPositiveButton(c.getString(R.string.update_yes), (d, w) -> download(r, lang))
+            .setPositiveButton(c.getString(R.string.update_yes), (d, w) -> start(r, lang))
             .setNegativeButton(c.getString(R.string.update_no),
                 (d, w) -> prefs().edit().putLong("skipped", r.code).apply())
             .show();
@@ -205,6 +206,42 @@ final class Updater {
 
     private void toast(int lang, int id) {
         main.post(() -> Toast.makeText(act, inLang(lang).getString(id), Toast.LENGTH_LONG).show());
+    }
+
+    // Android lets an app install others only once the player has allowed it,
+    // and asking for that in the middle of an install ABORTS the install (seen
+    // on the S24: "INSTALL_FAILED_ABORTED: User rejected permissions"). So it is
+    // asked first, before 300 MB is downloaded, and the download starts when the
+    // player comes back from that settings page having allowed it.
+    private Release afterPermission;
+    private int afterPermissionLang;
+
+    private boolean mayInstall() {
+        return Build.VERSION.SDK_INT < 26 || act.getPackageManager().canRequestPackageInstalls();
+    }
+
+    private void start(final Release r, final int lang) {
+        if (mayInstall()) { download(r, lang); return; }
+        afterPermission = r;
+        afterPermissionLang = lang;
+        Intent i = new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                              android.net.Uri.parse("package:" + act.getPackageName()));
+        try {
+            act.startActivity(i);
+        } catch (Exception e) {
+            Log.e(TAG, "update: no settings page for installing apps", e);
+            afterPermission = null;
+            toast(lang, R.string.update_needs_permission);
+        }
+    }
+
+    // MainActivity.onResume: back from the settings page.
+    void onResume() {
+        Release r = afterPermission;
+        if (r == null) return;
+        afterPermission = null;
+        if (mayInstall()) download(r, afterPermissionLang);
+        else toast(afterPermissionLang, R.string.update_needs_permission);
     }
 
     private void download(final Release r, final int lang) {

@@ -19,4 +19,5 @@
     <string name="update_no">Non ora</string>
     <string name="update_downloading">Download dell\'aggiornamento in corso. Al termine Android ti chiederà di installarlo.</string>
     <string name="update_failed">Non è stato possibile scaricare o installare l\'aggiornamento. Non è cambiato nulla.</string>
+    <string name="update_needs_permission">Per aggiornarsi TamaPoke deve poter installare app. L\'aggiornamento verrà riproposto domani.</string>
 </resources>
