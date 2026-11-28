@@ -92,8 +92,8 @@ void uiBtlCellRect(int i, int *x, int *y, int *w, int *h);
 void uiBtlBackRect(int *x, int *y, int *w, int *h);
 extern bool battleOpen, movePickOpen, playerOpen;
 extern uint8_t movePickSlot, playerPage, cardPage;
-int uiStackPer();
-int uiStackOy(int k, int per);
+int uiStackPageOy(uint8_t page);
+float uiStackScrollPos();
 void uiPlayerTallAvatar(int *x, int *y);
 int uiMoveRowY(int i);
 int uiGymRegions();
@@ -537,36 +537,81 @@ int main() {
   }
   CHECK(!menuOpen && cardOpen && cardPage == 1, "the menu's STATS tile answers at its lower-left corner");
 
-  // The creature card stacks its board pages. cardPage keeps its BOARD
-  // meaning, so STATS (page 1) is on the first view, under the profile.
+  // The creature card stacks its board pages as ONE column, each page cut to
+  // the rows it draws. cardPage keeps its BOARD meaning: the page at the top.
   gfx->frameReady = false;
   pump(5);
   CHECK(gfx->frameReady && gFrameSquareY == -1 && uiTall(), "the card is full height");
-  const int per = uiStackPer();
-  CHECK(per >= 2, "a 1010-tall canvas stacks at least two card pages (%d)", per);
-  CHECK(uiRimPage() == 0 && uiRimPages() == (4 + per - 1) / per,
-        "STATS shares the first view, and the card has fewer views (%u of %u)", uiRimPage(), uiRimPages());
-  scrollToView(1);
-  CHECK(cardOpen && cardPage == per, "scrolling a whole view down shows the next pages (cardPage %u)", cardPage);
-  // The moves page is now the TOP section: each row answers in its own place.
-  // Aimed near each row's LOWER edge and checked by slot: the top section's
-  // offset is smaller than a row, so a centred tap would land in the right row
-  // even with the section offset forgotten -- passing by coincidence.
+  {
+    // scrolled as far toward STATS as the column goes: its title is on screen
+    int bt, bb;
+    uiScrollBandRect(&bt, &bb);
+    const int sy = uiStackPageOy(1) + 60;
+    CHECK(cardPage == 1 && uiStackScrollPos() > 0 && sy > bt && sy < bb,
+          "opened at STATS, the card scrolls to it (pos %.0f, STATS at %d)", uiStackScrollPos(), sy);
+  }
+  cardPage = 0;
+  pump(3);
+  CHECK(uiStackScrollPos() == 0 && uiRimPage() == 0 && uiRimPages() == 4,
+        "back at the profile, the column is at its top (pos %.0f, %u of %u)", uiStackScrollPos(), uiRimPage(), uiRimPages());
+  // THE POINT OF THE COLUMN: no wide blank band between two pages. A page
+  // drawn for the round glass leaves ~60-90 px empty above and below its
+  // content; stacked whole, that put 100+ px between every two pages.
+  {
+    int bt, bb;
+    CHECK(uiScrollBandRect(&bt, &bb), "the card scrolls");
+    const uint16_t *fb = gfx->buffer();
+    const uint16_t bg = fb[(size_t)(bt + 2) * 466 + 2];
+    int first = -1, last = -1, run = 0, worst = 0;
+    (void)bg;
+    for (int r = bt; r < bb; r++) {
+      // one colour across the row is blank: the page colour, or the hairline
+      // between two pages, which would otherwise split a wide gap in two
+      bool blank = true;
+      const uint16_t c0 = fb[(size_t)r * 466 + 90];
+      for (int x = 90; x < 420 && blank; x++) blank = fb[(size_t)r * 466 + x] == c0;   // clear of the back arrow
+      if (blank) { run++; continue; }
+      if (first >= 0 && run > worst) worst = run;
+      if (first < 0) first = r;
+      last = r;
+      run = 0;
+    }
+    CHECK(first >= 0 && worst <= 60, "no blank band over 60 px between the card's pages (%d px, rows %d..%d)", worst, first, last);
+  }
+  // A drag moves the column by the finger, and the page variable follows it.
+  {
+    const float p0 = uiStackScrollPos();
+    held(233, 700, 233, 400);
+    const float p1 = uiStackScrollPos();
+    CHECK(cardOpen && p1 - p0 > 250 && p1 - p0 < 300, "a 300 px drag scrolls the card about that far (%.0f)", p1 - p0);
+    CHECK(cardPage == uiRimPage(), "the page variable follows the scroll (%u, %u)", cardPage, uiRimPage());
+  }
+  // Every move row answers in its own place, wherever the column put the
+  // moves page. Aimed near each row's LOWER edge and checked by slot: a centred
+  // tap would land in the right row even with a small offset forgotten.
   for (int i = 0; i < 4; i++) {
     movePickOpen = false;
     cardOpen = true;
-    cardPage = per;
+    cardPage = 2;
     pump(3);
-    click(233, uiStackOy(0, per) + uiMoveRowY(i) + 45);
+    click(233, uiStackPageOy(2) + uiMoveRowY(i) + 45);
     CHECK(movePickOpen && movePickSlot == i, "move row %d on the stacked moves page opens slot %d (%d)",
           i, i, movePickOpen ? movePickSlot : -1);
   }
   movePickOpen = false;
+  cardOpen = true;
+  cardPage = 2;
   pump(3);
-  // ...and the same spot one section down is the progress page, which has no
-  // buttons: like any dead spot on a card, it closes it.
-  click(233, uiStackOy(1, per) + uiMoveRowY(0) + 25);
-  CHECK(!cardOpen && !movePickOpen, "the progress section's matching spot is not a move row");
+  // ...and the same spot on the progress page, under it, has no buttons: like
+  // any dead spot on a card, it closes it.
+  {
+    const int y = uiStackPageOy(3) + uiMoveRowY(0) + 25;
+    int bt, bb;
+    uiScrollBandRect(&bt, &bb);
+    CHECK(y > bt && y < bb, "the progress page is on screen under the moves (%d)", y);
+    click(233, y);
+    CHECK(!cardOpen && !movePickOpen, "the progress section's matching spot is not a move row");
+  }
 
   // Back is a downward drag, in canvas coordinates (android_main.cpp's).
   cardOpen = true; cardPage = 0;
@@ -584,9 +629,14 @@ int main() {
   uiPlayerTallAvatar(&ax, &ay);
   click(ax, ay);
   CHECK(playerOpen && pet.avatar != av, "the avatar answers where the overview draws it");
-  scrollToView(1);
-  CHECK(playerOpen && uiRimPage() == 1 && playerPage >= uiGymRegions(),
-        "scrolling a view down reaches the medals (page %u)", playerPage);
+  {
+    int bt, bb;
+    CHECK(uiScrollBandRect(&bt, &bb), "the player card scrolls");
+    held(233, 800, 233, 200);
+    held(233, 800, 233, 200);
+    CHECK(playerOpen && uiStackScrollPos() > 0 && uiStackPageOy(uiGymRegions()) < bb - 100,
+          "scrolling down brings up the medals (pos %.0f)", uiStackScrollPos());
+  }
   click(ax, ay);
   CHECK(!playerOpen && pet.avatar != av, "the avatar spot does nothing past the overview (it backs out)");
 
@@ -1462,7 +1512,26 @@ int main() {
     pump(2);
     cardOpen = true; cardPage = 0;
     pump(3);
-    splices("the creature card");
+    // The card is one column scrolled by the pixel, never two views spliced:
+    // after a drag the frame is the one before it moved up by the scroll.
+    {
+      int bt, bb;
+      CHECK(uiScrollBandRect(&bt, &bb), "the creature card scrolls");
+      std::vector<uint16_t> before(gfx->buffer(), gfx->buffer() + (size_t)466 * H);
+      const float p0 = uiStackScrollPos();
+      held(233, 600, 233, 450);
+      const int d = (int)(uiStackScrollPos() - p0);
+      int rows = 0, match = 0;
+      for (int r = bt; r + d < bb; r += 3) {
+        rows++;
+        bool same = true;
+        for (int x = 90; x < 466 - 20 && same; x++)
+          same = gfx->buffer()[(size_t)r * 466 + x] == before[(size_t)(r + d) * 466 + x];
+        match += same;
+      }
+      // the creature's sprite animates, so not every row; nearly all
+      CHECK(d > 100 && match * 10 >= rows * 9, "the creature card moves up %d px as one piece (%d of %d rows)", d, match, rows);
+    }
     cardOpen = false;
     pump(2);
 
@@ -1476,19 +1545,17 @@ int main() {
     uiTileGo(T_MEDALS);
     pump(3);
     CHECK(medalsOpen && uiTall() && gFrameSquareY == -1, "the medals screen is full height");
-    const int mper = uiStackPer();
-    CHECK(uiRimPages() == (3 + mper - 1) / mper, "its three pages stack into %u views", uiRimPages());
-    splices("the medals screen");
-    uiRimSetView(0);
-    pump(2);
-    scrollToView(1);
-    CHECK(medalsOpen && medalsPage == mper, "scrolling a view down reaches the steps page (page %u)", medalsPage);
-    // The steps page's button answers where the stacked section draws it...
+    CHECK(uiRimPages() >= 3, "its pages stack into one column (%u)", uiRimPages());
+    held(233, 800, 233, 300);
+    CHECK(medalsOpen && medalsPage >= 1, "scrolling down moves through the pages (page %u)", medalsPage);
+    medalsPage = 2;   // the steps page, scrolled to the top
+    pump(3);
+    // The steps page's button answers where the column draws it...
     asks = 0;
-    click(233, uiStackOy(0, mper) + 78 + 25);
+    click(233, uiStackPageOy(2) + 78 + 25);
     CHECK(medalsOpen && asks == 1, "the stacked steps page's button asks for the permission (%d)", asks);
     // ...and a dead spot still backs out, as on the board.
-    click(233, uiStackOy(0, mper) + 250);
+    click(233, uiStackPageOy(2) + 250);
     CHECK(!medalsOpen, "a dead spot on the stacked medals screen backs out");
     gForkHost = ForkHost();
     forkSetFeatures(false);

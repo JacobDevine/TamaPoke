@@ -30,6 +30,21 @@ the original plan.
 
 ## Log, screen by screen
 
+**Later (2026-11-28): the stacked screens are one column.** The creature
+card, the medals and the player card used to stack the board's pages in fixed
+330 px sections, a view at a time. A page drawn for the round glass leaves
+60-90 px empty above and below its content, so there were 100+ px gaps between
+pages and a larger one at each view's seam. Each page is now measured from the
+rows it actually draws (`stackProbe()`), laid end to end 28 px apart, and
+scrolled by the pixel (`renderStackColumn()`). Draw and tap read the same
+cached layout (`uiStackLocate()`). The page variable still holds a board page:
+the one at the top, and setting it scrolls that page into view. The fork's
+EVOLUTION page puts its content right under the title on the phone instead of
+centring it on the disc. `tall_test` fails on any blank band over 60 px
+between the card's pages; a 120 px gap and taps that ignore the page offset
+were each checked to fail. All board shots are byte-identical (`game` is
+timing-flaky, like `battleanim`).
+
 Phases 1-3 are built and checked on a Galaxy S24 Ultra (SM-S928B):
 
 - **Phase 1** done. All 47 board screenshots compared pixel for pixel before
