@@ -13,7 +13,7 @@
 // index in all six rows of FORK_STRINGS. ASCII only, in every language -- the
 // bitmap font has no accents. fork_test checks both.
 
-enum FStrId : uint8_t {
+enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once merged
   FS_NEEDS_BOND,     // evolution is ready apart from bond (Phase 2)
   // The natures, in NATURE_* order (fork.h). natureName() indexes from here.
   FS_NAT_EASYGOING,
@@ -182,6 +182,47 @@ enum FStrId : uint8_t {
   FS_RAID_R_VERSION, FS_RAID_R_FULL, FS_RAID_R_STARTED, FS_RAID_R_GONE, FS_RAID_R_SILENT,
   FS_RAID_OK,
   FS_ADV_ENDED,         // the KEEP's heading after a GIVE UP (yours or the host's)
+  // Phase 11: card frames (fork.h section 16).
+  FS_FRAME_NEW,         // the banner's first line (at most 23)
+  FS_FRAME,             // the player card chip's label (at most 10)
+  // Names, FORK_FRAME_* order from NONE (at most 12).
+  FS_FRAME_NONE, FS_FRAME_BRONZE, FS_FRAME_SILVER, FS_FRAME_GOLD, FS_FRAME_CRYSTAL,
+  FS_FRAME_MASTER,
+  FS_FRAME_NEXT_FMT,    // "NEXT AT %u", the next frame's Pokedex count (at most 20)
+  // Phase 11: the scrub (section 17).
+  FS_SCRUB_SAY,         // the pet screen's status line while scrubbing (at most 24)
+  // Phase 11: the help (section 18).
+  FS_HELP,              // the menu's button (at most 10)
+  FS_HELP_GESTURES,     // the first page's title (at most 16)
+  // FORK_HELP_PAGES pages of FORK_HELP_LINES lines (each at most 30), page by
+  // page: the gestures, then the tiles in axis order.
+  FS_HELP_0_0, FS_HELP_0_1, FS_HELP_0_2, FS_HELP_0_3, FS_HELP_0_4,
+  FS_HELP_1_0, FS_HELP_1_1, FS_HELP_1_2, FS_HELP_1_3, FS_HELP_1_4,
+  FS_HELP_2_0, FS_HELP_2_1, FS_HELP_2_2, FS_HELP_2_3, FS_HELP_2_4,
+  FS_HELP_3_0, FS_HELP_3_1, FS_HELP_3_2, FS_HELP_3_3, FS_HELP_3_4,
+  FS_HELP_4_0, FS_HELP_4_1, FS_HELP_4_2, FS_HELP_4_3, FS_HELP_4_4,
+  FS_HELP_5_0, FS_HELP_5_1, FS_HELP_5_2, FS_HELP_5_3, FS_HELP_5_4,
+  FS_HELP_6_0, FS_HELP_6_1, FS_HELP_6_2, FS_HELP_6_3, FS_HELP_6_4,
+  FS_HELP_7_0, FS_HELP_7_1, FS_HELP_7_2, FS_HELP_7_3, FS_HELP_7_4,
+  // The type ritual (fork_ritual.h, section 19) and its charms (section 14).
+  FS_ACC_CHARM_FMT,     // "%s CHARM", a type name in it (at most 16 filled)
+  FS_ACCHINT_CHARM,     // how a charm is earned (at most 24)
+  FS_CHARMS,            // the charms page's title (at most 16)
+  FS_RIT_DONE,          // the banner's first line (at most 23)
+  FS_RIT_GLOW,          // ...and its second (at most 23)
+  FS_RIT_STREAK_FMT,    // "STREAK: %u DAYS!", a gift's banner (at most 23 filled)
+  FS_RIT_TIMEOUT,       // the time ran out (at most 23)
+  FS_RIT_AGAIN,         // ...it can be tried again (at most 23)
+  FS_RIT_CARD_FMT,      // "STREAK %u  BEST %u" on the charms page (at most 24 filled)
+  FS_RIT_DONE_TODAY,    // the charms page: done today (at most 24)
+  FS_RIT_TODO,          // ...not yet (at most 24)
+  // The rituals' names, PkType order (at most 16), then what each asks (at most 24).
+  FS_RIT_NAME_0, FS_RIT_NAME_1, FS_RIT_NAME_2, FS_RIT_NAME_3, FS_RIT_NAME_4, FS_RIT_NAME_5,
+  FS_RIT_NAME_6, FS_RIT_NAME_7, FS_RIT_NAME_8, FS_RIT_NAME_9, FS_RIT_NAME_10, FS_RIT_NAME_11,
+  FS_RIT_NAME_12, FS_RIT_NAME_13, FS_RIT_NAME_14, FS_RIT_NAME_15, FS_RIT_NAME_16, FS_RIT_NAME_17,
+  FS_RIT_SAY_0, FS_RIT_SAY_1, FS_RIT_SAY_2, FS_RIT_SAY_3, FS_RIT_SAY_4, FS_RIT_SAY_5,
+  FS_RIT_SAY_6, FS_RIT_SAY_7, FS_RIT_SAY_8, FS_RIT_SAY_9, FS_RIT_SAY_10, FS_RIT_SAY_11,
+  FS_RIT_SAY_12, FS_RIT_SAY_13, FS_RIT_SAY_14, FS_RIT_SAY_15, FS_RIT_SAY_16, FS_RIT_SAY_17,
   FS_COUNT
 };
 

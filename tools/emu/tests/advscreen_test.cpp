@@ -98,6 +98,18 @@ static void fightOut(bool winIt) {
   }
 }
 
+// A screen that is only being LOOKED AT asks for no sound. The run's screens
+// build their creatures by hatching a scratch Pet, and hatch() used to play the
+// hatch jingle and the medal fanfare -- six of them a frame on the loan screen,
+// queued back to back, which is what the ear heard as piercing "music" that
+// followed the player off the screen. Counted against the real sketch's render.
+extern int g_emuSfxCount;
+static bool silentWhileShown(int frames) {
+  const int before = g_emuSfxCount;
+  for (int i = 0; i < frames; i++) { emuAdvanceMs(100); render(); }
+  return g_emuSfxCount == before;
+}
+
 static uint16_t creatures() {
   return (uint16_t)(party.count() + party.boxCount());
 }
@@ -147,6 +159,7 @@ int main() {
   ck(gAdv.phase == ADV_LOAN && gAdv.diff == RAID_NORMAL && forkData.st.coins == 100,
      "START begins a normal run, free, at the loan");
   ck(flushes(), "the loan flushes");
+  ck(silentWhileShown(20), "the loan screen makes no sound while it is only shown");
 
   tapRect(R_LOAN, 2);
   ck(gAdv.phase == ADV_DOOR && gAdv.seat[0].dex == gAdv.loan[2].dex, "tapping the third loan takes it");
@@ -155,6 +168,7 @@ int main() {
   tapRect(R_DOOR, 1);
   ck(gAdv.phase == ADV_FIGHT && gAdv.battle.boss.mon.dex == behind.dex, "tapping the right door fights what is behind it");
   ck(flushes(), "the fight flushes");
+  ck(silentWhileShown(20), "nor does the fight");
 
   {
     const uint16_t turn = gAdv.battle.turn;
@@ -170,6 +184,7 @@ int main() {
   ck(flushes(), "the catch flushes");
   tapRect(R_TWO, 0);   // the same finger, still tapping
   ck(gAdv.phase == ADV_CATCH, "a tap straight after the fight does not answer the catch");
+  ck(silentWhileShown(20), "nor the catch");
   emuAdvanceMs(1000);
   tapRect(R_TWO, 0);
   ck(gAdv.phase == ADV_DOOR && gAdv.seat[0].dex == gAdv.caught[0].dex, "SWAP takes the catch");

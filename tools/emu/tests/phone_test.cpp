@@ -218,7 +218,10 @@ int main() {
 
   // ---- the forecast is syncClock()'s first minute of need ----
   {
-    const uint8_t vals[] = { 100, 61, 30, 26, 25, 24, 15 };
+    // 5: under what two minutes of sleep restores (12), so a creature put to
+    // bed worn out is in the sweep. Every value here used to be 15 or more,
+    // which is how a "Worn out..." reminder for a sleeping creature went unseen.
+    const uint8_t vals[] = { 100, 61, 30, 26, 25, 24, 15, 5 };
     int some = 0, none = 0, wrong = 0, named[4] = { 0, 0, 0, 0 };
     const StrId msgs[] = { S_HUNGRY, S_NEEDS_BATH, S_EXHAUSTED, S_SAD };
     // What the creature says after `mins` away, as if awake: statusMsg() itself.
@@ -239,7 +242,11 @@ int main() {
           if (m > 0) {
             some++;
             for (int i = 0; i < 4; i++) named[i] += which == msgs[i];
-            const char *at = sayAfter(v, asleep, age, (uint32_t)m);
+            // Asleep, held to the earliest a reminder can be POSTED: energy is
+            // still under the line at minute 2 and back over it by then, and
+            // the reminder must describe the creature it arrives about.
+            const uint32_t at_m = asleep && m < REMIND_MIN_MINUTES ? REMIND_MIN_MINUTES : (uint32_t)m;
+            const char *at = sayAfter(v, asleep, age, at_m);
             const char *before = m > 2 ? sayAfter(v, asleep, age, (uint32_t)m - 1) : T(S_HAPPY);
             if (which == STR_COUNT || strcmp(at, T(which)) || strcmp(before, T(S_HAPPY))) {
               if (wrong++ < 5)
@@ -249,13 +256,15 @@ int main() {
           } else {
             none++;
             const uint32_t spans[] = { 2, 60, 600, (uint32_t)CLOCK_MAX_OFFLINE_MINS };
-            for (uint32_t sp : spans)
+            for (uint32_t sp : spans) {
+              if (asleep && sp < REMIND_MIN_MINUTES) sp = REMIND_MIN_MINUTES;   // as above
               if (strcmp(sayAfter(v, asleep, age, sp), T(S_HAPPY))) {
                 if (wrong++ < 5)
                   printf("      %u/%u/%u/%u asleep %d: no forecast, but '%s' after %u min\n",
                          f, h, e, j, asleep, sayAfter(v, asleep, age, sp), sp);
                 break;
               }
+            }
           }
         }
     printf("      %d states forecast a need (food %d, bath %d, energy %d, joy %d), %d never\n",
@@ -284,6 +293,17 @@ int main() {
        "hygiene and joy run out together: the bath is named, statusMsg()'s order");
     stage(100, true, 600);
     ck(needAfterMinutes(pet) == -1, "asleep: never (the floors are 30, 35 and 45)");
+    // Put to bed worn out: no "Worn out..." reminder about a creature resting.
+    const uint8_t spent[4] = { 100, 100, 5, 100 };
+    stage4(spent, true, 600);
+    ck(needAfterMinutes(pet, &which) == -1, "put to bed at energy 5: no reminder (sleep restores it)");
+    stage4(spent, false, 600);
+    ck(needAfterMinutes(pet, &which) == 2 && which == S_EXHAUSTED,
+       "...but left awake at energy 5, it is worn out (the rule is sleep, not the number)");
+    const uint8_t spentHungry[4] = { 10, 100, 5, 100 };
+    stage4(spentHungry, true, 600);
+    ck(needAfterMinutes(pet, &which) == 2 && which == S_HUNGRY,
+       "asleep, worn out AND hungry: the hunger is still reported"); 
     stage(100, false, 600);
     pet.ceremony = CER_FAREWELL;
     ck(needAfterMinutes(pet) == -1, "during a farewell: never");

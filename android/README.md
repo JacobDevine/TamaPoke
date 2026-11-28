@@ -69,7 +69,9 @@ one at a time; `uiScreenTall()` is the one table of which:
   bigger, with the physics and their timing unchanged. A hit lands at
   touch-down and buzzes (`MainActivity.haptic()`, the vibrator's CLICK; not
   `performHapticFeedback`, which is silent when the phone's touch vibration is
-  off); a miss does nothing, and the back arrow leaves.
+  off); a miss does nothing, and the back arrow or the system Back leaves. A
+  swipe does NOT: a missed tap that slid toward the next target lifted as one
+  and closed the game mid-session, which read as a crash.
 - **Any screen not converted** draws in a 466 square centred on the canvas
   (none is, today; this is the fallback for one upstream adds). Menu
   screens fill the whole canvas with their page colour (`uiPanelBg()`); the
@@ -247,7 +249,9 @@ two run out in the same minute it names the one the game would, in
 - Not at night: due inside the night window (`NIGHT_START`..`NIGHT_END`), it
   waits for the window's end.
 - None while asleep (every floor is over the line), for an egg, or in a
-  farewell.
+  farewell. Asleep, low energy is not a need at all: sleep is restoring it, 6
+  a minute, and counting it sent "Worn out..." about a creature put to bed
+  tired, delivered once it had already rested.
 - The alarm is exact (`setExactAndAllowWhileIdle`, `USE_EXACT_ALARM`, granted
   at install on Android 13+). The first build used an inexact one, which Android
   may deliver ~15 minutes late; with the old 20-minute floor a hungry creature's
@@ -704,6 +708,169 @@ and its prefix rule, every source, wearing across creatures and a reload, the
 head anchor, the drawing on the pet screen (only on the head, and exactly the
 bare picture again once taken off) and the wardrobe's taps. Each guard was
 negative-checked by breaking the code.
+
+### Card frames
+
+A border round the player card's header (the avatar, the name and the three
+lines under it), unlocked by the Pokedex count. Looks only.
+
+| Frame | Registered |
+|---|---|
+| NONE | always |
+| BRONZE | 25 |
+| SILVER | 100 |
+| GOLD | 250 |
+| CRYSTAL | 500 |
+| MASTER | every species (`DEX_COUNT`, 1025) |
+
+**The FRAME chip** sits under the header, across the card's width, with a
+swatch and what the next frame needs ("NEXT AT 250"). A tap moves to the next
+open frame, wrapping through NONE; a locked one is never offered. The badge
+rows moved down by the chip's height to make room.
+
+**Unlocked is derived, not stored**: a frame is open while the count reaches
+it, so there is nothing to migrate or get out of step. Only the choice is
+stored, and 0 (never chosen) shows the best open frame, so a player who never
+touches the chip always shows their best. A choice that is no longer open (an
+older save restored) shows the best open one instead. The best frame newly
+open is announced once with a NEW CARD FRAME! banner, checked every 30 s and
+on coming back to the app: a save that already has 300 registered hears about
+GOLD once, not BRONZE, SILVER and GOLD.
+
+The fork record grew by 2 bytes at its end (`FORK_OFF_FRAME`,
+`FORK_OFF_FRAME_SEEN`); a record from before this reads as "the best open" and
+nothing announced.
+
+### The scrub
+
+The BATH button starts a scrub instead of washing at once: 3 to 9 dirt spots
+(more the dirtier the creature) sit on its own pixels, and rubbing a finger
+across them wipes them off, one point of dirt for each pixel the finger moves
+within 34 px of a spot (100 a spot). The creature stands still meanwhile, and
+the status line says "Rub off the dirt!".
+
+- **Every spot gone** runs upstream's bath exactly: the bubbles, the pose,
+  hygiene to 100, the poops cleared and its bond point. On top of that, 4 joy,
+  inside the same daily cap as strokes and tickles.
+- **Stopped early**, by a tap off the creature, 20 s passing or leaving the pet
+  screen: hygiene rises by the share wiped of what it lacked (half the dirt
+  from hygiene 40 gives 70). No bond, and the poops stay.
+
+While a scrub runs it takes every finger on the pet screen, so a wide rub is
+never read as a swipe to the next tab or as a stroke. A finger that began on
+the scrub stays the scrub's until it lifts, even if the last spot goes under
+it; the first version handed the rest of that rub to the gesture code, which
+read it as a swipe up and opened the card. The one exception is a TAP on the
+evolve, farewell or runaway button, which is drawn over the creature: it stops
+the scrub (paying what was wiped) and is answered. Swallowing it let a player
+scrub on "behind" an evolve button that did nothing. The board keeps its
+instant bath.
+
+### The help
+
+One page per tab on the tile axis, saying what each gesture does there, after
+a first page on the gestures that work everywhere: eight pages, five lines
+each, in all seven languages. It is a paged screen like the others: a tap or a
+swipe up turns the page, a swipe down on the first page or Back closes it, and
+a tap on the last page closes it.
+
+- **From the menu:** a HELP tile beside RETIRE in the pull-down shade (RETIRE
+  takes the left half). It opens on the pet's page, which is where the shade
+  is pulled from.
+- **Once by itself** when a new save picks its starter, on the gestures page.
+  An existing save is never shown it unasked: the trigger is choosing the
+  starter, which it has already done. Seen is a flag in the fork record
+  (`FORK_FLAG_HELP_SEEN`).
+
+The pages use the tabs' own names, and `smaller_test` fails if the help's
+order of tiles ever disagrees with the tab bar's, so a tile always opens on
+its own page. The square board never shows it: its menu has no room for the
+tile and its first run is upstream's.
+
+`smaller_test` covers all three: the strings in seven languages, the frame
+rules, the record and its prefix rule, the chip's tap, real fingers winning a
+scrub (with rubs wider than a tab swipe) and abandoning one, the time limit,
+leaving the screen, the creature standing still, the board's instant bath,
+the help opened by a starter tap and by the menu tile, paging, closing, and
+RETIRE still being RETIRE. Nine guards were broken on purpose and each failed
+it. The type minigame the plan listed was already upstream's: the training
+sheet's type quiz.
+
+### The type ritual
+
+Once a day the creature wants a little ritual that belongs to its type. A
+sparkle in its type's colour waits at its left, half way up; tapping it starts
+the day's ritual. The creature steps to the middle and stands still, the
+header says what to do, and the ritual's name, its progress and a 45 s clock
+sit under the header. Each type has its own:
+
+| Type | Ritual | What you do |
+|---|---|---|
+| Normal | Play fetch | flick the ball away; it is brought back, four times |
+| Fire | Stoke the flame | flick up to stoke; keep the heat in the green band 5 s, past 100 it flares and loses ground |
+| Water | Bubble bath | pop 10 rising bubbles |
+| Electric | Charge up | rub it fast (slow rubbing charges nothing) until the battery is full; it leaks meanwhile |
+| Grass | Water it | hold the can over its head 4 s; a flower grows there |
+| Ice | Snow friend | pat the snow pile 12 times into a snowman |
+| Fighting | Sparring | hit the pad that lights, 8 times; the dark one or a slow hit is a miss |
+| Poison | Stir the brew | three laps round the cauldron (wiping across it is not stirring) |
+| Ground | Dig for treasure | drag down from the mound until the treasure glints |
+| Flying | Breeze | flick side to side to keep the pinwheel spinning |
+| Psychic | Mind link | repeat the orbs' order, 3 then 4 then 5; a wrong orb shows it again |
+| Bug | Fireflies | join them 1 to 5 in one stroke; letting go starts again from 1 |
+| Rock | Stack stones | drag three stones onto the pile |
+| Ghost | Lantern | the scene goes dark; hold the light on each of three wisps |
+| Dragon | Roar | hold, and let go while the gauge is in the green, three times |
+| Dark | Hide and seek | watch which shadow it hides under, three rounds, faster each time |
+| Steel | Polish | rub in little circles (back and forth does nothing) until it shines |
+| Fairy | Stardust | paint a sparkle trail across the sky above its head |
+
+A two-typed creature alternates: its first type on even days, its second on
+odd ones. Each ritual is played with a finger, on the scene, around the creature;
+while it runs it takes every finger that starts on the scene, so a flick is never
+a tab swipe, a stroke or the hold.
+
+**Finishing it** pays, once a day for the player (whoever does it):
+
+- 20 joy and 3 bond, the bond inside upstream's daily cap. As the day's first
+  care it is also upstream's daily care, with that bond too.
+- **The glow** for the rest of the day: the creature that did it has its type's
+  twinkles circling it, and every 3 awake minutes a point of each need comes
+  back, so it drains about a third slower. Care only, like natures: no battle
+  stat. Stamped by its key, so another creature swapped in does not glow.
+- **The streak**: days in a row, kept with the best on the card's CHARMS page.
+  Missing a day starts it again at 1. On each week's 3rd day it gives 25 coins,
+  on the 5th a medicine, and on the 7th the **charm** of the type that day's
+  ritual was for, or 60 coins once that charm is owned.
+
+**Running out of time pays nothing and spends nothing**: a banner says so and
+the sparkle comes back. The close button at the end of the progress bar, a tap
+off the scene (the header, the lower panel, the tab bar), Back and leaving the
+pet screen all stop it the same way. There is no back arrow on the pet screen:
+its top-left corner holds the care streak's badge.
+
+**The charms** are 18 accessories, one per type (a party hat, a flame crown, a
+droplet, a bolt, a leaf crown, a snowflake, a headband, a mushroom cap, a miner's
+helmet, a feather, a gem circlet, antennae, a stone helm, a wisp, horns, a mask,
+a gear and a star tiara), worn like the others. They have their own card page
+after the wardrobe, six across and three down, each tile underlined in its
+type's colour. Their bits go in a second word of the record (the first sixteen
+accessories fill `accOwned`), so no existing accessory moves.
+
+Kept in the fork record: the day it was last done, the streak, the best and the
+glowing creature's key, and the charms' word. A record from before reads as
+never done.
+
+`ritual_test` covers it: the strings in seven languages; all 18 rituals finished
+by a player following each rule and NOT by one who does nothing (each runs out
+and pays nothing); a rule broken on purpose for every one of them (a flare, a
+wrong orb, a wrong shadow, letting the fireflies go, a slow rub, back-and-forth
+polishing...); what finishing pays, once a day; the glow measured through the
+real tick; the streak's reset and each weekly gift; the record and its prefix
+rule; and real fingers through the sketch: the sparkle, wide swipes that stay
+with the ritual, Back, the close button, a tap on the care buttons, one ritual
+played to the end, every ritual drawing its scene, and the charms page.
+Eight guards were broken on purpose (the glow, the streak's reset, once a day, the finger routing, the charm's type, the record's second word, ELECTRIC finishing, Back) and each failed it.
 
 ### LAN battle, phone to phone
 

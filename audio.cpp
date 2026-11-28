@@ -144,6 +144,20 @@ static const TuneDef MUSIC[] = {
   { M_VICTORY, 5, false },
 };
 static volatile uint8_t gMusic = MUS_NONE;
+
+// ANDROID FORK: the music's level against the effects, in percent. The themes
+// are two full square voices and ran at about -11 dBFS -- fine on the board's
+// little speaker, piercing through a phone's at the volume every other app
+// uses. The phone build sets it (android/app/src/main/cpp/CMakeLists.txt); the
+// board keeps 100, upstream's level. Effects and cries are not touched.
+#ifndef TAMA_MUSIC_PCT
+#define TAMA_MUSIC_PCT 100
+#endif
+static uint8_t musicVol(uint8_t v) {
+  if (!v) return 0;
+  const uint16_t s = (uint16_t)((v * TAMA_MUSIC_PCT + 50) / 100);
+  return s ? (uint8_t)s : 1;   // a quiet note stays a note
+}
 static volatile uint8_t gVol = 7;
 
 static int16_t buf[256 * 2];  // estéreo intercalado (L=R)
@@ -271,14 +285,14 @@ static void audioTask(void *) {
         mi1 = 0; at1 = clock;
       }
       const MusicNote &n = t.ch1[mi1++];
-      if (n.freq) gSyn.note(0, n.freq, n.duty, n.vol, n.envDir, n.envPeriod, n.ms);
+      if (n.freq) gSyn.note(0, n.freq, n.duty, musicVol(n.vol), n.envDir, n.envPeriod, n.ms);
       else gSyn.silence(0);
       at1 = clock + n.ms;
     }
     if (clock >= at2) {
       if (mi2 >= t.n2) { mi2 = 0; at2 = clock; }
       const MusicNote &n = t.ch2[mi2++];
-      if (n.freq) gSyn.note(1, n.freq, n.duty, n.vol, n.envDir, n.envPeriod, n.ms);
+      if (n.freq) gSyn.note(1, n.freq, n.duty, musicVol(n.vol), n.envDir, n.envPeriod, n.ms);
       else gSyn.silence(1);
       at2 = clock + n.ms;
     }

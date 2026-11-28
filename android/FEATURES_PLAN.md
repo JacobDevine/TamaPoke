@@ -353,6 +353,43 @@ Pokedex.
   debug key, so this one went on by uninstall and reinstall, with the save
   copied off by `run-as` first and put back before the first launch.
 
+**Phase 11 (smaller ideas) is built** (branch `feat/smaller-ideas`,
+2026-11-21). The rules are in `android/README.md` § "Card frames", "The scrub"
+and "The help". Settled with the owner: the type minigame is ticked off
+because upstream already ships it (the training sheet's type quiz); the bath
+button opens the clean minigame; frames go by Pokedex count on the player card
+only; the help is a menu tile, and opens once by itself for a new save.
+
+- **Frames**: six (NONE, BRONZE 25, SILVER 100, GOLD 250, CRYSTAL 500, MASTER
+  every species), a border round the player card's header with a FRAME chip
+  under it. Unlocked is derived from the count; only the choice and the best
+  one announced are stored (the fork record grew 2 bytes at its end).
+- **The scrub**: 3-9 dirt spots on the creature's own pixels, wiped by
+  rubbing. All gone is upstream's bath plus 4 joy (inside the touch cap);
+  stopped early pays hygiene by the share wiped. It takes every finger on the
+  pet screen while it runs.
+- **The help**: eight pages (the gestures, then each tab), a new `SCR_HELP`
+  appended to the screen list, paged like the others, and in `swipe_test`. Its
+  tile is beside RETIRE in the phone's pull-down shade.
+- `smaller_test` (the 69th suite). Nine guards broken on purpose, all caught.
+  All 72 board shots are byte-identical to `main`, `battleanim` included.
+- **Found on the way:** the scrub's own test caught a finger still down when
+  the last spot went: the rest of that rub reached the gesture code with no
+  beginning and opened the card. A finger that starts on a scrub now stays
+  the scrub's until it lifts. And `FStrId` is `uint16_t` now: this phase takes
+  the fork to 211 strings, and Phase 12's branch (PR #38) is at 214 on its
+  own, so the merge of the two would pass 255 and stop compiling.
+- **Checked on the S24** (2026-11-21): the save loaded intact (KYUREM L72,
+  six in the party, 5 registered, so the chip read FRAME: NONE / NEXT AT 25).
+  Woken with the light, BATH put six splats on it; wide adb rubs won the
+  scrub ("scrub done", the bath, still on HOME), and a tap in the sky stopped
+  a second one. The splats were first drawn up to 16 px and hid the creature,
+  so they are at most 9 now. The shade's HELP tile opened the help on HOME
+  (5/8), a swipe up turned to EXPLORE, and Back closed it. The frames
+  themselves were checked in the emulator, where the right edge first ran
+  under the phone's scrollbar; the frame now stops short of it, and the
+  birthday chip moved 8 px in to stay inside the ring.
+
 **0.5 is won't-do** (owner, 2026-11-17). The phone's `millis()` pauses while
 the app is in the background (`emuClockSkipGap()`), so it would need ~50 days
 of the app open on screen to wrap: the bug is real on the board and close to
@@ -803,6 +840,11 @@ to a banked creature?
 ---
 
 ## Phase 11: smaller ideas
+
+**Built (2026-11-21).** Settled with the owner: frames by Pokedex count on the
+player card; the bath button opens the clean minigame, which restores hygiene
+by how much was wiped; the help is a menu tile and opens once for a new save;
+the type minigame was already upstream's. See `android/README.md`.
 
 Each of these is self-contained. Do them between bigger phases.
 
@@ -1459,6 +1501,91 @@ See `android/README.md` § "Adventures with other players".
 
 ---
 
+## Phase 13: the type ritual
+
+**Built (2026-11-26).** Asked for by a tester: a care mechanic that makes the
+creature happier, with a daily reward, that depends on its TYPE ("fire, you
+stoke the flames; grass, you water it"). The design, the table of all 18 and
+the numbers are in `android/README.md` § "The type ritual"; the code is
+`fork_ritual.h/.cpp` (section 19), drawn by the sketch beside the scrub.
+
+Settled with the owner:
+
+- **18 bespoke rituals**, one mechanic per type, not five gestures reskinned.
+- **Started from a sparkle on the creature**, once a day, not from a fifth care
+  button or the training menu.
+- **All four rewards**: joy and bond; a GLOW for the rest of the day (needs
+  drain about a third slower, care only); the ritual streak with weekly gifts
+  (coins, medicine); and a type CHARM on each streak's seventh day.
+- **A two-typed creature alternates** its two types by day.
+
+Decided while building: one ritual a day for the PLAYER, not per creature (it
+is a daily reward, and a swap must not refill it); running out of time pays and
+spends nothing, so it can be retried the same day; the glow is stamped by the
+creature's key like an expedition; the charms are new accessories appended after
+the SANTA HAT, past the sixteen bits of `accOwned`, in a second record word; no
+back arrow on the pet screen (the care streak's badge has that corner), a close
+button at the end of the progress bar instead.
+
+## Playtest notes (2026-11-26)
+
+A tester's first session, seven notes. Six are fixed (branch
+`feat/smaller-ideas`):
+
+- **"The speed game crashes."** It was closing, not crashing. Game hits land at
+  touch-down on the phone, so a MISSED tap that slid on the way to the next
+  target lifted as a swipe, and every minigame quit on a swipe. On the phone a
+  game is now left only by the back arrow or the system Back
+  (`uiGameSwipeHeld()`, set apart by `gBackIntent`); the board's swipe exit is
+  unchanged. `tall_test` swipes four ways mid-session.
+- **"I cleaned my pokemon behind the evolve button."** The scrub (section 17)
+  takes every finger on the pet screen, including taps on the evolve, farewell
+  and runaway buttons drawn over the creature, so the button did nothing and
+  the rub went on under it. A TAP on a drawn button now stops the scrub (paying
+  what was wiped) and is answered; a rub across it is still a rub. Where those
+  buttons are is one function, `uiCtaAt()`, asked by `onTap()` and the scrub.
+  `smaller_test` covers it.
+- **"Worn out" notification after putting it to bed.** The reminder forecast
+  counted energy as a need while asleep. Sleep adds 6 a minute, so a creature
+  put to bed under 13 was still "worn out" at minute 2. The reminder fired
+  anyway, after REMIND_MIN_MINUTES or at 06:00, about a creature that had
+  rested by then. Asleep, energy is no longer a need. `phone_test`'s sweep
+  never went below 15, which is why it could not see this; it includes 5 now.
+
+- **Sizes within an evolution line.** `pmdFitScale()` fitted the sprite's
+  CANVAS height, padding included, so FENNEKIN drew at 154 px and BRAIXEN at
+  108, and 235 of the 458 evolutions drew smaller than what they came from. On
+  the phone's pet screen and Pokedex entry (`gFitLine`, set only there and only
+  with `forkFeatures()`) the scale now fits the rows the idle frame PAINTS to a
+  share of the box by place in the line: 70% a first form, 85% a middle one,
+  the whole box a last one, 85% a species with no line, unless it is
+  legendary or mythical, which gets the whole box (KYUREM at 85% drew at
+  156 px beside a 203 px CHARIZARD; it is 208 now). The cap grows with the
+  box (a 24-row creature fills it). The entry uses the pet screen's 230 px box:
+  in its own taller one the panel's width capped wide forms first (CHARIZARD
+  under CHARMELEON, TINKATON under TINKATUFF). `smaller_test` draws every pair
+  on both screens and reads the scale back from the draw; two stay smaller,
+  MAUSHOLD and CETITAN, whose sprites are a crowd and a flat pose. The board
+  is unchanged.
+- **A way back from the starter screen.** On the phone the starters have the
+  back arrow, and Back or the arrow returns to the region chooser; the chooser
+  stays the root. Each region's row shows its three starters at the right (the
+  board keeps its bare names, which avoid giving away the next screen).
+  `smaller_test` covers both.
+
+- **One HUD for the three training games.** On the phone the bag and the
+  reaction test draw the ball game's head-up display, through the one function
+  the ball game now draws it with (`drawGameHud()`): the score, the record
+  under it and the clock as a bar, amber in its last quarter. The bag hangs
+  below it and a target spawns below it, the same spread pressed into the rows
+  left. The board keeps its own layouts and its shots are byte-identical.
+  `smaller_test` compares the HUD's rows against the ball game's.
+
+Still open, planned:
+
+- **Training games that harden with level.** Needs a call on whether rewards
+  scale with it.
+
 ## Checklist
 
 - [x] 0.1 `forkFeatures()` switch, with tests able to turn it on
@@ -1478,11 +1605,12 @@ See `android/README.md` § "Adventures with other players".
 - [x] 8b world: weather (look and joy by type; off until turned on)
 - [x] 9 the farm and the album (box made visible, visitors; album on the medals screen)
 - [x] 10 accessories (eight, the player's wardrobe, worn on the head and the card)
-- [ ] 11 collector frames, help screen, clean and type minigames
+- [x] 11 card frames, the help, the scrub (the type minigame was upstream's)
 - [x] 12 adventures: 12a forms, 12b four-seat boss battle, 12c the run,
       12f kept forms at home, 12d AI companions, 12e phone-to-phone multiplayer
       (the LAN battle, the raid protocol, the screens). Known gap: NSD discovery
       between two REAL phones is unchecked; typed addresses are checked.
+- [x] 13 the type ritual (18 rituals, the glow, the streak and its gifts, 18 type charms)
 
 Each feature is done only when the host suites pass, the 466x466 board shots
 are byte-identical, and it has been checked on the S24.

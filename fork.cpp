@@ -1,10 +1,12 @@
 #include "fork.h"
 #include "ckpt.h"
 #include "fork_i18n.h"
+#include "fork_ritual.h"
 #include "party.h"
 #include "pet.h"
 #include "evo_rules.h"
 #include "battle.h"
+#include "types.h"
 #include "inventory.h"
 #include "wild.h"
 #include "link.h"
@@ -146,6 +148,15 @@ uint16_t Fork::encode(const ForkState &s, uint8_t *buf, size_t cap,
   b[FORK_OFF_ACC_OWNED + 1] = (uint8_t)(s.accOwned >> 8);
   b[FORK_OFF_ACC_WORN] = s.accWorn;
   ckptWr32(b + FORK_OFF_ACC_KEY, s.accKey);
+  b[FORK_OFF_FRAME] = s.frame;
+  b[FORK_OFF_FRAME_SEEN] = s.frameSeen;
+  ckptWr32(b + FORK_OFF_RIT_DAY, s.ritDay);
+  b[FORK_OFF_RIT_STREAK] = (uint8_t)s.ritStreak;
+  b[FORK_OFF_RIT_STREAK + 1] = (uint8_t)(s.ritStreak >> 8);
+  b[FORK_OFF_RIT_BEST] = (uint8_t)s.ritBest;
+  b[FORK_OFF_RIT_BEST + 1] = (uint8_t)(s.ritBest >> 8);
+  ckptWr32(b + FORK_OFF_RIT_KEY, s.ritKey);
+  ckptWr32(b + FORK_OFF_ACC_OWNED_HI, s.accOwnedHi);
   return ckptSeal(buf, bodyEnd, FORK_MAGIC, FORK_VERSION, generation);
 }
 
@@ -219,15 +230,41 @@ bool Fork::decode(const uint8_t *buf, uint16_t n, ForkState &out) {
   }
   if (stored >= FORK_OFF_ACC_OWNED + 2)
     s.accOwned = (uint16_t)(body[FORK_OFF_ACC_OWNED] | body[FORK_OFF_ACC_OWNED + 1] << 8);
+  // Read here, ahead of its place in the body, because what is worn below is
+  // checked against everything owned. Only the bits this build has accessories
+  // for: a later build's would otherwise count as owned here and be wearable.
+  if (stored >= FORK_OFF_ACC_OWNED_HI + 4) {
+    s.accOwnedHi = ckptRd32(body + FORK_OFF_ACC_OWNED_HI);
+    if (FORK_ACC_COUNT - 17 < 32) s.accOwnedHi &= (1u << (FORK_ACC_COUNT - 17)) - 1;
+  }
   // What is worn is whole or absent: a worn accessory with no wearer is
   // nobody's, and one this build does not know (or does not own) is not worn.
   if (stored >= FORK_OFF_ACC_KEY + 4) {
     s.accWorn = body[FORK_OFF_ACC_WORN];
     s.accKey = ckptRd32(body + FORK_OFF_ACC_KEY);
-    if (s.accWorn == 0 || s.accWorn >= FORK_ACC_COUNT || !((s.accOwned >> (s.accWorn - 1)) & 1)) {
+    if (s.accWorn == 0 || s.accWorn >= FORK_ACC_COUNT || !forkAccBit(s, s.accWorn)) {
       s.accWorn = 0;
       s.accKey = 0;
     }
+  }
+  // A frame a later build added reads as "the best open"; one this build
+  // knows but is not open is caught where it is drawn (forkFrameShown()).
+  if (stored >= FORK_OFF_FRAME + 1) {
+    s.frame = body[FORK_OFF_FRAME];
+    if (s.frame > FORK_FRAME_COUNT) s.frame = 0;
+  }
+  if (stored >= FORK_OFF_FRAME_SEEN + 1) {
+    s.frameSeen = body[FORK_OFF_FRAME_SEEN];
+    if (s.frameSeen >= FORK_FRAME_COUNT) s.frameSeen = FORK_FRAME_COUNT - 1;
+  }
+  // The ritual's day and streak are whole or absent: a streak with no day is
+  // nobody's. The glow's key rides with them.
+  if (stored >= FORK_OFF_RIT_KEY + 4) {
+    s.ritDay = ckptRd32(body + FORK_OFF_RIT_DAY);
+    s.ritStreak = (uint16_t)(body[FORK_OFF_RIT_STREAK] | body[FORK_OFF_RIT_STREAK + 1] << 8);
+    s.ritBest = (uint16_t)(body[FORK_OFF_RIT_BEST] | body[FORK_OFF_RIT_BEST + 1] << 8);
+    s.ritKey = ckptRd32(body + FORK_OFF_RIT_KEY);
+    if (s.ritBest < s.ritStreak) s.ritBest = s.ritStreak;
   }
   out = s;
   return true;
@@ -344,6 +381,7 @@ static uint8_t natureLose(uint8_t v, bool offline) {
 
 void Pet::forkNatureTick(bool offline) {
   if (!forkFeatures() || isEgg() || sleeping) return;
+  forkRitualGlowTick(*this);   // the type ritual's glow (fork_ritual.h), any nature
   const uint8_t need = natureNeed(nature());
   if (need == NEED_NONE) return;
   gNatureMinutes++;
@@ -633,6 +671,8 @@ static void bannerPush(const char *l1, const char *l2) {
   snprintf(m.l1, sizeof(m.l1), "%s", l1);
   snprintf(m.l2, sizeof(m.l2), "%s", l2);
 }
+
+void forkBannerPush(const char *l1, const char *l2) { bannerPush(l1, l2); }
 
 bool forkBanner(const char **line1, const char **line2) {
   if (!forkFeatures()) return false;
@@ -2160,24 +2200,39 @@ uint8_t forkAccForSite(uint8_t site) {
   }
 }
 
+uint8_t forkAccCharmFor(uint8_t type) {
+  return type < TYPE_COUNT ? (uint8_t)(FORK_ACC_CHARM_FIRST + type) : FORK_ACC_NONE;
+}
+
 const char *forkAccName(uint8_t a) {
   if (a == FORK_ACC_NONE || a >= FORK_ACC_COUNT) return "";
+  if (a >= FORK_ACC_CHARM_FIRST) {
+    // "<TYPE> CHARM": the type's name is English in every language, as on
+    // every type chip in the game. Two buffers, so a caller may hold one name
+    // while asking for another.
+    static char buf[2][24];
+    static uint8_t k = 0;
+    k ^= 1;
+    snprintf(buf[k], sizeof(buf[k]), FT(FS_ACC_CHARM_FMT), typeName(a - FORK_ACC_CHARM_FIRST));
+    return buf[k];
+  }
   return FT((FStrId)(FS_ACC_BOW + a - FORK_ACC_BOW));
 }
 
 const char *forkAccHint(uint8_t a) {
   if (a == FORK_ACC_NONE || a >= FORK_ACC_COUNT) return "";
+  if (a >= FORK_ACC_CHARM_FIRST) return FT(FS_ACCHINT_CHARM);
   return FT((FStrId)(FS_ACCHINT_BOW + a - FORK_ACC_BOW));
 }
 
 bool forkAccOwned(uint8_t a) {
   if (a == FORK_ACC_NONE || a >= FORK_ACC_COUNT) return false;
-  return (forkData.st.accOwned >> (a - 1)) & 1;
+  return forkAccBit(forkData.st, a);
 }
 
 bool forkAccGive(uint8_t a) {
   if (!forkFeatures() || a == FORK_ACC_NONE || a >= FORK_ACC_COUNT || forkAccOwned(a)) return false;
-  forkData.st.accOwned |= (uint16_t)(1u << (a - 1));
+  forkAccBitSet(forkData.st, a);
   forkData.markDirty();
   forkFlush();
   bannerPush(FT(FS_ACC_NEW), forkAccName(a));
@@ -2261,3 +2316,235 @@ void forkHeadNote(const uint8_t *frame, uint8_t w, uint8_t h, int x0, int y0, ui
 
 ForkHead forkHeadLast() { return gHead; }
 void forkHeadClear() { gHead.ok = false; }
+
+// --- 16. card frames -------------------------------------------------------------
+
+uint16_t forkFrameNeed(uint8_t f) {
+  switch (f) {
+    case FORK_FRAME_BRONZE:  return 25;
+    case FORK_FRAME_SILVER:  return 100;
+    case FORK_FRAME_GOLD:    return 250;
+    case FORK_FRAME_CRYSTAL: return 500;
+    case FORK_FRAME_MASTER:  return DEX_COUNT;   // every species, whatever the dex grows to
+    default:                 return 0;
+  }
+}
+
+bool forkFrameOpen(uint8_t f, uint16_t registered) {
+  return f < FORK_FRAME_COUNT && registered >= forkFrameNeed(f);
+}
+
+uint8_t forkFrameBest(uint16_t registered) {
+  uint8_t best = FORK_FRAME_NONE;
+  for (uint8_t f = 1; f < FORK_FRAME_COUNT; f++)
+    if (forkFrameOpen(f, registered)) best = f;
+  return best;
+}
+
+const char *forkFrameName(uint8_t f) {
+  if (f >= FORK_FRAME_COUNT) return "";
+  return FT((FStrId)(FS_FRAME_NONE + f));
+}
+
+uint8_t forkFrameShown(uint16_t registered) {
+  if (!forkFeatures()) return FORK_FRAME_NONE;
+  const uint8_t c = forkData.st.frame;
+  if (c && forkFrameOpen((uint8_t)(c - 1), registered)) return (uint8_t)(c - 1);
+  return forkFrameBest(registered);
+}
+
+uint8_t forkFrameCycle(uint16_t registered) {
+  if (!forkFeatures()) return FORK_FRAME_NONE;
+  uint8_t f = forkFrameShown(registered);
+  do { f = (uint8_t)((f + 1) % FORK_FRAME_COUNT); } while (!forkFrameOpen(f, registered));
+  forkData.st.frame = (uint8_t)(f + 1);
+  forkData.markDirty();
+  forkFlush();
+  return f;
+}
+
+void forkFramePoll(const Pet &p) {
+  if (!forkFeatures()) return;
+  const uint8_t best = forkFrameBest(p.registeredCount());
+  if (best <= forkData.st.frameSeen) return;
+  forkData.st.frameSeen = best;
+  forkData.markDirty();
+  forkFlush();
+  bannerPush(FT(FS_FRAME_NEW), forkFrameName(best));
+  Serial.printf("fork: frame %u\n", (unsigned)best);
+}
+
+// --- 17. the scrub -----------------------------------------------------------------
+
+static struct {
+  bool active = false;
+  uint8_t n = 0;
+  int16_t x[FORK_SCRUB_MAX], y[FORK_SCRUB_MAX];
+  uint8_t dirt[FORK_SCRUB_MAX];
+  int16_t fx = 0, fy = 0;   // the finger's last point
+  bool finger = false;
+  uint8_t hyg0 = 0;         // hygiene when it began
+  uint32_t until = 0;
+} gScrub;
+
+uint8_t forkScrubSpotsFor(uint8_t hygiene) {
+  if (hygiene > 100) hygiene = 100;
+  // 3 at 100, one more for every 100/7 it lacks, 9 at 0 or near it
+  const uint16_t extra = (uint16_t)(100 - hygiene) * (FORK_SCRUB_MAX - FORK_SCRUB_MIN + 1) / 101;
+  return (uint8_t)(FORK_SCRUB_MIN + extra);
+}
+
+bool forkScrubWanted(const Pet &p) {
+  return forkFeatures() && forkTouchable(p);
+}
+
+bool forkScrubBegin(const Pet &p, const int16_t *dx, const int16_t *dy, uint8_t n, uint32_t ms) {
+  if (!forkScrubWanted(p) || gScrub.active || !n || !dx || !dy) return false;
+  if (n > FORK_SCRUB_MAX) n = FORK_SCRUB_MAX;
+  gScrub = {};
+  gScrub.active = true;
+  gScrub.n = n;
+  for (uint8_t i = 0; i < n; i++) {
+    gScrub.x[i] = dx[i];
+    gScrub.y[i] = dy[i];
+    gScrub.dirt[i] = FORK_SCRUB_DIRT;
+  }
+  gScrub.hyg0 = p.hygiene;
+  gScrub.until = ms + FORK_SCRUB_MS;
+  Serial.printf("fork: scrub %u spots\n", (unsigned)n);
+  return true;
+}
+
+bool forkScrubActive() { return forkFeatures() && gScrub.active; }
+
+// The squared distance from (px, py) to the segment a-b.
+static int32_t segDist2(int32_t px, int32_t py, int32_t ax, int32_t ay, int32_t bx, int32_t by) {
+  const int32_t vx = bx - ax, vy = by - ay, wx = px - ax, wy = py - ay;
+  const int32_t vv = vx * vx + vy * vy;
+  float t = vv ? (float)(wx * vx + wy * vy) / (float)vv : 0.0f;
+  if (t < 0) t = 0;
+  if (t > 1) t = 1;
+  const float cx = ax + t * vx - px, cy = ay + t * vy - py;
+  return (int32_t)(cx * cx + cy * cy);
+}
+
+void forkScrubRub(int16_t dx, int16_t dy, bool down) {
+  if (!forkScrubActive()) return;
+  if (down || !gScrub.finger) {
+    gScrub.finger = true;
+    gScrub.fx = dx; gScrub.fy = dy;
+    return;
+  }
+  const int32_t mx = dx - gScrub.fx, my = dy - gScrub.fy;
+  const int len = (int)sqrtf((float)(mx * mx + my * my));
+  if (len < 1) return;
+  const int32_t r2 = (int32_t)FORK_SCRUB_RADIUS * FORK_SCRUB_RADIUS;
+  for (uint8_t i = 0; i < gScrub.n; i++) {
+    if (!gScrub.dirt[i]) continue;
+    if (segDist2(gScrub.x[i], gScrub.y[i], gScrub.fx, gScrub.fy, dx, dy) > r2) continue;
+    const int w = len * FORK_SCRUB_PER_PX;
+    gScrub.dirt[i] = (uint8_t)(w >= gScrub.dirt[i] ? 0 : gScrub.dirt[i] - w);
+  }
+  gScrub.fx = dx; gScrub.fy = dy;
+}
+
+bool forkScrubSpot(uint8_t i, int16_t *dx, int16_t *dy, uint8_t *dirt) {
+  if (!forkScrubActive() || i >= gScrub.n) return false;
+  if (dx) *dx = gScrub.x[i];
+  if (dy) *dy = gScrub.y[i];
+  if (dirt) *dirt = gScrub.dirt[i];
+  return true;
+}
+uint8_t forkScrubCount() { return forkScrubActive() ? gScrub.n : 0; }
+uint8_t forkScrubLeft() {
+  if (!forkScrubActive()) return 0;
+  uint8_t k = 0;
+  for (uint8_t i = 0; i < gScrub.n; i++) k += gScrub.dirt[i] ? 1 : 0;
+  return k;
+}
+uint32_t forkScrubMsLeft(uint32_t ms) {
+  if (!forkScrubActive()) return 0;
+  return (int32_t)(gScrub.until - ms) > 0 ? gScrub.until - ms : 0;
+}
+
+uint8_t forkScrubPartial(uint8_t hygiene0, uint16_t wiped, uint16_t total) {
+  if (hygiene0 >= 100 || !total) return hygiene0 > 100 ? 100 : hygiene0;
+  if (wiped > total) wiped = total;
+  return (uint8_t)(hygiene0 + (uint32_t)(100 - hygiene0) * wiped / total);
+}
+
+void Pet::forkScrubCare(uint8_t to) {
+  if (!forkFeatures() || to <= hygiene) return;
+  hygiene = to > 100 ? 100 : to;
+  save();
+}
+
+static void scrubPayPartial(Pet &p) {
+  uint16_t wiped = 0;
+  for (uint8_t i = 0; i < gScrub.n; i++) wiped += FORK_SCRUB_DIRT - gScrub.dirt[i];
+  const uint16_t total = (uint16_t)gScrub.n * FORK_SCRUB_DIRT;
+  gScrub.active = false;
+  // From the hygiene it began with, never below what it has now (it could
+  // have been fed or washed some other way meanwhile).
+  p.forkScrubCare(forkScrubPartial(gScrub.hyg0, wiped, total));
+  Serial.printf("fork: scrub stopped, %u of %u wiped\n", (unsigned)wiped, (unsigned)total);
+}
+
+void forkScrubStop(Pet &p) {
+  if (!forkScrubActive()) return;
+  scrubPayPartial(p);
+}
+
+uint8_t forkScrubPoll(Pet &p, bool onMain, uint32_t ms) {
+  if (!forkScrubActive()) return FORK_SCRUB_GOING;
+  if (!forkScrubLeft()) {
+    gScrub.active = false;
+    p.forkTouchCare(touchJoy(p, FORK_SCRUB_JOY), 0);
+    forkFlush();
+    Serial.println("fork: scrub done");
+    return FORK_SCRUB_DONE;
+  }
+  if (!onMain || !forkTouchable(p) || (int32_t)(gScrub.until - ms) <= 0) {
+    scrubPayPartial(p);
+    return FORK_SCRUB_STOPPED;
+  }
+  return FORK_SCRUB_GOING;
+}
+
+// --- 18. the help ----------------------------------------------------------------
+
+bool forkHelpSeen() { return (forkData.st.flags & FORK_FLAG_HELP_SEEN) != 0; }
+
+void forkHelpMarkSeen() {
+  if (!forkFeatures() || forkHelpSeen()) return;
+  forkData.st.flags |= FORK_FLAG_HELP_SEEN;
+  forkData.markDirty();
+  forkFlush();
+}
+
+bool forkHelpFirstRun() {
+  if (!forkFeatures() || forkHelpSeen()) return false;
+  forkHelpMarkSeen();
+  return true;
+}
+
+const char *forkHelpTitle(uint8_t page) {
+  // The tiles' own names, so the help can never call one something the tab
+  // bar does not.
+  switch (page) {
+    case 0: return FT(FS_HELP_GESTURES);
+    case 1: return T(S_TAB_PLAYER);
+    case 2: return T(S_GOALS);
+    case 3: return T(S_PARTY);
+    case 4: return T(S_TAB_HOME);
+    case 5: return T(S_EXPLORE);
+    case 6: return T(S_GYMS);
+    case 7: return T(S_TAB_DEX);
+    default: return "";
+  }
+}
+
+const char *forkHelpLine(uint8_t page, uint8_t line) {
+  if (page >= FORK_HELP_PAGES || line >= FORK_HELP_LINES) return "";
+  return FT((FStrId)(FS_HELP_0_0 + page * FORK_HELP_LINES + line));
+}

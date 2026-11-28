@@ -252,7 +252,11 @@ void nvsReport(const char *) {}
 // --- audio (silent) ---
 #ifndef TAMA_REAL_AUDIO
 void audioBegin() {}
-void sfxPlay(uint8_t) {}
+// Counted, like the cry below: whether the game ASKS for an effect is logic,
+// and a screen that asks on every frame is a bug the ear finds long before a
+// test does (advscreen_test).
+int g_emuSfxCount = 0;
+void sfxPlay(uint8_t) { g_emuSfxCount++; }
 // The per-species chirp. Counted rather than discarded, so the tests can prove a
 // cry was ASKED FOR at the right moments -- the emulator structurally cannot judge
 // how one SOUNDS (CLAUDE.md is explicit about that), but whether the game requests

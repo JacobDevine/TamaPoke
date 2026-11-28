@@ -45,6 +45,7 @@
 #include "evo_rules.h"   // the fork's evolution conditions (EVC_*)
 #include "fork_i18n.h"   // the fork's strings
 #include "fork_acc_art.h"   // the accessories' pixel art (fork.h section 14)
+#include "fork_ritual.h"   // the type ritual (section 19)
 
 // Version del firmware. Subir este numero en cada release (y manifest.json para
 // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
@@ -140,12 +141,18 @@ uint8_t cardPage = 0;         // 0 perfil, 1 stats+medallas
 // APPENDED so upstream's page numbers never move. Every place that counts the
 // card's pages asks this, never CARD_PAGES.
 // A WARDROBE page follows it (section 14), appended the same way.
-static uint8_t cardPageCount() { return CARD_PAGES + (forkFeatures() ? 2 : 0); }
+static uint8_t cardPageCount() { return CARD_PAGES + (forkFeatures() ? 3 : 0); }   // ANDROID FORK: evolution, wardrobe, charms
 // Menu overlay: opened by tapping the pet's name on the main screen. The
 // horizontal swipe is already taken by the Pokedex (it pages through 10 pages
 // internally), so a hub on that axis would be ambiguous; the header was inert
 // and is the only free surface left.
 bool menuOpen = false;
+// ANDROID FORK: the help (fork.h section 18), opened from the phone's menu and
+// once when a new save picks its starter. Never set on the board.
+bool helpOpen = false;
+uint8_t helpPage = 0;
+// The menu's HELP tile: an index after CLOSE, so upstream's rows keep theirs.
+#define MENU_HELP MENU_ROWS
 #define MENU_X 73
 // Four rows: PARTY and GYMS came out, since a swipe right and a swipe left now
 // reach them directly. Sized to the bezel -- the panel is 320 wide, so 160 from
@@ -226,6 +233,7 @@ bool resetConfirm = false;
 
 // escena de bano: espuma sobre el bicho y limpieza al reventar
 uint32_t bathUntil = 0;
+bool gScrubPass = false;   // ANDROID FORK: run upstream's bath once a scrub is won (fork.h section 17)
 bool bathPending = false;
 struct { int16_t x, y; uint8_t r, ph; } bubbles[14];
 uint32_t feedMenuUntil = 0;   // selector de comida abierto hasta este millis
@@ -302,7 +310,9 @@ enum : uint8_t {
   SCR_STARTER = 0, SCR_REGION, SCR_GALLERY, SCR_DEXPICK, SCR_MOVEPICK, SCR_BOX,
   SCR_PARTY, SCR_KEYBOARD, SCR_CARD, SCR_PLAYER, SCR_CLOCK, SCR_GYM, SCR_GYMPICK,
   SCR_EXPLORE, SCR_LAN, SCR_PICK, SCR_BATTLE, SCR_WIN, SCR_LEARN, SCR_TRAIN, SCR_MENU,
-  SCR_BAGSCR, SCR_GAME, SCR_MAIN, SCR_TRANSFER, SCR_MEDALS, SCR_EVOPICK, SCR_COUNT
+  SCR_BAGSCR, SCR_GAME, SCR_MAIN, SCR_TRANSFER, SCR_MEDALS, SCR_EVOPICK,
+  SCR_HELP,   // ANDROID FORK: the help (fork.h section 18); never on the board
+  SCR_COUNT
 };
 extern const char *const SCREEN_NAME[SCR_COUNT];   // const is internal linkage in C++
 
@@ -321,6 +331,15 @@ void onRim(int dir);
 bool uiSwipePage(int dir);
 bool uiPageDrag(int dx, int dy);
 void uiBackKey();
+// ANDROID FORK: set only while uiBackKey() runs -- the back arrow or the
+// system Back, never a swipe. See uiGameSwipeHeld().
+static bool gBackIntent = false;
+// ANDROID FORK: on a phone a minigame is left by the back arrow or the system
+// Back, never by a swipe. Its hits land at touch-down, so a fast tap that slid
+// on the way to the next target lifted as a swipe and closed the game mid-
+// session -- reported as the reaction test "crashing". False on the board,
+// whose swipe exit is unchanged.
+bool uiGameSwipeHeld();
 // Smooth scrolling on a rectangle, defined at the end of the sketch where every
 // screen's layout is in scope. All are no-ops on the round board.
 void uiRimSetView(int v);
@@ -374,6 +393,9 @@ int16_t gGfxOriginY = 0;
 // Set only while a full-height screen (the pet, a battle) draws a creature: it
 // has room for a bigger one. Never set on the board.
 bool gPetBoost = false;
+// ANDROID FORK: set only while a phone screen draws a creature sized by what it
+// paints and where it stands in its line (pmdLineScale()). Never set on the board.
+bool gFitLine = false;
 // Where this frame's 466 square sits on the canvas, or -1 for a full-height
 // frame. The host reads it to fill the bands around a square frame.
 int16_t gFrameSquareY = 0;
@@ -421,6 +443,7 @@ bool uiScreenTall(uint8_t scr) {
     case SCR_TRANSFER: return true; // the same three lines, larger, see transferLayout()
     // The minigames spread the board's layout down the canvas, see gameY().
     case SCR_GAME: return true;
+    case SCR_HELP: return true;     // ANDROID FORK: a page of the canvas's height
     default: return false;
   }
 }
@@ -726,7 +749,19 @@ int uiPetMidY();
 void drawForkReact(int cx, int topY, uint32_t now);
 void drawForkSay(int cx, int topY, uint32_t now);   // ANDROID FORK: a speech bubble (fork.h section 10)
 void drawForkAcc(uint8_t a);   // ANDROID FORK: an accessory on the head last drawn (section 14)
+void drawForkScrub();          // ANDROID FORK: the scrub's dirt (section 17)
+void drawForkRitual(uint32_t now);   // ANDROID FORK: the type ritual (section 19)
+static void ritZone(int *top, int *bot);   // ...where its fingers belong
+static bool ritSparkTap(int x, int sy);   // ...its sparkle
+static bool ritCloseHit(int x, int y);   // ...its close button
+void ritualLoop(uint32_t now);            // ...and its clock
+void onTap(int16_t x, int16_t y);   // ANDROID FORK: the scrub hands a CTA tap on (section 17)
+void renderForkHelp();         // ANDROID FORK: the help (section 18)
+void openForkHelp();
+void closeForkHelp();
+void startBath();
 static bool wardrobeTap(int x, int y);   // ANDROID FORK: the card's wardrobe page (section 14)
+static bool charmTap(int x, int y);     // ANDROID FORK: the card's charms page (fork_ritual.h)
 bool forkStepsAskHit(int16_t x, int16_t y);   // ANDROID FORK: the steps page's button
 // ANDROID FORK: expeditions (fork.h section 8), defined beside renderExplore().
 // All of them are inert on the board.
@@ -787,7 +822,8 @@ const char *const SCREEN_NAME[SCR_COUNT] = {
   "starter", "region", "gallery", "dexpick", "movepick", "box",
   "party", "keyboard", "card", "player", "clock", "gym", "gympick",
   "explore", "lan", "pick", "battle", "win", "learn", "train", "menu",
-  "bag", "minigame", "main", "transfer", "medals", "evopick"
+  "bag", "minigame", "main", "transfer", "medals", "evopick",
+  "help"
 };
 
 // Badge art for a region, or nullptr when that region has none yet.
@@ -944,6 +980,9 @@ static MenuLayout menuLayout() {
   L.textSize = 3;
   return L;
 }
+// How many rows the menu answers taps on: upstream's, and on the phone with
+// the switch on the shade's HELP tile (ANDROID FORK, fork.h section 18).
+int uiMenuRowCount() { return MENU_ROWS + (forkFeatures() && menuLayout().shade ? 1 : 0); }
 void uiMenuRowRect(int i, int *x, int *y, int *w, int *h) {
   const MenuLayout L = menuLayout();
   if (L.shade) {
@@ -954,6 +993,10 @@ void uiMenuRowRect(int i, int *x, int *y, int *w, int *h) {
       rw = L.tileW; rh = L.tileH;
     } else if (i == 4) {
       ry = L.retY; rh = L.retH;
+      if (forkFeatures()) rw = L.tileW;   // ANDROID FORK: HELP takes the right half
+    } else if (i == MENU_HELP) {
+      // ANDROID FORK: beside RETIRE, under the right-hand tiles (fork.h section 18)
+      rx = L.rowX + L.tileW + L.gap; rw = L.tileW; ry = L.retY; rh = L.retH;
     } else {   // CLOSE is the handle strip, the shade's whole width
       rx = 0; rw = 466; ry = L.hdlY; rh = L.hdlH;
     }
@@ -1850,6 +1893,25 @@ void uiStarterRowRect(int i, int *x, int *y, int *w, int *h) {
 #define FAR_BTN_X (CX - FAR_BTN_W / 2)
 #define FAR_BTN_Y 176
 
+// Which call-to-action button a tap at (x, sy) -- sy in the scene's
+// coordinates -- lands on. In the drawing's own order: only ONE of the three is
+// ever drawn (evolve, else the runaway, else the farewell), so only that one
+// answers. Asked by onTap() and by the scrub, which must let these through --
+// one answer, so the two cannot disagree about where a button is.
+enum : uint8_t { UI_CTA_NONE = 0, UI_CTA_EVOLVE, UI_CTA_RUNAWAY, UI_CTA_FAREWELL };
+uint8_t uiCtaAt(int x, int sy) {
+  if (pet.ceremony || pet.isEgg()) return UI_CTA_NONE;
+  if (pet.wantEvolveButton())
+    return x >= EVO_BTN_X && x <= EVO_BTN_X + EVO_BTN_W &&
+           sy >= EVO_BTN_Y && sy <= EVO_BTN_Y + EVO_BTN_H ? UI_CTA_EVOLVE : UI_CTA_NONE;
+  const bool inFar = x >= FAR_BTN_X && x <= FAR_BTN_X + FAR_BTN_W &&
+                     sy >= FAR_BTN_Y && sy <= FAR_BTN_Y + FAR_BTN_H;
+  if (!inFar) return UI_CTA_NONE;
+  if (pet.canRunawayNow()) return UI_CTA_RUNAWAY;
+  if (pet.wantFarewellButton()) return UI_CTA_FAREWELL;
+  return UI_CTA_NONE;
+}
+
 // The food popup. It had its rectangle written out twice -- once where it is
 // drawn and once in the tap handler -- which is the shape that drifts the
 // moment either moves, and it had to move: the home row grew up into it.
@@ -1919,6 +1981,23 @@ void uiHeaderBand(int *top, int *bot) {
   if (top) *top = 28 + oy;
   if (bot) *bot = 94 + oy;
 }
+// ANDROID FORK: the phone's chevron under the header band, which says the
+// shade pulls down from here. It is a button as well as a hint: the one place
+// on the screen that looks like it opens the menu has to. Drawn and hit-tested
+// from this rect, a finger wide and tall, hanging from the band's bottom edge.
+// Only meaningful while uiMenuCanPull(); the board never draws or asks it.
+void uiMenuChevronRect(int *x, int *y, int *w, int *h) {
+  int bot;
+  uiHeaderBand(nullptr, &bot);
+  *w = UI_TAP_FINGER; *h = 52;
+  *x = CX - *w / 2; *y = bot;
+}
+static bool uiMenuChevronHit(int x, int y) {
+  if (!uiMenuCanPull()) return false;
+  int rx, ry, rw, rh;
+  uiMenuChevronRect(&rx, &ry, &rw, &rh);
+  return x >= rx && x < rx + rw && y >= ry && y < ry + rh;
+}
 // el CST9217 avisa por el pin INT cuando hay datos tactiles; lo usamos para no
 // leer el bus I2C mientras el chip esta dormido (esa lectura se colgaba ~1s)
 volatile bool gTouchIrq = false;
@@ -1927,6 +2006,14 @@ uint32_t lastRender = 0;
 // proteccion del AMOLED: atenuado por inactividad
 uint32_t lastInteract = 0;
 uint8_t dimStage = 0;        // 0 despierto, 1 atenuado (90s), 2 casi apagado (5min)
+// Whether a touch now only wakes the screen and does nothing else. On the board
+// a dimmed panel is visibly dim, so its first touch is spent waking it. The
+// phone never draws the dim steps (android_main.cpp blanks only at brightness
+// 0 and leaves dimming to the phone's own timeout), so swallowing there ate the
+// first gesture after 90 s idle with nothing on screen to say why -- "the swipe
+// up does not work sometimes". dimStage keeps running on the phone: it still
+// times the idle autosave and the idle frame rate. Every touch path asks this.
+bool touchOnlyWakes() { return screenOff || (gPanelRound && dimStage > 0); }
 
 // ---------------------------------------------------------------------------
 // BRIGHTNESS: the player's setting, and what the panel is actually showing.
@@ -2286,6 +2373,13 @@ void loop() {
     forkSayPoll(pet, !screenOff && uiCurrentScreen() == SCR_MAIN, now, pet.lastSeenEpoch);
     // ...and whether a banked creature wanders past (section 13).
     forkVisitPoll(pet, party, !screenOff && uiCurrentScreen() == SCR_MAIN, now);
+    // the scrub: every spot gone runs upstream's bath (section 17)
+    if (forkScrubPoll(pet, !screenOff && uiCurrentScreen() == SCR_MAIN, now) == FORK_SCRUB_DONE) {
+      gScrubPass = true;
+      startBath();
+    }
+    // ...and the type ritual (section 19): a sound for each beat, a pose at the end
+    ritualLoop(now);
   }
 
   updateBrightness(now);
@@ -2313,6 +2407,7 @@ void loop() {
     forkSelfCareLive(pet, now - lastInteract);   // on charge and left alone (section 10)
     forkHolidayPoll(pet, pet.lastSeenEpoch);      // a holiday's gift (section 11)
     forkAccPoll(pet);                             // an accessory already earned (section 14)
+    forkFramePoll(pet);                           // a card frame newly open (section 16)
     forkWeatherPoll(pet, pet.lastSeenEpoch);      // the weather's hourly nudge (section 12)
   }
 
@@ -2810,13 +2905,14 @@ void handleTouch() {
   // The minigames on a phone. A hit lands when the finger goes DOWN, inside the
   // game's square, and that finger is then spent: it cannot also turn into a
   // swipe out of the game. Any other press is an ordinary gesture, so the back
-  // arrow, Back and a swipe down still leave, keeping what was earned -- and a
-  // tap that is neither does nothing (onTap()). Nothing outside the square ends
+  // arrow and Back still leave, keeping what was earned -- but no swipe does
+  // (uiGameSwipeHeld()): a MISSED tap that slid lifted as one -- and a tap
+  // that is neither does nothing (onTap()). Nothing outside the square ends
   // a game: the board's quit strip at the top (y < 72) used to extend over the
   // whole band above the square, so a stray tap there threw a session away.
   static bool gameFingerHit = false;
   if (uiTallFor(SCR_GAME) && uiCurrentScreen() == SCR_GAME) {
-    if (pressed && !wasPressed && dimStage == 0 && !screenOff) {
+    if (pressed && !wasPressed && !touchOnlyWakes()) {
       gameFingerHit = gamePress(x, y);
       if (gameFingerHit) lastInteract = millis();
     }
@@ -2827,6 +2923,84 @@ void handleTouch() {
     }
   } else {
     gameFingerHit = false;
+  }
+
+  // ANDROID FORK: the type ritual (fork_ritual.h, section 19) takes every
+  // finger on the pet screen while it runs, the way the scrub below does: one
+  // that goes down in the scene is the ritual's until it lifts, so a flick is
+  // never read as a swipe, a stroke or the hold. One that goes down anywhere
+  // else -- the header, the lower panel, the tab bar -- is swallowed, and if it
+  // is a tap, it stops the ritual. Never on the board.
+  {
+    static bool ritFinger = false, ritOff = false;
+    static int16_t ritX0 = 0, ritY0 = 0, ritXl = 0, ritYl = 0;
+    const bool riting = forkRitualActive() && uiCurrentScreen() == SCR_MAIN && !touchOnlyWakes();
+    if (riting || ritFinger || ritOff) {
+      const int16_t rx = (int16_t)(x - (int)beh.x), ry = (int16_t)(y - uiSceneOy() - PET_GROUND);
+      if (pressed) {
+        if (!wasPressed && riting) {
+          int zt, zb;
+          ritZone(&zt, &zb);
+          ritFinger = y >= zt && y < zb && !ritCloseHit(x, y);
+          ritOff = !ritFinger;   // off the scene, or on the close button
+          ritX0 = x; ritY0 = y;
+          if (ritFinger) forkRitualDown(rx, ry, millis());
+        } else if (ritFinger && riting) {
+          forkRitualMove(rx, ry, millis());
+        }
+        ritXl = x; ritYl = y;
+        lastInteract = millis();
+      } else {
+        const bool still = abs(ritXl - ritX0) < 30 && abs(ritYl - ritY0) < 30;
+        if (ritFinger && riting)
+          forkRitualUp((int16_t)(ritXl - (int)beh.x), (int16_t)(ritYl - uiSceneOy() - PET_GROUND), millis());
+        if (ritOff && riting && still) {
+          forkRitualCancel();
+          sfxPlay(SFX_TAP);
+        }
+        ritFinger = ritOff = false;
+      }
+      wasPressed = pressed;
+      return;
+    }
+  }
+
+  // ANDROID FORK: the scrub (fork.h section 17) takes every finger on the pet
+  // screen while it runs, so a rub is never read as a swipe or a stroke. A tap
+  // off the creature stops it, keeping what was wiped. A finger that began on
+  // the scrub stays the scrub's until it lifts, even if the last spot goes (or
+  // the time runs out) under it: the rest of that rub would otherwise arrive as
+  // a gesture with no beginning, and it opened the card. Never on the board.
+  //
+  // The one exception is a TAP on a call-to-action button (evolve, farewell,
+  // runaway): those are drawn over the creature, on top of the dirt, and
+  // swallowing their taps let a player scrub away "behind" an evolve button
+  // that did nothing. Such a tap stops the scrub, keeping what was wiped, and
+  // is then answered as an ordinary tap.
+  static bool scrubFinger = false;
+  static int16_t scrubX0 = 0, scrubY0 = 0, scrubXl = 0, scrubYl = 0;
+  const bool scrubbing = forkScrubActive() && uiCurrentScreen() == SCR_MAIN && !touchOnlyWakes();
+  if (scrubbing || scrubFinger) {
+    if (pressed) {
+      const int16_t sx = (int16_t)(x - (int)beh.x), sy = (int16_t)(y - uiSceneOy() - PET_GROUND);
+      if (!wasPressed && scrubbing) { scrubFinger = true; scrubX0 = x; scrubY0 = y; }
+      if (scrubFinger && scrubbing) forkScrubRub(sx, sy, !wasPressed);
+      scrubXl = x; scrubYl = y;
+      lastInteract = millis();
+    } else if (scrubFinger) {
+      scrubFinger = false;
+      const bool still = abs(scrubXl - scrubX0) < 30 && abs(scrubYl - scrubY0) < 30;
+      if (scrubbing && still && uiCtaAt(scrubX0, scrubY0 - uiSceneOy())) {
+        forkScrubStop(pet);
+        wasPressed = pressed;
+        onTap(scrubX0, scrubY0);
+        return;
+      }
+      if (scrubbing && still && !inPetZone(scrubX0, scrubY0 - uiSceneOy()))
+        forkScrubStop(pet);
+    }
+    wasPressed = pressed;
+    return;
   }
 
   // saco de entrenamiento: cada toque cuenta al instante (aporrear rapido)
@@ -2854,7 +3028,7 @@ void handleTouch() {
     rimA0 = uiRimAngle(x, y);
     rimSteps = 0;
     rimMoved = false;
-    swallowGesture = (dimStage > 0) || screenOff || transferMode();  // waking or mid-transfer: no action
+    swallowGesture = touchOnlyWakes() || transferMode();  // waking or mid-transfer: no action
     uiScrollGrab(x, y, swallowGesture);           // a rectangle's list: catch a fling, maybe scroll
     uiMenuPullGrab(x, y, swallowGesture);         // the phone's pull-down menu, maybe
     forkStrokeBegin(x, y);   // ANDROID FORK: a stroke or a tickle (fork.h section 9); only tracks
@@ -2939,10 +3113,26 @@ void handleTouch() {
 void openClock();  // prototipo
 
 void onSwipeV(int dir) {
-  if (pet.awaitingStarter()) return;  // bloqueado durante la eleccion de inicial
+  if (pet.awaitingStarter()) {  // bloqueado durante la eleccion de inicial
+    // ANDROID FORK: on the phone, Back from the starters returns to the region
+    // chooser, where the starters were chosen from. Nothing has been chosen
+    // yet, so there is nothing to undo. The region chooser stays the root.
+    if (dir > 0 && starterRegionDone && uiTallFor(SCR_STARTER)) {
+      starterRegionDone = false;
+      sfxPlay(SFX_TAP);
+    }
+    return;
+  }
   if (menuOpen) { menuOpen = false; return; }   // any swipe closes the menu
+  // ANDROID FORK: a type ritual takes every finger in the scene, so only Back
+  // and the arrow arrive here while one runs. Both stop it (section 19).
+  if (forkRitualActive()) {
+    if (dir > 0) forkRitualCancel();
+    return;
+  }
   if (battleOpen) return;   // no swiping out of a fight
   const bool back = dir > 0;
+  if (helpOpen) { if (back) closeForkHelp(); return; }   // ANDROID FORK: a modal, like the others
 
   // Modals and sheets: down backs out, up has nowhere deeper to go.
   if (pickOpen)     { if (back) pickOpen = false; return; }
@@ -2962,6 +3152,7 @@ void onSwipeV(int dir) {
   // Either minigame exits on a swipe, keeping what was earned. A swipe cannot
   // be confused with a ball hit -- the gesture resolver separates them -- which
   // the header tap no longer could once the ball became hittable up there.
+  if (uiGameSwipeHeld()) return;   // ANDROID FORK: Back only, on a phone
   if (gameOpen) { leaveGame(); return; }
   if (sackOpen) { leaveSack(); return; }
   if (spdOpen)  { leaveSpeed(); return; }
@@ -3048,6 +3239,10 @@ void onSwipeV(int dir) {
 void drawThumbCentred(const uint8_t *b, int cx, int cy, int s);
 void drawForkVisitor();   // ANDROID FORK: fork.h section 13, beside forkDrawWeather()
 void drawForkThumbFacing(const uint8_t *b, int cx, int cy, int s, bool flip);
+// ANDROID FORK: smooth icons, beside drawForkThumbFacing(). False = no HD art
+// (always, on the board), and the caller draws its own way.
+bool drawThumbHd(const uint8_t *lo, int dx, int dy, int dw, int dh, bool flip, int32_t sil);
+bool drawThumbHdAt(const uint8_t *b, int ox, int oy, int s, bool flip, int32_t sil);
 int forkThumbFeet(const uint8_t *b);
 
 // ANDROID FORK, step 12f: the ONE answer to "which thumbnail for this
@@ -3605,6 +3800,7 @@ void onSwipe(int dir) {
   if (pet.awaitingStarter()) { rpickSwipe(dir); return; }
   if (menuOpen) { menuOpen = false; return; }   // any swipe closes the menu
   if (battleOpen) return;   // no swiping out of a fight
+  if (helpOpen) { closeForkHelp(); return; }   // ANDROID FORK: off the axis, so it backs out
 
   int t = uiTileIndex();
   if (t >= 0) {
@@ -3636,6 +3832,7 @@ void onSwipe(int dir) {
     if (boxJumpOpen) { boxJumpOpen = false; return; }
     boxOpen = false; boxSel = 0; return;
   }
+  if (uiGameSwipeHeld()) return;   // ANDROID FORK: Back only, on a phone
   if (gameOpen) { leaveGame(); return; }   // swipe out, keeping what you earned
   if (spdOpen) { leaveSpeed(); return; }
   if (memoOpen) { leaveMemo(); return; }
@@ -3660,9 +3857,17 @@ void onTap(int16_t x, int16_t y) {
       if (x >= rx && x <= rx + rw && y >= ry && y <= ry + rh) {
         pet.chooseStarter(starterOf(pet.region, (uint8_t)i));
         sfxPlay(SFX_TAP);
+        // ANDROID FORK: a new save sees the help once (fork.h section 18)
+        if (uiTallFor(SCR_HELP) && forkHelpFirstRun()) openForkHelp();
         break;
       }
     }
+    return;
+  }
+  if (helpOpen) {   // ANDROID FORK: a tap turns the page; the last one closes
+    sfxPlay(SFX_TAP);
+    if (helpPage + 1 < FORK_HELP_PAGES) helpPage++;
+    else closeForkHelp();
     return;
   }
   if (evoPickOpen) {
@@ -3704,9 +3909,14 @@ void onTap(int16_t x, int16_t y) {
   if (playerOpen) {
     if (uiTall()) {   // the overview's name and avatar; elsewhere backs out
       int bx, by, bw, bh;   // ANDROID FORK: the birthday chip (fork.h section 11)
+      int fx, fy, fw, fh;   // ANDROID FORK: the card frame's chip (fork.h section 16)
       if (playerPage < GYM_REGIONS && uiBdayChipRect(&bx, &by, &bw, &bh) && forkCanAskBirthday() &&
           x >= bx && x <= bx + bw && y >= by && y <= by + bh) {
         forkAskBirthday();
+        sfxPlay(SFX_TAP);
+      } else if (playerPage < GYM_REGIONS && uiFrameChipRect(&fx, &fy, &fw, &fh) &&
+                 x >= fx && x <= fx + fw && y >= fy && y <= fy + fh) {
+        forkFrameCycle(pet.registeredCount());
         sfxPlay(SFX_TAP);
       } else if (playerPage < GYM_REGIONS && playerTallNameHit(x, y)) {
         openKeyboardFor(KB_TRAINER);
@@ -3864,7 +4074,7 @@ void onTap(int16_t x, int16_t y) {
     bool inPanel = (x >= ML.x && x <= ML.x + ML.w &&
                     y >= ML.y && y <= ML.y + ML.h);
     if (!inPanel) { menuOpen = false; return; }   // tap outside = back to the pet
-    for (int i = 0; i < MENU_ROWS; i++) {
+    for (int i = 0; i < uiMenuRowCount(); i++) {
       int rx, ry, rw, rh;
       uiMenuRowRect(i, &rx, &ry, &rw, &rh);   // the rows, or the shade's tiles
       if (x < rx || x > rx + rw) continue;
@@ -3875,6 +4085,7 @@ void onTap(int16_t x, int16_t y) {
       else if (i == 1) { bagOpen = true; bagPage = 0; }
       else if (i == 2) { galleryOpen = true; galleryPick = true; galleryPage = 0; rpickPage = 0; galleryDetail = 0; galleryDirty = true; }
       else if (i == 3) { openClock(); }
+      else if (i == MENU_HELP) { openForkHelp(); }   // ANDROID FORK: the shade's HELP tile
       else if (i == 4) {
         if (!pet.canRetireNow()) { sfxPlay(SFX_DENY); return; }
         choiceKind = 3; choiceUntil = millis() + 12000;
@@ -3976,6 +4187,8 @@ void onTap(int16_t x, int16_t y) {
       // ANDROID FORK: the wardrobe (section 14). A tile wears, takes off or
       // explains; anywhere else exits, like the moves page.
       if (!wardrobeTap(x, y)) cardOpen = false;
+    } else if (pg == CARD_PAGES + 2 && forkFeatures()) {
+      if (!charmTap(x, y)) cardOpen = false;   // ANDROID FORK: the charms, likewise
     } else {
       cardOpen = false;
     }
@@ -4075,7 +4288,7 @@ void onTap(int16_t x, int16_t y) {
   if (forkAway(pet)) {
     int hbTop, hbBot;
     uiHeaderBand(&hbTop, &hbBot);
-    if (y >= hbTop && y < hbBot) { menuOpen = true; sfxPlay(SFX_TAP); return; }
+    if ((y >= hbTop && y < hbBot) || uiMenuChevronHit(x, y)) { menuOpen = true; sfxPlay(SFX_TAP); return; }
     for (int i = 0; i < BTN_COUNT; i++) {
       int bcx, bcy;
       uiButtonAt(i, &bcx, &bcy, nullptr);
@@ -4085,8 +4298,8 @@ void onTap(int16_t x, int16_t y) {
     return;
   }
   // boton de evolucion: abre el dialogo evolucionar/mantener
-  if (pet.wantEvolveButton() && x >= EVO_BTN_X && x <= EVO_BTN_X + EVO_BTN_W &&
-      sy >= EVO_BTN_Y && sy <= EVO_BTN_Y + EVO_BTN_H) {
+  const uint8_t cta = uiCtaAt(x, sy);
+  if (cta == UI_CTA_EVOLVE) {
     choiceKind = 1; choiceUntil = millis() + 12000;
     return;
   }
@@ -4097,11 +4310,8 @@ void onTap(int16_t x, int16_t y) {
   // What was actually wrong is that a night's sleep could reach this state at
   // all -- fixed where it belongs, in the drain, by having the creature put
   // itself to bed (Pet::tick, autoSleep).
-  if (x >= FAR_BTN_X && x <= FAR_BTN_X + FAR_BTN_W &&
-      sy >= FAR_BTN_Y && sy <= FAR_BTN_Y + FAR_BTN_H) {
-    if (pet.canRunawayNow()) { pet.startRunaway(); return; }
-    if (pet.wantFarewellButton()) { choiceKind = 2; choiceUntil = millis() + 12000; return; }
-  }
+  if (cta == UI_CTA_RUNAWAY) { pet.startRunaway(); return; }
+  if (cta == UI_CTA_FAREWELL) { choiceKind = 2; choiceUntil = millis() + 12000; return; }
   for (int i = 0; i < BTN_COUNT; i++) {
     int bcx, bcy;
     uiButtonAt(i, &bcx, &bcy, nullptr);
@@ -4122,12 +4332,14 @@ void onTap(int16_t x, int16_t y) {
   // and it sits clear of inPetZone (which starts at y 95).
   int hbTop, hbBot;
   uiHeaderBand(&hbTop, &hbBot);
-  if (y >= hbTop && y < hbBot) {
+  if ((y >= hbTop && y < hbBot) || uiMenuChevronHit(x, y)) {   // or the phone's chevron
     menuOpen = true;
     sfxPlay(SFX_TAP);
     uiHaptic(HAPTIC_TICK);
     return;
   }
+  // ANDROID FORK: the type ritual's sparkle (section 19), beside the head
+  if (ritSparkTap(x, sy)) return;
   // tocar al bicho = caricia
   if (inPetZone(x, sy)) {
     // ANDROID FORK: a double tap hops, and where a tap lands picks a reaction
@@ -4362,6 +4574,7 @@ RTC_NOINIT_ATTR uint32_t gCrumbHeap;
 uint8_t uiCurrentScreen() {
   if (transferMode()) return SCR_TRANSFER;
   if (pet.awaitingStarter()) return starterRegionDone ? SCR_STARTER : SCR_REGION;
+  if (helpOpen) return SCR_HELP;   // ANDROID FORK: over everything; never on the board
   if (evoPickOpen) return SCR_EVOPICK;
   if (galleryOpen) return galleryPick ? SCR_DEXPICK : SCR_GALLERY;
   if (movePickOpen) return SCR_MOVEPICK;
@@ -4501,6 +4714,7 @@ static uint8_t *uiRimTarget(uint8_t *pages) {
     // is how every other paged screen here works, and uiDrawRimBar() reads the
     // same table, so the second page advertises itself with no new control.
     case SCR_CLOCK:   p = &clockPage;   n = CLOCK_PAGES; break;
+    case SCR_HELP:    p = &helpPage;    n = FORK_HELP_PAGES; break;   // ANDROID FORK
     case SCR_MOVEPICK: {
       uint8_t all[MOVE_COUNT];
       uint8_t k = learnableList(all, sizeof(all));
@@ -4652,12 +4866,18 @@ bool uiSwipePage(int dir) {
 // uiSwipePage(). The wake rules are the finger's: a press that wakes a dimmed
 // or dark panel does nothing else, and nothing happens mid-transfer.
 void uiBackKey() {
-  const bool swallow = (dimStage > 0) || screenOff || transferMode();
+  const bool swallow = touchOnlyWakes() || transferMode();
   if (screenOff) pet.setScreenOff(false);
   screenOff = false;
   lastInteract = millis();
   if (swallow) return;
+  gBackIntent = true;    // ANDROID FORK: a deliberate Back, which may leave a game
   onSwipeV(1);
+  gBackIntent = false;
+}
+
+bool uiGameSwipeHeld() {
+  return uiTallFor(SCR_GAME) && (gameOpen || sackOpen || spdOpen || memoOpen) && !gBackIntent;
 }
 
 // Show view v of the current paged screen, silently: the scroller's setter.
@@ -4713,10 +4933,12 @@ static inline uint16_t uiChromeInk() {
 // default. Not on a tile's root (the tab bar is its navigation), not in a fight
 // (no leaving mid-battle; its BACK button steps out of a submenu), not on the
 // sheets that close on a tap outside, the win screen, the learn prompt or a
-// minigame, and not at first boot, where there is nowhere to go back to.
+// minigame, and not on first boot's region chooser, where there is nowhere to
+// go back to. The starters after it go back to it.
 bool uiBackArrowOn() {
   if (gPanelRound || !uiTall()) return false;
   switch (uiCurrentScreen()) {
+    case SCR_STARTER:   // first boot: back to the region chooser
     case SCR_GYM:       // a ladder, back to its region chooser
     case SCR_GALLERY:   // the grid, back to its chooser; an entry, back to the grid
     case SCR_BOX:       // back to the party; a sheet, back to the box
@@ -4843,6 +5065,7 @@ static void drawThumbFit(const uint8_t *b, int cx, int cy, int box) {
   const int big = bw > bh ? bw : bh;
   const int dw = bw * box / big, dh = bh * box / big;
   const int ox = cx - dw / 2, oy = cy - dh / 2;
+  if (drawThumbHd(b, ox, oy, dw, dh, false, -1)) return;   // ANDROID FORK: smooth icons
   for (int y = 0; y < dh; y++) {
     const int sr = y0 + y * bh / dh;
     for (int x = 0; x < dw; x++) {
@@ -5508,9 +5731,11 @@ static int advDrawHeader(bool bossShown) {
       const int s = 62 / (th[0] > th[1] ? th[0] : th[1]);
       const int ox = bx - th[0] * (s ? s : 1) / 2, oy = y + h / 2 - 6 - th[1] * (s ? s : 1) / 2;
       const uint8_t *d = th + 3 + th[2] * 2;
-      for (int r = 0; r < th[1]; r++)
-        for (int c = 0; c < th[0]; c++)
-          if (d[r * th[0] + c] != 0xFF) gfx->fillRect(ox + c * (s ? s : 1), oy + r * (s ? s : 1), s ? s : 1, s ? s : 1, INK_K);
+      if (!drawThumbHdAt(th, ox, oy, s ? s : 1, false, INK_K)) {   // ANDROID FORK: smooth icons
+        for (int r = 0; r < th[1]; r++)
+          for (int c = 0; c < th[0]; c++)
+            if (d[r * th[0] + c] != 0xFF) gfx->fillRect(ox + c * (s ? s : 1), oy + r * (s ? s : 1), s ? s : 1, s ? s : 1, INK_K);
+      }
     }
     gfx->setTextSize(1);
     gfx->setCursor(bx - (int)strlen(FT(FS_ADV_BOSS)) * 3, y + h - 14);
@@ -6688,10 +6913,14 @@ void renderMainTall() {
     drawEggRegion();
   } else {
     gPetBoost = true;   // a bigger creature: the phone has the room
+    gFitLine = forkFeatures();   // ANDROID FORK: sized by its line, not its canvas
     drawPet();
+    gFitLine = false;
     gPetBoost = false;
     drawBath();
+    drawForkScrub();   // ANDROID FORK: nothing unless a scrub is on (fork.h section 17)
     drawPoops();
+    drawForkRitual(millis());   // ANDROID FORK: the sparkle, the glow or a ritual (section 19)
   }
 
   // the header, below the camera cutout
@@ -6755,9 +6984,9 @@ void renderMainTall() {
   } else if (uiMenuCanPull()) {
     // A chevron under the status line says there is something above: the
     // menu pulls down from here, or opens on a tap of the header.
-    int top, bot;
-    uiHeaderBand(&top, &bot);
-    const int cy = bot + 26;
+    int rx, ry, rw, rh;
+    uiMenuChevronRect(&rx, &ry, &rw, &rh);
+    const int cy = ry + rh / 2;
     const uint16_t c = gNight ? UI_INK_NIGHT : UI_INK_SOFT;
     for (int k = 0; k < 3; k++) {
       gfx->drawLine(CX - 12, cy - 4 + k, CX, cy + 4 + k, c);
@@ -6860,6 +7089,10 @@ void renderScreen() {
   if (pet.awaitingStarter()) {  // primera partida: region y luego inicial
     if (!starterRegionDone) renderRegionPick(RPICK_FOR_START);
     else renderStarterSelect();
+    return;
+  }
+  if (helpOpen) {   // ANDROID FORK: fork.h section 18
+    renderForkHelp();
     return;
   }
   if (evoPickOpen) {
@@ -7012,6 +7245,7 @@ void renderScreen() {
     drawStepCount();
     drawPet();
     drawBath();
+    drawForkScrub();   // ANDROID FORK: nothing on the board
     drawPoops();
     // panel inferior: base limpia para barras y botones sobre el paisaje
     gfx->fillRect(0, 312, 466, 154, gNight ? UI_BG_NIGHT : UI_BG_DAY);
@@ -7202,6 +7436,35 @@ void stepGame() {
   gamePetX += chase;
 }
 
+// The ball game's head-up display: the score, the record under it, the lives
+// if the game has them (lives < 0 when not), and the clock as a bar that turns
+// amber in its last quarter. The ball game draws it everywhere; ANDROID FORK:
+// on a phone the bag and the reaction test draw it too, so all three training
+// games read the same way (playtest notes, 2026-11-26). The board keeps their
+// own layouts.
+void drawGameHud(uint16_t score, uint16_t best, int8_t lives, uint32_t left, uint32_t total) {
+  const uint16_t ink = sceneNight() ? UI_INK_NIGHT : UI_INK;
+  char buf[8];
+  snprintf(buf, sizeof(buf), "%u", score);
+  gfx->setTextColor(ink);
+  gameTextC(buf, 30, 4);
+  char rec[12];
+  snprintf(rec, sizeof(rec), T(S_REC_FMT), best);
+  gameTextC(rec, 76, 2);
+  for (int i = 0; lives >= 0 && i < 3; i++) {
+    if (i < lives) gfx->fillCircle(gameXs(180 + i * 28), gameY(104), gameR(6), UI_BAR_BAD);
+    else gfx->drawCircle(gameXs(180 + i * 28), gameY(104), gameR(6), UI_TRACK);
+  }
+  // Thin and near the rim: the middle belongs to the game.
+  int bw = gameR(200), fw = (int)((uint32_t)bw * left / total);
+  gfx->fillRoundRect(CX - bw / 2, gameY(124), bw, gameR(10), gameR(4), UI_TRACK);
+  if (fw > 2)
+    gfx->fillRoundRect(CX - bw / 2, gameY(124), fw, gameR(10), gameR(4),
+                       left * 4 < total ? UI_BAR_WARN : UI_BAR_OK);
+}
+// The highest board row the game itself may use on a phone: below the HUD.
+#define GAME_HUD_BOTTOM 140
+
 // ---------- saco de entrenamiento (entrena la fuerza) ----------
 
 void startSack() {
@@ -7278,7 +7541,10 @@ void renderSack() {
   int off = (int)(sackShake * sinf(now * 0.05f));
   // gameY()/gameR() are the board's numbers on the board, and a bigger bag
   // hung lower on a phone
-  int sx = CX + gameR(off), top = gameY(86), hook = gameY(56);
+  // ANDROID FORK: on a phone the HUD takes the top, so the bag hangs below it.
+  const bool hud = gameTall();
+  int sx = CX + gameR(off), top = gameY(hud ? GAME_HUD_BOTTOM + 30 : 86),
+      hook = gameY(hud ? GAME_HUD_BOTTOM : 56);
   const int bw = gameR(84), bh = gameR(150), br = gameR(26);
   gfx->fillRect(CX - gameR(3), hook, gameR(6), top - hook, ink);          // gancho/cuerda
   gfx->fillRect(sx - gameR(4), top - gameR(30), gameR(8), gameR(34), ink);  // cadena
@@ -7287,6 +7553,13 @@ void renderSack() {
   gfx->drawRoundRect(sx - bw / 2, top, bw, bh, br, ink);
   gfx->fillRect(sx - bw / 2, top + gameR(70), bw, gameR(4), C565(0x7e, 0x28, 0x28));        // costura
 
+  if (hud) {
+    drawGameHud(sackHits, pet.strHi, -1, sackUntil - now, 10000);
+    gfx->setTextColor(ink);
+    gameTextC(T(S_HIT_FAST), 322, 2);
+    gfx->flush();
+    return;
+  }
   // contador de golpes
   char buf[8];
   snprintf(buf, sizeof(buf), "%u", sackHits);
@@ -7371,28 +7644,11 @@ void renderGame() {
   drawGameScene();
   gameAdvance();
 
-  // marcador, record y vidas
-  char buf[8];
-  snprintf(buf, sizeof(buf), "%u", gameScore);
-  gfx->setTextColor(ink);
-  gameTextC(buf, 30, 4);
-  char rec[12];
-  snprintf(rec, sizeof(rec), T(S_REC_FMT), pet.gameHi);
-  gameTextC(rec, 76, 2);
-  for (int i = 0; i < 3; i++) {
-    if (i < 3 - gameMisses) gfx->fillCircle(gameXs(180 + i * 28), gameY(104), gameR(6), UI_BAR_BAD);
-    else gfx->drawCircle(gameXs(180 + i * 28), gameY(104), gameR(6), UI_TRACK);
-  }
-  // The clock, drawn like the bag's and the reaction test's so all three games
-  // read the same way. Thin and near the rim: the middle belongs to the ball.
+  // marcador, record, vidas y reloj
   if (!gameOverUntil) {
-    uint32_t now2 = millis();
-    uint32_t left = (gameUntil > now2) ? gameUntil - now2 : 0;
-    int bw = gameR(200), fw = (int)((uint32_t)bw * left / GAME_MS);
-    gfx->fillRoundRect(CX - bw / 2, gameY(124), bw, gameR(10), gameR(4), UI_TRACK);
-    if (fw > 2)
-      gfx->fillRoundRect(CX - bw / 2, gameY(124), fw, gameR(10), gameR(4),
-                         left < 5000 ? UI_BAR_WARN : UI_BAR_OK);
+    const uint32_t now2 = millis();
+    drawGameHud(gameScore, pet.gameHi, (int8_t)(3 - gameMisses),
+                gameUntil > now2 ? gameUntil - now2 : 0, GAME_MS);
   }
 
   if (pmd.loaded) {
@@ -9863,6 +10119,7 @@ static void drawBadgeAt(uint8_t region, int i, int bx, int by) {
 
 // The phone's first player view: who you are, then every region's ladder as a
 // row of eight. Positions come from here for the drawing AND the taps.
+#define PT_FRAME_CHIP_H 52   // ANDROID FORK: the frame chip (fork.h section 16)
 struct PlayerTallLayout {
   int avX, avY;            // the avatar (4x), tap to change it
   int nameX, nameY;        // the trainer name, tap to rename
@@ -9876,6 +10133,9 @@ static PlayerTallLayout playerTall() {
   L.nameX = 28 + AVATAR_PX * 4 + 20; L.nameY = y0 + 2;
   L.statsY = y0 + 34;
   L.rowsTop = y0 + 124;
+  // ANDROID FORK: the card frame's chip under the header (fork.h section 16)
+  // pushes the badge rows down; there is room to spare above the footer.
+  if (forkFeatures()) L.rowsTop += PT_FRAME_CHIP_H + 16;
   // the rows share what is left above the footer, up to a comfortable pitch
   int room = gPanelH - gInsetBot - uiStackFooterH() - 8 - L.rowsTop;
   L.rowPitch = room / GYM_REGIONS;
@@ -9892,6 +10152,24 @@ bool playerTallAvatarHit(int16_t x, int16_t y) {
          y >= L.avY - 10 && y < L.avY + AVATAR_PX * 4 + 26;
 }
 
+// ANDROID FORK: the card frame (fork.h section 16). The border goes round the
+// header -- the avatar, the name and the three lines under it -- and the chip
+// that changes it sits below, the full width. False on the board.
+bool uiFrameChipRect(int *x, int *y, int *w, int *h) {
+  if (!forkFeatures() || !uiTallFor(SCR_PLAYER)) return false;
+  const PlayerTallLayout L = playerTall();
+  if (x) *x = 24;
+  if (y) *y = L.avY + 124;
+  if (w) *w = 466 - 48;
+  if (h) *h = PT_FRAME_CHIP_H;
+  return true;
+}
+static void playerFrameBox(int *x, int *y, int *w, int *h) {
+  const PlayerTallLayout L = playerTall();
+  // clear of the scrollbar at the right edge (x 449..455), which would sit on it
+  *x = 8; *y = L.avY - 12; *w = 466 - 8 - 22; *h = 130;
+}
+
 // ANDROID FORK: the player's birthday (fork.h section 11), right-aligned on the
 // PARTY line, as tall as a finger needs. Under the name's hit band, so the two
 // never overlap. False on the board, or with nothing to show and no way to set it.
@@ -9901,7 +10179,7 @@ bool uiBdayChipRect(int *x, int *y, int *w, int *h) {
   const PlayerTallLayout L = playerTall();
   const int bw = 150, bh = UI_TAP_MIN;
   const int cy = L.statsY + 48 + 8;   // the PARTY line's middle
-  if (x) *x = 466 - 20 - bw;
+  if (x) *x = 466 - 28 - bw;   // inside the card frame's ring (section 16)
   if (y) *y = cy - bh / 2;
   if (w) *w = bw;
   if (h) *h = bh;
@@ -9917,8 +10195,10 @@ void uiPlayerTallAvatar(int *x, int *y) {
 int uiMoveRowY(int i) { return MOVE_ROW_Y(i); }
 int uiGymRegions() { return GYM_REGIONS; }
 
+void drawForkFrame();   // ANDROID FORK: fork.h section 16
 static void renderPlayerOverviewTall() {
   const PlayerTallLayout L = playerTall();
+  drawForkFrame();   // ANDROID FORK: behind the header; nothing on the board
   drawAvatar(pet.avatar, L.avX, L.avY, 4);
   const char *an = AVATARS[pet.avatar % AVATAR_COUNT].name;
   gfx->setTextColor(UI_INK_SOFT);
@@ -10404,6 +10684,12 @@ void spdSpawn() {
   float a = ang * 3.14159f / 180.0f;
   spdX = CX + (int)(cosf(a) * rad);
   spdY = CY + (int)(sinf(a) * rad);
+  // ANDROID FORK: on a phone the HUD takes the top, so the same spread is
+  // pressed into the rows below it (the bottom stays where it was).
+  if (gameTall()) {
+    const int lo = GAME_HUD_BOTTOM + SPD_R, top = CY - 150, bot = CY + 150;
+    spdY = lo + (spdY - top) * (bot - lo) / (bot - top);
+  }
   spdBorn = millis();
 }
 
@@ -10494,6 +10780,11 @@ void renderSpeed() {
   gfx->fillCircle(spdX, ty, r * 2 / 3, UI_WHITE);
   gfx->fillCircle(spdX, ty, r / 3, UI_BAR_BAD);
 
+  if (gameTall()) {   // ANDROID FORK: the training games' one HUD
+    drawGameHud(spdHits, pet.spdHi, -1, spdUntil > now ? spdUntil - now : 0, SPD_MS);
+    gfx->flush();
+    return;
+  }
   char b[12];
   snprintf(b, sizeof(b), "%u", spdHits);
   gfx->setTextColor(ink);
@@ -11636,6 +11927,16 @@ static void renderRegionPick(uint8_t mode) {
       gfx->setTextSize(2);
       gfx->setCursor(rx + rw - 18 - (int)strlen(sub) * 12, tall ? y + (rh - 16) / 2 : y + 22);
       gfx->print(sub);
+    } else if (tall && mode == RPICK_FOR_START) {
+      // ANDROID FORK: on the phone a first boot shows each region's starters
+      // at the row's right, so the region is chosen knowing what it offers.
+      // The board keeps its bare names (see above).
+      const int sc = rh >= 88 ? 2 : 1, cell = 40 * sc + 4;
+      const uint8_t n = starterCountShown(i);
+      for (uint8_t k = 0; k < n; k++) {
+        const uint8_t *th = thumbs.get(starterOf(i, k));
+        if (th) drawThumbCentred(th, rx + rw - 10 - cell * (n - k) + cell / 2, y + rh / 2, sc);
+      }
     }
   }
   if (forGyms) {
@@ -12076,7 +12377,7 @@ static void wardrobeTile(uint8_t a, int *x, int *y) {
 // The accessory whose tile holds (x, y), in the page's coordinates, or NONE.
 // Tests aim with uiWardrobeCenter() rather than restating the layout.
 uint8_t uiWardrobeAt(int x, int y) {
-  for (uint8_t a = 1; a < FORK_ACC_COUNT; a++) {
+  for (uint8_t a = 1; a < FORK_ACC_CHARM_FIRST; a++) {   // the charms have their own page
     int tx, ty;
     wardrobeTile(a, &tx, &ty);
     if (x >= tx && x < tx + WARD_TW && y >= ty && y < ty + WARD_TH) return a;
@@ -12099,7 +12400,7 @@ static void renderCardWardrobe() {
   gfx->setCursor(CX - (int)strlen(title) * 9, 52);
   gfx->print(title);
   const uint8_t worn = forkAccWorn(pet);
-  for (uint8_t a = 1; a < FORK_ACC_COUNT; a++) {
+  for (uint8_t a = 1; a < FORK_ACC_CHARM_FIRST; a++) {   // the charms have their own page
     int x, y;
     wardrobeTile(a, &x, &y);
     const bool own = forkAccOwned(a);
@@ -12113,7 +12414,7 @@ static void renderCardWardrobe() {
   }
   // The line: how to get the chosen tile, what is worn, or what to do.
   char line[40];
-  const bool locked = gWardSel && !forkAccOwned(gWardSel);
+  const bool locked = gWardSel && gWardSel < FORK_ACC_CHARM_FIRST && !forkAccOwned(gWardSel);
   if (locked) snprintf(line, sizeof(line), "%s", forkAccHint(gWardSel));
   else if (worn) snprintf(line, sizeof(line), FT(FS_ACC_WEARING_FMT), forkAccName(worn));
   else snprintf(line, sizeof(line), "%s", FT(FS_ACC_TAP));
@@ -12134,6 +12435,83 @@ static bool wardrobeTap(int x, int y) {
   return true;
 }
 
+// ANDROID FORK: the type charms (fork_ritual.h): six across, three down, one
+// per type in PkType order, and the ritual streak under them.
+#define CHARM_COLS 6
+#define CHARM_TW 66
+#define CHARM_GAP 6
+#define CHARM_TOP 100
+static void charmTile(uint8_t a, int *x, int *y) {
+  const int i = a - FORK_ACC_CHARM_FIRST, col = i % CHARM_COLS, row = i / CHARM_COLS;
+  const int total = CHARM_COLS * CHARM_TW + (CHARM_COLS - 1) * CHARM_GAP;
+  *x = CX - total / 2 + col * (CHARM_TW + CHARM_GAP);
+  *y = CHARM_TOP + row * (CHARM_TW + CHARM_GAP);
+}
+uint8_t uiCharmAt(int x, int y) {
+  for (uint8_t a = FORK_ACC_CHARM_FIRST; a < FORK_ACC_COUNT; a++) {
+    int tx, ty;
+    charmTile(a, &tx, &ty);
+    if (x >= tx && x < tx + CHARM_TW && y >= ty && y < ty + CHARM_TW) return a;
+  }
+  return FORK_ACC_NONE;
+}
+void uiCharmCenter(uint8_t a, int *x, int *y) {
+  charmTile(a, x, y);
+  *x += CHARM_TW / 2;
+  *y += CHARM_TW / 2;
+}
+uint8_t uiCardCharmsPage() { return CARD_PAGES + 2; }
+
+static void renderCardCharms() {
+  const char *title = FT(FS_CHARMS);
+  gfx->setTextColor(UI_INK);
+  gfx->setTextSize(3);
+  gfx->setCursor(CX - (int)strlen(title) * 9, 52);
+  gfx->print(title);
+  const uint8_t worn = forkAccWorn(pet);
+  for (uint8_t a = FORK_ACC_CHARM_FIRST; a < FORK_ACC_COUNT; a++) {
+    int x, y;
+    charmTile(a, &x, &y);
+    const bool own = forkAccOwned(a);
+    const uint8_t t = a - FORK_ACC_CHARM_FIRST;
+    gfx->fillRoundRect(x, y, CHARM_TW, CHARM_TW, 12, a == worn ? UI_BAR_OK : UI_TRACK);
+    // the type's colour along the bottom, so a locked one still says whose it is
+    gfx->fillRect(x + 10, y + CHARM_TW - 8, CHARM_TW - 20, 4, typeColor(t));
+    if (a == gWardSel) gfx->drawRoundRect(x, y, CHARM_TW, CHARM_TW, 12, UI_INK);
+    const ForkAccArt &art = FORK_ACC_ART[a];
+    int s = 5;
+    while (s > 1 && (art.w * s > CHARM_TW - 14 || art.h * s > CHARM_TW - 18)) s--;
+    drawForkAccMap(a, x + (CHARM_TW - art.w * s) / 2, y + (CHARM_TW - 8 - art.h * s) / 2, s,
+                   !own, UI_INK_SOFT);
+  }
+  char line[40];
+  snprintf(line, sizeof(line), FT(FS_RIT_CARD_FMT), (unsigned)forkRitualStreak(pet), (unsigned)forkRitualBest());
+  gfx->setTextColor(UI_INK);
+  gfx->setTextSize(2);
+  gfx->setCursor(CX - (int)strlen(line) * 6, 324);
+  gfx->print(line);
+  // the chosen tile's name or how to get it; else whether today's is done
+  const bool sel = gWardSel >= FORK_ACC_CHARM_FIRST && gWardSel < FORK_ACC_COUNT;
+  const bool locked = sel && !forkAccOwned(gWardSel);
+  if (locked) snprintf(line, sizeof(line), "%s", forkAccHint(gWardSel));
+  else if (sel) snprintf(line, sizeof(line), "%s", forkAccName(gWardSel));
+  else snprintf(line, sizeof(line), "%s", FT(forkRitualDoneToday(pet) ? FS_RIT_DONE_TODAY : FS_RIT_TODO));
+  gfx->setTextColor(locked ? UI_INK_SOFT : UI_INK);
+  gfx->setCursor(CX - (int)strlen(line) * 6, 352);
+  gfx->print(line);
+}
+
+// The wardrobe's rule for a charm: an owned one goes on or comes off; a locked
+// one says how to get it.
+static bool charmTap(int x, int y) {
+  const uint8_t a = uiCharmAt(x, y);
+  if (a == FORK_ACC_NONE) return false;
+  sfxPlay(SFX_TAP);
+  gWardSel = a;
+  if (forkAccOwned(a)) forkAccWear(pet, forkAccWorn(pet) == a ? FORK_ACC_NONE : a);
+  return true;
+}
+
 static void renderCardPage(uint8_t pg) {
   if (pg == 0) renderCardProfile();
   else if (pg == 1) renderCardStats();
@@ -12142,6 +12520,7 @@ static void renderCardPage(uint8_t pg) {
   // on. Anything else past the end stays upstream's progress page, as before.
   else if (pg == CARD_PAGES && forkFeatures()) renderCardEvolution();
   else if (pg == CARD_PAGES + 1 && forkFeatures()) renderCardWardrobe();
+  else if (pg == CARD_PAGES + 2 && forkFeatures()) renderCardCharms();
   else renderCardProgress();
 }
 
@@ -12318,7 +12697,15 @@ void drawMenuShade(int dy, int dim) {
     const bool dead = !pet.canRetireNow();
     gfx->fillRoundRect(x, y, w, h, 16, dead ? UI_TRACK : UI_WHITE);
     gfx->drawRoundRect(x, y, w, h, 16, UI_INK);
-    menuCentred(T(S_RETIRE), CX, y + h / 2 - 12, 3, w - 24, dead ? UI_INK_SOFT : UI_INK);
+    menuCentred(T(S_RETIRE), x + w / 2, y + h / 2 - 12, 3, w - 24, dead ? UI_INK_SOFT : UI_INK);
+  }
+  if (uiMenuRowCount() > MENU_HELP) {   // ANDROID FORK: HELP, beside it (fork.h section 18)
+    int x, y, w, h;
+    uiMenuRowRect(MENU_HELP, &x, &y, &w, &h);
+    y += dy;
+    gfx->fillRoundRect(x, y, w, h, 16, UI_WHITE);
+    gfx->drawRoundRect(x, y, w, h, 16, UI_INK);
+    menuCentred(FT(FS_HELP), x + w / 2, y + h / 2 - 12, 3, w - 24, UI_INK);
   }
   // the handle: what to grab to put it away, and the CLOSE row's place
   gfx->fillRoundRect(CX - 32, L.hdlY + dy + L.hdlH / 2 - 3, 64, 7, 3, UI_INK_SOFT);
@@ -13470,6 +13857,7 @@ uint16_t galleryPerPage() {
 void drawPmdActFit(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bool loop, bool sil,
                    uint8_t maxS, int fitH, int capH);
 uint8_t pmdFitScale(PmdMon &m, uint8_t maxS, int fitH);
+static int pmdActSpan(const PmdAct &a);
 struct DexEntryLayout {
   bool tall;
   int headY, typeY, groundY, statY, backY;
@@ -13521,6 +13909,7 @@ void drawThumb(const uint8_t *b, int x, int y, int s, bool sil) {
   const uint8_t *d = pal + n * 2;
   int ox = x + (GAL_CELL - w * s) / 2;
   int oy = y + (GAL_CELL - h * s) / 2;
+  if (drawThumbHdAt(b, ox, oy, s, false, sil ? INK_K : -1)) return;   // ANDROID FORK
   for (int r = 0; r < h; r++) {
     for (int c = 0; c < w; c++) {
       uint8_t idx = d[r * w + c];
@@ -14027,11 +14416,19 @@ void renderGallery() {
         // and never wider than the canvas: the scale is chosen by height
         int maxS = L.maxS;
         if (ia.w && (466 - 40) / ia.w < maxS) maxS = (466 - 40) / ia.w;
-        const int span = (ia.base ? ia.base : ia.h) * pmdFitScale(galleryPmd, (uint8_t)maxS, L.fitH);
+        // ANDROID FORK: sized by what it paints and its place in its line, as
+        // the pet screen does, so an evolution never reads smaller. In the pet
+        // screen's box, too: in this taller one the panel's WIDTH capped the
+        // wide forms first (CHARIZARD drew under CHARMELEON).
+        gFitLine = forkFeatures();
+        const int fitH = gFitLine && L.fitH > 230 ? 230 : L.fitH;
+        const int rows = gFitLine ? pmdActSpan(ia) : (ia.base ? ia.base : ia.h);
+        const int span = rows * pmdFitScale(galleryPmd, (uint8_t)maxS, fitH);
         int gy = L.groundY - L.boxH / 2 + span / 2;
         if (gy > L.groundY) gy = L.groundY;
         drawPmdActFit(galleryPmd, PMD_IDLE, CX, gy, reg ? millis() : 0, true, !reg,
-                      (uint8_t)maxS, L.fitH, L.boxH);
+                      (uint8_t)maxS, fitH, L.boxH);
+        gFitLine = false;
       }
       else
         drawPmdActM(galleryPmd, PMD_IDLE, CX, L.groundY, reg ? millis() : 0, true, !reg, 6);
@@ -14705,8 +15102,57 @@ void drawPet() {
 
 // ---------- escena de bano ----------
 
+// ANDROID FORK: the scale the pet screen draws its idle frame at, asked the
+// same way whether or not a draw is in progress (a tap's head test is not).
+static uint8_t petIdleScale() {
+  const bool tall = uiPetTall(), was = gFitLine;
+  gFitLine = tall && forkFeatures();
+  const uint8_t s = pmdFitScale(pmd, tall ? 7 : 5, tall ? 230 : 170);
+  gFitLine = was;
+  return s;
+}
+// ANDROID FORK: the scrub (fork.h section 17). Dirt spots on the creature's
+// own pixels, as offsets from its feet (beh.x, PET_GROUND) at the scale the pet
+// screen draws its idle frame. With no sprite, around the flash sprite's box.
+static uint8_t scrubPlaceSpots(int16_t *dx, int16_t *dy, uint8_t want) {
+  const PmdAct &a = pmd.acts[PMD_IDLE];
+  const bool sprite = pmd.loaded && a.w && a.h && a.frames && a.data;
+  const uint8_t s = sprite ? petIdleScale() : 1;
+  const int base = sprite ? (a.base ? a.base : a.h) : 0;
+  uint8_t n = 0;
+  for (int tries = 0; tries < 400 && n < want; tries++) {
+    int16_t x, y;
+    if (sprite) {
+      const int c = random(a.w), r = random(a.h);
+      if (a.data[(uint32_t)r * a.w + c] == 0xFF) continue;   // on the creature, not the air
+      x = (int16_t)((c - a.w / 2) * s + s / 2);
+      y = (int16_t)(-(base - r) * s + s / 2);
+    } else {
+      x = (int16_t)(random(140) - 70);
+      y = (int16_t)(PET_CY - PET_GROUND - 60 + random(120));
+    }
+    // apart from each other, so each is its own job (relaxed late on, for a small creature)
+    const int apart = tries < 300 ? 36 : 16;
+    bool near = false;
+    for (uint8_t k = 0; k < n && !near; k++)
+      near = abs(dx[k] - x) < apart && abs(dy[k] - y) < apart;
+    if (near) continue;
+    dx[n] = x; dy[n] = y; n++;
+  }
+  return n;
+}
+
 void startBath() {
   if (pet.isEgg() || pet.sleeping || pet.ceremony || bathUntil) return;
+  // ANDROID FORK: with the switch on the bath is a scrub first; winning it
+  // comes back here with gScrubPass set and runs the bath below, unchanged.
+  if (forkScrubActive()) return;
+  if (!gScrubPass && forkScrubWanted(pet)) {
+    int16_t dx[FORK_SCRUB_MAX], dy[FORK_SCRUB_MAX];
+    const uint8_t n = scrubPlaceSpots(dx, dy, forkScrubSpotsFor(pet.hygiene));
+    if (forkScrubBegin(pet, dx, dy, n, millis())) return;
+  }
+  gScrubPass = false;
   bathUntil = millis() + 3000;
   bathPending = true;
   int cx = (int)beh.x;
@@ -14716,6 +15162,665 @@ void startBath() {
     b.r = 8 + random(16);
     b.ph = random(64);
   }
+}
+
+// ANDROID FORK: the scrub's dirt (fork.h section 17), on the creature, in the
+// scene's coordinates. A splat that shrinks as it is wiped. Nothing on the board.
+void drawForkScrub() {
+  const uint8_t n = forkScrubCount();
+  const uint16_t mud = C565(0x7a, 0x55, 0x30), dark = C565(0x55, 0x3a, 0x20);
+  for (uint8_t i = 0; i < n; i++) {
+    int16_t dx, dy;
+    uint8_t dirt;
+    if (!forkScrubSpot(i, &dx, &dy, &dirt) || !dirt) continue;
+    const int x = (int)beh.x + dx, y = PET_GROUND + dy;
+    // small beside the creature: at 16 px six of them hid a Kyurem on the S24
+    const int r = 3 + dirt * 6 / FORK_SCRUB_DIRT;
+    gfx->fillCircle(x, y, r, mud);
+    // three drops around it, placed by the spot's number so they never jump
+    for (int k = 0; k < 3; k++) {
+      const float ang = (i * 2.1f) + k * 2.09f;
+      const int ox = (int)(cosf(ang) * (r + 2)), oy = (int)(sinf(ang) * (r + 2));
+      gfx->fillCircle(x + ox, y + oy, r / 3 + 1, mud);
+    }
+    gfx->fillCircle(x - r / 3, y - r / 3, r / 3 + 1, dark);
+  }
+}
+
+// Where the creature stands, for tests (smaller_test: still while scrubbed).
+int uiPetX() { return (int)beh.x; }
+
+// Where scrub spot i is on the canvas, for tests: they aim with this rather
+// than restating the anchor. False past the end.
+bool uiScrubSpotAt(uint8_t i, int *x, int *y) {
+  int16_t dx, dy;
+  if (!forkScrubSpot(i, &dx, &dy, nullptr)) return false;
+  *x = (int)beh.x + dx;
+  *y = PET_GROUND + dy + uiSceneOy();
+  return true;
+}
+
+// ---------- ANDROID FORK: the type ritual (fork_ritual.h, section 19) ----------
+//
+// The game logic lives in fork_ritual.cpp and works in offsets from the
+// creature's feet (beh.x, PET_GROUND); everything here only measures the scene
+// for it and draws what it reads back. Phone only: the sparkle asks uiPetTall(),
+// so the board -- and every board shot -- never sees any of it.
+
+// The creature's half-width at the scale the pet screen draws it, from the
+// columns its idle frame paints. Cached per species, like uiPetTopY().
+static int petBodyHalf() {
+  const PmdAct &a = pmd.acts[PMD_IDLE];
+  if (!pmd.loaded || !a.w || !a.h || !a.frames || !a.data) return 60;
+  static int16_t cachedDex = -1;
+  static int half = 0;
+  if (cachedDex != pmd.dex) {
+    cachedDex = pmd.dex;
+    int lo = a.w, hi = -1;
+    for (int r = 0; r < a.h; r++)
+      for (int c = 0; c < a.w; c++)
+        if (a.data[(uint32_t)r * a.w + c] != 0xFF) { if (c < lo) lo = c; if (c > hi) hi = c; }
+    half = hi < 0 ? 0 : max(a.w / 2 - lo, hi - a.w / 2);
+  }
+  return max(20, half * petIdleScale());
+}
+
+// The rows of the screen the ritual's fingers belong to: under the header,
+// above the lower panel. Screen coordinates.
+static void ritZone(int *top, int *bot) {
+  int hbTop, hbBot;
+  uiHeaderBand(&hbTop, &hbBot);
+  *top = hbBot;
+  *bot = uiPetTall() ? petTall().panelTop : 312;
+}
+
+#define RIT_HUD_GAP 34   // the header's chevron hangs this far below its band
+#define RIT_HUD_H   56   // the ritual's name, its progress and its clock
+static ForkRitGeom ritGeom() {
+  int top, bot;
+  ritZone(&top, &bot);
+  ForkRitGeom g;
+  g.head = (int16_t)(uiPetTopY() - PET_GROUND);
+  // room under the header (and its chevron) for the ritual's name and bars
+  g.sky = (int16_t)(top + RIT_HUD_GAP + RIT_HUD_H - uiSceneOy() - PET_GROUND);
+  g.half = (int16_t)(min((int)beh.x, LCD_WIDTH - (int)beh.x) - 16);
+  g.bodyHalf = (int16_t)petBodyHalf();
+  return g;
+}
+
+// The sparkle: at the creature's left, half way up -- the speech bubble and the
+// reactions use the space above its head, and banners its middle. In scene
+// coordinates. Shown only while today's ritual waits.
+#define RIT_SPARK_R 48   // the hit radius: a finger's width across (UI_TAP_FINGER)
+bool uiRitualSparkleOn() {
+  return uiPetTall() && uiCurrentScreen() == SCR_MAIN && forkRitualAvailable(pet) &&
+         !forkScrubActive() && !bathUntil && !pet.evolving() && !pet.eating() && !feedMenuUntil &&
+         !choiceUntil && !confirmUntil;
+}
+static void ritSparkPos(int *x, int *y) {
+  int sx = (int)beh.x - petBodyHalf() - 34;
+  if (sx < 50) sx = (int)beh.x + petBodyHalf() + 34;
+  *x = max(50, min(LCD_WIDTH - 50, sx));
+  *y = (uiPetTopY() + PET_GROUND) / 2;
+}
+// For tests: where the sparkle is, in screen coordinates.
+bool uiRitualSparkleAt(int *x, int *y) {
+  if (!uiRitualSparkleOn()) return false;
+  ritSparkPos(x, y);
+  *y += uiSceneOy();
+  return true;
+}
+// A ritual's offsets to the screen, for tests.
+void uiRitualToScreen(float dx, float dy, int *x, int *y) {
+  *x = (int)beh.x + (int)lroundf(dx);
+  *y = PET_GROUND + (int)lroundf(dy) + uiSceneOy();
+}
+
+// A tap on the sparkle starts the day's ritual. True if it took the tap.
+static bool ritSparkTap(int x, int sy) {
+  if (!uiRitualSparkleOn()) return false;
+  int px, py;
+  ritSparkPos(&px, &py);
+  const int dx = x - px, dy = sy - py;
+  if (dx * dx + dy * dy > RIT_SPARK_R * RIT_SPARK_R) return false;
+  // to the middle, so both sides have room; it stands still from here
+  beh.x = beh.targetX = CX;
+  beh.mode = 0;
+  if (!forkRitualBegin(pet, ritGeom(), millis())) return false;
+  sfxPlay(SFX_MEDAL);
+  uiHaptic(HAPTIC_TICK);
+  return true;
+}
+
+// Once a loop: moves the ritual on, with a sound for each beat, a buzz for a
+// miss, and the bath's happy pose when it is done.
+void ritualLoop(uint32_t now) {
+  static uint32_t lastEv = 0;
+  if (forkRitualActive()) {
+    const ForkRit &R = forkRitual();
+    if (R.evT && R.evT != lastEv) {
+      lastEv = R.evT;
+      if (R.ev == FORK_RIT_EV_GOOD) { sfxPlay(SFX_PLAY); uiHaptic(HAPTIC_TICK); }
+      else if (R.ev == FORK_RIT_EV_BAD) { sfxPlay(SFX_DENY); uiHaptic(HAPTIC_DENY); }
+      else sfxPlay(SFX_TAP);
+    }
+  }
+  const uint8_t r = forkRitualPoll(pet, !screenOff && uiCurrentScreen() == SCR_MAIN, now);
+  if (r == FORK_RIT_DONE) {
+    sfxPlay(SFX_MEDAL);
+    uiHaptic(HAPTIC_CONFIRM);
+    if (pmd.has(PMD_POSE)) {
+      beh.mode = 2;
+      beh.act = PMD_POSE;
+      beh.t0 = now;
+      beh.until = now + pmdActTotalMs(pmd.acts[PMD_POSE]) * 2;
+    }
+  } else if (r == FORK_RIT_FAILED) {
+    sfxPlay(SFX_DENY);
+  }
+}
+
+// A four-pointed twinkle.
+static void ritStar(int x, int y, int r, uint16_t c) {
+  if (r < 1) r = 1;
+  gfx->fillTriangle(x, y - r, x - r / 3 - 1, y, x + r / 3 + 1, y, c);
+  gfx->fillTriangle(x, y + r, x - r / 3 - 1, y, x + r / 3 + 1, y, c);
+  gfx->fillTriangle(x - r, y, x, y - r / 3 - 1, x, y + r / 3 + 1, c);
+  gfx->fillTriangle(x + r, y, x, y - r / 3 - 1, x, y + r / 3 + 1, c);
+}
+
+static void drawRitualSparkle(uint32_t now) {
+  if (!uiRitualSparkleOn()) return;
+  int x, y;
+  ritSparkPos(&x, &y);
+  const uint8_t t = forkRitualType(pet);
+  const uint16_t c = typeColor(t);
+  const int pulse = (int)(4 * sinf(now / 180.0f));
+  gfx->fillCircle(x, y, 24 + pulse / 2, C565(0x20, 0x20, 0x30));
+  gfx->drawCircle(x, y, 24 + pulse / 2, c);
+  gfx->drawCircle(x, y, 25 + pulse / 2, c);
+  ritStar(x, y, 17 + pulse, c);
+  ritStar(x, y, 8 + pulse / 2, UI_WHITE);
+  // two small ones circling it
+  for (int k = 0; k < 2; k++) {
+    const float a = now / 400.0f + k * 3.14159f;
+    ritStar(x + (int)(34 * cosf(a)), y + (int)(34 * sinf(a)), 5, c);
+  }
+}
+
+// The glow: the creature that did today's ritual has its type's twinkles
+// circling it for the rest of the day.
+static void drawRitualGlow(uint32_t now) {
+  if (!uiPetTall() || forkRitualActive() || !forkRitualGlowing(pet)) return;
+  const uint8_t t = forkRitualType(pet);
+  if (t >= TYPE_COUNT) return;
+  const uint16_t c = typeColor(t);
+  const int half = petBodyHalf() + 14, top = uiPetTopY(), mid = (top + PET_GROUND) / 2;
+  const int rh = (PET_GROUND - top) / 2 + 6;
+  for (int k = 0; k < 4; k++) {
+    const float a = now / 900.0f + k * 1.5708f;
+    const int x = (int)beh.x + (int)(half * cosf(a));
+    const int y = mid + (int)(rh * sinf(a) * 0.8f);
+    const int r = 5 + (int)(3 * (1 + sinf(now / 200.0f + k)));
+    ritStar(x, y, r + 3, c);
+    ritStar(x, y, r / 2 + 1, UI_WHITE);
+  }
+}
+
+static inline int RX(float dx) { return (int)beh.x + (int)lroundf(dx); }
+static inline int RY(float dy) { return PET_GROUND + (int)lroundf(dy); }
+
+// Dims every pixel of the scene outside a circle (the lantern), in place.
+static void ritDarken(int cx, int cy, int r, int y0, int y1) {
+  uint16_t *fb = gfx->getFramebuffer();
+  const int W = LCD_WIDTH, oy = gGfxOriginY;
+  y0 = max(0, y0 + oy);
+  y1 = min((int)gPanelH, y1 + oy);
+  cy += oy;
+  const int r2 = r * r, soft = (r + 26) * (r + 26);
+  for (int y = y0; y < y1; y++) {
+    uint16_t *row = fb + (size_t)y * W;
+    const int dy = y - cy;
+    for (int x = 0; x < W; x++) {
+      const int dx = x - cx, d = dx * dx + dy * dy;
+      if (r > 0 && d <= r2) continue;
+      const uint16_t p = row[x];
+      // a quarter of the light, or half at the lantern's soft edge
+      const int sh = (r > 0 && d <= soft) ? 1 : 2;
+      const uint16_t rr = ((p >> 11) & 31) >> sh, gg = ((p >> 5) & 63) >> sh, bb = (p & 31) >> sh;
+      row[x] = (uint16_t)((rr << 11) | (gg << 5) | bb);
+    }
+  }
+}
+
+static void ritWisp(int x, int y, uint16_t c) {
+  gfx->fillCircle(x, y, 11, c);
+  gfx->fillTriangle(x - 11, y, x + 11, y, x, y - 26, c);
+  gfx->fillCircle(x - 4, y - 1, 3, UI_WHITE);
+  gfx->fillCircle(x + 4, y - 1, 3, UI_WHITE);
+  gfx->fillCircle(x - 4, y, 1, UI_INK);
+  gfx->fillCircle(x + 4, y, 1, UI_INK);
+}
+
+static void ritFlame(int x, int y, int h, bool hot) {
+  if (h < 6) h = 6;
+  const int w = h / 2 + 4;
+  gfx->fillTriangle(x - w, y, x + w, y, x, y - h, C565(0xf0, 0x60, 0x20));
+  gfx->fillCircle(x, y - w / 2, w - 1, C565(0xf0, 0x60, 0x20));
+  gfx->fillTriangle(x - w * 2 / 3, y, x + w * 2 / 3, y, x, y - h * 2 / 3, C565(0xff, 0xc0, 0x30));
+  gfx->fillCircle(x, y - w / 3, w * 2 / 3, C565(0xff, 0xc0, 0x30));
+  if (hot) gfx->fillCircle(x, y - w / 3, w / 3, UI_WHITE);
+}
+
+// The HUD's close button, at the end of the progress bar, in screen
+// coordinates. A finger that goes down on it stops the ritual when it lifts.
+#define RIT_CLOSE_R 30   // hit radius; the drawn chip is smaller
+void uiRitualClose(int *x, int *y) {
+  int top, bot;
+  ritZone(&top, &bot);
+  *x = CX + 150 + 34;
+  *y = top + RIT_HUD_GAP + 4 + 22 + 7;
+}
+static bool ritCloseHit(int x, int y) {
+  int cx, cy;
+  uiRitualClose(&cx, &cy);
+  return (x - cx) * (x - cx) + (y - cy) * (y - cy) <= RIT_CLOSE_R * RIT_CLOSE_R;
+}
+// The top half of a disc: a mound standing on y. Nothing below the ground,
+// where the lower panel has already been drawn.
+static void ritMound(int x, int y, int r, uint16_t c) {
+  for (int dy = 0; dy <= r; dy++) {
+    const int hw = (int)sqrtf((float)(r * r - dy * dy));
+    gfx->drawFastHLine(x - hw, y - dy, 2 * hw + 1, c);
+  }
+}
+
+// The name, the progress and the time, under the header.
+static void drawRitualHud(const ForkRit &R, uint32_t now) {
+  const int top = RY(R.g.sky) - RIT_HUD_H + 4;
+  const uint16_t c = typeColor(R.type);
+  const char *name = forkRitualName(R.type);
+  gfx->setTextSize(2);
+  gfx->setTextColor(inkColor());
+  gfx->setCursor(CX - (int)strlen(name) * 6, top);
+  gfx->print(name);
+  const int bw = 300, bx = CX - bw / 2, by = top + 22;
+  gfx->fillRoundRect(bx, by, bw, 14, 7, UI_TRACK);
+  const int fw = (int)(bw * R.prog / 100.0f);
+  if (fw > 0) gfx->fillRoundRect(bx, by, max(14, fw), 14, 7, c);
+  gfx->drawRoundRect(bx, by, bw, 14, 7, inkColor());
+  const uint32_t left = forkRitualMsLeft(now);
+  const int tw = (int)((uint64_t)bw * left / FORK_RIT_MS);
+  gfx->fillRect(bx, by + 18, bw, 4, UI_TRACK);
+  gfx->fillRect(bx, by + 18, tw, 4, left < FORK_RIT_MS / 4 ? UI_BAR_WARN : inkColor());
+  // the close button: a cross in a ring
+  int cx, cy;
+  uiRitualClose(&cx, &cy);
+  cy -= uiSceneOy();
+  gfx->fillCircle(cx, cy, 16, UI_TRACK);
+  gfx->drawCircle(cx, cy, 16, inkColor());
+  for (int k = -1; k <= 1; k++) {
+    gfx->drawLine(cx - 6 + k, cy - 6, cx + 6 + k, cy + 6, inkColor());
+    gfx->drawLine(cx + 6 + k, cy - 6, cx - 6 + k, cy + 6, inkColor());
+  }
+}
+
+void drawForkRitual(uint32_t now) {
+  drawRitualGlow(now);
+  drawRitualSparkle(now);
+  if (!forkRitualActive()) return;
+  const ForkRit &R = forkRitual();
+  const uint16_t c = typeColor(R.type);
+  const bool recent = R.evT && now - R.evT < 350;
+  const uint16_t brown = C565(0x8a, 0x5a, 0x30), dark = C565(0x30, 0x24, 0x40);
+  switch (R.type) {
+    case T_NORMAL: {   // fetch: a ball to flick away, and back it comes
+      const ForkRitProp &b = R.p[0];
+      if (b.st == 2) {
+        // off after it: dust where it went
+        for (int k = 0; k < 3; k++) gfx->fillCircle(RX(b.x) + k * 9 - 9, RY(b.y), 4 + k, C565(0xc8, 0xb8, 0x98));
+        break;
+      }
+      const int x = RX(b.x), y = RY(b.y);
+      gfx->fillCircle(x, y, 17, UI_INK);
+      gfx->fillCircle(x, y, 15, C565(0xe0, 0x30, 0x30));
+      gfx->fillRect(x - 15, y + 1, 31, 15, UI_INK);
+      gfx->fillCircle(x, y, 15, UI_WHITE);
+      gfx->fillRect(x - 15, y - 16, 31, 16, UI_INK);
+      {
+        // the top half red again, over the white disc
+        for (int dy = 1; dy <= 15; dy++) {
+          const int hw = (int)sqrtf((float)(225 - dy * dy));
+          gfx->drawFastHLine(x - hw, y - dy, 2 * hw + 1, C565(0xe0, 0x30, 0x30));
+        }
+      }
+      gfx->drawFastHLine(x - 16, y, 33, UI_INK);
+      gfx->fillCircle(x, y, 5, UI_INK);
+      gfx->fillCircle(x, y, 3, UI_WHITE);
+      for (int k = 0; k < 4; k++)   // the four throws
+        gfx->fillCircle(x - 18 + k * 12, y + 24, 4, k < R.count ? c : UI_TRACK);
+      break;
+    }
+    case T_FIRE: {   // stoke: keep the heat in the band
+      const ForkRitProp &f = R.p[0];
+      const int x = RX(f.x), y = RY(f.y);
+      gfx->fillRect(x - 22, y - 6, 44, 8, brown);
+      gfx->fillRect(x - 16, y - 12, 32, 7, C565(0x6a, 0x40, 0x20));
+      const bool hot = R.a >= FORK_RIT_FIRE_LO && R.a <= FORK_RIT_FIRE_HI;
+      ritFlame(x, y - 10, 10 + (int)(R.a * 0.75f), hot);
+      if (recent && R.ev == FORK_RIT_EV_BAD)   // a flare: sparks everywhere
+        for (int k = 0; k < 8; k++) ritStar(x + (int)(50 * cosf(k * 0.785f)), y - 50 + (int)(40 * sinf(k * 0.785f)), 6, C565(0xff, 0xc0, 0x30));
+      // the thermometer, with its band
+      const int tx = x + 40, th = 110, ty = y - th;
+      gfx->fillRoundRect(tx, ty, 14, th, 7, UI_TRACK);
+      const int lo = ty + th - (int)(th * FORK_RIT_FIRE_HI / 100), hi = ty + th - (int)(th * FORK_RIT_FIRE_LO / 100);
+      gfx->fillRect(tx, lo, 14, hi - lo, C565(0x70, 0xc0, 0x70));
+      const int fh = (int)(th * min(100.0f, R.a) / 100);
+      gfx->fillRect(tx + 4, ty + th - fh, 6, fh, hot ? C565(0xff, 0x80, 0x20) : C565(0xd0, 0x40, 0x30));
+      gfx->drawRoundRect(tx, ty, 14, th, 7, inkColor());
+      break;
+    }
+    case T_WATER:   // bubbles rising
+      for (uint8_t i = 0; i < R.n; i++) {
+        const ForkRitProp &b = R.p[i];
+        const int x = RX(b.x), y = RY(b.y);
+        if (b.st == 1) {
+          gfx->drawCircle(x, y, 17, C565(0x60, 0xb0, 0xf0));
+          gfx->drawCircle(x, y, 16, C565(0xa0, 0xd8, 0xff));
+          gfx->fillCircle(x - 6, y - 6, 4, UI_WHITE);
+        } else if (b.st == 2) {
+          const int r = 14 + (int)((now - b.t) / 12);
+          for (int k = 0; k < 6; k++) {
+            const float a = k * 1.047f;
+            gfx->drawLine(x + (int)(r * 0.6f * cosf(a)), y + (int)(r * 0.6f * sinf(a)),
+                          x + (int)(r * cosf(a)), y + (int)(r * sinf(a)), C565(0xa0, 0xd8, 0xff));
+          }
+        }
+      }
+      break;
+    case T_GRASS: {   // the can over it, and a flower on its head
+      const int hx = RX(0), hy = RY(R.g.head);
+      const int stem = (int)(R.prog * 0.4f);
+      if (stem > 0) {
+        gfx->fillRect(hx - 1, hy - stem, 3, stem, C565(0x40, 0xa0, 0x40));
+        if (R.prog > 30) gfx->fillTriangle(hx, hy - stem / 2, hx + 12, hy - stem / 2 - 6, hx + 2, hy - stem / 2 + 2, C565(0x50, 0xc0, 0x50));
+        if (R.prog > 60) gfx->fillTriangle(hx, hy - stem / 3, hx - 12, hy - stem / 3 - 6, hx - 2, hy - stem / 3 + 2, C565(0x50, 0xc0, 0x50));
+        const int bloom = R.prog > 70 ? (int)((R.prog - 70) / 3) + 3 : 0;
+        if (bloom) {
+          for (int k = 0; k < 5; k++) {
+            const float a = k * 1.2566f;
+            gfx->fillCircle(hx + (int)(bloom * cosf(a)), hy - stem + (int)(bloom * sinf(a)), bloom * 2 / 3 + 1, C565(0xf0, 0x80, 0xb0));
+          }
+          gfx->fillCircle(hx, hy - stem, bloom / 2 + 1, C565(0xff, 0xd0, 0x40));
+        }
+      }
+      const ForkRitProp &k = R.p[0];
+      const int x = RX(k.x), y = RY(k.y);
+      if (R.a > 0)   // pouring
+        for (int d = 0; d < 4; d++) {
+          const int yy = y + 12 + (int)((now / 6 + d * 17) % 60);
+          gfx->fillCircle(x - 26 + d * 3, yy, 2, C565(0x60, 0xb0, 0xf0));
+        }
+      gfx->fillRoundRect(x - 4, y - 14, 28, 24, 5, C565(0x70, 0x90, 0xa8));
+      gfx->drawRoundRect(x - 4, y - 14, 28, 24, 5, UI_INK);
+      gfx->drawLine(x - 4, y - 4, x - 24, y + 8, UI_INK);
+      gfx->drawLine(x - 4, y - 2, x - 24, y + 10, UI_INK);
+      gfx->drawCircle(x + 10, y - 18, 8, UI_INK);
+      break;
+    }
+    case T_ELECTRIC: {   // rub fast: a battery fills, sparks fly
+      const int bx = RX(R.g.bodyHalf + 46), by = RY(R.g.head * 0.6f);
+      gfx->fillRoundRect(bx - 16, by - 40, 32, 80, 6, UI_TRACK);
+      gfx->fillRect(bx - 6, by - 46, 12, 6, inkColor());
+      const int fh = (int)(72 * R.a / 100);
+      gfx->fillRect(bx - 12, by + 36 - fh, 24, fh, c);
+      gfx->drawRoundRect(bx - 16, by - 40, 32, 80, 6, inkColor());
+      for (int i = 0; i < FORK_RIT_TRAIL; i++) {
+        if (!R.trT[i] || now - R.trT[i] > 300) continue;
+        const int x = RX(R.trX[i]), y = RY(R.trY[i]);
+        gfx->drawLine(x - 6, y - 8, x + 2, y, C565(0xff, 0xf0, 0x40));
+        gfx->drawLine(x + 2, y, x - 3, y + 2, C565(0xff, 0xf0, 0x40));
+        gfx->drawLine(x - 3, y + 2, x + 6, y + 10, C565(0xff, 0xf0, 0x40));
+      }
+      break;
+    }
+    case T_ICE: {   // pat the snow into a friend
+      const ForkRitProp &s = R.p[0];
+      const int x = RX(s.x), y = RY(s.y), n = R.count;
+      const uint16_t snow = UI_WHITE, edge = C565(0xa0, 0xc0, 0xe0);
+      if (n == 0) { ritMound(x, y + 4, 30, edge); ritMound(x, y + 4, 27, snow); break; }   // a heap of snow
+      const int r1 = min(26, 14 + n * 3);
+      gfx->fillCircle(x, y - r1 + 4, r1, edge);
+      gfx->fillCircle(x, y - r1 + 4, r1 - 2, snow);
+      if (n > 4) {
+        const int r2 = min(19, 8 + (n - 4) * 3);
+        gfx->fillCircle(x, y - 2 * r1 - r2 + 10, r2, edge);
+        gfx->fillCircle(x, y - 2 * r1 - r2 + 10, r2 - 2, snow);
+        if (n > 8) {
+          const int r3 = min(14, 6 + (n - 8) * 2), hy = y - 2 * r1 - 2 * r2 - r3 + 16;
+          gfx->fillCircle(x, hy, r3, edge);
+          gfx->fillCircle(x, hy, r3 - 2, snow);
+          if (n >= 12) {
+            gfx->fillCircle(x - 4, hy - 2, 2, UI_INK);
+            gfx->fillCircle(x + 4, hy - 2, 2, UI_INK);
+            gfx->fillTriangle(x, hy + 1, x, hy + 5, x + 10, hy + 3, C565(0xf0, 0x80, 0x20));
+          }
+        }
+      }
+      break;
+    }
+    case T_FIGHTING:   // spar: hit the pad that lights
+      for (uint8_t k = 0; k < 2; k++) {
+        const ForkRitProp &p = R.p[k];
+        const int x = RX(p.x), y = RY(p.y);
+        const bool lit = R.lit == (int8_t)k;
+        gfx->fillCircle(x, y, 38, lit ? c : C565(0x60, 0x60, 0x70));
+        gfx->fillCircle(x, y, 26, lit ? UI_WHITE : C565(0x80, 0x80, 0x90));
+        gfx->fillCircle(x, y, 14, lit ? c : C565(0x60, 0x60, 0x70));
+        gfx->drawCircle(x, y, 38, inkColor());
+        if (recent && R.evProp == (int8_t)k) {
+          if (R.ev == FORK_RIT_EV_GOOD) for (int s = 0; s < 6; s++) ritStar(x + (int)(48 * cosf(s * 1.047f)), y + (int)(48 * sinf(s * 1.047f)), 7, C565(0xff, 0xd0, 0x40));
+          else { gfx->drawLine(x - 14, y - 14, x + 14, y + 14, UI_BAR_WARN); gfx->drawLine(x + 14, y - 14, x - 14, y + 14, UI_BAR_WARN); }
+        }
+      }
+      break;
+    case T_POISON: {   // stir the brew
+      const ForkRitProp &p = R.p[0];
+      const int x = RX(p.x), y = RY(p.y);
+      for (int k = 0; k < 24; k++) {   // where to circle, dotted
+        const float a = k * 0.2618f;
+        gfx->fillCircle(x + (int)(70 * cosf(a)), y + (int)(70 * sinf(a)), 2, UI_TRACK);
+      }
+      gfx->fillCircle(x, y + 2, 28, UI_INK);
+      gfx->fillRect(x - 32, y - 10, 64, 8, UI_INK);
+      gfx->fillRect(x - 28, y - 8, 56, 6, C565(0x90, 0x40, 0xc0));
+      for (int k = 0; k < 3; k++) {
+        const int bt = (int)((now / 8 + k * 40) % 120);
+        gfx->drawCircle(x - 16 + k * 16, y - 8 - bt / 4, 3 + bt / 40, C565(0xc0, 0x80, 0xf0));
+      }
+      const float a = R.sum;
+      gfx->drawLine(x + (int)(20 * cosf(a)), y - 4 + (int)(8 * sinf(a)), x + (int)(36 * cosf(a)), y - 44, brown);
+      gfx->drawLine(x + 1 + (int)(20 * cosf(a)), y - 4 + (int)(8 * sinf(a)), x + 1 + (int)(36 * cosf(a)), y - 44, brown);
+      break;
+    }
+    case T_GROUND: {   // dig: a mound, a hole getting deeper, treasure
+      const ForkRitProp &p = R.p[0];
+      const int x = RX(p.x), y = RY(p.y);
+      ritMound(x, y + 6, 42, brown);
+      ritMound(x, y + 6, 34, C565(0x9a, 0x6a, 0x3a));
+      const int hole = (int)(R.prog * 0.26f);
+      if (hole > 0) ritMound(x, y + 6, hole, C565(0x40, 0x28, 0x18));
+      if (R.prog >= 80) ritStar(x, y, 6 + (int)(3 * sinf(now / 120.0f)), C565(0xff, 0xd0, 0x40));
+      const int ay = y - 70 + (int)((now / 10) % 24);   // an arrow: dig down
+      gfx->fillRect(x - 3, ay, 6, 18, inkColor());
+      gfx->fillTriangle(x - 9, ay + 18, x + 9, ay + 18, x, ay + 28, inkColor());
+      break;
+    }
+    case T_FLYING: {   // a pinwheel spun by side flicks
+      const ForkRitProp &p = R.p[0];
+      const int x = RX(p.x), y = RY(p.y);
+      gfx->fillRect(x - 2, y, 4, 90, brown);
+      const uint16_t cols[4] = { C565(0xe0, 0x40, 0x40), C565(0x40, 0x90, 0xe0), C565(0xf0, 0xd0, 0x40), C565(0x50, 0xc0, 0x60) };
+      for (int k = 0; k < 4; k++) {
+        const float a = R.b + k * 1.5708f;
+        const int x1 = x + (int)(34 * cosf(a)), y1 = y + (int)(34 * sinf(a));
+        const int x2 = x + (int)(28 * cosf(a + 0.6f)), y2 = y + (int)(28 * sinf(a + 0.6f));
+        gfx->fillTriangle(x, y, x1, y1, x2, y2, cols[k]);
+      }
+      gfx->fillCircle(x, y, 4, UI_WHITE);
+      if (R.a > 40)
+        for (int k = 0; k < 3; k++) {
+          const int ly = y - 30 + k * 30, lx = x + 50 + (int)((now / 3 + k * 40) % 80);
+          gfx->drawFastHLine(lx, ly, 26, UI_WHITE);
+        }
+      break;
+    }
+    case T_PSYCHIC:   // repeat the orbs' order
+      for (uint8_t k = 0; k < 4; k++) {
+        const ForkRitProp &p = R.p[k];
+        const int x = RX(p.x), y = RY(p.y);
+        uint16_t col = C565(0x50, 0x30, 0x70);
+        if (R.lit == (int8_t)k) col = c;
+        if (p.st == 1) col = C565(0x60, 0xd0, 0x80);
+        if (p.st == 2) col = UI_BAR_WARN;
+        if (R.lit == (int8_t)k || p.st) gfx->fillCircle(x, y, 38, C565(0x80, 0x50, 0xa0));
+        gfx->fillCircle(x, y, 30, col);
+        gfx->fillCircle(x - 9, y - 9, 6, UI_WHITE);
+        gfx->drawCircle(x, y, 30, inkColor());
+      }
+      if (R.phase == FORK_RIT_PH_INPUT)
+        for (uint8_t i = 0; i < R.len; i++)
+          gfx->fillCircle(CX - (R.len - 1) * 9 + i * 18, RY(R.g.sky) + 10, 5, i < R.pos ? c : UI_TRACK);
+      break;
+    case T_BUG: {   // join the fireflies in order
+      for (uint8_t i = 1; i < R.count && i < 5; i++)
+        gfx->drawLine(RX(R.p[i - 1].x), RY(R.p[i - 1].y), RX(R.p[i].x), RY(R.p[i].y), C565(0xff, 0xf0, 0x80));
+      if (R.down && R.count > 0 && R.count <= 5)
+        gfx->drawLine(RX(R.p[R.count - 1].x), RY(R.p[R.count - 1].y), RX(R.fx), RY(R.fy), C565(0xff, 0xf0, 0x80));
+      for (uint8_t i = 0; i < 5; i++) {
+        const ForkRitProp &p = R.p[i];
+        const int x = RX(p.x), y = RY(p.y);
+        const int glow = 12 + (int)(3 * sinf(now / 150.0f + i));
+        gfx->fillCircle(x, y, glow, i < R.count ? C565(0xd0, 0xd0, 0x40) : C565(0x50, 0x60, 0x30));
+        gfx->fillCircle(x, y, 7, C565(0xff, 0xf8, 0x90));
+        char d[2] = { (char)('1' + i), 0 };
+        gfx->setTextSize(2);
+        gfx->setTextColor(inkColor());
+        gfx->setCursor(x + 14, y - 22);
+        gfx->print(d);
+      }
+      break;
+    }
+    case T_ROCK: {   // stones onto the pile
+      const ForkRitProp &pile = R.p[3];
+      const int px = RX(pile.x), py = RY(pile.y);
+      gfx->fillRoundRect(px - 34, py - 4, 68, 10, 4, C565(0x70, 0x68, 0x60));
+      if (R.count < 3) {
+        const int gy = py - 16 - 24 * R.count;
+        gfx->drawRoundRect(px - 22, gy - 10, 44, 22, 10, UI_TRACK);
+      }
+      for (uint8_t i = 0; i < 3; i++) {
+        const ForkRitProp &s = R.p[i];
+        const int x = RX(s.x), y = RY(s.y);
+        const int w = 24 - i * 3;
+        gfx->fillRoundRect(x - w, y - 11, 2 * w, 22, 11, C565(0x90, 0x88, 0x80));
+        gfx->fillRoundRect(x - w + 4, y - 8, w, 6, 3, C565(0xb8, 0xb0, 0xa8));
+        gfx->drawRoundRect(x - w, y - 11, 2 * w, 22, 11, UI_INK);
+      }
+      break;
+    }
+    case T_GHOST: {   // a lantern in the dark
+      int top, bot;
+      ritZone(&top, &bot);
+      const int y0 = top - uiSceneOy(), y1 = bot - uiSceneOy();
+      for (uint8_t i = 0; i < R.n; i++)
+        if (!R.p[i].st) ritWisp(RX(R.p[i].x), RY(R.p[i].y), C565(0xa0, 0x80, 0xe0));
+      ritDarken(RX(R.fx), RY(R.fy), R.down ? 90 : 0, y0, y1);
+      for (uint8_t i = 0; i < R.n; i++)
+        if (R.p[i].st) ritWisp(RX(R.p[i].x), RY(R.p[i].y), c);
+      if (R.down) gfx->drawCircle(RX(R.fx), RY(R.fy), 90, C565(0xff, 0xe0, 0x90));
+      break;
+    }
+    case T_DRAGON: {   // hold, and let go in the band
+      const int gx = RX(R.g.bodyHalf + 50), gh = 140, gy = RY(R.g.head * 0.5f) - gh / 2;
+      gfx->fillRoundRect(gx - 9, gy, 18, gh, 9, UI_TRACK);
+      const int lo = gy + gh - (int)(gh * FORK_RIT_ROAR_HI / 100), hi = gy + gh - (int)(gh * FORK_RIT_ROAR_LO / 100);
+      gfx->fillRect(gx - 9, lo, 18, hi - lo, C565(0x70, 0xc0, 0x70));
+      const float lvl = forkRitualRoarLevel(now);
+      const int fh = (int)(gh * lvl / 100);
+      if (fh > 0) gfx->fillRect(gx - 5, gy + gh - fh, 10, fh, c);
+      gfx->drawRoundRect(gx - 9, gy, 18, gh, 9, inkColor());
+      if (recent || (R.evT && now - R.evT < 700 && R.ev == FORK_RIT_EV_GOOD)) {
+        const int hx = RX(0), hy = RY(R.g.head) + 20;
+        if (R.ev == FORK_RIT_EV_GOOD) {
+          const int len = 60 + (int)((now - R.evT) / 5);
+          gfx->fillTriangle(hx, hy, hx - len / 2, hy - len, hx + len / 2, hy - len, C565(0xf0, 0x70, 0x30));
+          gfx->fillTriangle(hx, hy, hx - len / 4, hy - len, hx + len / 4, hy - len, C565(0xff, 0xd0, 0x40));
+        } else {
+          for (int k = 0; k < 3; k++) gfx->drawCircle(hx - 10 + k * 10, hy - 20 - k * 8, 4 + k, UI_TRACK);   // a puff
+        }
+      }
+      for (int k = 0; k < 3; k++) gfx->fillCircle(gx - 12 + k * 12, gy + gh + 16, 4, k < R.count ? c : UI_TRACK);
+      break;
+    }
+    case T_DARK: {   // which shadow is it under?
+      for (uint8_t i = 0; i < 3; i++) {
+        const ForkRitProp &s = R.p[i];
+        const int x = RX(s.x), y = RY(s.y);
+        gfx->fillCircle(x - 18, y, 26, dark);
+        gfx->fillCircle(x + 18, y, 26, dark);
+        gfx->fillCircle(x, y - 12, 30, dark);
+        const bool eyes = i == (uint8_t)R.b && (R.phase == FORK_RIT_PH_SHOW || R.phase == FORK_RIT_PH_REVEAL);
+        if (eyes) {
+          gfx->fillCircle(x - 10, y - 6, 5, C565(0xff, 0xe0, 0x40));
+          gfx->fillCircle(x + 10, y - 6, 5, C565(0xff, 0xe0, 0x40));
+          gfx->fillRect(x - 11, y - 8, 2, 4, UI_INK);
+          gfx->fillRect(x + 9, y - 8, 2, 4, UI_INK);
+        }
+        if (R.phase == FORK_RIT_PH_REVEAL && R.lit == (int8_t)i && i != (uint8_t)R.b) {
+          gfx->drawLine(x - 14, y - 14, x + 14, y + 14, UI_BAR_WARN);
+          gfx->drawLine(x + 14, y - 14, x - 14, y + 14, UI_BAR_WARN);
+        }
+      }
+      for (int k = 0; k < 3; k++) gfx->fillCircle(CX - 12 + k * 12, RY(R.g.sky) + 10, 4, k < R.round ? c : UI_TRACK);
+      break;
+    }
+    case T_STEEL: {   // polish: dull smudges fade, glints where it was rubbed
+      for (int k = 0; k < 4; k++) {
+        const int sxk = RX(R.g.bodyHalf * (k & 1 ? 0.35f : -0.35f)), syk = RY(R.g.head * (k < 2 ? 0.35f : 0.65f));
+        const int rr = (int)(12 * (100 - R.prog) / 100);
+        if (rr > 1) gfx->fillCircle(sxk, syk, rr, C565(0x80, 0x80, 0x88));
+      }
+      for (int i = 0; i < FORK_RIT_TRAIL; i++) {
+        if (!R.trT[i] || now - R.trT[i] > 600) continue;
+        ritStar(RX(R.trX[i]), RY(R.trY[i]), 4 + (int)((600 - (now - R.trT[i])) / 120), UI_WHITE);
+      }
+      const int shine = (int)(R.prog / 12);
+      for (int k = 0; k < shine; k++) {
+        const float a = k * 2.4f + now / 1500.0f;
+        ritStar(RX(R.g.bodyHalf * 0.7f * cosf(a)), RY(R.g.head * (0.3f + 0.25f * (1 + sinf(a * 1.7f)))),
+                3 + (int)(3 * (1 + sinf(now / 150.0f + k))), C565(0xe0, 0xf0, 0xff));
+      }
+      break;
+    }
+    case T_FAIRY: {   // stardust across the sky
+      for (int i = 0; i < FORK_RIT_TRAIL; i++) {
+        if (!R.trT[i] || now - R.trT[i] > 1500) continue;
+        const int age = (int)(now - R.trT[i]);
+        const uint16_t col = (i & 1) ? C565(0xff, 0xb0, 0xe0) : C565(0xff, 0xf0, 0x90);
+        ritStar(RX(R.trX[i]), RY(R.trY[i]), 8 - age / 220, col);
+      }
+      const int line = RY(R.g.head - 5);   // paint above here
+      for (int x = 30; x < LCD_WIDTH - 30; x += 18) gfx->drawFastHLine(x, line, 8, inkColor());
+      for (int k = 0; k < 7; k++) {   // faint stars, waiting to be joined by the trail
+        const int x = 50 + (k * 61) % (LCD_WIDTH - 100), y = RY(R.g.sky) + 30 + (k * 47) % max(40, (int)(R.g.head - R.g.sky) - 60);
+        ritStar(x, y, 4 + (int)(2 * (1 + sinf(now / 300.0f + k))), C565(0xff, 0xe0, 0xf0));
+      }
+      break;
+    }
+    default: break;
+  }
+  drawRitualHud(R, now);
 }
 
 void drawBath() {
@@ -14789,7 +15894,68 @@ void drawPmdActM(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bool
 // The same, sized to a box of the caller's: the idle frame is scaled to about
 // fitH (at most maxS), and an action whose frame is larger shrinks to capH.
 // The scale drawPmdActFit() gives the idle frame for a fitH box.
+// ANDROID FORK: the first row an action paints in any frame. With a.base, the
+// rows a creature actually covers; the canvas above it is padding, and how much
+// differs by species, so the canvas height is no measure of the creature.
+// No cache: it reads only the empty rows above the creature, a few hundred
+// bytes a frame, and a cache keyed by the buffer was stale whenever the next
+// species' sprite was allocated at the same address.
+static uint8_t pmdActTop(const PmdAct &a) {
+  uint8_t top = a.h;
+  for (uint8_t f = 0; f < a.frames; f++) {
+    const uint8_t *fr = a.data + (uint32_t)f * a.w * a.h;
+    for (uint8_t r = 0; r < top; r++) {
+      const uint8_t *row = fr + (uint32_t)r * a.w;
+      int c = 0;
+      while (c < a.w && row[c] == 0xFF) c++;
+      if (c < a.w) { top = r; break; }
+    }
+  }
+  return top;
+}
+// ANDROID FORK: how many rows an action's creature covers, feet to head.
+static int pmdActSpan(const PmdAct &a) {
+  const int base = a.base ? a.base : a.h;
+  const int top = a.data ? pmdActTop(a) : 0;
+  return base > top ? base - top : a.h;
+}
+// ANDROID FORK: the share of the box a species gets by where it stands in its
+// line: a first form 70%, a middle one 85%, a last one the whole box. A species
+// with no line at all sits in the middle, unless it is legendary or mythical:
+// those get the whole box, as big as a final evolution (KYUREM drew at 156 px
+// beside a 203 px CHARIZARD). A creature then never draws smaller
+// than what it evolved from: fitting the canvas made 235 of the 458 evolutions
+// shrink (CHARMANDER into a smaller CHARMELEON); this leaves the two that are
+// a crowd (MAUSHOLD, CETITAN) at the 230 px box.
+static int forkLineBoxPct(int16_t dex) {
+  if (dex < 1 || dex > DEX_COUNT) return 85;
+  int16_t pre[PRE_EVO_MAX];
+  const bool after = preEvolutions(dex, pre, PRE_EVO_MAX) > 0;
+  bool evolves = DEX_TBL[dex].evolvesTo != 0 || dex == 133;
+  for (uint8_t i = 0; !evolves && i < EVO_BRANCH_COUNT; i++)
+    evolves = EVO_BRANCHES[i].from == dex;
+  if (!evolves) return after || DEX_TBL[dex].rarity == R_LEGENDARIO ? 100 : 85;
+  return after ? 85 : 70;
+}
+// The smallest painted height that may fill a box. Below it a creature stops
+// growing, so a tiny one is not all blocks; and the cap grows with the box, so
+// a last form is never held below its middle one (a fixed cap of 9 drew
+// CHARIZARD under CHARMELEON in the Pokedex entry's taller box).
+#define PMD_LINE_MIN_ROWS 24
+// ANDROID FORK: the idle frame's scale on a phone screen (gFitLine): its
+// painted height fitted to the line's share of a fitH box, as wide as the
+// panel allows. The caller's maxS is the board's cap and is not consulted.
+static uint8_t pmdLineScale(PmdMon &m, int fitH) {
+  const PmdAct &a = m.acts[PMD_IDLE];
+  if (!a.h) return 5;
+  int s = fitH * forkLineBoxPct(m.dex) / 100 / pmdActSpan(a);
+  if (s > fitH / PMD_LINE_MIN_ROWS) s = fitH / PMD_LINE_MIN_ROWS;
+  if (a.w && s > (LCD_WIDTH - 40) / a.w) s = (LCD_WIDTH - 40) / a.w;
+  if (s < 2) s = 2;
+  return (uint8_t)s;
+}
 uint8_t pmdFitScale(PmdMon &m, uint8_t maxS, int fitH) {
+  if (gFitLine) return pmdLineScale(m, fitH);   // ANDROID FORK: a phone screen
   uint8_t sBase = m.acts[PMD_IDLE].h ? fitH / m.acts[PMD_IDLE].h : 5;
   if (sBase < 2) sBase = 2;
   if (sBase > maxS) sBase = maxS;
@@ -14801,7 +15967,10 @@ void drawPmdActFit(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bo
   if (!a.frames) return;
   const uint8_t sBase = pmdFitScale(m, maxS, fitH);
   uint8_t s = sBase;
-  while (s > 2 && a.h * s > capH) s--;  // acciones con frame grande (ataque)
+  // ANDROID FORK: on a phone screen an action is measured as the idle frame was,
+  // by what it paints, or a canvas padded for a jump shrinks the creature.
+  const int actH = gFitLine ? pmdActSpan(a) : a.h;
+  while (s > 2 && actH * s > capH) s--;  // acciones con frame grande (ataque)
   uint8_t fi = pmdFrameAt(a, t, loop);
   const uint8_t *fr = a.data + (uint32_t)fi * a.w * a.h;
   // anclar por los pies (a.base), no por el alto del lienzo: asi las acciones
@@ -14902,6 +16071,8 @@ void drawPetPMD() {
     act = PMD_HURT;
   } else {
     // contento: el planificador decide (idle / paseo / gesto)
+    // ANDROID FORK: it stands still while it is scrubbed (fork.h section 17)
+    if (forkScrubActive() || forkRitualActive()) { beh.mode = 0; beh.until = now + 500; }
     if (now > beh.until) behNext();
     if (beh.mode == 1) {
       float d = beh.targetX - beh.x;
@@ -14995,7 +16166,7 @@ int uiPetTopY() {
       firstRow++;
     }
   }
-  const uint8_t s = pmdFitScale(pmd, gPetBoost ? 7 : 5, gPetBoost ? 230 : 170);
+  const uint8_t s = petIdleScale();
   const int base = a.base ? a.base : a.h;
   return PET_GROUND - (base - firstRow) * s;
 }
@@ -15266,6 +16437,8 @@ const char *eggMsg() {
 const char *statusMsg() {
   if (pet.evolving()) return T(S_EVOLVING);
   if (forkAway(pet)) return FT(FS_EXP_AWAY);   // ANDROID FORK: false on the board
+  if (forkScrubActive()) return FT(FS_SCRUB_SAY);   // ANDROID FORK: never on the board
+  if (forkRitualActive()) return forkRitualSay(forkRitual().type);   // ANDROID FORK: nor this
   if (bathUntil) return "Splish splash!";  // onomatopeya universal
   if (pet.sleeping) return "Zzz...";
   if (pet.eating()) return T(S_EATING);
@@ -15609,7 +16782,7 @@ uint32_t uiPhonePeriod(uint32_t period, uint32_t now) {
   if (scr == SCR_BATTLE) return 16;
   if (scr == SCR_MAIN) {
     if (now - lastInteract < UI_ACTIVE_MS) return 16;
-    if (beh.mode == 1 || bathUntil || pet.eating() || pet.showHeart() || pet.evolving() ||
+    if (beh.mode == 1 || bathUntil || forkScrubActive() || pet.eating() || pet.showHeart() || pet.evolving() ||
         pet.ceremony || forkReact(now) != FORK_REACT_NONE)
       return 16;
   }
@@ -16080,6 +17253,184 @@ void renderStandby() {
   gfx->flush();
 }
 
+// --- the help (fork.h section 18) -----------------------------------------------
+
+// Page 0 is the gestures; page 1 + i is tile i of the axis. The help keeps its
+// own order of tiles (fork.cpp), and smaller_test fails if it ever disagrees with
+// TILE[], so the page a tile opens on is always that tile's.
+uint8_t uiHelpPageForTile(int tile) { return tile < 0 ? 0 : (uint8_t)(1 + tile); }
+
+// Opens on the page of the tile underneath: the pet's from the menu. A new
+// save's first look starts on the gestures instead.
+void openForkHelp() {
+  if (!forkFeatures()) return;
+  helpOpen = true;
+  helpPage = pet.awaitingStarter() || pet.isEgg() ? 0 : uiHelpPageForTile(uiTileNamed("pet"));
+}
+void closeForkHelp() {
+  helpOpen = false;
+  forkHelpMarkSeen();
+}
+
+// Four arrows round a dot: the gestures page's picture.
+static void helpGestureIcon(int cx, int cy) {
+  gfx->fillCircle(cx, cy, 10, UI_INK);
+  for (int k = 0; k < 4; k++) {
+    const int ox = k == 0 ? 1 : k == 1 ? -1 : 0, oy = k == 2 ? 1 : k == 3 ? -1 : 0;
+    const int tx = cx + ox * 44, ty = cy + oy * 44;
+    gfx->drawLine(cx + ox * 18, cy + oy * 18, tx, ty, UI_INK);
+    gfx->drawLine(cx + ox * 18 + oy, cy + oy * 18 + ox, tx + oy, ty + ox, UI_INK);
+    gfx->fillTriangle(tx + ox * 10, ty + oy * 10, tx - oy * 9, ty - ox * 9, tx + oy * 9, ty + ox * 9, UI_INK);
+  }
+}
+
+void renderForkHelp() {
+  uiPanelBg();
+  const uint8_t pg = helpPage < FORK_HELP_PAGES ? helpPage : FORK_HELP_PAGES - 1;
+  const int top = gInsetTop + 24;
+  const int iconY = top + 70;
+  if (pg == 0) helpGestureIcon(CX, iconY);
+  else {
+    gfx->fillCircle(CX, iconY, 50, UI_WHITE);
+    gfx->drawCircle(CX, iconY, 50, UI_INK);
+    tabIcon(pg - 1, CX, iconY);
+  }
+  const char *title = forkHelpTitle(pg);
+  int ts = 4;
+  while (ts > 2 && (int)strlen(title) * 6 * ts > 466 - 48) ts--;
+  gfx->setTextColor(UI_INK);
+  gfx->setTextSize(ts);
+  gfx->setCursor(CX - (int)strlen(title) * 3 * ts, iconY + 72);
+  gfx->print(title);
+
+  // The lines, in a sheet, each centred; a line too wide for size 2 never
+  // happens (fork_i18n.h holds them to 30), and smaller_test checks it.
+  const int sheetY = iconY + 72 + 8 * ts + 24;
+  const int pitch = 46;
+  int shown = 0;
+  for (uint8_t k = 0; k < FORK_HELP_LINES; k++) shown += forkHelpLine(pg, k)[0] ? 1 : 0;
+  gfx->fillRoundRect(20, sheetY, 466 - 40, shown * pitch + 20, 18, UI_WHITE);
+  gfx->drawRoundRect(20, sheetY, 466 - 40, shown * pitch + 20, 18, UI_INK);
+  int row = 0;
+  for (uint8_t k = 0; k < FORK_HELP_LINES; k++) {
+    const char *l = forkHelpLine(pg, k);
+    if (!l[0]) continue;
+    gfx->setTextColor(UI_INK);
+    gfx->setTextSize(2);
+    gfx->setCursor(CX - (int)strlen(l) * 6, sheetY + 18 + row * pitch);
+    gfx->print(l);
+    row++;
+  }
+
+  // the page, as dots, and its number
+  const int dotY = gPanelH - gInsetBot - 70;
+  for (int k = 0; k < FORK_HELP_PAGES; k++) {
+    const int dx = CX + (k * 2 - (FORK_HELP_PAGES - 1)) * 12;
+    if (k == pg) gfx->fillCircle(dx, dotY, 6, UI_INK);
+    else gfx->drawCircle(dx, dotY, 5, UI_INK_SOFT);
+  }
+  char b[8];
+  snprintf(b, sizeof(b), "%u/%u", (unsigned)(pg + 1), (unsigned)FORK_HELP_PAGES);
+  gfx->setTextColor(UI_INK_SOFT);
+  gfx->setTextSize(2);
+  gfx->setCursor(CX - (int)strlen(b) * 6, dotY + 20);
+  gfx->print(b);
+  uiChrome();
+  gfx->flush();   // without this the panel never updates
+}
+
+// --- the card frame (fork.h section 16) -----------------------------------------
+
+// A ring of `t` px in colour c, its outer edge the rounded rect (x, y, w, h).
+static void frameRing(int x, int y, int w, int h, int r, int t, uint16_t c) {
+  for (int k = 0; k < t; k++) gfx->drawRoundRect(x + k, y + k, w - 2 * k, h - 2 * k, r > k ? r - k : 0, c);
+}
+static void frameGem(int cx, int cy, int r, uint16_t c) {
+  gfx->fillTriangle(cx, cy - r, cx + r, cy, cx, cy + r, c);
+  gfx->fillTriangle(cx, cy - r, cx - r, cy, cx, cy + r, c);
+  gfx->drawLine(cx - r / 2, cy - r / 2, cx, cy - r, UI_WHITE);
+}
+static uint16_t frameColour(uint8_t f) {
+  switch (f) {
+    case FORK_FRAME_BRONZE:  return C565(0xb0, 0x6a, 0x30);
+    case FORK_FRAME_SILVER:  return C565(0xa8, 0xb0, 0xbc);
+    case FORK_FRAME_GOLD:    return C565(0xe8, 0xb0, 0x20);
+    case FORK_FRAME_CRYSTAL: return C565(0x58, 0xc8, 0xe8);
+    case FORK_FRAME_MASTER:  return C565(0x9a, 0x5c, 0xd8);
+    default:                 return UI_TRACK;
+  }
+}
+// The border round the header, then the chip under it.
+void drawForkFrame() {
+  int cx, cy, cw, ch;
+  if (!uiFrameChipRect(&cx, &cy, &cw, &ch)) return;
+  const uint16_t reg = pet.registeredCount();
+  const uint8_t f = forkFrameShown(reg);
+  int x, y, w, h;
+  playerFrameBox(&x, &y, &w, &h);
+  const uint16_t c = frameColour(f);
+  switch (f) {
+    case FORK_FRAME_BRONZE:
+      frameRing(x, y, w, h, 16, 4, c);
+      break;
+    case FORK_FRAME_SILVER:
+      frameRing(x, y, w, h, 16, 4, c);
+      gfx->drawRoundRect(x + 7, y + 7, w - 14, h - 14, 10, c);
+      break;
+    case FORK_FRAME_GOLD:
+      frameRing(x, y, w, h, 18, 6, c);
+      for (int k = 0; k < 4; k++)   // a stud in each corner
+        gfx->fillCircle(k % 2 ? x + w - 12 : x + 12, k / 2 ? y + h - 12 : y + 12, 6, C565(0xff, 0xe0, 0x70));
+      break;
+    case FORK_FRAME_CRYSTAL:
+      frameRing(x, y, w, h, 18, 5, c);
+      gfx->drawRoundRect(x + 8, y + 8, w - 16, h - 16, 10, C565(0xb8, 0xf0, 0xff));
+      for (int k = 0; k < 4; k++)
+        frameGem(k % 2 ? x + w - 10 : x + 10, k / 2 ? y + h - 10 : y + 10, 9, c);
+      frameGem(x + w / 2, y + 2, 8, c);
+      frameGem(x + w / 2, y + h - 3, 8, c);
+      break;
+    case FORK_FRAME_MASTER: {
+      // the rainbow, a band of six, with a star at each corner
+      static const uint16_t BOW[6] = { C565(0xe8, 0x40, 0x40), C565(0xf0, 0x90, 0x30), C565(0xf0, 0xd0, 0x30),
+                                       C565(0x50, 0xc0, 0x50), C565(0x40, 0x90, 0xe0), C565(0x9a, 0x5c, 0xd8) };
+      for (int k = 0; k < 6; k++) gfx->drawRoundRect(x + k, y + k, w - 2 * k, h - 2 * k, 18 - k, BOW[k]);
+      for (int k = 0; k < 4; k++) {
+        const int sx = k % 2 ? x + w - 12 : x + 12, sy = k / 2 ? y + h - 12 : y + 12;
+        gfx->fillTriangle(sx, sy - 9, sx - 8, sy + 5, sx + 8, sy + 5, UI_BAR_WARN);
+        gfx->fillTriangle(sx, sy + 9, sx - 8, sy - 5, sx + 8, sy - 5, UI_BAR_WARN);
+      }
+      break;
+    }
+    default: break;   // NONE: no border
+  }
+
+  // The chip: FRAME and its name, a swatch, and what the next one needs.
+  gfx->fillRoundRect(cx, cy, cw, ch, 14, UI_WHITE);
+  gfx->drawRoundRect(cx, cy, cw, ch, 14, UI_INK);
+  gfx->fillRoundRect(cx + 12, cy + ch / 2 - 12, 24, 24, 6, c);
+  gfx->drawRoundRect(cx + 12, cy + ch / 2 - 12, 24, 24, 6, UI_INK);
+  char b[32];
+  snprintf(b, sizeof(b), "%s: %s", FT(FS_FRAME), forkFrameName(f));
+  gfx->setTextColor(UI_INK);
+  gfx->setTextSize(2);
+  gfx->setCursor(cx + 48, cy + ch / 2 - 8);
+  gfx->print(b);
+  const int used = 48 + (int)strlen(b) * 12;
+  uint8_t next = FORK_FRAME_NONE;
+  for (uint8_t k = 1; k < FORK_FRAME_COUNT && !next; k++)
+    if (!forkFrameOpen(k, reg)) next = k;
+  if (next) {
+    snprintf(b, sizeof(b), FT(FS_FRAME_NEXT_FMT), (unsigned)forkFrameNeed(next));
+    int ts = 2;
+    if ((int)strlen(b) * 12 > cw - used - 24) ts = 1;
+    gfx->setTextColor(UI_INK_SOFT);
+    gfx->setTextSize(ts);
+    gfx->setCursor(cx + cw - 14 - (int)strlen(b) * 6 * ts, cy + ch / 2 - 4 * ts);
+    gfx->print(b);
+  }
+}
+
 // --- the birthday chip ------------------------------------------------------------
 
 void drawBdayChip() {
@@ -16182,12 +17533,174 @@ void drawForkThumbFacing(const uint8_t *b, int cx, int cy, int s, bool flip) {
   const uint8_t *pal = b + 3;
   const uint8_t *d = pal + n * 2;
   const int ox = cx - w * s / 2, oy = cy - h * s / 2;
+  if (drawThumbHdAt(b, ox, oy, s, flip, -1)) return;
   for (int r = 0; r < h; r++)
     for (int c = 0; c < w; c++) {
       const uint8_t idx = d[r * w + (flip ? w - 1 - c : c)];
       if (idx == 0xFF) continue;
       gfx->fillRect(ox + c * s, oy + r * s, s, s, (uint16_t)(pal[idx * 2] | (pal[idx * 2 + 1] << 8)));
     }
+}
+
+// ANDROID FORK: smooth icons. thumbs.bin is 40 px nearest-neighbour art, and
+// the phone draws it at uneven ratios (1.9x in the tab bar, 8x in an
+// adventure), which doubles some pixel rows and not others. thumbshd.bin and
+// formthumbshd.bin (tools/make_thumbs_hd.py, in the forms pack) hold the same
+// creatures cropped and Scale4x'd, and drawThumbHd() resamples them to the box
+// with coverage blended into the canvas. Every thumbnail draw tries this first
+// and keeps its own nearest-neighbour code as the fallback, so the board --
+// where forkFeatures() is off and the files never load -- draws exactly as
+// before.
+SdThumbs thumbsHd, formThumbsHd;
+
+// Which slot of `t` the blob `b` is. Offsets ascend (every blob is at least
+// 3 bytes), so a binary search over the header finds it, or -1.
+static int thumbSlotOf(const SdThumbs &t, const uint8_t *b) {
+  if (!t.loaded || b < t.data) return -1;
+  const uint32_t off = (uint32_t)(b - t.data);
+  int lo = 0, hi = (int)t.count - 1;
+  while (lo <= hi) {
+    const int mid = (lo + hi) / 2;
+    uint32_t o;
+    memcpy(&o, t.data + 6 + 4 * mid, 4);
+    if (o == off) return mid;
+    if (o < off) lo = mid + 1; else hi = mid - 1;
+  }
+  return -1;
+}
+
+// The HD twin of a thumbs.bin / formthumbs.bin blob, or nullptr. Keyed on the
+// blob itself, so it follows creatureThumb()'s choice without a second copy of
+// it (CLAUDE.md trap 1).
+const uint8_t *thumbHdFor(const uint8_t *b) {
+  if (!forkFeatures() || !b) return nullptr;
+  static bool tried = false;
+  if (!tried && thumbs.loaded) {
+    tried = true;
+    thumbsHd.load("thumbshd.bin");
+    formThumbsHd.load("formthumbshd.bin");
+  }
+  const SdThumbs *hd = &thumbsHd;
+  int i = thumbSlotOf(thumbs, b);
+  if (i < 0) { i = thumbSlotOf(formThumbs, b); hd = &formThumbsHd; }
+  if (i < 0 || !hd->loaded) return nullptr;
+  const uint8_t *h = hd->get((int16_t)(i + 1));
+  return (h && h[0] && h[1]) ? h : nullptr;
+}
+
+// The painted pixels' box inside a low-res blob; false if it has none.
+static bool thumbBBox(const uint8_t *b, int *x0, int *y0, int *bw, int *bh) {
+  const int w = b[0], h = b[1];
+  const uint8_t *d = b + 3 + b[2] * 2;
+  int l = w, t = h, r = -1, btm = -1;
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++)
+      if (d[y * w + x] != 0xFF) {
+        if (x < l) l = x;
+        if (x > r) r = x;
+        if (y < t) t = y;
+        if (y > btm) btm = y;
+      }
+  if (r < 0) return false;
+  *x0 = l; *y0 = t; *bw = r - l + 1; *bh = btm - t + 1;
+  return true;
+}
+
+// Paints an indexed image (W x H, 0xFF clear, `pal` RGB565) so it fills
+// (dx, dy, dw, dh) on the canvas. Area-averaged when shrinking, bilinear when
+// growing, both with premultiplied coverage so the edge blends into whatever
+// is behind it. `sil` >= 0 paints that colour instead (the silhouettes).
+// Integer maths, and a clear source pixel costs four byte reads: a float
+// version was slow enough per frame to show in raidscreen_test's real-time
+// deadline.
+static void blitSmooth(const uint8_t *d, int W, int H, const uint16_t *pal, bool flip, int32_t sil,
+                       int dx, int dy, int dw, int dh) {
+  uint16_t *fb = gfx->getFramebuffer();
+  if (!fb || W <= 0 || H <= 0 || dw <= 0 || dh <= 0) return;
+  const bool shrink = W > dw || H > dh;
+  int32_t pr, pg, pb, pa;   // premultiplied sums: colour x weight
+  auto take = [&](int c, int r, int32_t wgt) {
+    if (flip) c = W - 1 - c;
+    const uint8_t idx = d[r * W + c];
+    if (idx == 0xFF || wgt <= 0) return;
+    const uint16_t col = sil >= 0 ? (uint16_t)sil : pal[idx];
+    pr += wgt * ((col >> 11) & 31);
+    pg += wgt * ((col >> 5) & 63);
+    pb += wgt * (col & 31);
+    pa += wgt;
+  };
+  for (int j = 0; j < dh; j++) {
+    const int cy = dy + j + gGfxOriginY;
+    if (cy < 0 || cy >= gPanelH) continue;
+    uint16_t *row = fb + (size_t)cy * 466;
+    // source rows, 16.16 fixed point
+    const int64_t v0 = (int64_t)j * H * 65536 / dh, v1 = (int64_t)(j + 1) * H * 65536 / dh;
+    int64_t vc = ((int64_t)(2 * j + 1) * H * 65536 / (2 * dh)) - 32768;
+    if (vc < 0) vc = 0;
+    const int r0 = (int)(vc >> 16), r1 = r0 + 1 < H ? r0 + 1 : r0, fv = (int)((vc >> 8) & 255);
+    for (int i = 0; i < dw; i++) {
+      const int cx = dx + i;
+      if (cx < 0 || cx >= 466) continue;
+      pr = pg = pb = pa = 0;
+      int32_t total;
+      if (shrink) {                        // the source area under this pixel, in 1/256ths
+        const int64_t u0 = (int64_t)i * W * 65536 / dw, u1 = (int64_t)(i + 1) * W * 65536 / dw;
+        total = 0;
+        for (int r = (int)(v0 >> 16); r < H && ((int64_t)r << 16) < v1; r++) {
+          const int64_t top = (int64_t)r << 16, bot = top + 65536;
+          const int32_t wy = (int32_t)(((bot < v1 ? bot : v1) - (top > v0 ? top : v0)) >> 8);
+          for (int c = (int)(u0 >> 16); c < W && ((int64_t)c << 16) < u1; c++) {
+            const int64_t lft = (int64_t)c << 16, rgt = lft + 65536;
+            const int32_t wx = (int32_t)(((rgt < u1 ? rgt : u1) - (lft > u0 ? lft : u0)) >> 8);
+            take(c, r, wy * wx >> 8);
+            total += wy * wx >> 8;
+          }
+        }
+      } else {                             // bilinear between four
+        int64_t uc = ((int64_t)(2 * i + 1) * W * 65536 / (2 * dw)) - 32768;
+        if (uc < 0) uc = 0;
+        const int c0 = (int)(uc >> 16), c1 = c0 + 1 < W ? c0 + 1 : c0, fu = (int)((uc >> 8) & 255);
+        const int s0 = flip ? W - 1 - c0 : c0, s1 = flip ? W - 1 - c1 : c1;
+        if (d[r0 * W + s0] == 0xFF && d[r0 * W + s1] == 0xFF &&
+            d[r1 * W + s0] == 0xFF && d[r1 * W + s1] == 0xFF) continue;
+        take(c0, r0, (256 - fu) * (256 - fv));
+        take(c1, r0, fu * (256 - fv));
+        take(c0, r1, (256 - fu) * fv);
+        take(c1, r1, fu * fv);
+        total = 65536;
+      }
+      if (total <= 0 || pa * 32 < total) continue;   // under 1/32 covered: leave it
+      uint16_t &p = row[cx];
+      const int64_t a = (int64_t)pa * 256 / total, k = 256 - a;
+      const int r = (int)(((int64_t)pr * 256 / total + k * ((p >> 11) & 31) + 128) >> 8);
+      const int g = (int)(((int64_t)pg * 256 / total + k * ((p >> 5) & 63) + 128) >> 8);
+      const int b = (int)(((int64_t)pb * 256 / total + k * (p & 31) + 128) >> 8);
+      p = (uint16_t)(((r > 31 ? 31 : r) << 11) | ((g > 63 ? 63 : g) << 5) | (b > 31 ? 31 : b));
+    }
+  }
+}
+
+// Draws the HD twin of `lo` so its creature fills (dx, dy, dw, dh) -- the
+// rect the low-res creature's painted pixels would have covered. False if
+// there is no HD art, and the caller draws the old way.
+bool drawThumbHd(const uint8_t *lo, int dx, int dy, int dw, int dh, bool flip, int32_t sil) {
+  const uint8_t *hd = thumbHdFor(lo);
+  if (!hd || dw <= 0 || dh <= 0 || !gfx->getFramebuffer()) return false;
+  uint16_t pal[256];
+  for (int i = 0; i < hd[2]; i++) pal[i] = (uint16_t)(hd[3 + i * 2] | (hd[4 + i * 2] << 8));
+  blitSmooth(hd + 3 + hd[2] * 2, hd[0], hd[1], pal, flip, sil, dx, dy, dw, dh);
+  return true;
+}
+
+// drawThumbHd() for a low-res blob drawn at (ox, oy) and scale `s`, the way
+// drawThumb() and drawForkThumbFacing() place it: its creature's box lands
+// where those would have painted it.
+bool drawThumbHdAt(const uint8_t *b, int ox, int oy, int s, bool flip, int32_t sil) {
+  if (!thumbHdFor(b)) return false;
+  int x0, y0, bw, bh;
+  if (!thumbBBox(b, &x0, &y0, &bw, &bh)) return true;   // nothing painted: nothing to draw
+  if (flip) x0 = b[0] - x0 - bw;
+  return drawThumbHd(b, ox + x0 * s, oy + y0 * s, bw * s, bh * s, flip, sil);
 }
 
 // A thumbnail's lowest opaque row + 1: where its feet are, under the padding

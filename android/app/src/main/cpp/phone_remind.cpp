@@ -10,10 +10,15 @@ static uint8_t dropTo(uint8_t v, uint8_t d, uint8_t fl) {
 
 // statusMsg()'s order among the four needs: the first one under the line is
 // what the creature says, so it is what the reminder says.
-static StrId needMsg(uint8_t food, uint8_t hyg, uint8_t ene, uint8_t joy) {
+//
+// Asleep, energy is not a need. Sleep is its remedy and it rises 6 a minute,
+// so a creature put to bed at 5 is past the line before REMIND_MIN_MINUTES:
+// counting it posted "Worn out..." about a creature that was resting, and
+// delivered it once it no longer was.
+static StrId needMsg(uint8_t food, uint8_t hyg, uint8_t ene, uint8_t joy, bool asleep) {
   if (food < PHONE_NEED_BELOW) return S_HUNGRY;
   if (hyg < PHONE_NEED_BELOW) return S_NEEDS_BATH;
-  if (ene < PHONE_NEED_BELOW) return S_EXHAUSTED;
+  if (!asleep && ene < PHONE_NEED_BELOW) return S_EXHAUSTED;
   if (joy < PHONE_NEED_BELOW) return S_SAD;
   return STR_COUNT;
 }
@@ -48,7 +53,7 @@ int32_t needAfterMinutes(const Pet &p, StrId *which) {
       joy = dropTo(joy, 1, 15);
     }
     if (m < 2) continue;
-    const StrId s = needMsg(food, hyg, ene, joy);
+    const StrId s = needMsg(food, hyg, ene, joy, p.sleeping);
     if (s != STR_COUNT) {
       if (which) *which = s;
       return (int32_t)m;

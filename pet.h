@@ -282,6 +282,9 @@ public:
   // ANDROID FORK (fork.h section 10): self-care while charging raises the low
   // needs. Not care: no bond, no streak. True if it raised any. In fork.cpp.
   bool forkSelfCareApply();
+  // ANDROID FORK (fork.h section 16): a scrub stopped early raises hygiene to
+  // `to`, and saves. Not care: no bond, no streak, poops stay. In fork.cpp.
+  void forkScrubCare(uint8_t to);
   // ANDROID FORK (fork.h section 8): out on an expedition. forkAway()'s answer
   // as a member, for the offers below. False on the board.
   bool forkIsAway() const;
@@ -676,6 +679,14 @@ private:
   // Scratch pets used for opponents share the player's NVS namespace. Only a
   // Pet explicitly opened with begin() owns that persistent state.
   bool opened = false;
+  // ...and only that Pet has a VOICE. An opponent or an adventure loan is
+  // built by hatching a scratch Pet, and hatch() plays the hatch jingle and its
+  // medal check the medal fanfare. The adventure screens build their creatures
+  // on every frame, so those two queued back to back, every frame, for as long
+  // as the screen was open, and drained for seconds after it closed. Set by
+  // begin() whether or not NVS opened: a live pet with a broken save still sounds.
+  bool owned = false;
+  void sfx(uint8_t id) const;
   // Consecutive failed checkpoint writes. Reset by the first success, so it
   // measures "is saving broken NOW" rather than counting a lifetime.
   uint8_t saveFailures = 0;
