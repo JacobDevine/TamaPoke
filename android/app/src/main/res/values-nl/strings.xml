@@ -12,4 +12,11 @@
     <string name="reminder_channel">Verzorgingsherinneringen</string>
     <string name="sick_channel">Ziekteherinneringen</string>
     <string name="exped_channel">Expeditieherinneringen</string>
+    <!-- the app updating itself (Updater.java) -->
+    <string name="update_title">Er is een TamaPoke-update</string>
+    <string name="update_message">%1$s is uit. Nu downloaden? Het is ongeveer %2$d MB, dus wifi is het beste. Je spel blijft bewaard.</string>
+    <string name="update_yes">Downloaden</string>
+    <string name="update_no">Niet nu</string>
+    <string name="update_downloading">De update wordt gedownload. Android vraagt je hem te installeren als hij klaar is.</string>
+    <string name="update_failed">De update kon niet worden gedownload of geïnstalleerd. Er is niets veranderd.</string>
 </resources>

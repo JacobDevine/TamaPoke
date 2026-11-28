@@ -12,4 +12,11 @@
     <string name="reminder_channel">Avisos de cuidado</string>
     <string name="sick_channel">Avisos de enfermedad</string>
     <string name="exped_channel">Avisos de expedición</string>
+    <!-- the app updating itself (Updater.java) -->
+    <string name="update_title">Hay una actualización de TamaPoke</string>
+    <string name="update_message">Ya está %1$s. ¿Descargarla ahora? Ocupa unos %2$d MB, mejor con Wi-Fi. Tu partida se conserva.</string>
+    <string name="update_yes">Descargar</string>
+    <string name="update_no">Ahora no</string>
+    <string name="update_downloading">Descargando la actualización. Android te pedirá instalarla cuando termine.</string>
+    <string name="update_failed">No se pudo descargar ni instalar la actualización. No ha cambiado nada.</string>
 </resources>

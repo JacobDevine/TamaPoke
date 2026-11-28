@@ -564,10 +564,50 @@ through the real sketch, and the settings and the birthday chip. The
 emulator takes `--place LAT LON ZONE_HOURS`, `--date YYYY-MM-DD` and
 `--bday M-D` with `--fork`, a `standby` shot, and `BDAY M D` on its console.
 
+### Updates, and how a release is made
+
+The app updates itself from this fork's GitHub Releases (`Updater.java`).
+
+**The check.** At most once a day, when the app comes to the front, it makes
+one GET of `api.github.com/repos/JacobDevine/TamaPoke/releases`, with a generic
+user agent and nothing about the player or the save. It is the app's one
+network call that is not switched on in settings, and it sends nothing GitHub
+could tie to a person beyond the IP any request has. A failure is silent.
+
+**The update.** A release tagged `android-<N>`, with N above the installed
+`versionCode`, is offered in a dialog with its size. "Not now" skips that
+version until a newer one appears. The APK goes to the cache, its length and
+SHA-256 are checked against what GitHub publishes for the asset, and it is
+handed to `PackageInstaller`. Android then shows its own install prompt, which
+a sideloaded app cannot skip, and the first time it asks to allow TamaPoke to
+install apps. The save is kept: an update keeps the app's data, and the
+install prompt sends the game to the background, which flushes it.
+
+**Making a release.** On a branch: raise `tamapoke.versionCode` in
+`android/gradle.properties` and write `android/release-notes/android-<N>.md`
+for players. Merge to `main`, push it, then on `main`:
+
+```bash
+bash tools/release_android.sh <N>
+```
+
+It refuses a dirty tree, anything but `main` level with `origin/main`, a number
+not above the last release or not matching `gradle.properties`, and missing
+notes. It runs the host suites, builds `assembleRelease` with every region,
+checks the APK's versionCode, its sprite packs and its signing certificate
+against `android/release-cert.sha256`, tags, publishes, and checks GitHub's
+digest for the uploaded APK. **The certificate is the debug key on the owner's
+machine** (`~/.android/debug.keystore`): Android takes an update only from the
+same certificate, so releases are built there, and losing that keystore means
+every phone has to uninstall once (back up the save first).
+
+A release build is not debuggable, so `adb run-as` cannot reach its save.
+Installing a debug build of the same or a higher `versionCode` over it (same
+key) brings that back.
+
 ### The weather
 
-**Off until you turn it on.** It is the app's only use of the network, so it
-waits for the WEATHER switch in settings (the right half of the language row).
+**Off until you turn it on.** It waits for the WEATHER switch in settings (the right half of the language row).
 While it is off the app sends nothing anywhere, and turning it off forgets the
 last report.
 
