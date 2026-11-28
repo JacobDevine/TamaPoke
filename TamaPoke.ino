@@ -1974,6 +1974,23 @@ void uiHeaderBand(int *top, int *bot) {
   if (top) *top = 28 + oy;
   if (bot) *bot = 94 + oy;
 }
+// ANDROID FORK: the phone's chevron under the header band, which says the
+// shade pulls down from here. It is a button as well as a hint: the one place
+// on the screen that looks like it opens the menu has to. Drawn and hit-tested
+// from this rect, a finger wide and tall, hanging from the band's bottom edge.
+// Only meaningful while uiMenuCanPull(); the board never draws or asks it.
+void uiMenuChevronRect(int *x, int *y, int *w, int *h) {
+  int bot;
+  uiHeaderBand(nullptr, &bot);
+  *w = UI_TAP_FINGER; *h = 52;
+  *x = CX - *w / 2; *y = bot;
+}
+static bool uiMenuChevronHit(int x, int y) {
+  if (!uiMenuCanPull()) return false;
+  int rx, ry, rw, rh;
+  uiMenuChevronRect(&rx, &ry, &rw, &rh);
+  return x >= rx && x < rx + rw && y >= ry && y < ry + rh;
+}
 // el CST9217 avisa por el pin INT cuando hay datos tactiles; lo usamos para no
 // leer el bus I2C mientras el chip esta dormido (esa lectura se colgaba ~1s)
 volatile bool gTouchIrq = false;
@@ -4214,7 +4231,7 @@ void onTap(int16_t x, int16_t y) {
   if (forkAway(pet)) {
     int hbTop, hbBot;
     uiHeaderBand(&hbTop, &hbBot);
-    if (y >= hbTop && y < hbBot) { menuOpen = true; sfxPlay(SFX_TAP); return; }
+    if ((y >= hbTop && y < hbBot) || uiMenuChevronHit(x, y)) { menuOpen = true; sfxPlay(SFX_TAP); return; }
     for (int i = 0; i < BTN_COUNT; i++) {
       int bcx, bcy;
       uiButtonAt(i, &bcx, &bcy, nullptr);
@@ -4258,7 +4275,7 @@ void onTap(int16_t x, int16_t y) {
   // and it sits clear of inPetZone (which starts at y 95).
   int hbTop, hbBot;
   uiHeaderBand(&hbTop, &hbBot);
-  if (y >= hbTop && y < hbBot) {
+  if ((y >= hbTop && y < hbBot) || uiMenuChevronHit(x, y)) {   // or the phone's chevron
     menuOpen = true;
     sfxPlay(SFX_TAP);
     uiHaptic(HAPTIC_TICK);
@@ -6907,9 +6924,9 @@ void renderMainTall() {
   } else if (uiMenuCanPull()) {
     // A chevron under the status line says there is something above: the
     // menu pulls down from here, or opens on a tap of the header.
-    int top, bot;
-    uiHeaderBand(&top, &bot);
-    const int cy = bot + 26;
+    int rx, ry, rw, rh;
+    uiMenuChevronRect(&rx, &ry, &rw, &rh);
+    const int cy = ry + rh / 2;
     const uint16_t c = gNight ? UI_INK_NIGHT : UI_INK_SOFT;
     for (int k = 0; k < 3; k++) {
       gfx->drawLine(CX - 12, cy - 4 + k, CX, cy + 4 + k, c);

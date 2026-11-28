@@ -46,6 +46,8 @@ bool uiTall();
 int uiSquareOy();
 int uiFeedMenuY();
 void uiHeaderBand(int *top, int *bot);
+void uiMenuChevronRect(int *x, int *y, int *w, int *h);
+bool uiMenuCanPull();
 void uiButtonAt(int i, int *cx, int *cy, int *half);
 // the minigames
 extern bool gameOpen, sackOpen, spdOpen;
@@ -400,6 +402,24 @@ int main() {
     drag(233, 400, 233, 200, 6);
     settle2();
     CHECK(!menuOpen && !cardOpen && uiMenuPullPx() == 0, "a swipe up on the shade closes it");
+
+    // ---- the chevron under the header is a button, not only a hint ----
+    {
+      int cx2, cy2, cw2, ch2;
+      uiMenuChevronRect(&cx2, &cy2, &cw2, &ch2);
+      CHECK(uiMenuCanPull(), "the chevron is drawn (the shade can be pulled)");
+      CHECK(cw2 >= uiTapFinger() && ch2 >= 44, "the chevron's hit area is finger-sized (%dx%d)", cw2, ch2);
+      // it used to be drawing only: a tap on it fell through to the creature
+      click(233, cy2 + ch2 / 2);
+      CHECK(menuOpen && !cardOpen, "tapping the chevron opens the menu");
+      menuOpen = false; pump(3);
+      click(cx2 + cw2 - 3, cy2 + ch2 - 3);
+      CHECK(menuOpen, "the chevron answers at its lower-right corner");
+      menuOpen = false; pump(3);
+      click(233, cy2 + ch2 + 4);   // just under it: the sky, not the chevron
+      CHECK(!menuOpen, "a tap just below the chevron does not open the menu");
+      pump(3);
+    }
 
     // ---- pulled down by a finger, from the sky above the creature ----
     int ht2, hb2;
