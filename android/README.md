@@ -579,8 +579,11 @@ could tie to a person beyond the IP any request has. A failure is silent.
 version until a newer one appears. The APK goes to the cache, its length and
 SHA-256 are checked against what GitHub publishes for the asset, and it is
 handed to `PackageInstaller`. Android then shows its own install prompt, which
-a sideloaded app cannot skip, and the first time it asks to allow TamaPoke to
-install apps. The save is kept: an update keeps the app's data, and the
+a sideloaded app cannot skip. The first time, the app opens Android's page to
+allow TamaPoke to install apps BEFORE downloading, and carries on when the
+player comes back: granting it from inside an install aborts that install
+(`INSTALL_FAILED_ABORTED: User rejected permissions`), which is how the first
+release lost its update on the S24. The save is kept: an update keeps the app's data, and the
 install prompt sends the game to the background, which flushes it.
 
 **Making a release.** On a branch: raise `tamapoke.versionCode` in
