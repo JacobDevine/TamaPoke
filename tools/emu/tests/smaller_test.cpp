@@ -68,6 +68,7 @@ uint8_t uiCtaAt(int x, int sy);
 bool uiBackArrowOn();
 void uiBackArrowRect(int *x, int *y, int *w, int *h);
 void uiBackKey();
+int uiSwipeAxis(int dx, int dy);
 void galleryOpenEntry(int16_t dex);
 extern PmdMon pmd, galleryPmd;
 extern bool galleryOpen;
@@ -701,6 +702,37 @@ int main() {
     uiBackKey();
     step(3);
     CHECK(!cardOpen, "dim: and the first Back closes it");
+  }
+
+  // ---- a thumb's swipe arcs, and still counts ----
+  // Recorded on the S24 (getevent, scaled to the 466-wide canvas): every one of
+  // these up-swipes was dropped, because the board's rule wants under 70 px
+  // sideways and a right thumb drifts 70-156 px as it rises. Reported as "the
+  // swipe up stops working after opening and closing it once" -- the closing
+  // down-swipes were straight, so only the reopening failed.
+  {
+    static const int16_t ARCS[][4] = {   // x0, y0, dx, dy
+      {326, 685, 136, -301}, {339, 643, 125, -252}, {304, 651, 156, -290},
+      {290, 663, 123, -283}, {265, 726, 111, -328}, {323, 696, 103, -206},
+      {265, 672, 129, -233}, {212, 714, 114, -441},
+    };
+    int opened = 0;
+    for (const auto &a : ARCS) {
+      cardOpen = false;
+      healthyPet();
+      step(3);
+      drag(a[0], a[1], a[0] + a[2], a[1] + a[3], 6);
+      if (cardOpen) opened++;
+    }
+    CHECK(opened == (int)(sizeof(ARCS) / sizeof(ARCS[0])),
+          "arc: every recorded thumb arc opens the card (%d of %d)", opened, (int)(sizeof(ARCS) / sizeof(ARCS[0])));
+    // ...and a true diagonal is still nothing, so the axes stay apart
+    CHECK(uiSwipeAxis(150, -150) == 0 && uiSwipeAxis(150, -120) == 0,
+          "arc: a 45-degree drag is neither axis (%d %d)", uiSwipeAxis(150, -150), uiSwipeAxis(150, -120));
+    CHECK(uiSwipeAxis(156, -290) == 2 && uiSwipeAxis(-290, 120) == 1,
+          "arc: the dominant axis wins within ~35 degrees");
+    cardOpen = false;
+    step(3);
   }
 
   printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);

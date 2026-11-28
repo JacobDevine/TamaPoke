@@ -330,6 +330,7 @@ void uiTileGo(int i);
 void onRim(int dir);
 bool uiSwipePage(int dir);
 bool uiPageDrag(int dx, int dy);
+int uiSwipeAxis(int dx, int dy);
 void uiBackKey();
 // ANDROID FORK: set only while uiBackKey() runs -- the back arrow or the
 // system Back, never a swipe. See uiGameSwipeHeld().
@@ -3091,8 +3092,8 @@ void handleTouch() {
       if (uiCurrentScreen() == SCR_MAIN && !confirmUntil && !choiceKind &&
           inPetZone(tX0, tY0 - uiSceneOy()) && forkPetStroke(pet, forkStrokeKind(), millis())) {}
       else if (uiPageDrag(dx, dy) && uiSwipePage(dy > 0 ? 1 : -1)) {}
-      else if (abs(dx) > 80 && abs(dy) < 70 && dt < 800) onSwipe(dx > 0 ? 1 : -1);
-      else if (abs(dy) > 80 && abs(dx) < 70 && dt < 800) {
+      else if (uiSwipeAxis(dx, dy) == 1 && dt < 800) onSwipe(dx > 0 ? 1 : -1);
+      else if (uiSwipeAxis(dx, dy) == 2 && dt < 800) {
         if (!uiSwipePage(dy > 0 ? 1 : -1)) onSwipeV(dy > 0 ? 1 : -1);
       }
       else if (dt < 1500 && abs(dx) < 40 && abs(dy) < 40) uiScrollTap(tX0, tY0);
@@ -4835,6 +4836,21 @@ void onRim(int dir) {
 bool uiPageDrag(int dx, int dy) {
   if (gPanelRound) return false;
   return abs(dy) > 40 && abs(dy) >= 2 * abs(dx);
+}
+
+// Which way a finished swipe went: 1 sideways, 2 up or down, 0 neither.
+// The board's rule is 80 px along one axis with under 70 px across, sized
+// for a 1.75 in disc. On a phone a thumb swipe ARCS: on the S24, up-swipes
+// drifted 70-156 px sideways over 200-460 px of rise, and every one of them
+// was silently dropped -- "the swipe up stops working". So a rectangle goes by
+// the dominant axis instead: 80 px along it and within ~35 degrees of it
+// (across < 0.7 x along). Steeper than that is a diagonal and stays nothing.
+int uiSwipeAxis(int dx, int dy) {
+  const int ax = abs(dx), ay = abs(dy);
+  if (gPanelRound) return (ax > 80 && ay < 70) ? 1 : (ay > 80 && ax < 70) ? 2 : 0;
+  if (ax > 80 && ay * 10 < ax * 7) return 1;
+  if (ay > 80 && ax * 10 < ay * 7) return 2;
+  return 0;
 }
 
 // PAGING BY SWIPE, on a rectangle only. A phone has no rim, and a drag down a
