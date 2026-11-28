@@ -107,9 +107,33 @@ public class MainActivity extends SDLActivity {
         return net;
     }
 
+    // The app updating itself (Updater.java): checked from native on coming
+    // to the front, at most once a day.
+    private Updater updater;
+
+    // From native, with the game's language for the dialog.
+    public void checkForUpdate(final int lang) {
+        runOnUiThread(() -> {
+            if (updater == null) updater = new Updater(this);
+            updater.maybeCheck(lang);
+        });
+    }
+
+    // Updater.Status, when Android wants the player to confirm an install. A
+    // receiver may not start an activity while the app is in the background,
+    // so a prompt that arrives then is kept until the app is back in front.
+    static volatile boolean inFront = false;
+    static volatile Intent pendingInstall = null;
+
     @Override
     protected void onResume() {
         super.onResume();
+        inFront = true;
+        Intent pi = pendingInstall;
+        if (pi != null) {
+            pendingInstall = null;
+            try { startActivity(pi); } catch (Exception e) { Log.e(TAG, "update: no install prompt", e); }
+        }
         if (stepsLive == null) stepsLive = new Steps.Live(this);
         stepsLive.start();
         weather().resume();
@@ -117,6 +141,7 @@ public class MainActivity extends SDLActivity {
 
     @Override
     protected void onPause() {
+        inFront = false;
         if (stepsLive != null) stepsLive.stop();
         weather().pause();
         super.onPause();
@@ -136,6 +161,10 @@ public class MainActivity extends SDLActivity {
         DisplayCutout dc = wi.getDisplayCutout();
         insetTop = dc != null ? dc.getSafeInsetTop() : 0;
         insetBottom = dc != null ? dc.getSafeInsetBottom() : 0;
+    }
+
+    Context inLangContext(int lang) {
+        return inLang(lang);
     }
 
     private Context inLang(int lang) {

@@ -7,6 +7,7 @@ def sdlDir = new File(rootProject.projectDir, 'third_party/SDL2')
 
 // The firmware version, read from the sketch rather than restated here.
 def fwVersion = (new File(repoRoot, 'TamaPoke.ino').text =~ /#define\s+FW_VERSION\s+"([^"]+)"/)[0][1]
+def appCode = (project.findProperty('tamapoke.versionCode') ?: '1').toString().toInteger()
 
 android {
     namespace 'org.tamapoke.app'
@@ -17,8 +18,11 @@ android {
         applicationId 'org.tamapoke.app'
         minSdk 24
         targetSdk 35
-        versionCode 1
-        versionName fwVersion
+        // The app's own release number, android/gradle.properties. Every
+        // published APK raises it: Android installs an update only over a
+        // lower one, and Updater.java reads it from the android-<N> tag.
+        versionCode appCode
+        versionName "${fwVersion}+android.${appCode}"
         ndk {
             // arm64 for phones, x86_64 for the Android emulator.
             abiFilters 'arm64-v8a', 'x86_64'

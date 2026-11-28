@@ -18,7 +18,9 @@ import java.util.concurrent.Executors;
 
 // The weather, for the fork's Phase 8b (fork.h section 12).
 //
-// THE APP'S ONLY USE OF THE NETWORK, AND OFF UNTIL THE PLAYER TURNS IT ON.
+// OFF UNTIL THE PLAYER TURNS IT ON. (The app's other uses of the network are
+// the LAN battle, which stays on the local network, and the daily update
+// check in Updater.java, which sends nothing about the player.)
 // The firmware decides when to fetch (the WEATHER setting, and a place to ask
 // about) and calls set(); nothing here runs before that. What is sent:
 //
