@@ -94,6 +94,9 @@ static void wrEvent(uint8_t *p, const RaidEvent &e) {
   p[14] = (l.missed ? 1 : 0) | (l.crit ? 2 : 0) | (l.immune ? 4 : 0) | (l.skipped ? 8 : 0) |
           (l.hurtSelf ? 16 : 0) | (l.charged ? 32 : 0) | (l.healed ? 64 : 0) |
           (l.targetFainted ? 128 : 0);
+  ckptWr16(p + 15, e.actorHp);
+  ckptWr16(p + 17, e.targetHp);
+  p[19] = (uint8_t)((e.shieldsAfter > 31 ? 31 : e.shieldsAfter) | (e.heartsAfter > 7 ? 7 : e.heartsAfter) << 5);
 }
 
 static uint8_t rdActor(uint8_t a) { return a <= RAID_BOSS_ACTOR ? a : RAID_BOSS_ACTOR; }
@@ -115,6 +118,12 @@ static void rdEvent(const uint8_t *p, RaidEvent &e) {
   l.missed = p[14] & 1; l.crit = p[14] & 2; l.immune = p[14] & 4; l.skipped = p[14] & 8;
   l.hurtSelf = p[14] & 16; l.charged = p[14] & 32; l.healed = p[14] & 64;
   l.targetFainted = p[14] & 128;
+  // Untrusted like the rest: the screen draws an HP as a share of the
+  // creature's own maximum and clamps it there.
+  e.actorHp = ckptRd16(p + 15);
+  e.targetHp = ckptRd16(p + 17);
+  e.shieldsAfter = p[19] & 31;
+  e.heartsAfter = (uint8_t)(p[19] >> 5) > RAID_HEARTS ? RAID_HEARTS : (uint8_t)(p[19] >> 5);
 }
 
 // --- the guest's view: its own seat is seat 0 ---

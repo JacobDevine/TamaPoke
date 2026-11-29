@@ -224,6 +224,11 @@ struct RaidEvent {
   bool staggered = false;    // this hit broke the last shield
   uint8_t heartsLost = 0;    // seats this action knocked out (recoil included)
   bool revived = false;      // end of turn: `actor` came back
+  // The state the moment this event is over, so a screen can play a turn back
+  // one event at a time rather than jumping to where it ended. A guest only
+  // ever holds the end state, so these travel with the event (fork_raidnet).
+  uint16_t actorHp = 0, targetHp = 0;
+  uint8_t shieldsAfter = 0, heartsAfter = 0;
 };
 struct RaidTurn {
   RaidEvent ev[RAID_EVENTS_MAX];
@@ -271,6 +276,14 @@ bool raidReady(const RaidBattle &b);
 bool raidPeopleReady(const RaidBattle &b);
 // Resolves one turn and clears the picks. Returns the state.
 uint8_t raidResolve(RaidBattle &b, RaidTurn &out, RaidRoll roll = nullptr);
+
+// Moves `shown`, the battle as it stood before a turn, on by ONE of that turn's
+// events, from the state the event left behind (RaidEvent's after-state).
+// `end` is the battle after the whole turn: a transformed seat takes its form
+// from there. Played over every event, `shown` lands on `end`'s HP, shields,
+// barrier and hearts exactly (raid_test), which is what lets the fight screen
+// play a turn back a step at a time and still finish where the turn did.
+void raidReplay(RaidBattle &shown, uint8_t &hearts, const RaidEvent &e, const RaidBattle &end);
 
 // --- 12c. the run: five stages, a loan, catches, and one creature kept --------
 //

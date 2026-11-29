@@ -564,6 +564,17 @@ struct RaidCtx {
 };
 }  // namespace
 
+// What one event left behind, for the screen's playback (RaidEvent).
+static const Combatant &raidWho(const RaidBattle &b, uint8_t who) {
+  return who == RAID_BOSS_ACTOR ? b.boss.mon : b.seat[who < RAID_SEATS ? who : 0].mon;
+}
+static void stamp(const RaidBattle &b, RaidEvent &e) {
+  e.actorHp = raidWho(b, e.actor).hp;
+  e.targetHp = raidWho(b, e.target).hp;
+  e.shieldsAfter = b.boss.shields;
+  e.heartsAfter = b.hearts ? *b.hearts : 0;
+}
+
 // After anything that may have lowered the boss's HP: a crossed barrier stops
 // it there and raises the shields. One per hit, since the hit stops at it.
 static void settleBoss(RaidBoss &k, uint16_t hpBefore, RaidEvent &e) {
@@ -631,6 +642,7 @@ static void seatAttacks(RaidCtx &x, uint8_t i, uint8_t mv) {
     settleBoss(k, before.hp, e);
   }
   settleSeats(x, e);
+  stamp(b, e);
 }
 
 static void bossActs(RaidCtx &x) {
@@ -648,6 +660,7 @@ static void bossActs(RaidCtx &x) {
   battleAct(k.mon, b.seat[t].mon, mv, e.log);
   settleBoss(k, hpBefore, e);   // recoil or confusion may cross a barrier
   settleSeats(x, e);
+  stamp(b, e);
 }
 
 uint8_t raidResolve(RaidBattle &b, RaidTurn &out, RaidRoll roll) {
@@ -662,7 +675,9 @@ uint8_t raidResolve(RaidBattle &b, RaidTurn &out, RaidRoll roll) {
     if (!seatLive(s) || !s.transform) continue;
     if (!s.formed && forkApplyForm(s.mon, s.form)) {
       s.formed = true;
-      x.next(i, i).transformed = true;
+      RaidEvent &e = x.next(i, i);
+      e.transformed = true;
+      stamp(b, e);
     }
   }
 
@@ -703,6 +718,7 @@ uint8_t raidResolve(RaidBattle &b, RaidTurn &out, RaidRoll roll) {
     e.endTurn = true;
     battleEndTurn(s.mon, e.log);
     settleSeats(x, e);
+    stamp(b, e);
   }
   RaidBoss &k = b.boss;
   if (b.state == RAID_ON && !k.shields &&
@@ -713,6 +729,7 @@ uint8_t raidResolve(RaidBattle &b, RaidTurn &out, RaidRoll roll) {
     battleEndTurn(k.mon, e.log);
     settleBoss(k, hpBefore, e);
     settleSeats(x, e);
+    stamp(b, e);
   }
 
   // 5. The fallen come back, for the heart they cost.
@@ -729,9 +746,25 @@ uint8_t raidResolve(RaidBattle &b, RaidTurn &out, RaidRoll roll) {
     m.recharge = false;
     for (int st = 0; st < SI_COUNT; st++) m.stage[st] = 0;
     s.down = false;
-    x.next(i, i).revived = true;
+    RaidEvent &e = x.next(i, i);
+    e.revived = true;
+    stamp(b, e);
   }
   return b.state;
+}
+
+void raidReplay(RaidBattle &shown, uint8_t &hearts, const RaidEvent &e, const RaidBattle &end) {
+  if (e.transformed && e.actor < RAID_SEATS) {   // its form: typing, stats, maximum
+    shown.seat[e.actor].formed = true;
+    shown.seat[e.actor].mon = end.seat[e.actor].mon;
+  }
+  Combatant &t = e.target == RAID_BOSS_ACTOR ? shown.boss.mon : shown.seat[e.target < RAID_SEATS ? e.target : 0].mon;
+  t.hp = e.targetHp < t.maxHp ? e.targetHp : t.maxHp;
+  Combatant &a = e.actor == RAID_BOSS_ACTOR ? shown.boss.mon : shown.seat[e.actor < RAID_SEATS ? e.actor : 0].mon;
+  a.hp = e.actorHp < a.maxHp ? e.actorHp : a.maxHp;
+  shown.boss.shields = e.shieldsAfter;
+  if (e.barrier && shown.boss.barrier < RAID_BARRIERS_MAX) shown.boss.barrier++;
+  hearts = e.heartsAfter;
 }
 
 // --- 12c. the run ---------------------------------------------------------------

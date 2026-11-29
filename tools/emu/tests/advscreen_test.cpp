@@ -40,6 +40,9 @@ uint8_t uiCurrentScreen();
 void uiExploreRects(int *regY, int *regH, int *difY, int *difH, int *btnY, int *btnH);
 void uiAdvRect(uint8_t what, uint8_t i, int *x, int *y, int *w, int *h);
 const char *uiAdvKeepTitle();
+bool uiAdvPlaying();
+uint8_t uiAdvPlayAt();
+bool uiAdv2x();
 void uiExploreTabRect(int i, int *x, int *y, int *w, int *h);
 static void tapTab(int i) {
   int x, y, w, h;
@@ -66,7 +69,7 @@ static void ck(bool ok, const char *what) {
 static const int H = 1010;
 static const uint32_t T0 = 20769u * 86400u + 12 * 3600;
 
-enum { R_DIFF, R_START, R_LOAN, R_DOOR, R_MOVE, R_TWO, R_KEEP, R_GIVEUP };
+enum { R_DIFF, R_START, R_LOAN, R_DOOR, R_MOVE, R_TWO, R_KEEP, R_GIVEUP, R_SPEED = 14 };
 static void tapRect(uint8_t what, uint8_t i) {
   int x, y, w, h;
   uiAdvRect(what, i, &x, &y, &w, &h);
@@ -80,6 +83,7 @@ static bool flushes() {
   return gfx->frameReady;
 }
 
+static bool gEndPlayed = false;   // the last fightOut()'s final turn was played back
 // Taps a move until the fight ends, the narration paged through between.
 static void fightOut(bool winIt) {
   for (int t = 0; t < 80 && gAdv.phase == ADV_FIGHT; t++) {
@@ -96,6 +100,9 @@ static void fightOut(bool winIt) {
       if (gAdv.battle.turn != turn) break;   // that tap was a move: the narration had closed
     }
   }
+  // The fight's last turn plays out over the next screen until tapped through.
+  gEndPlayed = gAdv.phase != ADV_FIGHT && uiAdvPlaying();
+  for (int p = 0; p < RAID_EVENTS_MAX + 2 && uiAdvPlaying(); p++) tapRect(R_MOVE, 0);
 }
 
 // A screen that is only being LOOKED AT asks for no sound. The run's screens
@@ -175,11 +182,22 @@ int main() {
     tapRect(R_MOVE, 0);
     ck(gAdv.battle.turn == turn + 1, "tapping a move plays a turn");
     ck(flushes(), "the narration flushes");
+    ck(uiAdvPlaying(), "the turn is played back, not shown at its end");
+    const uint8_t at = uiAdvPlayAt();
+    tapRect(R_SPEED, 0);
+    ck(uiAdv2x() && uiAdvPlaying() && uiAdvPlayAt() == at, "2X during a turn speeds it up without skipping it");
+    tapRect(R_SPEED, 0);
+    ck(!uiAdv2x(), "and taps back to 1X");
     tapRect(R_MOVE, 0);   // pages it, never a second turn
     ck(gAdv.battle.turn == turn + 1, "a tap on the narration pages it rather than playing again");
+    int frames = 0;
+    for (; frames < 400 && uiAdvPlaying(); frames++) { emuAdvanceMs(100); render(); }
+    ck(!uiAdvPlaying() && frames >= 3, "left alone, it plays itself out, an event at a time");
+    ck(gAdv.battle.turn == turn + 1, "and then waits for the next move");
   }
 
   fightOut(true);
+  ck(gEndPlayed, "the winning turn is played out before the catch shows");
   ck(gAdv.phase == ADV_CATCH && gAdv.caughtN == 1, "winning the fight shows the catch");
   ck(flushes(), "the catch flushes");
   tapRect(R_TWO, 0);   // the same finger, still tapping

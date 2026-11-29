@@ -440,7 +440,9 @@ int main() {
       const RaidEvent &a = ph[0].net.turn.ev[i], &b = ph[1].net.turn.ev[i];
       const uint8_t want = a.actor == k1 ? 0 : a.actor == 0 ? k1 : a.actor;
       told &= b.actor == want && b.log.move == a.log.move && b.log.damage == a.log.damage &&
-              b.shieldsBroken == a.shieldsBroken && b.barrier == a.barrier;
+              b.shieldsBroken == a.shieldsBroken && b.barrier == a.barrier &&
+              b.actorHp == a.actorHp && b.targetHp == a.targetHp &&
+              b.shieldsAfter == a.shieldsAfter && b.heartsAfter == a.heartsAfter;
     }
     ck(told, "each guest gets the turn's narration, with its own seat as seat 0");
     ph[1].net.turnNew = false;
