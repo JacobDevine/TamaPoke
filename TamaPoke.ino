@@ -6297,7 +6297,85 @@ static AdvMotion advMotion(uint8_t who) {
 }
 
 // The boss's sprite: its form's when it has one, scaled up as a Dynamax foe is.
-static void advBossSprite(const RaidBoss &k, int cx, int groundY, int fitH) {
+//
+// It FILLS its box, whatever its place in a line. Fitted by its canvas at the
+// board's cap, EELEKTROSS and CHI YU drew at about 60 px inside a 146 px glow:
+// the smallest creature on the screen was the Dynamax one, while the catch
+// screen drew the same creature three times the size. A Dynamax foe is the
+// whole box, measured by the rows it paints (pmdActSpan()), as wide as the
+// panel allows.
+static int pmdActSpan(const PmdAct &a);
+#define ADV_BOSS_MAX_S 7   // past this a small creature is all blocks
+static uint8_t advBossScale(PmdMon &m, int box, int maxW) {
+  const PmdAct &a = m.acts[PMD_IDLE];
+  if (!a.h) return 2;
+  const int span = pmdActSpan(a);
+  int s = (box + span / 3) / span;   // to the nearest, a little over the box at most
+  if (s > ADV_BOSS_MAX_S) s = ADV_BOSS_MAX_S;
+  if (a.w && s > maxW / a.w) s = maxW / a.w;
+  return (uint8_t)(s < 2 ? 2 : s);
+}
+static int advBossPx = 0;     // the painted height last drawn (advboss_test)
+static int advBossTopY = 0;   // and the highest row it painted on screen
+
+// A slow 0..255..0 wave over `period` ms, for the aura and the bob.
+static int advWave(uint32_t t, uint32_t period, uint32_t phase = 0) {
+  const float a = (float)((t + phase) % period) / period * 6.2831853f;
+  return (int)((sinf(a) + 1.0f) * 127.5f);
+}
+
+// The Dynamax aura: a red-violet glow that breathes, brightest at its heart,
+// sparks circling it, and a dark pool at the feet. Drawn behind the sprite.
+static void advBossAura(int cx, int cy, int r, int groundY) {
+  const uint32_t t = millis();
+  const uint16_t bg = gNight ? UI_BG_NIGHT : UI_BG_DAY;
+  const uint16_t violet = 0x881F, red = UI_BAR_BAD;
+  const int p = advWave(t, 1600), q = advWave(t, 2300, 700);
+  const int outer = r + 12 + p * 8 / 255;
+  for (int j = 0; j < 8; j++) {   // rings, outside in: violet and faint to red and strong
+    const int rr = outer - j * (outer - r / 3) / 8;
+    const uint16_t hue = lerp565(violet, red, j, 7);
+    gfx->fillCircle(cx, cy, rr, lerp565(bg, hue, 30 + j * (14 + q * 6 / 255), 255));
+  }
+  for (int i = 0; i < 10; i++) {   // sparks, on two orbits turning opposite ways
+    const bool in = i % 2;
+    const float a = (in ? 1 : -1) * (float)(t % 5000) / 5000 * 6.2831853f + i * 0.6283f;
+    const int sr = in ? outer - 10 : outer + 4;
+    gfx->fillCircle(cx + (int)(cosf(a) * sr), cy + (int)(sinf(a) * sr), in ? 2 : 3,
+                    in ? UI_WHITE : (i % 4 ? violet : red));
+  }
+  const int pw = r * 3 / 4;   // the pool at its feet: an ellipse, row by row
+  for (int dy = -6; dy <= 6; dy++) {
+    const int hw = (int)(pw * sqrtf(1.0f - dy * dy / 36.0f));
+    gfx->drawFastHLine(cx - hw, groundY + dy, 2 * hw, lerp565(bg, violet, 150, 255));
+  }
+}
+
+// One frame of a boss's attack or hurt, anchored by what THAT frame paints:
+// its lowest row on the ground, its middle on cx. PMD moves a creature around
+// inside a bigger canvas for those actions (RATICATE's attack is a leap in a
+// 72 px canvas), and at a boss's scale that leap carried it over the header.
+// The lunge and the shake give the motion instead.
+uint8_t pmdFrameAt(const PmdAct &a, uint32_t t, bool loop);
+static void advBossFrame(const PmdMon &m, uint8_t act, int cx, int groundY, uint32_t t, uint8_t s) {
+  const PmdAct &a = m.acts[act];
+  if (!a.frames || !a.data) return;
+  const uint8_t *fr = a.data + (uint32_t)pmdFrameAt(a, t, false) * a.w * a.h;
+  int l = a.w, r = -1, top = -1, bot = -1;
+  for (int y = 0; y < a.h; y++)
+    for (int x = 0; x < a.w; x++)
+      if (fr[y * a.w + x] != 0xFF) { if (x < l) l = x; if (x > r) r = x; if (top < 0) top = y; bot = y; }
+  if (bot < 0) return;
+  const int x0 = cx - (l + r + 1) * s / 2, y0 = groundY - (bot + 1) * s;
+  advBossTopY = y0 + top * s;
+  for (int y = 0; y <= bot; y++)
+    for (int x = l; x <= r; x++) {
+      const uint8_t idx = fr[y * a.w + x];
+      if (idx != 0xFF) gfx->fillRect(x0 + x * s, y0 + y * s, s, s, m.pal[idx]);
+    }
+}
+
+static void advBossSprite(const RaidBoss &k, int cx, int groundY, int fitH, int maxW) {
   const uint32_t key = (uint32_t)k.mon.dex | (uint32_t)k.form << 16 | (k.mon.shiny ? 1u << 24 : 0);
   if (advPmdKey != key) {
     advPmd.unload();
@@ -6306,21 +6384,97 @@ static void advBossSprite(const RaidBoss &k, int cx, int groundY, int fitH) {
     if (!ok) ok = advPmd.load(k.mon.dex, k.mon.shiny);
     advPmdKey = key;
   }
-  // the Dynamax glow
-  gfx->fillCircle(cx, groundY - fitH / 2, fitH / 2 + 18, lerp565(UI_BG_DAY, UI_BAR_BAD, 70, 255));
+  advBossAura(cx, groundY - fitH / 2, fitH / 2 + 4, groundY);   // stays clear of the header
   const AdvMotion m = advMotion(RAID_BOSS_ACTOR);
   cx += m.dx;
-  groundY += m.dy;
+  groundY += m.dy - advWave(millis(), 2400) * 5 / 255;   // a slow bob over the pool
   if (advPmd.loaded && advPmd.has(PMD_IDLE)) {
     uint8_t act = PMD_IDLE;
     bool loop = true;
     uint32_t t = millis();
     if (m.hurt && advPmd.has(PMD_HURT)) { act = PMD_HURT; loop = false; t = m.t; }
     else if (m.acting && m.dy && advPmd.has(PMD_ATTACK)) { act = PMD_ATTACK; loop = false; t = m.t; }
-    drawPmdActFit(advPmd, act, cx, groundY, t, loop, false, 8, fitH, fitH + 40);
+    // Drawn at exactly the boss's scale: the canvas fit at its own cap, and no
+    // shrinking for an action's bigger canvas (it is anchored by the feet).
+    const uint8_t s = advBossScale(advPmd, fitH, maxW);
+    if (act == PMD_IDLE) {
+      const bool was = gFitLine;
+      gFitLine = false;
+      drawPmdActFit(advPmd, act, cx, groundY, t, loop, false, s, s * advPmd.acts[PMD_IDLE].h, 255 * s);
+      gFitLine = was;
+      const PmdAct &a = advPmd.acts[PMD_IDLE];
+      advBossTopY = groundY - pmdActSpan(a) * s;   // its feet are on groundY
+    } else {
+      advBossFrame(advPmd, act, cx, groundY, t, s);
+    }
+    advBossPx = pmdActSpan(advPmd.acts[PMD_IDLE]) * s;
     return;
   }
   advThumb(k.mon.dex, cx, groundY - fitH / 2, fitH);
+  advBossPx = fitH;
+}
+
+// The boss's own blows: the screen shakes as one lands. Its offset this frame.
+static int advQuake() {
+  if (!advPlayOn || advPlayAt >= advPlayT.n) return 0;
+  const RaidEvent &e = advPlayT.ev[advPlayAt];
+  if (e.actor != RAID_BOSS_ACTOR || e.endTurn || !e.log.damage || e.log.missed || e.log.immune) return 0;
+  uint32_t hit, dur;
+  advEvTiming(e, &hit, &dur);
+  const uint32_t el = millis() - advPlayFrom;
+  if (el < hit || el >= hit + 320 / advPlaySpeed()) return 0;
+  const int amp = e.log.effPct > 100 || e.log.crit ? 6 : 4;
+  return ((el - hit) / 40) % 2 ? amp : -amp;
+}
+
+// Which seat the boss is going for, and the blow itself: the seat's row is
+// marked from the windup, and a streak in the move's type colour joins the two
+// as it lands. Without it the only way to tell was to scan four HP bars.
+// Returns the seat, or -1 with no boss attack on screen.
+static int advBossTarget(uint32_t *el, uint32_t *hit, uint16_t *col) {
+  if (!advPlayOn || advPlayAt >= advPlayT.n) return -1;
+  const RaidEvent &e = advPlayT.ev[advPlayAt];
+  if (e.actor != RAID_BOSS_ACTOR || e.endTurn || !e.log.move || e.log.skipped || e.log.hurtSelf ||
+      e.target >= RAID_SEATS)
+    return -1;
+  uint32_t dur;
+  advEvTiming(e, hit, &dur);
+  *el = millis() - advPlayFrom;
+  *col = e.log.move < MOVE_COUNT ? typeColor(MOVE_TBL[e.log.move].type) : UI_BAR_BAD;
+  return e.target;
+}
+
+// The seat the boss's mark is on this frame (windup to just after the blow), or -1.
+static int advBossAim() {
+  uint32_t el, hit;
+  uint16_t col;
+  const int t = advBossTarget(&el, &hit, &col);
+  return t >= 0 && el < hit + 420 / advPlaySpeed() ? t : -1;
+}
+
+// The boss's HP trails a pale "ghost" of what it just lost, which holds a
+// moment and then follows, so a hit reads as an amount rather than a jump.
+static float advGhostF = 0;
+static float advGhostTo = -1;
+static uint32_t advGhostHold = 0;
+static void advEaseGhost(float to, uint32_t dt) {
+  const uint32_t now = millis();
+  if (!advPlayOn || to >= advGhostF) { advGhostF = to; advGhostTo = to; return; }
+  if (to != advGhostTo) { advGhostTo = to; advGhostHold = now + 450 / advPlaySpeed(); }
+  if ((int32_t)(now - advGhostHold) < 0) return;
+  advGhostF += (to - advGhostF) * (1.0f - expf(-(float)dt * advPlaySpeed() / 260.0f));
+  if (advGhostF - to < 0.5f) advGhostF = to;
+}
+
+// A barrier just reached, on screen: the event that crossed it, from its hit.
+static bool advBarrierFlash(uint32_t *since) {
+  if (!advPlayOn || advPlayAt >= advPlayT.n) return false;
+  const RaidEvent &e = advPlayT.ev[advPlayAt];
+  if (!e.barrier || !advPlayHit) return false;
+  uint32_t hit, dur;
+  advEvTiming(e, &hit, &dur);
+  *since = millis() - advPlayFrom - hit;
+  return true;
 }
 
 struct AdvFightLayout {
@@ -6332,9 +6486,9 @@ static AdvFightLayout advFightLayout() {
   const AdvLayout L = advLayout();
   AdvFightLayout F;
   F.bossTop = L.top + 84 + 8;
-  F.bossFit = 110;
-  F.bossGround = F.bossTop + F.bossFit + 20;
-  F.barY = F.bossGround + 26;   // under the glow, which reaches 18 below the feet
+  F.bossFit = 126;   // the boss fills this, feet to head
+  F.bossGround = F.bossTop + F.bossFit + 4;
+  F.barY = F.bossGround + 26;   // under the pool at its feet
   F.seatH = 44;
   F.seatY = F.barY + 62;
   F.megaY = F.seatY + RAID_SEATS * (F.seatH + 4) + 4;
@@ -6377,7 +6531,9 @@ static void renderAdvFight() {
   static AdvShow live;
   if (!advPlayOn) { live.b = gAdv.battle; live.hearts = gAdv.hearts; live.stage = gAdv.stage; }
   AdvShow &V = advPlayOn ? advShowS : live;
+  const uint32_t ghostDt = advHpAt ? millis() - advHpAt : 1000;
   advEaseHp(V);
+  advEaseGhost(advShowMon(V, RAID_BOSS_ACTOR).hp, ghostDt);
   advDrawHeader(true, V.hearts, V.stage);
   if (!advNet()) {
     int sx, sy, sw, sh;
@@ -6390,39 +6546,63 @@ static void renderAdvFight() {
     gfx->print(adv2x ? "2X" : "1X");
   }
   const RaidBoss &k = V.b.boss;
-  advBossSprite(k, CX, F.bossGround, F.bossFit);
+  const int qy = advQuake();   // everything under the header shakes as the boss lands a blow
+  advBossSprite(k, CX, F.bossGround + qy, F.bossFit, L.w - 40);
 
   // the boss's name, HP and shields
   char nm[32];
   const FormEntry *f = forkForm(k.form);
   snprintf(nm, sizeof(nm), f ? "%s %s" : "%s", k.mon.name, f ? f->label : "");
   gfx->setTextColor(gNight ? UI_INK_NIGHT : UI_INK);
-  forkExpLine(nm, F.barY, 2, L.w);
-  const int bw = L.w - 40, bx = L.x + 20, by = F.barY + 22;
+  forkExpLine(nm, F.barY + qy, 2, L.w);
+  const int bw = L.w - 40, bx = L.x + 20, by = F.barY + 22 + qy;
   gfx->fillRoundRect(bx, by, bw, 14, 7, UI_TRACK);
   const float bossHp = advHpF[RAID_BOSS_ACTOR];
   const int fw = k.mon.maxHp ? (int)(bw * bossHp / k.mon.maxHp) : 0;
+  const int gw = k.mon.maxHp ? (int)(bw * advGhostF / k.mon.maxHp) : 0;
+  if (gw > fw) gfx->fillRoundRect(bx, by, gw < bw ? gw : bw, 14, 7, 0xFF2D);   // what it just lost
   if (fw > 0) gfx->fillRoundRect(bx, by, fw < bw ? fw : bw, 14, 7, UI_BAR_BAD);
   for (uint8_t i = k.barrier; i < RAID_BARRIERS_MAX && k.barrierPct[i]; i++)   // barriers still ahead
     gfx->fillRect(bx + bw * k.barrierPct[i] / 100 - 1, by - 3, 3, 20, UI_INK);
+  uint32_t since;
+  if (k.barrier && advBarrierFlash(&since) && since < 700 / advPlaySpeed()) {
+    // The bar stopped dead on a barrier: its marker flares where the HP stopped.
+    const int mx = bx + bw * k.barrierPct[k.barrier - 1] / 100;
+    const bool on = (since / 90) % 2 == 0;
+    gfx->fillRect(mx - 3, by - 9, 7, 32, on ? UI_WHITE : UI_BAR_WARN);
+    gfx->drawRect(mx - 4, by - 10, 9, 34, UI_INK);
+    const int rr = 8 + (int)since * 18 / (700 / advPlaySpeed());
+    gfx->drawCircle(mx, by + 7, rr, UI_BAR_WARN);
+    gfx->drawCircle(mx, by + 7, rr + 1, UI_BAR_WARN);
+  }
   for (uint8_t i = 0; i < k.shields; i++) {   // the shields standing, as diamonds
-    const int sx = CX - (k.shields - 1) * 14 + i * 28, sy = by + 28;
+    const int sx = CX - (k.shields - 1) * 14 + i * 28, sy = by + 28;   // (shakes with the bar)
     gfx->fillTriangle(sx - 10, sy, sx + 10, sy, sx, sy - 10, 0x4C98);
     gfx->fillTriangle(sx - 10, sy, sx + 10, sy, sx, sy + 10, 0x4C98);
   }
 
   const bool net = advNet();
+  uint32_t bEl = 0, bHit = 0;
+  uint16_t bCol = 0;
+  const int bTarget = advBossTarget(&bEl, &bHit, &bCol), bAim = advBossAim();
   for (uint8_t i = 0; i < RAID_SEATS; i++) {
     const RaidSeat &st = V.b.seat[i];
-    const int ry = F.seatY + i * (F.seatH + 4);
+    const int ry = F.seatY + i * (F.seatH + 4) + qy;
     Combatant c = st.mon;
     const float hp = advHpF[i];
     c.hp = (uint16_t)(hp < 0 ? 0 : hp + 0.5f);
     const AdvMotion m = advMotion(i);
+    const bool aimed = bAim == i;
     if (m.acting && st.occupied())   // whose action this is
       gfx->fillRoundRect(L.x - 4 + m.dx, ry - 3, L.w + 8, F.seatH + 6, 12, UI_BAR_WARN);
+    else if (aimed)   // the boss's mark on the seat it is going for, from the windup
+      gfx->fillRoundRect(L.x - 4 + m.dx, ry - 3, L.w + 8, F.seatH + 6, 12,
+                         m.hurt && (bEl / 70) % 2 == 0 ? UI_WHITE : UI_BAR_BAD);
     advMonRow(c, st.formed ? st.form : 0, L.x + m.dx, ry, L.w, F.seatH, i == 0, true);
-    if (m.hurt) gfx->drawRoundRect(L.x + m.dx, ry, L.w, F.seatH, 10, UI_BAR_BAD);
+    if (m.hurt) {
+      gfx->drawRoundRect(L.x + m.dx, ry, L.w, F.seatH, 10, UI_BAR_BAD);
+      gfx->drawRoundRect(L.x + m.dx + 1, ry + 1, L.w - 2, F.seatH - 2, 9, UI_BAR_BAD);
+    }
     if (!net || !st.occupied() || advPlayOn) continue;
     // whose seat, over its HP bar, and a dot once a person has chosen
     gfx->setTextSize(1);
@@ -6431,6 +6611,16 @@ static void renderAdvFight() {
     gfx->print(advSeatOwner(i));
     if (st.chooser != SEAT_AI && st.mon.hp)
       gfx->fillCircle(L.x + L.w - 8, ry + 8, 4, ((gRaid.pickMask >> i) & 1) ? UI_BAR_OK : UI_TRACK);
+  }
+
+  if (bTarget >= 0 && bEl + 90 / advPlaySpeed() >= bHit && bEl < bHit + 200 / advPlaySpeed()) {
+    // the blow: a streak from the boss down to the seat's creature, as it lands
+    const int x1 = CX, y1 = F.bossGround - F.bossFit / 3 + qy;
+    const int x2 = L.x + F.seatH / 2 + 4, y2 = F.seatY + bTarget * (F.seatH + 4) + F.seatH / 2 + qy;
+    for (int o = -3; o <= 3; o++) gfx->drawLine(x1 + o, y1, x2 + o, y2, o == 0 || o == 1 ? UI_WHITE : bCol);
+    gfx->fillCircle(x2, y2, 10, UI_WHITE);
+    gfx->drawCircle(x2, y2, 12, bCol);
+    gfx->drawCircle(x2, y2, 13, bCol);
   }
 
   int x0, y0, w0, h0, x3, y3, w3, h3;
@@ -6981,6 +7171,19 @@ bool forkAdvTap(int16_t x, int16_t y) {
 
 // A fight's turn is still being played back (advPlayBegin()): taps finish it.
 bool uiAdvPlaying() { return advPlayOn; }
+int uiAdvBossPx() { return advBossPx; }
+// (The comment before each brace keeps these two out of the emulator's proto.h,
+// which is included before fork_adv.h declares RaidEvent.)
+void advEvTimingT(const RaidEvent &e, uint32_t *hit, uint32_t *dur) /* test */ { advEvTiming(e, hit, dur); }
+int uiAdvBossAim() { return advBossAim(); }
+int uiAdvQuake() { return advQuake(); }
+bool uiAdvBarrierFlash() { uint32_t since; return advBarrierFlash(&since); }
+const RaidEvent *uiAdvEvent() /* test */ { return advPlayOn && advPlayAt < advPlayT.n ? &advPlayT.ev[advPlayAt] : nullptr; }
+int uiAdvBossBox() { return advFightLayout().bossFit; }
+int uiAdvBossTopY() { return advBossTopY; }
+int uiAdvHeaderBottom() { return advLayout().top + 84; }
+float uiAdvBossGhost() { return advGhostF; }
+float uiAdvBossHpShown() { return advHpF[RAID_BOSS_ACTOR]; }
 uint8_t uiAdvPlayAt() { return advPlayAt; }
 bool uiAdv2x() { return adv2x; }
 

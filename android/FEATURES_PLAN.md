@@ -1513,10 +1513,34 @@ the screen switched to the catch at once.
   than jumps, finishes by itself, 2X is not a skip, and the winning turn plays
   before the catch. Each of these was negative-checked. All 79 board shots are
   byte-identical.
-- Next, in later sessions (the owner's list): a bigger Dynamax boss, shield
-  break and stagger effects, seat faint/revive visuals, floating damage
+- Next, in later sessions (the owner's list): ~~a bigger Dynamax boss~~ (12h),
+  shield break and stagger effects, seat faint/revive visuals, floating damage
   numbers, effectiveness on the move buttons, the transform flash, the fight
   intro, and the catch animation.
+
+**12h. The boss (2026-11-29).** Item B of the owner's list.
+- **It fills its box.** Fitted by its canvas at the board's cap, EELEKTROSS
+  and CHI YU drew at about 60 px inside a 146 px glow: the Dynamax foe was the
+  smallest creature on the screen. `advBossScale()` fits the rows it paints
+  (`pmdActSpan()`) to a 126 px box, whatever its place in a line, as wide as
+  the panel allows, at most 7x. Over 329 species the smallest is 91 px.
+- **A Dynamax look:** a red-violet radial glow that breathes, sparks on two
+  orbits, a dark pool at its feet, and a slow bob. It replaces the flat disc.
+- **Its blows:** the seat it goes for is marked red from the windup, a streak
+  in the move's type colour joins the two as it lands, and everything under
+  the header shakes (harder for a super-effective hit or a crit).
+- **Its HP bar** keeps a pale ghost of what a hit took, which holds a moment
+  and then follows. A barrier the bar stops on flares as it is reached.
+- **Its attack and hurt frames are anchored by what each frame paints**
+  (`advBossFrame()`). PMD moves a creature about inside a bigger canvas for
+  those actions (RATICATE's attack is a leap in a 72 px canvas); at a boss's
+  5x that leap carried it up over the header. The lunge and shake carry the
+  motion instead.
+- Tests: `advboss_test` (new) checks the size over every third species, the
+  mark from the windup and only for a boss blow, the shake only as a boss blow
+  lands, the ghost holding and following, the flare not before the hit, and
+  the boss never reaching the header in any frame of any action.
+  Each was negative-checked. The board never draws this screen.
 
 ### Settled in the second round (2026-11-20)
 
