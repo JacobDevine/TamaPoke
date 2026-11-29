@@ -6161,6 +6161,8 @@ static void advEvTiming(const RaidEvent &e, uint32_t *hit, uint32_t *dur) {
   if (e.transformed || e.revived) { *hit = 250; *dur = 900; }
   else if (e.endTurn) { *hit = 150; *dur = 800; }
   else if (e.log.missed || e.log.immune || !e.log.move) { *hit = 300; *dur = 900; }
+  else if (e.staggered) { *hit = 300; *dur = 1600; }   // the last shield: the boss reels
+  else if (e.barrier) { *hit = 300; *dur = 1350; }     // the shields go up one by one
   else { *hit = 300; *dur = 1150; }
   const uint8_t k = advPlaySpeed();
   *hit /= k;
@@ -6288,12 +6290,202 @@ static AdvMotion advMotion(uint8_t who) {
       if (who == RAID_BOSS_ACTOR) m.dy = amt; else m.dx = amt;
     }
   }
-  const bool struck = (e.log.damage || e.shielded) && !e.log.missed && !e.log.immune;
+  // A shield takes a blow for the boss, so the boss does not flinch at it --
+  // except the one that breaks the last, which staggers it (advStaggerSink()).
+  const bool shieldTook = who == RAID_BOSS_ACTOR && e.shielded && !e.staggered;
+  const bool struck = (e.log.damage || e.shielded) && !e.log.missed && !e.log.immune && !shieldTook;
   if (who == advEvHurt(e) && struck && el >= hit && el < hit + 420 / advPlaySpeed()) {
     m.hurt = true;
     m.dx += ((el / 45) % 2) ? 6 : -6;
   }
   return m;
+}
+
+// --- the shields, and the stagger ------------------------------------------------
+//
+// Shields used to be a row of diamonds that simply went away, and a blow on one
+// shook the boss exactly like a blow that hurt it, so nothing said that the hit
+// had done no damage, and breaking the last one -- the moment the fight turns --
+// looked like any other hit. Now:
+//  - While a shield stands, a BUBBLE sits round the boss, and a blow flashes on
+//    it where it lands. The boss does not flinch: the shield took it.
+//  - The diamonds keep their slots: a broken one stays as an outline, so the
+//    row reads as how many are left of how many.
+//  - A broken diamond SHATTERS into shards that fly and fall.
+//  - At a barrier the bubble grows round the boss and the diamonds pop in one
+//    at a time.
+//  - Breaking the last is the STAGGER: the bubble bursts outward, the boss
+//    reels (its hurt frames, sinking over the pool and climbing back) with
+//    stars circling its head, and while its defences are down a mark of two
+//    down-chevrons sits where the diamonds were.
+// Everything is timed from the event's hit, as the HP bars are, and halves at 2X.
+
+#define ADV_SHIELD_COL   0x4C98   // the diamonds
+#define ADV_BUBBLE_COL   0x5DDF   // the bubble round the boss
+#define ADV_SHARD_MS     600
+#define ADV_SHARDS_EACH  5
+#define ADV_POP_MS       110      // between one diamond appearing and the next
+#define ADV_BURST_MS     450
+
+// The shield event on screen, from the moment its blow landed.
+struct AdvShieldFx {
+  bool on = false;
+  uint32_t since = 0;            // ms since the hit, at 1X (scaled for 2X here)
+  uint8_t broke = 0, before = 0; // diamonds it broke, and how many stood before it
+  bool raised = false, stagger = false;
+};
+static AdvShieldFx advShieldFx() {
+  AdvShieldFx f;
+  if (!advPlayOn || advPlayAt >= advPlayT.n || !advPlayHit) return f;
+  const RaidEvent &e = advPlayT.ev[advPlayAt];
+  if (!e.barrier && !e.shielded) return f;
+  uint32_t hit, dur;
+  advEvTiming(e, &hit, &dur);
+  const uint32_t el = millis() - advPlayFrom;
+  f.on = true;
+  f.since = (el > hit ? el - hit : 0) * advPlaySpeed();
+  f.raised = e.barrier;
+  f.broke = e.shieldsBroken;
+  f.before = e.shieldsAfter + e.shieldsBroken;
+  f.stagger = e.staggered;
+  return f;
+}
+
+// What the last frame drew, for advshield_test.
+static int advBubbleR = 0, advShardsN = 0, advSlotsFull = 0, advSlotsHollow = 0;
+static bool advStarsOn = false, advDefDownOn = false, advBubbleHitOn = false;
+
+// The boss sinking as it reels, then climbing back: px down this frame.
+static int advStaggerSink() {
+  const AdvShieldFx f = advShieldFx();
+  if (!f.on || !f.stagger) return 0;
+  const float t = f.since / 1000.0f;            // 0..~1.3 s
+  if (t >= 1.2f) return 0;
+  return (int)(14.0f * sinf(t * 2.6f) * expf(-t * 1.5f) + 0.5f);   // down, and back
+}
+
+// A small four-point star.
+static void advStar(int x, int y, int r, uint16_t c) {
+  gfx->fillTriangle(x - r, y, x + r, y, x, y - r - 2, c);
+  gfx->fillTriangle(x - r, y, x + r, y, x, y + r + 2, c);
+  gfx->fillTriangle(x, y - r, x, y + r, x - r - 2, y, c);
+  gfx->fillTriangle(x, y - r, x, y + r, x + r + 2, y, c);
+}
+
+// The bubble round the boss while a shield stands, and how it goes up, takes a
+// blow and bursts. Then the stagger's stars. Drawn over the boss.
+static void advShieldBubble(const RaidBoss &k, int cx, int cy, int r, int headY) {
+  const AdvShieldFx f = advShieldFx();
+  const uint16_t bg = gNight ? UI_BG_NIGHT : UI_BG_DAY;
+  const uint32_t t = millis();
+  if (k.shields) {
+    int rr = r;
+    if (f.raised && f.since < 260) rr = r * (int)f.since / 260;   // it grows round the boss
+    const bool flash = (f.raised && f.since < 260) || (!f.raised && f.since < 160 && f.on);
+    advBubbleHitOn = f.on && !f.raised && f.since < 160;
+    if (rr > 4) {
+      const uint16_t c = flash ? UI_WHITE : ADV_BUBBLE_COL;
+      gfx->drawCircle(cx, cy, rr, c);
+      gfx->drawCircle(cx, cy, rr - 1, c);
+      gfx->drawCircle(cx, cy, rr - 2, lerp565(bg, c, 120, 255));
+      // a shimmer: a short bright arc turning slowly round it
+      const float a0 = (float)(t % 3000) / 3000 * 6.2831853f;
+      for (int i = 0; i < 14; i++) {
+        const float a = a0 + i * 0.06f;
+        gfx->fillCircle(cx + (int)(cosf(a) * (rr - 1)), cy + (int)(sinf(a) * (rr - 1)), 2, UI_WHITE);
+      }
+      advBubbleR = rr;
+    }
+    if (advBubbleHitOn) {   // where the blow met it: the bubble's foot, toward the seats
+      const int ir = 6 + (int)f.since / 12;
+      gfx->fillCircle(cx, cy + rr, 8 - (int)f.since / 25, UI_WHITE);
+      gfx->drawCircle(cx, cy + rr, ir, ADV_BUBBLE_COL);
+      gfx->drawCircle(cx, cy + rr, ir + 1, UI_WHITE);
+    }
+  } else if (f.on && f.stagger && f.since < ADV_BURST_MS) {
+    // the last shield gone: the bubble bursts outward and fades
+    const int rr = r + (int)f.since * 46 / ADV_BURST_MS;
+    const int fade = 255 - (int)f.since * 255 / ADV_BURST_MS;
+    for (int j = 0; j < 4; j++)
+      gfx->drawCircle(cx, cy, rr - j, lerp565(bg, j < 2 ? UI_WHITE : ADV_BUBBLE_COL, fade, 255));
+    advBubbleR = rr;
+  }
+  if (f.on && f.stagger && f.since < 1300) {   // dizzy: three stars circling its head
+    const float a0 = (float)(t % 1200) / 1200 * 6.2831853f;
+    for (int i = 0; i < 3; i++) {
+      const float a = a0 + i * 2.0944f;
+      advStar(cx + (int)(cosf(a) * 30), headY + 4 + (int)(sinf(a) * 8), 4,
+              i == 1 ? UI_WHITE : UI_BAR_WARN);
+    }
+    advStarsOn = true;
+  }
+}
+
+// A slot's centre in the diamonds' row, laid out for every shield there is.
+static int advSlotX(uint8_t i, uint8_t n) { return CX - (n - 1) * 14 + i * 28; }
+
+static void advDiamond(int x, int y, int r, uint16_t c, bool fill) {
+  if (fill) {
+    gfx->fillTriangle(x - r, y, x + r, y, x, y - r, c);
+    gfx->fillTriangle(x - r, y, x + r, y, x, y + r, c);
+  } else {
+    gfx->drawLine(x - r, y, x, y - r, c); gfx->drawLine(x, y - r, x + r, y, c);
+    gfx->drawLine(x + r, y, x, y + r, c); gfx->drawLine(x, y + r, x - r, y, c);
+  }
+}
+
+// The diamonds (standing filled, broken as outlines, new ones popping in), the
+// shards of the ones just broken, and the stagger mark once none stand.
+static void advShieldRow(const RaidBoss &k, int sy) {
+  const AdvShieldFx f = advShieldFx();
+  const uint16_t bg = gNight ? UI_BG_NIGHT : UI_BG_DAY;
+  const uint8_t n = k.shieldsMax;
+  const bool shattering = f.on && f.broke && f.since < ADV_SHARD_MS;
+  if (n && (k.shields || shattering)) {
+    for (uint8_t i = 0; i < n; i++) {
+      const int x = advSlotX(i, n);
+      if (i < k.shields) {
+        int r = 10;
+        if (f.raised) {   // popping in, one after another, with a little overshoot
+          const int age = (int)f.since - i * ADV_POP_MS;
+          if (age < 0) { advDiamond(x, sy, 10, lerp565(bg, ADV_SHIELD_COL, 70, 255), false); advSlotsHollow++; continue; }
+          if (age < 160) r = age < 110 ? age * 13 / 110 : 13 - (age - 110) * 3 / 50;
+        }
+        if (r > 0) advDiamond(x, sy, r, ADV_SHIELD_COL, true);
+        advSlotsFull++;
+      } else {
+        advDiamond(x, sy, 10, lerp565(bg, ADV_SHIELD_COL, 110, 255), false);
+        advSlotsHollow++;
+      }
+    }
+  }
+  if (shattering) {   // the ones this blow broke fly apart
+    const float ts = (float)f.since;
+    const int fade = 255 - (int)f.since * 255 / ADV_SHARD_MS;
+    for (uint8_t j = f.before - f.broke; j < f.before && j < n; j++) {
+      const int x = advSlotX(j, n);
+      if (f.since < 90) gfx->fillCircle(x, sy, 13 - (int)f.since / 10, UI_WHITE);   // the crack
+      for (uint8_t q = 0; q < ADV_SHARDS_EACH; q++) {
+        const float a = -1.5708f + (q - 2) * 0.62f + (j % 2 ? 0.25f : -0.25f);
+        const float v = 0.16f + 0.03f * ((q + j) % 3);
+        const int px = x + (int)(cosf(a) * v * ts);
+        const int py = sy + (int)(sinf(a) * v * ts + 0.0006f * ts * ts);   // up, then falling
+        const int sz = 7 - (int)f.since * 5 / ADV_SHARD_MS;
+        const uint16_t c = lerp565(bg, q % 2 ? UI_WHITE : ADV_SHIELD_COL, fade, 255);
+        gfx->fillTriangle(px - sz, py + sz, px + sz, py + sz / 2, px, py - sz, c);
+        advShardsN++;
+      }
+    }
+  }
+  // Its defences are down (the stagger's drop, until the next barrier's shields).
+  if (!k.shields && !shattering && k.barrier && k.mon.stage[SI_DEF] < 0) {
+    for (int c = 0; c < 2; c++) {
+      const int x = CX - 9 + c * 18;
+      gfx->fillTriangle(x - 7, sy - 6, x + 7, sy - 6, x, sy + 2, UI_BAR_WARN);
+      gfx->fillTriangle(x - 7, sy, x + 7, sy, x, sy + 8, UI_BAR_WARN);
+    }
+    advDefDownOn = true;
+  }
 }
 
 // The boss's sprite: its form's when it has one, scaled up as a Dynamax foe is.
@@ -6388,6 +6580,7 @@ static void advBossSprite(const RaidBoss &k, int cx, int groundY, int fitH, int 
   const AdvMotion m = advMotion(RAID_BOSS_ACTOR);
   cx += m.dx;
   groundY += m.dy - advWave(millis(), 2400) * 5 / 255;   // a slow bob over the pool
+  groundY += advStaggerSink();
   if (advPmd.loaded && advPmd.has(PMD_IDLE)) {
     uint8_t act = PMD_IDLE;
     bool loop = true;
@@ -6548,6 +6741,10 @@ static void renderAdvFight() {
   const RaidBoss &k = V.b.boss;
   const int qy = advQuake();   // everything under the header shakes as the boss lands a blow
   advBossSprite(k, CX, F.bossGround + qy, F.bossFit, L.w - 40);
+  advBubbleR = advShardsN = advSlotsFull = advSlotsHollow = 0;
+  advStarsOn = advDefDownOn = advBubbleHitOn = false;
+  advShieldBubble(k, CX, F.bossGround + qy - F.bossFit / 2, F.bossFit / 2 + 8,
+                  advBossTopY > F.bossTop - 20 ? advBossTopY : F.bossTop);
 
   // the boss's name, HP and shields
   char nm[32];
@@ -6575,11 +6772,7 @@ static void renderAdvFight() {
     gfx->drawCircle(mx, by + 7, rr, UI_BAR_WARN);
     gfx->drawCircle(mx, by + 7, rr + 1, UI_BAR_WARN);
   }
-  for (uint8_t i = 0; i < k.shields; i++) {   // the shields standing, as diamonds
-    const int sx = CX - (k.shields - 1) * 14 + i * 28, sy = by + 28;   // (shakes with the bar)
-    gfx->fillTriangle(sx - 10, sy, sx + 10, sy, sx, sy - 10, 0x4C98);
-    gfx->fillTriangle(sx - 10, sy, sx + 10, sy, sx, sy + 10, 0x4C98);
-  }
+  advShieldRow(k, by + 28);   // the shields, as diamonds (shakes with the bar)
 
   const bool net = advNet();
   uint32_t bEl = 0, bHit = 0;
@@ -7178,6 +7371,14 @@ void advEvTimingT(const RaidEvent &e, uint32_t *hit, uint32_t *dur) /* test */ {
 int uiAdvBossAim() { return advBossAim(); }
 int uiAdvQuake() { return advQuake(); }
 bool uiAdvBarrierFlash() { uint32_t since; return advBarrierFlash(&since); }
+int uiAdvBubbleR() { return advBubbleR; }
+int uiAdvShards() { return advShardsN; }
+void uiAdvSlots(int *full, int *hollow) { *full = advSlotsFull; *hollow = advSlotsHollow; }
+bool uiAdvStars() { return advStarsOn; }
+bool uiAdvDefDown() { return advDefDownOn; }
+bool uiAdvBubbleHit() { return advBubbleHitOn; }
+int uiAdvStaggerSink() { return advStaggerSink(); }
+bool uiAdvBossFlinch() { return advMotion(RAID_BOSS_ACTOR).hurt; }
 const RaidEvent *uiAdvEvent() /* test */ { return advPlayOn && advPlayAt < advPlayT.n ? &advPlayT.ev[advPlayAt] : nullptr; }
 int uiAdvBossBox() { return advFightLayout().bossFit; }
 int uiAdvBossTopY() { return advBossTopY; }

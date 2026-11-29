@@ -631,6 +631,7 @@ int main() {
       const RaidRules &r = raidRules(d);
       int won = 0, lost = 0, stuck = 0, spent = 0, turns = 0;
       bool heartsOk = true, replayOk = true;
+      int staggers = 0, stagLands = 0;
       for (int run = 0; run < 60; run++) {
         uint8_t hearts = RAID_HEARTS;
         RaidBattle b;
@@ -654,6 +655,16 @@ int main() {
                        shown.boss.barrier == b.boss.barrier && shownHearts == hearts;
           for (uint8_t i = 0; i < RAID_SEATS; i++) lands &= shown.seat[i].mon.hp == b.seat[i].mon.hp;
           replayOk &= lands || turn.n == RAID_EVENTS_MAX;   // past the cap, events go untold
+          // A stagger's DEF / SP.DEF drop is replayed too, so the screen can mark it
+          // mid-turn. Other moves can move those stages as well, so most, not all.
+          bool stag = false;
+          for (uint8_t i = 0; i < turn.n; i++) stag |= turn.ev[i].staggered;
+          if (stag && turn.n < RAID_EVENTS_MAX) {
+            staggers++;
+            stagLands += shown.boss.mon.stage[SI_DEF] == b.boss.mon.stage[SI_DEF] &&
+                         shown.boss.mon.stage[SI_SPD] == b.boss.mon.stage[SI_SPD] &&
+                         b.boss.mon.stage[SI_DEF] > -6;   // not merely both at the floor
+          }
           uint8_t faints = 0;
           for (uint8_t i = 0; i < turn.n; i++) faints += turn.ev[i].heartsLost;
           heartsOk &= before - hearts == (faints < before ? faints : before);
@@ -670,6 +681,8 @@ int main() {
       ck(stuck == 0, what);
       ck(heartsOk, "hearts fall by exactly the faints, never below zero");
       ck(replayOk, "played back event by event, every turn lands where it resolved");
+      printf("      %d turns staggered the boss; the replay landed on its stages in %d\n", staggers, stagLands);
+      ck(staggers > 0 && stagLands * 10 >= staggers * 9, "and on a stagger's DEF and SP.DEF drop");
     }
   }
 

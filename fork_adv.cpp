@@ -764,6 +764,13 @@ void raidReplay(RaidBattle &shown, uint8_t &hearts, const RaidEvent &e, const Ra
   a.hp = e.actorHp < a.maxHp ? e.actorHp : a.maxHp;
   shown.boss.shields = e.shieldsAfter;
   if (e.barrier && shown.boss.barrier < RAID_BARRIERS_MAX) shown.boss.barrier++;
+  if (e.staggered) {   // the drop the last shield costs, as seatAttacks() applies it
+    static const uint8_t DROP[2] = { SI_DEF, SI_SPD };
+    for (uint8_t st : DROP) {
+      const int v = shown.boss.mon.stage[st] + RAID_STAGGER;
+      shown.boss.mon.stage[st] = v < -6 ? -6 : (int8_t)v;
+    }
+  }
   hearts = e.heartsAfter;
 }
 

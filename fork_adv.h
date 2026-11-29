@@ -282,7 +282,8 @@ uint8_t raidResolve(RaidBattle &b, RaidTurn &out, RaidRoll roll = nullptr);
 // `end` is the battle after the whole turn: a transformed seat takes its form
 // from there. Played over every event, `shown` lands on `end`'s HP, shields,
 // barrier and hearts exactly (raid_test), which is what lets the fight screen
-// play a turn back a step at a time and still finish where the turn did.
+// play a turn back a step at a time and still finish where the turn did. A
+// stagger also applies its DEF and SP.DEF drop, so the screen can mark it.
 void raidReplay(RaidBattle &shown, uint8_t &hearts, const RaidEvent &e, const RaidBattle &end);
 
 // --- 12c. the run: five stages, a loan, catches, and one creature kept --------

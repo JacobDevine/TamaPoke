@@ -1514,7 +1514,7 @@ the screen switched to the catch at once.
   before the catch. Each of these was negative-checked. All 79 board shots are
   byte-identical.
 - Next, in later sessions (the owner's list): ~~a bigger Dynamax boss~~ (12h),
-  shield break and stagger effects, seat faint/revive visuals, floating damage
+  ~~shield break and stagger effects~~ (12i), seat faint/revive visuals, floating damage
   numbers, effectiveness on the move buttons, the transform flash, the fight
   intro, and the catch animation.
 
@@ -1541,6 +1541,34 @@ the screen switched to the catch at once.
   lands, the ghost holding and following, the flare not before the hit, and
   the boss never reaching the header in any frame of any action.
   Each was negative-checked. The board never draws this screen.
+
+**12i. Shields and the stagger (2026-11-29).** Item C of the owner's list.
+Shields were a row of diamonds that simply went away, a blow on one shook the
+boss exactly as a blow that hurt it did, so nothing said it had done no
+damage, and breaking the last one (the turn in the fight) looked like any hit.
+- **A bubble** sits round the boss while a shield stands, with a slow shimmer.
+  A blow on a shield flashes on it where it lands, and **the boss does not
+  flinch**: the shield took it (`advMotion()`).
+- **The diamonds keep their slots**, laid out for `shieldsMax`: a broken one
+  stays as an outline, so the row reads as how many are left of how many.
+  A broken diamond cracks and **shatters** into shards that fly up and fall.
+- **At a barrier** the bubble grows round the boss and the diamonds pop in one
+  after another, with a little overshoot. The event runs 1.35 s, not 1.15.
+- **The stagger:** the bubble bursts outward and fades, the boss reels (its
+  hurt frames, sinking over the pool and climbing back) with three stars
+  circling its head. The event runs 1.6 s.
+- **Its defences are marked down:** two amber chevrons where the diamonds were,
+  while no shield stands and its DEF stage is below zero (gone under the next
+  barrier's shields). `raidReplay()` now applies the stagger's DEF and SP.DEF
+  drop, so the mark appears as the shield breaks, not at the end of the turn.
+- Everything is timed from the event's hit and halves at 2X.
+- Tests: `advshield_test` (new) checks the bubble and the row standing, the
+  outline slots, nothing with no shields, no flinch on a shield blow (with the
+  companion that a blow on the boss does flinch), the flash, shards only for
+  the diamonds broken and gone after, the burst, the reel and stars only on the
+  last shield, the mark mid-turn and giving way to new shields, the pop-in,
+  and 2X. `raid_test` checks the replay lands on a stagger's stages. Twelve
+  deliberate breaks were each caught. All 76 board shots are byte-identical.
 
 ### Settled in the second round (2026-11-20)
 
