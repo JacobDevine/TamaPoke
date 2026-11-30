@@ -1514,8 +1514,8 @@ the screen switched to the catch at once.
   before the catch. Each of these was negative-checked. All 79 board shots are
   byte-identical.
 - Next, in later sessions (the owner's list): ~~a bigger Dynamax boss~~ (12h),
-  ~~shield break and stagger effects~~ (12i), seat faint/revive visuals, floating damage
-  numbers, effectiveness on the move buttons, the transform flash, the fight
+  ~~shield break and stagger effects~~ (12i), ~~seat faint/revive visuals~~ (12j),
+  floating damage numbers (skipped), effectiveness on the move buttons, the transform flash, the fight
   intro, and the catch animation.
 
 **12h. The boss (2026-11-29).** Item B of the owner's list.
@@ -1569,6 +1569,32 @@ damage, and breaking the last one (the turn in the fight) looked like any hit.
   last shield, the mark mid-turn and giving way to new shields, the pop-in,
   and 2X. `raid_test` checks the replay lands on a stagger's stages. Twelve
   deliberate breaks were each caught. All 76 board shots are byte-identical.
+
+**12j. Your team (2026-11-30).** Item D of the owner's list. Highlighting the
+acting seat, shaking the one hit and draining its bar were already done with
+12g/12h. What was missing was the faint: a seat that went down looked like one
+at 1 HP with an empty bar, and the heart it cost just went out in the header.
+- **Going down:** the bar drains first, then the row goes grey (darker than a
+  companion's row, which is already grey) and the creature slumps into a flat
+  silhouette. It stays that way until it comes back. `drawThumbFit()` gained an
+  optional silhouette colour; the board's callers pass nothing and draw as before.
+- **The heart:** one flies in an arc from the row to its place in the header,
+  then that heart flashes, cracks in two and falls. The header keeps counting
+  it until it lands. An event that knocks a seat out runs 1.75 s, so the
+  heart breaks before the next event, and before OUT OF HEARTS on the last one.
+- **The revive:** sparkles rise through the grey row, a ring flashes as the
+  creature comes back in colour, and its bar fills from empty to the revive
+  share. The event runs 1.15 s.
+- Timed from the event's hit and halved at 2X, as with the shields.
+- Not done: floating damage numbers (item 15). They were optional, and the
+  boss's ghost bar already shows how much a hit took.
+- Tests: `advteam_test` (new) checks that nobody is grey at rest, the drain
+  before the grey, the slump, the heart in the air while the header still
+  counts it, the break as the count drops, that nothing else greys a seat or
+  flies a heart, that a seat stays grey until its revive, the revive's
+  sparkle, flash and fill, 2X, and that the last heart breaks before the run
+  ends. Five deliberate breaks were each caught. All 86 host suites pass, and
+  all 75 board shots are byte-identical.
 
 ### Settled in the second round (2026-11-20)
 

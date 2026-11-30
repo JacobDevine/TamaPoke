@@ -14,6 +14,7 @@
     "advrun_test": "The Android fork's adventure run (loan, doors, catch and swap, hearts, keep, rewards, the daily free run, resume from its record); the board never turns it on, so there is nothing to run natively",
     "advboss_test": "The Android fork's adventure boss on the fight screen: its size, the seat its blow is aimed at, the shake, the ghost on its HP bar and the barrier flare; the board never turns it on",
     "advshield_test": "The Android fork's adventure shields and stagger on the fight screen: the bubble, the shattering diamonds, the barrier pop-in, the stagger and its mark; the board never turns it on",
+    "advteam_test": "The Android fork's adventure team on the fight screen: a seat going down grey, the heart it cost flying to the header and breaking, the revive; the board never turns it on",
     "advscreen_test": "The Android fork's adventure screens: a whole run tapped through the real sketch on the phone canvas, the keep banking and paying once, the price, GIVE UP, a relaunch mid-fight; the board never turns it on",
     "keptform_test": "The Android fork's kept forms drawn at home (a kept fusion on the party, the sheet, the pet's sprite and thumbnail; a kept Mega and the board unchanged), as pixels through the real sketch; the forms pack is phone-only",
     "hdthumb_test": "The Android fork's smooth icons (thumbshd.bin, formthumbshd.bin): never on the board, every HD twin is its own species or form, and the HOME tab draws them, through the real sketch; the files ride in the phone-only forms pack",
