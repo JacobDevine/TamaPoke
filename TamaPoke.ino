@@ -396,6 +396,9 @@ bool gPetBoost = false;
 // ANDROID FORK: set only while a phone screen draws a creature sized by what it
 // paints and where it stands in its line (pmdLineScale()). Never set on the board.
 bool gFitLine = false;
+// ANDROID FORK (12k): a PMD silhouette's colour while set (a transform's white
+// flicker); -1 keeps the board's INK_K. Never set on the board.
+int32_t gPmdSilCol = -1;
 // Where this frame's 466 square sits on the canvas, or -1 for a full-height
 // frame. The host reads it to fill the bands around a square frame.
 int16_t gFrameSquareY = 0;
@@ -6187,11 +6190,17 @@ static Combatant &advShowMon(AdvShow &v, uint8_t who) {
 #define ADV_BREAK_MS   420
 #define ADV_DOWN_MS    (ADV_FLY_FROM + ADV_FLY_MS + ADV_BREAK_MS)
 #define ADV_REVIVE_MS  1150
+// A transform (12k): its old and new silhouettes flicker in white, faster and
+// faster, under turning rays; a white flash at the hit; then the new form in
+// colour. The after-state (its typing, its maximum) lands with the flash.
+#define ADV_FORM_HIT_MS   1300
+#define ADV_FORM_FLASH_MS 260
+#define ADV_FORM_MS       1950
 
 // When an event's after-state lands, and when the next event starts.
 static void advEvTiming(const RaidEvent &e, uint32_t *hit, uint32_t *dur) {
   if (e.revived) { *hit = 250; *dur = ADV_REVIVE_MS; }
-  else if (e.transformed) { *hit = 250; *dur = 900; }
+  else if (e.transformed) { *hit = ADV_FORM_HIT_MS; *dur = ADV_FORM_MS; }   // the flicker, then the flash
   else if (e.endTurn) { *hit = 150; *dur = 800; }
   else if (e.log.missed || e.log.immune || !e.log.move) { *hit = 300; *dur = 900; }
   else if (e.staggered) { *hit = 300; *dur = 1600; }   // the last shield: the boss reels
@@ -6220,8 +6229,10 @@ static void advPlayApply(const RaidEvent &e, bool sound) {
   else if (l.inflicted) sfxPlay(SFX_STATUS);
 }
 
+static void advFormFree();
 static void advPlayFinish() {
   advPlayOn = false;
+  advFormFree();
   advLineN = 0;
   // The screen after a fight sits under the same finger (advQuietUntil).
   if (gAdv.phase != ADV_FIGHT) advQuietUntil = millis() + 800;
@@ -6894,9 +6905,150 @@ static void advSpeedRect(int *x, int *y, int *w, int *h) {
   *y = L.top + 18;
 }
 
+// The TRANSFORM toggle, above the moves.
+static void advMegaRect(int *x, int *y, int *w, int *h) {
+  *w = 220; *h = 44;
+  *x = CX - *w / 2;
+  *y = advFightLayout().megaY;
+}
+
 static bool advCanMega() {
   const RaidSeat &s = gAdv.battle.seat[0];
   return s.form && !s.formed && forkFormUsable(s.form) && !s.mon.fainted();
+}
+
+// --- 12k. what a move does to the boss, and the transform ----------------------
+//
+// A move button shows its effectiveness against the boss before you choose:
+// a super-effective hit breaks two shields (raidShieldBreak()), and nothing on
+// screen said which moves those were. The number is the engine's own
+// (battleEffVs(), on the boss's typing, a form's included), so the chip cannot
+// disagree with the hit. A status move and a neutral one carry no chip.
+
+// The boss's multiplier for a move, in percent; -1 for no chip.
+static int advMoveEff(uint8_t mv) {
+  if (!mv || mv >= MOVE_COUNT || MOVE_TBL[mv].cat == MC_STATUS) return -1;
+  const int e = battleEffVs(MOVE_TBL[mv].type, gAdv.battle.boss.mon);
+  return e == 100 ? -1 : e;
+}
+static char advEffShown[MOVE_SLOTS][6];   // what each button's chip said last frame (advmove_test)
+
+// The chip at a button's bottom right: x2 / x4 green, x1/2 / x1/4 amber, x0 grey.
+static void advEffChip(int x, int y, int w, int h, int eff, char *said) {
+  said[0] = 0;
+  if (eff < 0) return;
+  if (eff == 0) snprintf(said, 6, "x0");
+  else if (eff > 100) snprintf(said, 6, "x%d", eff / 100);
+  else snprintf(said, 6, "x1/%d", 100 / eff);
+  const int cw = (int)strlen(said) * 12 + 12, ch = 22;
+  const int cx = x + w - cw - 8, cy = y + h - ch - 6;
+  const uint16_t fill = eff == 0 ? UI_INK_SOFT : eff > 100 ? UI_BAR_OK : UI_BAR_WARN;
+  gfx->fillRoundRect(cx, cy, cw, ch, 6, fill);
+  gfx->drawRoundRect(cx, cy, cw, ch, 6, UI_INK);
+  gfx->setTextSize(2);
+  gfx->setTextColor(eff == 0 ? UI_WHITE : UI_INK);
+  gfx->setCursor(cx + 6, cy + 3);
+  gfx->print(said);
+}
+
+// The transform on screen: its seat, and ms since the event began at 1X. -1 if none.
+static int advFormFx(uint32_t *t) {
+  if (!advPlayOn || advPlayAt >= advPlayT.n) return -1;
+  const RaidEvent &e = advPlayT.ev[advPlayAt];
+  if (!e.transformed || e.actor >= RAID_SEATS) return -1;
+  *t = (millis() - advPlayFrom) * advPlaySpeed();
+  return e.actor;
+}
+
+// Its two sprites, streamed when a transform comes on screen and freed when the
+// turn has played: what it was, and the form (the species' own if the form is
+// not packed). Only a phone draws this screen, so the board never holds them.
+static PmdMon advFormPmd[2];
+static uint32_t advFormKey = 0;
+static void advFormFree() {
+  advFormPmd[0].unload();
+  advFormPmd[1].unload();
+  advFormKey = 0;
+}
+static void advFormLoad(const Combatant &c, uint8_t form) {
+  const uint32_t key = (uint32_t)c.dex | (uint32_t)form << 16 | (c.shiny ? 1u << 24 : 0) | 1u << 25;
+  if (advFormKey == key) return;
+  advFormFree();
+  advFormKey = key;
+  advFormPmd[0].load(c.dex, c.shiny);
+  const FormEntry *f = forkForm(form);
+  if (!(f && advFormPmd[1].loadForm(c.dex, f->sub, c.shiny))) advFormPmd[1].load(c.dex, c.shiny);
+}
+
+// What the last frame drew (advmove_test): 0 nothing, 1 the old silhouette,
+// 2 the new silhouette, 3 the new form in colour; and whether the flash was up.
+static uint8_t advFormDrawn = 0;
+static bool advFormFlashOn = false;
+
+// One of its two looks, standing on groundY in a fitH box.
+static void advFormSprite(uint8_t which, const Combatant &c, int cx, int groundY, int fitH, int maxW, bool white) {
+  PmdMon &m = advFormPmd[which];
+  if (m.loaded && m.has(PMD_IDLE)) {
+    const uint8_t s = advBossScale(m, fitH, maxW);
+    const bool was = gFitLine;
+    gFitLine = false;
+    gPmdSilCol = white ? UI_WHITE : -1;
+    drawPmdActFit(m, PMD_IDLE, cx, groundY, millis(), true, white, s, s * m.acts[PMD_IDLE].h, 255 * s);
+    gPmdSilCol = -1;
+    gFitLine = was;
+    return;
+  }
+  const uint8_t *th = thumbs.get(c.dex);
+  if (th) drawThumbFit(th, cx, groundY - fitH / 2, fitH, white ? (int32_t)UI_WHITE : -1);
+}
+
+// The stage, in the caption box above its line: x, top, w, h are the box.
+static void advFormStage(const Combatant &c, uint8_t form, int x, int top, int w, int h, uint32_t t) {
+  advFormLoad(c, form);
+  const int fitH = h - 84 > 60 ? h - 84 : 60;
+  const int cx = x + w / 2, ground = top + h - 48, cy = ground - fitH / 2;
+  const int reach = (h - 56) / 2;
+  if (t < ADV_FORM_HIT_MS) {
+    const float u = (float)t / ADV_FORM_HIT_MS;
+    // a halo that grows, and rays that turn, behind it
+    const uint16_t glow = lerp565(UI_WHITE, UI_BAR_WARN, 1, 2);
+    const int halo = 20 + (int)(u * (reach - 20));
+    for (int k = 0; k < 3; k++) if (halo - k * 6 > 0) gfx->drawCircle(cx, cy, halo - k * 6, glow);
+    const float base = millis() * 0.004f;
+    for (int i = 0; i < 12; i++) {
+      const float a = base + i * 0.5235988f;
+      const int len = reach * 2 / 3 + (int)(reach / 3 * (0.5f + 0.5f * sinf(millis() * 0.012f + i)));
+      gfx->drawLine(cx, cy, cx + (int)(cosf(a) * len), cy + (int)(sinf(a) * len), glow);
+    }
+    // the two shapes in white, trading places faster and faster
+    const uint32_t period = 60 + (uint32_t)(220 * (1.0f - u));
+    const uint8_t which = (t / period) % 2 ? 1 : 0;
+    advFormSprite(which, c, cx, ground, fitH, w - 40, true);
+    advFormDrawn = (uint8_t)(1 + which);
+    return;
+  }
+  advFormSprite(1, c, cx, ground, fitH, w - 40, false);
+  advFormDrawn = 3;
+  const uint32_t f = t - ADV_FORM_HIT_MS;
+  if (f < ADV_FORM_FLASH_MS) {   // the flash: a white disc over it that closes, then a ring leaving
+    advFormFlashOn = true;
+    const int half = ADV_FORM_FLASH_MS / 2;
+    if ((int)f < half) gfx->fillCircle(cx, cy, 8 + (reach + 12) * (half - (int)f) / half, UI_WHITE);
+    else {
+      const int r = reach + ((int)f - half) * 30 / half;
+      gfx->drawCircle(cx, cy, r, UI_BAR_WARN);
+      gfx->drawCircle(cx, cy, r + 1, UI_BAR_WARN);
+      gfx->drawCircle(cx, cy, r + 2, UI_WHITE);
+    }
+    return;
+  }
+  for (int q = 0; q < 6; q++) {   // and a few sparkles rising off the new form
+    const int age = (int)f - ADV_FORM_FLASH_MS - q * 50;
+    if (age < 0 || age > 500) continue;
+    const int sx = cx - fitH / 2 + (q * 37 % 6) * fitH / 5;
+    const int sy = ground - age * (fitH + 10) / 500;
+    advStar(sx, sy, 3 + q % 2, q % 2 ? UI_BAR_WARN : UI_INK_SOFT);
+  }
 }
 
 static void renderAdvFight() {
@@ -6913,6 +7065,8 @@ static void renderAdvFight() {
   advGreyMask = 0;
   advFlyingN = advBreakingN = advSparkN = advSinkPx = 0;
   advReviveFlashOn = false;
+  advFormDrawn = 0;
+  advFormFlashOn = false;
   advHeartsDrawn = advHeartsShown(V.hearts);
   advDrawHeader(true, advHeartsDrawn, V.stage);
   if (!advNet()) {
@@ -6968,6 +7122,8 @@ static void renderAdvFight() {
   uint32_t dSince = 0, rT = 0;
   const uint8_t dMask = advDownFx(&dSince);
   const int rSeat = advReviveFx(&rT);
+  uint32_t fT = 0;
+  const int fSeat = advFormFx(&fT);
   int rowYs[RAID_SEATS];
   for (uint8_t i = 0; i < RAID_SEATS; i++) {
     const RaidSeat &st = V.b.seat[i];
@@ -7000,6 +7156,12 @@ static void renderAdvFight() {
       gfx->drawRoundRect(L.x + m.dx + 1, ry + 1, L.w - 2, F.seatH - 2, 9, UI_BAR_BAD);
     }
     if (rSeat == i) advReviveSparkle(L.x, ry, L.w, F.seatH, rT);
+    if (fSeat == i && fT >= ADV_FORM_HIT_MS && fT < ADV_FORM_HIT_MS + ADV_FORM_FLASH_MS) {
+      // its row flashes as it takes the form (its typing and maximum land now)
+      const int g = (int)(fT - ADV_FORM_HIT_MS) / 26;
+      gfx->drawRoundRect(L.x - 2 - g, ry - 2 - g, L.w + 4 + 2 * g, F.seatH + 4 + 2 * g, 12 + g, UI_WHITE);
+      gfx->drawRoundRect(L.x - 3 - g, ry - 3 - g, L.w + 6 + 2 * g, F.seatH + 6 + 2 * g, 13 + g, UI_BAR_WARN);
+    }
     if (!net || !st.occupied() || advPlayOn) continue;
     // whose seat, over its HP bar, and a dot once a person has chosen
     gfx->setTextSize(1);
@@ -7024,7 +7186,14 @@ static void renderAdvFight() {
   advCellRect(0, &x0, &y0, &w0, &h0);
   advCellRect(3, &x3, &y3, &w3, &h3);
   const int top = F.megaY, boxH = y3 + h3 - top;
-  if (advPlayOn) {   // the event on screen, or how the fight ended
+  for (uint8_t i = 0; i < MOVE_SLOTS; i++) advEffShown[i][0] = 0;
+  if (advPlayOn && fSeat >= 0) {   // a transform: its own stage, dark, its line beneath
+    gfx->fillRoundRect(L.x, top, L.w, boxH, 12, UI_INK);
+    gfx->drawRoundRect(L.x, top, L.w, boxH, 12, UI_INK_SOFT);
+    advFormStage(V.b.seat[fSeat].mon, V.b.seat[fSeat].form, L.x, top, L.w, boxH, fT);
+    gfx->setTextColor(UI_WHITE);
+    if (advLineN) forkExpLine(advLine[0], top + boxH - 34, 2, L.w - 24);
+  } else if (advPlayOn) {   // the event on screen, or how the fight ended
     gfx->fillRoundRect(L.x, top, L.w, boxH, 12, UI_WHITE);
     gfx->drawRoundRect(L.x, top, L.w, boxH, 12, UI_INK);
     gfx->setTextColor(UI_INK);
@@ -7046,11 +7215,12 @@ static void renderAdvFight() {
   } else {
     if (advCanMega()) {
       const char *lab = forkForm(gAdv.battle.seat[0].form)->label;
-      const int mw = 220;
-      gfx->fillRoundRect(CX - mw / 2, F.megaY, mw, 44, 12, advMega ? UI_BAR_BAD : UI_BG_DAY);
-      gfx->drawRoundRect(CX - mw / 2, F.megaY, mw, 44, 12, UI_INK);
+      int mx, my, mw, mh;
+      advMegaRect(&mx, &my, &mw, &mh);
+      gfx->fillRoundRect(mx, my, mw, mh, 12, advMega ? UI_BAR_BAD : UI_BG_DAY);
+      gfx->drawRoundRect(mx, my, mw, mh, 12, UI_INK);
       gfx->setTextColor(advMega ? UI_WHITE : UI_INK);
-      forkExpLine(lab, F.megaY + 14, 2, mw - 12);
+      forkExpLine(lab, my + 14, 2, mw - 12);
     }
     const Combatant &me = gAdv.battle.seat[0].mon;
     for (uint8_t i = 0; i < MOVE_SLOTS; i++) {
@@ -7066,6 +7236,7 @@ static void renderAdvFight() {
       gfx->setCursor(x + 10, y + 8);
       gfx->print(name);
       drawTypeChip(x + 10, y + h - 22, MOVE_TBL[mv].type);
+      advEffChip(x, y, w, h, advMoveEff(mv), advEffShown[i]);
     }
   }
   advDrawGiveUp();
@@ -7075,8 +7246,9 @@ static void renderAdvFight() {
 // The fight's own taps. A turn being played back takes every tap before this
 // (forkAdvTap()), so here the moves are on screen.
 static bool advFightTap(int16_t x, int16_t y) {
-  const AdvFightLayout F = advFightLayout();
-  if (advCanMega() && y >= F.megaY && y <= F.megaY + 44 && x >= CX - 110 && x <= CX + 110) {
+  int mx, my, mw, mh;
+  advMegaRect(&mx, &my, &mw, &mh);
+  if (advCanMega() && y >= my && y <= my + mh && x >= mx && x <= mx + mw) {
     advMega = !advMega;
     sfxPlay(SFX_TAP);
     return true;
@@ -7589,6 +7761,11 @@ int uiAdvHeartsBreaking() { return advBreakingN; }
 int uiAdvSparks() { return advSparkN; }
 int uiAdvSinkPx() { return advSinkPx; }
 bool uiAdvReviveFlash() { return advReviveFlashOn; }
+const char *uiAdvEffShown(uint8_t i) { return advEffShown[i < MOVE_SLOTS ? i : 0]; }
+uint8_t uiAdvFormDrawn() { return advFormDrawn; }
+uint32_t uiAdvFormFlashMs() { return ADV_FORM_FLASH_MS; }
+bool uiAdvFormFlash() { return advFormFlashOn; }
+bool uiAdvFormLoaded() { return advFormPmd[0].loaded || advFormPmd[1].loaded; }
 float uiAdvSeatHpShown(uint8_t i) { return advHpF[i < RAID_SEATS ? i : 0]; }
 int uiAdvStaggerSink() { return advStaggerSink(); }
 bool uiAdvBossFlinch() { return advMotion(RAID_BOSS_ACTOR).hurt; }
@@ -7622,6 +7799,7 @@ void uiAdvRect(uint8_t what, uint8_t i, int *x, int *y, int *w, int *h) {
     case 12: advBrowseTypeRect(x, y, w, h); break;
     case 13: advAwayRect(x, y, w, h); break;
     case 14: advSpeedRect(x, y, w, h); break;   // 2X
+    case 15: advMegaRect(x, y, w, h); break;   // TRANSFORM
     default: *x = *y = *w = *h = 0;
   }
 }
@@ -16822,7 +17000,7 @@ void drawPmdActFit(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bo
     for (int c = 0; c < a.w; c++) {
       uint8_t idx = row[c];
       if (idx == 0xFF) continue;
-      gfx->fillRect(x0 + c * s, y0 + r * s, s, s, sil ? INK_K : m.pal[idx]);
+      gfx->fillRect(x0 + c * s, y0 + r * s, s, s, sil ? (gPmdSilCol >= 0 ? (uint16_t)gPmdSilCol : INK_K) : m.pal[idx]);
     }
   }
   // ANDROID FORK: where this frame's head is, for an accessory (fork.h

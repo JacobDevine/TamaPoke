@@ -1515,8 +1515,8 @@ the screen switched to the catch at once.
   byte-identical.
 - Next, in later sessions (the owner's list): ~~a bigger Dynamax boss~~ (12h),
   ~~shield break and stagger effects~~ (12i), ~~seat faint/revive visuals~~ (12j),
-  floating damage numbers (skipped), effectiveness on the move buttons, the transform flash, the fight
-  intro, and the catch animation.
+  floating damage numbers (skipped), ~~effectiveness on the move buttons~~ (12k),
+  ~~the transform flash~~ (12k), the fight intro, and the catch animation.
 
 **12h. The boss (2026-11-29).** Item B of the owner's list.
 - **It fills its box.** Fitted by its canvas at the board's cap, EELEKTROSS
@@ -1595,6 +1595,37 @@ at 1 HP with an empty bar, and the heart it cost just went out in the header.
   sparkle, flash and fill, 2X, and that the last heart breaks before the run
   ends. Five deliberate breaks were each caught. All 86 host suites pass, and
   all 75 board shots are byte-identical.
+
+**12k. Moves and pacing (2026-11-30).** Item E of the owner's list. A super-
+effective hit breaks two shields, but nothing said which moves those were: the
+owner watched a companion use THUNDERSHOCK on a GROUND boss with nothing on
+screen to warn either of them. A transform just changed a label.
+- **Each move button shows a chip** at its bottom right for what it does to
+  the boss: x2 / x4 green, x1/2 / x1/4 amber, x0 grey. Neutral and status moves
+  carry none. The number is `battleEffVs()` on the boss's own typing (a form's
+  included), the call the engine makes, so the chip cannot disagree with the
+  hit. Guests see the same: the boss's typing travels with the battle.
+- **The transform plays like an evolution**, on a dark stage where the caption
+  box is: the old form and the new one as white silhouettes, trading places
+  faster and faster under a halo and turning rays (1.3 s); then a white flash
+  closes onto the new form in colour, its row flashes, and sparkles rise. Its
+  typing and maximum land with the flash. Both sprites are streamed for the
+  event (the form's own, else the species') and freed once the turn has
+  played. `drawPmdActFit()` takes its silhouette colour from `gPmdSilCol`,
+  which the board never sets.
+- **Item 18, a sound per event, was already done** with 12g: hit, special,
+  super-effective, shield break, stagger, barrier, faint and heart, transform
+  and revive each have their cue.
+- The TRANSFORM toggle's rectangle is one function (`advMegaRect()`) for the
+  drawing, the tap and the test.
+- Tests: `advmove_test` (new) checks the chips over four typings (x4, x0, x1/2,
+  a pair that cancels out, a status move where its type would read x0), that a
+  hit lands at the multiplier its button showed, no chips while a turn plays,
+  the silhouettes until the hit, white on the dark stage, the flicker speeding
+  up, the flash at the hit, the colour after, the sprites freed, and 2X. Eight
+  deliberate breaks were each caught (one only after the GHOST case was added).
+  All 87 host suites pass; 78 of 79 board shots are byte-identical, and the
+  79th is `battleanim`, which differs between two runs of the same build.
 
 ### Settled in the second round (2026-11-20)
 
