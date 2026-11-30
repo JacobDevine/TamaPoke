@@ -1516,7 +1516,8 @@ the screen switched to the catch at once.
 - Next, in later sessions (the owner's list): ~~a bigger Dynamax boss~~ (12h),
   ~~shield break and stagger effects~~ (12i), ~~seat faint/revive visuals~~ (12j),
   floating damage numbers (skipped), ~~effectiveness on the move buttons~~ (12k),
-  ~~the transform flash~~ (12k), the fight intro, and the catch animation.
+  ~~the transform flash~~ (12k), ~~the fight intro~~, ~~the catch animation~~,
+  ~~the stage transition~~ and ~~the final header~~ (12l).
 
 **12h. The boss (2026-11-29).** Item B of the owner's list.
 - **It fills its box.** Fitted by its canvas at the board's cap, EELEKTROSS
@@ -1626,6 +1627,44 @@ screen to warn either of them. A transform just changed a label.
   deliberate breaks were each caught (one only after the GHOST case was added).
   All 87 host suites pass; 78 of 79 board shots are byte-identical, and the
   79th is `battleanim`, which differs between two runs of the same build.
+
+**12l. Around the fight (2026-11-30).** Item F of the owner's list. Every
+step of a run cut to the next: a door tap jumped to the move grid, a catch
+was a screen that appeared, and the stage number changed in place.
+- **How it is driven:** the screen notices the run change phase
+  (`advFxObserve()`, from the render, once a fight's last turn has played) and
+  plays the step between. A guest sees what its host decided the same way.
+  Nothing is saved: a run resumed after a restart opens on its phase. A tap
+  finishes an intro or a catch and does nothing else; 2X halves them, solo.
+- **19, the intro** (0.7 s at the door, then 1.7 s): the door picked swings
+  open on its hinge onto the foe's lit shape while the other fades. The foe
+  drops in at half its size from behind the header, lands with a thump, and
+  grows to its full size as its aura grows and its HP bar fills. Then "A wild
+  X appeared!" (upstream's string) slides in where the moves will be, and the
+  moves come after it. Shields and the ghost bar wait until it has grown. The
+  final stage has no doors, so its intro starts at the drop.
+- **20, the catch** (2.65 s): a ball arcs in spinning, opens, and draws the
+  creature in as a white shape; it falls with a bounce, wobbles three times,
+  and clicks with a burst of stars and its button lit. SWAP / KEEP MINE only
+  then. A cue each for the opening, the landing, two more wobbles and the click.
+- **21, the stage** (0.9 s): the old STAGE n/5 slides up and fades as the new
+  one slides up into place, a ring leaves the header, and the hearts bump in
+  turn.
+- **22, the header:** the waiting boss silhouette is fitted by what it paints
+  (it drew about 20 px; now 54), and the final fight shows a red BOSS badge
+  with a crown where the silhouette was, left of 2X.
+- Tests: `advround_test` (new) plays each frame by frame: the door opening,
+  the drop, the landing, the growth, the banner before the moves, a tap that
+  finishes the intro and plays no turn, the catch's beats in order (creature
+  in, level fall, wobbles, burst, five cues, no choice until the click), a
+  tap that finishes the catch and answers nothing, the stage slide and bump,
+  2X, the final stage's intro with no door, the badge only there, and the
+  silhouette's height measured off the frame. Thirteen deliberate breaks were
+  each caught. `advscreen_test` and `raidscreen_test` now let the intro and
+  the catch play before their move taps and their "makes no sound" checks.
+  All 88 host suites pass; 78 of 79 board shots are byte-identical
+  (`battleanim` again). No phone screenshot changed: they are each a first
+  frame, and the `advfight` shot varies run to run with the aura's sparks.
 
 ### Settled in the second round (2026-11-20)
 
