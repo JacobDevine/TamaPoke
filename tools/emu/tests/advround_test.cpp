@@ -94,6 +94,10 @@ int uiAdvCatchSparks();
 bool uiAdvCatchButtonsOn();
 void uiAdvStageFx(int *oldDy, int *newDy, int *bumped, bool *flash);
 bool uiAdvBossBadge();
+uint8_t uiAdvDoorGrey();
+const char *uiAdvBannerText();
+bool uiAdvKeepListOn();
+int uiAdvKeepPick();
 // The rows the header's boss silhouette paints (INK_K), measured off the frame
 // in the header's right end -- where 2X sits in a fight.
 static int silRows() {
@@ -186,6 +190,17 @@ int main() {
   ck(gAdv.phase == ADV_DOOR && !uiAdvFx(), "the doors, with nothing playing");
   printf("      the header's silhouette: %d px tall\n", silRows());
   ck(silRows() >= 40, "the boss waits in the header as a silhouette of a size to read");
+
+  // A seat that went down stays down at the doors, as the fight drew it.
+  {
+    ck(uiAdvDoorGrey() == 0, "nobody is drawn down at the doors while all stand");
+    const uint16_t hp = gAdv.seat[1].hp;
+    gAdv.seat[1].hp = 0;
+    render();
+    ck(uiAdvDoorGrey() == 2, "a seat at 0 HP is drawn down at the doors, and only that one");
+    gAdv.seat[1].hp = hp;
+    render();
+  }
 
   // ---- 19. the intro -----------------------------------------------------------------
   tapRect(R_DOOR, 0);
@@ -299,8 +314,63 @@ int main() {
       tapRect(R_TWO, 1);
     }
     ck(gAdv.phase == ADV_FIGHT && gAdv.battle.boss.final, "(premise: the boss fight)");
+    // A boss in a form is announced by the name its row shows: the S24 said
+    // "A wild MEDICHAM appeared!" over MEDICHAM MEGA.
+    RaidBoss &k = gAdv.battle.boss;
+    const uint8_t form0 = k.form;
+    k.form = 1;
+    ck(forkForm(1) != nullptr, "(premise: form 1 exists)");
     checkIntro(false, "the boss");
     ck(uiAdvBossBadge(), "the final fight's header says BOSS");
+    {
+      // checkIntro saw the banner; replay to read it at its moment
+      gAdv.phase = ADV_CATCH; render();
+      gAdv.phase = ADV_FIGHT; render();
+      for (int i = 0; i < 30 && !uiAdvBannerOn(); i++) at(100);
+      const char *t = uiAdvBannerText();
+      printf("      banner: \"%s\"\n", t);
+      ck(uiAdvBannerOn() && strstr(t, k.mon.name) && strstr(t, forkForm(1)->label),
+         "the banner names the boss with its form, as its row does");
+      for (int i = 0; i < 30 && uiAdvFx(); i++) at(100);
+    }
+    k.form = form0;
+  }
+
+  // ---- the final boss is caught too, before KEEP ONE ---------------------------------
+  {
+    winFight();
+    ck(gAdv.phase == ADV_KEEP && gAdv.won && !uiAdvPlaying(), "(premise: the boss beaten and played out)");
+    const int sfx0 = g_emuSfxCount;
+    render();
+    ck(uiAdvFx() == 2 && !uiAdvKeepListOn(), "a beaten boss opens on the ball, not the list");
+    int seen = 0, listed = 0;
+    for (int f = 0; f < 80 && uiAdvFx(); f++) {
+      at(40);
+      const int b = uiAdvCatchBeat();
+      if (b < 0) break;   // it has ended: this frame is the list
+      seen |= 1 << b;
+      if (uiAdvKeepListOn()) listed++;
+    }
+    render();
+    printf("      boss catch: beats %02x, %d cues\n", seen, g_emuSfxCount - sfx0);
+    ck(seen == 0x1F && g_emuSfxCount - sfx0 == 5, "the boss gets the whole catch, cues and all");
+    ck(listed == 0 && !uiAdvFx() && uiAdvKeepListOn(), "KEEP ONE appears only once it has clicked");
+
+    // a tap during it finishes it and picks nothing
+    gAdv.phase = ADV_FIGHT; render();
+    gAdv.phase = ADV_KEEP; render();
+    emuAdvanceMs(900);
+    tapRect(R_KEEP, 0);
+    render();
+    ck(uiAdvKeepPick() < 0 && gAdv.phase == ADV_KEEP && uiAdvKeepListOn(),
+       "a tap during the boss's catch finishes it and picks nothing");
+
+    // a run that ENDED without a win has nothing to catch
+    gAdv.won = false;
+    gAdv.phase = ADV_FIGHT; render();
+    gAdv.phase = ADV_KEEP; render();
+    ck(uiAdvFx() == 0 && uiAdvKeepListOn(), "a lost or abandoned run goes straight to the list");
+    gAdv.won = true;
   }
   ck(flushes(), "the fight still flushes");
 

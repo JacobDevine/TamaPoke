@@ -5800,7 +5800,8 @@ static void advFxObserve() {
   if (ph == ADV_FIGHT && (was == ADV_DOOR || was == ADV_CATCH)) {
     advFx = ADV_FX_INTRO;
     advFxDoor = was == ADV_DOOR;
-  } else if (ph == ADV_CATCH && was == ADV_FIGHT) {
+  } else if (was == ADV_FIGHT && (ph == ADV_CATCH || (ph == ADV_KEEP && gAdv.won))) {
+    // The final boss is caught the same way, before KEEP ONE lists it.
     advFx = ADV_FX_CATCH;
   }
   advFxFrom = now;
@@ -6238,11 +6239,21 @@ static void advDoorRect(uint8_t i, int *x, int *y, int *w, int *h) {
   *h = 260;
 }
 
+static void advDownRow(const Combatant &c, int x, int y, int w, int h, int sink);
+static uint8_t advDoorGreyMask = 0;   // the seats drawn down last frame (advround_test)
+
+// A seat that went down stays down here too, as the fight drew it, until the
+// next fight's revive: on the S24 a fainted MOTHIM was back in colour at the
+// doors with 0/113 under it.
 static void advDrawTeam(int y) {
   const AdvLayout L = advLayout();
   const int h = 58;
-  for (uint8_t i = 0; i < RAID_SEATS; i++)
-    advMonRow(gAdv.seat[i], 0, L.x, y + i * (h + 6), L.w, h, i == 0, true);
+  advDoorGreyMask = 0;
+  for (uint8_t i = 0; i < RAID_SEATS; i++) {
+    const Combatant &c = gAdv.seat[i];
+    if (c.dex > 0 && !c.hp) { advDownRow(c, L.x, y + i * (h + 6), L.w, h, 255); advDoorGreyMask |= 1 << i; }
+    else advMonRow(c, 0, L.x, y + i * (h + 6), L.w, h, i == 0, true);
+  }
 }
 
 static int advDoorLeafW = -1;   // the opening door's leaf last frame (advround_test)
@@ -7247,6 +7258,7 @@ static void advFormStage(const Combatant &c, uint8_t form, int x, int top, int w
 }
 
 static bool advMovesOn = false, advBannerOn = false;   // what the move area drew last frame
+static char advBannerText[64] = "";   // what the banner said last (advround_test)
 
 static void renderAdvFight() {
   const AdvLayout L = advLayout();
@@ -7407,8 +7419,9 @@ static void renderAdvFight() {
       gfx->fillRect(L.x - sl + 14, by2 + 10, L.w - 28, 6, UI_BAR_BAD);
       gfx->fillRect(L.x - sl + 14, by2 + bh - 16, L.w - 28, 6, UI_BAR_BAD);
       gfx->drawRoundRect(L.x - sl, by2, L.w, bh, 14, UI_INK);
-      char b[48];
-      snprintf(b, sizeof(b), T(S_WILD_MET), k.mon.name);
+      char b[64];   // the name as the boss's row says it, form and all
+      snprintf(b, sizeof(b), T(S_WILD_MET), nm);
+      strncpy(advBannerText, b, sizeof(advBannerText) - 1);
       gfx->setTextColor(UI_INK);
       forkExpLine(b, by2 + bh / 2 - 8, 2, L.w - 24);
       advBannerOn = true;
@@ -7683,9 +7696,20 @@ const char *uiAdvKeepTitle() {
   return gAdv.hearts ? FT(FS_ADV_ENDED) : FT(FS_ADV_LOST);
 }
 
+static bool advKeepListOn = false;   // the KEEP ONE list drawn last frame (advround_test)
 static void renderAdvKeep() {
   const AdvLayout L = advLayout();
   const int hy = advDrawHeader(false, gAdv.hearts, gAdv.stage);
+  advCatchBeat = -1;
+  if (advFx == ADV_FX_CATCH && gAdv.caughtN) {   // a won run: the boss into the ball first
+    const uint32_t t = advFxT();
+    if (advFx == ADV_FX_CATCH) {
+      advCatchScene(gAdv.caught[gAdv.caughtN - 1], hy, t);
+      advKeepListOn = false;
+      return;
+    }
+  }
+  advKeepListOn = true;
   gfx->setTextColor(gNight ? UI_INK_NIGHT : UI_INK);
   forkExpLine(uiAdvKeepTitle(), hy + 12, 3, L.w);
   forkExpLine(FT(FS_ADV_KEEP), hy + 44, 2, L.w);
@@ -8120,6 +8144,10 @@ void uiAdvStageFx(int *oldDy, int *newDy, int *bumped, bool *flash) {
   *oldDy = advStageOldDy; *newDy = advStageNewDy; *bumped = advHeartsBumped; *flash = advHdrFlash;
 }
 bool uiAdvBossBadge() { return advBossBadge; }
+uint8_t uiAdvDoorGrey() { return advDoorGreyMask; }
+const char *uiAdvBannerText() { return advBannerText; }
+bool uiAdvKeepListOn() { return advKeepListOn; }
+int uiAdvKeepPick() { return advKeepPick; }
 bool uiAdvFormLoaded() { return advFormPmd[0].loaded || advFormPmd[1].loaded; }
 float uiAdvSeatHpShown(uint8_t i) { return advHpF[i < RAID_SEATS ? i : 0]; }
 int uiAdvStaggerSink() { return advStaggerSink(); }

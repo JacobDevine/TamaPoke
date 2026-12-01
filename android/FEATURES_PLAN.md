@@ -1666,6 +1666,26 @@ was a screen that appeared, and the stage number changed in place.
   (`battleanim` again). No phone screenshot changed: they are each a first
   frame, and the `advfight` shot varies run to run with the aura's sparks.
 
+**12m. From the first run on the S24 (2026-12-01).** An easy run played
+through on the phone by adb showed everything 12h-12l added working, and three
+gaps:
+- **A fainted seat was back in colour at the doors**, MOTHIM at 0/113 drawn
+  like a healthy one. `advDrawTeam()` now draws it down as the fight does
+  (`advDownRow()`, fully slumped) until the next fight's revive.
+- **The banner dropped the form:** "A wild MEDICHAM appeared!" over a boss
+  whose row read MEDICHAM MEGA. It now uses the row's own name.
+- **The final boss was never caught on screen.** Beating it cut straight to
+  KEEP ONE, so the one catch that matters most was the only one with no ball.
+  A WON run now plays the same catch (throw, wobbles, click, its five cues) on
+  the boss before the list appears; a tap finishes it and picks nothing. A lost
+  or abandoned run goes straight to the list, as there is nothing to catch.
+- Tests: `advround_test` checks the seat drawn down at the doors (and nobody
+  while all stand), the banner naming a boss's form, the boss's whole catch
+  with no list until the click, the tap, and no catch on a lost run. Five
+  deliberate breaks were each caught. All 88 host suites pass; 78 of 79 board
+  shots byte-identical (`battleanim`, which gave three different images in
+  three runs of the unchanged build). The boss catch was checked on the S24.
+
 ### Settled in the second round (2026-11-20)
 
 - **A killed app resumes the run** exactly where it was, from the saved run
