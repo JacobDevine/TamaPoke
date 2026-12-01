@@ -17663,7 +17663,10 @@ void drawPmdActFit(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bo
   // con padding distinto (Hurt, Eat...) quedan todas a la misma altura de suelo
   int x0 = cx - a.w * s / 2, y0 = groundY - (a.base ? a.base : a.h) * s;
   if (forkFeatures()) {   // ANDROID FORK: a smoother silhouette (fork.h)
-    forkDrawSmoothEdge(fr, a.w, a.h, m.pal, x0, y0, s, sil ? (int32_t)INK_K : -1);
+    // The silhouette's colour is the caller's (gPmdSilCol: the transform's
+    // white), as in the board's path below; a black one turned it black.
+    forkDrawSmoothEdge(fr, a.w, a.h, m.pal, x0, y0, s,
+                       sil ? (gPmdSilCol >= 0 ? gPmdSilCol : (int32_t)INK_K) : -1);
   } else {
   for (int r = 0; r < a.h; r++) {
     const uint8_t *row = fr + r * a.w;
