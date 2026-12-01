@@ -40,6 +40,7 @@ void uiTileGo(int i);
 int uiTileNamed(const char *n);
 int uiTileIndex();
 int uiPetMidY();
+int uiSwipeAxis(int dx, int dy);
 extern Pet pet;
 extern bool screenOff, menuOpen, cardOpen;
 extern uint8_t dimStage;
@@ -182,6 +183,21 @@ int main() {
     ck(!cardOpen, "board: the first swipe on a dimmed panel only wakes it");
     swipeUp();
     ck(cardOpen, "board: and the next one opens the card");
+    cardOpen = false;
+    poll();
+  }
+  // The board's swipe stays straight: 80 px along, under 70 across. The phone
+  // takes a thumb's arc (uiSwipeAxis(), smaller_test); the disc must not.
+  {
+    healthy();
+    cardOpen = false;
+    poll();
+    down(233, 300);
+    for (int i = 1; i <= 5; i++) move(233 + 22 * i, 300 - 30 * i);   // dx 110, dy -150
+    up();
+    ck(!cardOpen, "board: a swipe drifting 110 px sideways is still not a swipe up");
+    ck(uiSwipeAxis(0, -150) == 2 && uiSwipeAxis(110, -150) == 0 && uiSwipeAxis(-150, 20) == 1,
+       "board: uiSwipeAxis keeps the 80/70 rule");
     cardOpen = false;
     poll();
   }
