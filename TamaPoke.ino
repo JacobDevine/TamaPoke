@@ -416,7 +416,7 @@ bool uiScreenTall(uint8_t scr) {
   switch (scr) {
     case SCR_MAIN: return true;
     case SCR_BATTLE: return true;
-    case SCR_CARD: return true;     // board pages stacked, see uiStackPer()
+    case SCR_CARD: return true;     // board pages stacked, see uiStackColumn()
     case SCR_PLAYER: return true;
     case SCR_MEDALS: return true;   // board pages stacked, like the card
     // The grids, and a creature's sheet over them (monSheetLayout()).
@@ -547,14 +547,18 @@ void uiPanelBg() {
     gfx->fillScreen(UI_BG_DAY);
   }
 }
-// STACKED VIEWS. A board page's content sits in y 30..360 of its square, so a
-// full-height canvas can show several of them one above another -- fewer pages
-// to flip through, with every page's drawing and tap code unchanged. How many
-// fit is DERIVED from the canvas, never typed: a shorter phone stacks fewer.
-#define UI_SECTION_Y0 30
-#define UI_SECTION_H 330
-#define UI_FOOTER_H 64       // the dots and the BACK hint under a stacked view
-#define UI_SECTION_GAP 48    // between two stacked pages
+// STACKED SCREENS. The creature card, the medals and the player card are the
+// board's round pages laid one under another on a phone, every page's drawing
+// and tap code unchanged. A page drawn for the disc leaves empty rows above and
+// below its content -- the glass is narrow there -- so stacking whole 466 px
+// squares, or fixed sections of them, put a wide gap between every two pages.
+// The column (uiStackColumn() and below renderCardPage()) MEASURES the rows each
+// page really draws and lays them end to end, STACK_GAP apart, as one list
+// that scrolls by the pixel.
+#define UI_FOOTER_H 64       // the board pages' dots row, which the overview keeps clear
+#define STACK_GAP 28         // between two stacked pages, with a hairline in it
+#define STACK_PAD 12         // above the first page and below the last
+#define STACK_FOOT 12        // the column stops this far above the tab bar
 // A screen on the tile axis keeps its axis dots at the bottom edge, so its
 // footer sits above them. On a rectangle the dots are a tab bar instead
 // (uiDrawTabBar), UI_TAB_H tall, and the footer sits above that.
@@ -562,35 +566,21 @@ int uiTileIndex();
 #define UI_TAB_H 76
 #define UI_NAV_RESERVE 56    // what the board's name-and-dot row keeps clear above the edge
 bool uiTabBarOn();
-static int uiStackFooterH() {
-  if (uiTileIndex() < 0) return UI_FOOTER_H;
-  return UI_FOOTER_H + (uiTabBarOn() ? UI_TAB_H + 4 : UI_NAV_RESERVE - 20);
+static int uiStackNavH() {
+  if (uiTileIndex() < 0) return 0;
+  return uiTabBarOn() ? UI_TAB_H + 4 : UI_NAV_RESERVE - 20;
 }
-static int uiStackAvail() { return gPanelH - gInsetTop - gInsetBot - uiStackFooterH(); }
-int uiStackPer() {
-  if (gPanelH <= LCD_HEIGHT) return 1;
-  int k = (uiStackAvail() + UI_SECTION_GAP) / (UI_SECTION_H + UI_SECTION_GAP);
-  return k < 1 ? 1 : k;
-}
-// The origin that puts section k of a view of `per` on the canvas, in the
-// page's own (square) coordinates.
-int uiStackOy(int k, int per) {
-  // anchored at the top, like any phone screen; spare height pools above the
-  // footer rather than opening a gap under the status bar
-  (void)per;
-  int top = gInsetTop + 12;
-  return top + k * (UI_SECTION_H + UI_SECTION_GAP) - UI_SECTION_Y0;
-}
-// Which section a canvas y falls in (gaps split down the middle), or -1.
-int uiStackHit(int y, int per) {
-  for (int k = 0; k < per; k++) {
-    int top = uiStackOy(k, per) + UI_SECTION_Y0;
-    int lo = top - (k ? UI_SECTION_GAP / 2 : 0);
-    int hi = top + UI_SECTION_H + (k + 1 < per ? UI_SECTION_GAP / 2 : 0);
-    if (y >= lo && y < hi) return k;
-  }
-  return -1;
-}
+static int uiStackFooterH() { return UI_FOOTER_H + uiStackNavH(); }
+bool uiStackColumn();
+bool uiStackBand(int *top, int *bot);
+float uiStackScrollPos();
+void uiStackScrollSet(float pos);
+bool uiStackSync();
+uint8_t uiStackTopPage();
+void uiStackForget();
+bool uiStackBar(float *at, float *len);
+int uiStackPageOy(uint8_t page);
+int uiStackLocate(int y, int *ly);
 
 // A LIST AT FULL HEIGHT: the gym ladder and the region chooser. n items share
 // the rows between top and bot, in as few views as a pitch of at least
@@ -3909,20 +3899,26 @@ void onTap(int16_t x, int16_t y) {
   }
   if (playerOpen) {
     if (uiTall()) {   // the overview's name and avatar; elsewhere backs out
+      // The overview scrolls with the medals under it: its targets answer in
+      // its own coordinates, wherever the column has put it.
+      int ly = y;
+      const int hit = uiStackColumn() ? uiStackLocate(y, &ly) : 0;
+      if (hit < 0 || hit >= GYM_REGIONS) { playerOpen = false; return; }
+      y = (int16_t)ly;
       int bx, by, bw, bh;   // ANDROID FORK: the birthday chip (fork.h section 11)
       int fx, fy, fw, fh;   // ANDROID FORK: the card frame's chip (fork.h section 16)
-      if (playerPage < GYM_REGIONS && uiBdayChipRect(&bx, &by, &bw, &bh) && forkCanAskBirthday() &&
+      if (uiBdayChipRect(&bx, &by, &bw, &bh) && forkCanAskBirthday() &&
           x >= bx && x <= bx + bw && y >= by && y <= by + bh) {
         forkAskBirthday();
         sfxPlay(SFX_TAP);
-      } else if (playerPage < GYM_REGIONS && uiFrameChipRect(&fx, &fy, &fw, &fh) &&
+      } else if (uiFrameChipRect(&fx, &fy, &fw, &fh) &&
                  x >= fx && x <= fx + fw && y >= fy && y <= fy + fh) {
         forkFrameCycle(pet.registeredCount());
         sfxPlay(SFX_TAP);
-      } else if (playerPage < GYM_REGIONS && playerTallNameHit(x, y)) {
+      } else if (playerTallNameHit(x, y)) {
         openKeyboardFor(KB_TRAINER);
         sfxPlay(SFX_TAP);
-      } else if (playerPage < GYM_REGIONS && playerTallAvatarHit(x, y)) {
+      } else if (playerTallAvatarHit(x, y)) {
         pet.avatar = (uint8_t)((pet.avatar + 1) % AVATAR_COUNT);
         pet.saveNow();
         sfxPlay(SFX_TAP);
@@ -3950,12 +3946,12 @@ void onTap(int16_t x, int16_t y) {
     // Full height: which stacked page was hit, in that page's own coordinates
     // (the card's rule, so the one tap rule below serves both shapes).
     uint8_t pg = medalsPage;
-    if (uiTall()) {
-      const int per = uiStackPer(), k = uiStackHit(y, per);
-      const uint8_t mp = medalsPage < medalsPageCount() ? medalsPage : medalsPageCount() - 1;
-      pg = (uint8_t)(mp - mp % per + k);
-      if (k < 0 || pg >= medalsPageCount()) { medalsOpen = false; return; }
-      y -= uiStackOy(k, per);
+    if (uiStackColumn()) {
+      int ly;
+      const int hit = uiStackLocate(y, &ly);
+      if (hit < 0 || hit >= medalsPageCount()) { medalsOpen = false; return; }
+      pg = (uint8_t)hit;
+      y = (int16_t)ly;
     }
     // ANDROID FORK: except the steps page's permission button.
     if (pg == MEDALS_PAGES && forkStepsAskHit(x, y)) {
@@ -4164,12 +4160,12 @@ void onTap(int16_t x, int16_t y) {
     // Full height: find which stacked page was hit and hand the rest of this
     // the page's own coordinates, so there is one tap rule per page.
     uint8_t pg = cardPage;
-    if (uiTall()) {
-      const int per = uiStackPer(), k = uiStackHit(y, per);
-      const uint8_t cp = cardPage < cardPageCount() ? cardPage : cardPageCount() - 1;
-      pg = (uint8_t)(cp - cp % per + k);
-      if (k < 0 || pg >= cardPageCount()) { cardOpen = false; return; }
-      y -= uiStackOy(k, per);
+    if (uiStackColumn()) {
+      int ly;
+      const int hit = uiStackLocate(y, &ly);
+      if (hit < 0 || hit >= cardPageCount()) { cardOpen = false; return; }
+      pg = (uint8_t)hit;
+      y = (int16_t)ly;
     }
     if (pg == 0 && y < 84) openKeyboard();  // tocar el nombre = renombrar
     else if (pg == 2) {
@@ -4759,12 +4755,11 @@ static uint8_t uiRimViewStarts(uint8_t n, uint8_t *starts) {
   if (!uiTall()) return 0;
   uint8_t k = 0;
   switch (uiCurrentScreen()) {
+    // The stacked screens scroll by the pixel (uiStackColumn()); a view is one
+    // page, the one at the top, and stepping one scrolls it to the top.
     case SCR_CARD:
-    case SCR_MEDALS: {
-      const int per = uiStackPer();
-      for (int i = 0; i < n && k < RIM_MAX_VIEWS; i += per) starts[k++] = (uint8_t)i;
-      return k;
-    }
+    case SCR_MEDALS:
+      return 0;
     case SCR_BOX: {
       const uint8_t ppv = boxPerView() / BOX_PER_PAGE;
       for (int i = 0; i < n && k < RIM_MAX_VIEWS; i += ppv) starts[k++] = (uint8_t)i;
@@ -4774,11 +4769,10 @@ static uint8_t uiRimViewStarts(uint8_t n, uint8_t *starts) {
       starts[k++] = 0;
       return k;
     case SCR_PLAYER:
-      // every region's badges on one view, then the medals and the goals --
-      // together if two sections fit
+      // every region's badges in the overview, then the medals, then the goals
       starts[k++] = 0;
       starts[k++] = GYM_REGIONS;
-      if (uiStackPer() < 2) starts[k++] = GYM_REGIONS + 1;
+      starts[k++] = GYM_REGIONS + 1;
       return k;
     default: return 0;
   }
@@ -4803,9 +4797,11 @@ uint8_t uiRimPage() {
   uint8_t n = 1;
   uint8_t *p = uiRimTarget(&n);
   if (!p) return 0;
+  // a stacked screen is wherever its scroll has got to
+  const uint8_t page = uiStackColumn() ? uiStackTopPage() : *p;
   uint8_t starts[RIM_MAX_VIEWS];
   uint8_t k = uiRimViewStarts(n, starts);
-  return k ? uiRimViewOf(*p, starts, k) : *p;
+  return k ? uiRimViewOf(page, starts, k) : page;
 }
 
 // dir > 0 is clockwise, which is forwards.
@@ -5266,6 +5262,17 @@ void uiDrawTileDots() {
 // longest, and dots show position without showing extent. Both this and the
 // rim drag read uiRimTarget(), so they cannot disagree about where you are.
 void uiDrawRimBar() {
+  float colAt, colLen;
+  if (uiStackColumn()) {   // ANDROID FORK: a column's thumb is its band, to scale
+    if (!uiStackBar(&colAt, &colLen)) return;
+    const int x = 466 - 14, len = RIM_BAR_Y1 - RIM_BAR_Y0;
+    int tl = (int)(colLen * len);
+    if (tl < 24) tl = 24;
+    const int t0 = RIM_BAR_Y0 + (int)((len - tl) * colAt);
+    gfx->fillRoundRect(x - 3, RIM_BAR_Y0, 7, len, 3, UI_TRACK);
+    gfx->fillRoundRect(x - 3, t0, 7, tl, 3, uiChromeInk());
+    return;
+  }
   uint8_t n = uiRimPages();
   if (n < 2) return;
   uint8_t p = uiRimPage();
@@ -5292,20 +5299,6 @@ void uiDrawRimBar() {
 void uiChrome() {
   uiDrawTileDots();
   uiDrawRimBar();
-}
-
-// A stacked view's furniture: a hairline between its sections, and the page
-// dots and BACK hint pinned above the bottom edge -- what the board pages draw
-// at y 374/398, which a stacked view has no single place for.
-void uiStackFurniture(int per) {
-  uiOrigin(0);
-  for (int k = 1; k < per; k++) {
-    int y = uiStackOy(k, per) + UI_SECTION_Y0 - UI_SECTION_GAP / 2;
-    gfx->drawFastHLine(40, y, 466 - 80, UI_TRACK);
-  }
-  // No page dots: the scrollbar at the edge already says where you are, and
-  // how much there is (polish Tier 2). No "tap: back" either: a stacked view
-  // only exists on the phone, which has its back arrow and the system Back.
 }
 
 uint8_t currentExploreRegion() {
@@ -7093,6 +7086,7 @@ void drawMainDialogs() {
 // rectangle rests between two views, when uiScrollRender() draws both.
 void renderScreen() {
   crumbDrop();   // so a crash can name the screen it happened on
+  uiStackForget();   // ANDROID FORK: a stacked screen measures afresh each time it opens
   // A square screen sits centred on a taller canvas; a full-height one starts
   // at the top. On the board both are 0. The pet screen overrides this below,
   // because it is drawn full height even with the menu open over it.
@@ -10206,7 +10200,8 @@ bool uiBdayChipRect(int *x, int *y, int *w, int *h) {
 // own copy of a layout).
 void uiPlayerTallAvatar(int *x, int *y) {
   const PlayerTallLayout L = playerTall();
-  *x = L.avX + AVATAR_PX * 2; *y = L.avY + AVATAR_PX * 2;
+  // in canvas rows: the overview scrolls with the column under it
+  *x = L.avX + AVATAR_PX * 2; *y = L.avY + AVATAR_PX * 2 + (uiStackColumn() ? uiStackPageOy(0) : 0);
 }
 int uiMoveRowY(int i) { return MOVE_ROW_Y(i); }
 int uiGymRegions() { return GYM_REGIONS; }
@@ -10454,28 +10449,9 @@ static void renderPlayerGoals() {
   }
 }
 
-// Full height: the overview, then the medals and goals -- stacked when both fit.
-static void renderPlayerTall() {
-  uiPanelBg();
-  if (playerPage < GYM_REGIONS) {
-    renderPlayerOverviewTall();
-    uiStackFurniture(1);
-  } else {
-    const int per = uiStackPer() >= 2 ? 2 : 1;
-    for (int k = 0; k < per; k++) {
-      const uint8_t pg = (per == 2) ? GYM_REGIONS + k : playerPage;
-      uiOrigin(uiStackOy(k, per));
-      if (pg == GYM_REGIONS) renderPlayerMedals();
-      else renderPlayerGoals();
-    }
-    uiStackFurniture(per);
-  }
-  uiChrome();
-  gfx->flush();
-}
-
+void renderStackColumn();   // the overview, then the medals and goals, as one column
 void renderPlayer() {
-  if (uiTall()) { renderPlayerTall(); return; }
+  if (uiTall()) { renderStackColumn(); return; }
   uiPanelBg();
   renderPlayerBadges();
 
@@ -10652,25 +10628,9 @@ static void renderMedalsPage(uint8_t pg) {
   else renderPlayerMedals();
 }
 
-// Full height: the board's pages stacked as many to a view as fit, so the
-// smooth scroller can move through them like the card's (scrollBand()).
-static void renderMedalsTall() {
-  uiPanelBg();
-  const int per = uiStackPer();
-  const uint8_t mp = medalsPage < medalsPageCount() ? medalsPage : medalsPageCount() - 1;
-  const uint8_t first = mp - mp % per;
-  for (int k = 0; k < per && first + k < medalsPageCount(); k++) {
-    uiOrigin(uiStackOy(k, per));
-    renderMedalsPage(first + k);
-  }
-  uiStackFurniture(per);
-  uiChrome();
-  gfx->flush();
-}
-
 // The creature screen: today's checklist, and on the rim its medals.
 void renderMedals() {
-  if (uiTall()) { renderMedalsTall(); return; }
+  if (uiTall()) { renderStackColumn(); return; }
   uiPanelBg();
   renderMedalsPage(medalsPage);
 
@@ -12291,10 +12251,13 @@ void renderCardEvolution() {
 
   ForkEvo b[FORK_EVO_MAX];
   const uint8_t n = cardEvoForms(b);
+  // Centred on the disc on the board. Stacked on a phone, the page's content
+  // follows its title: centring there only opened a gap under it.
+  const bool packed = uiStackColumn();
   if (n == 0) {
     gfx->setTextSize(2);
     gfx->setTextColor(UI_INK_SOFT);
-    gfx->setCursor(CX - (int)strlen(T(S_FINAL_FORM)) * 6, 220);
+    gfx->setCursor(CX - (int)strlen(T(S_FINAL_FORM)) * 6, packed ? 88 : 220);
     gfx->print(T(S_FINAL_FORM));
     return;
   }
@@ -12312,14 +12275,14 @@ void renderCardEvolution() {
   // Everything stays above the board's page dots at y 374.
   int bottom;
   if (n <= 3) {
-    const int rh = 76, gap = 8, top = 236 - (n * rh + (n - 1) * gap) / 2;
+    const int rh = 76, gap = 8, top = packed ? 112 : 236 - (n * rh + (n - 1) * gap) / 2;
     for (uint8_t i = 0; i < n; i++)
       drawEvoForm(b[i], 64, top + i * (rh + gap), 338, rh, true);
     bottom = top + n * rh + (n - 1) * gap;
   } else {
     // Eevee: two columns of up to four, inside the circle at their corners.
     const int rows = (n + 1) / 2, rh = 58, gap = 6;
-    const int top = 232 - (rows * rh + (rows - 1) * gap) / 2;
+    const int top = packed ? 112 : 232 - (rows * rh + (rows - 1) * gap) / 2;
     for (uint8_t i = 0; i < n; i++) {
       const int col = i % 2, row = i / 2;
       drawEvoForm(b[i], col ? 236 : 52, top + row * (rh + gap), 178, rh, false);
@@ -12540,23 +12503,287 @@ static void renderCardPage(uint8_t pg) {
   else renderCardProgress();
 }
 
-// Full height: the board's pages, stacked as many to a view as fit.
-static void renderCardTall() {
-  uiPanelBg();
-  const int per = uiStackPer();
-  const uint8_t cp = cardPage < cardPageCount() ? cardPage : cardPageCount() - 1;
-  const uint8_t first = cp - cp % per;
-  for (int k = 0; k < per && first + k < cardPageCount(); k++) {
-    uiOrigin(uiStackOy(k, per));
-    renderCardPage(first + k);
+// ---------------------------------------------------------------------------
+// ANDROID FORK: THE STACKED SCREENS AS ONE COLUMN (the card, the medals, the
+// player card). See "STACKED SCREENS" near the top for why.
+//
+// Each page is MEASURED, not described: it is drawn alone onto the blank
+// canvas and the rows it touched are kept. A list of hand-typed extents would
+// be one more copy of eleven layouts, wrong the first time somebody moves a
+// line (CLAUDE.md: derive, never restate). Measuring happens only at the start
+// of renderStackColumn(), before the real frame is drawn over it, and again at
+// most once a second; between, draw and tap read the same cached layout, so a
+// page always answers where it was last drawn. An extent only GROWS while the
+// screen stays open, so a blinking line at a page's edge cannot make the list
+// jump each time it blinks.
+//
+// The scroll is a pixel position down the column (gStack.pos). The page
+// variable keeps its board meaning: the page whose rows are at the top. Set it
+// from anywhere else (the menu's STATS row, a test) and the column scrolls
+// that page to the top.
+// ---------------------------------------------------------------------------
+#define STACK_MAX 48
+struct StackCol {
+  uint8_t scr = 0xFF;          // the screen this was measured for; 0xFF = none
+  uint8_t n = 0;               // its pages
+  int16_t lo[STACK_MAX], hi[STACK_MAX];   // rows drawn, in the page's own coordinates
+  int16_t at[STACK_MAX];       // where each page's first drawn row sits in the column
+  int total = 0;               // the column's height, both pads included
+  uint32_t probedAt = 0;
+  float pos = 0;               // px of the column scrolled off the top of the band
+  uint8_t seenPage = 0xFF;     // the page variable when pos was last set
+};
+static StackCol gStack;
+
+// Off a stacked screen, drop what was measured: the next one opened is
+// measured afresh, at the top of its page.
+void uiStackForget() { if (!uiStackColumn()) gStack.scr = 0xFF; }
+
+bool uiStackColumn() {
+  if (gPanelRound || !uiTall()) return false;
+  const uint8_t s = uiCurrentScreen();
+  return s == SCR_CARD || s == SCR_MEDALS || s == SCR_PLAYER;
+}
+
+static uint8_t stackItems(uint8_t scr) {
+  uint8_t n = 0;
+  switch (scr) {
+    case SCR_CARD:   n = cardPageCount(); break;
+    case SCR_MEDALS: n = medalsPageCount(); break;
+    case SCR_PLAYER: n = 3; break;   // the overview (every region's badges), medals, goals
   }
-  uiStackFurniture(per);
+  return n > STACK_MAX ? STACK_MAX : n;
+}
+// The board page an item is, and back. Only the player card differs: its
+// overview stands for all GYM_REGIONS badge pages.
+static uint8_t stackItemPage(uint8_t scr, int i) {
+  return scr == SCR_PLAYER && i > 0 ? (uint8_t)(GYM_REGIONS + i - 1) : (uint8_t)i;
+}
+static int stackItemOf(uint8_t scr, uint8_t page, uint8_t n) {
+  int i = page;
+  if (scr == SCR_PLAYER) i = page < GYM_REGIONS ? 0 : page - GYM_REGIONS + 1;
+  return i < n ? i : n - 1;
+}
+// The overview is the one item laid out for the canvas rather than the square.
+static int stackItemRows(uint8_t scr, int i) {
+  return scr == SCR_PLAYER && i == 0 ? gPanelH : LCD_HEIGHT;
+}
+static void stackItemDraw(uint8_t scr, int i) {
+  switch (scr) {
+    case SCR_CARD:   renderCardPage((uint8_t)i); break;
+    case SCR_MEDALS: renderMedalsPage((uint8_t)i); break;
+    case SCR_PLAYER:
+      if (i == 0) renderPlayerOverviewTall();
+      else if (i == 1) renderPlayerMedals();
+      else renderPlayerGoals();
+      break;
+  }
+}
+
+// Draw each page alone on the blank canvas and keep the rows it touched. The
+// scroll bar's lane at the right edge is the frame's, never a page's.
+static void stackProbe(uint8_t scr, uint8_t n) {
+  const bool keep = gStack.scr == scr && gStack.n == n;
+  uint16_t *fb = gfx->getFramebuffer();
+  const int W = LCD_WIDTH, XS = W - 20;
+  for (int i = 0; i < n; i++) {
+    const int rows = stackItemRows(scr, i);
+    uiOrigin(0);
+    gfx->fillRect(0, 0, W, rows, UI_BG_DAY);
+    stackItemDraw(scr, i);
+    uiOrigin(0);
+    int lo = -1, hi = -1;
+    for (int r = 0; r < rows && fb; r++) {
+      const uint16_t *row = fb + (size_t)r * W;
+      for (int x = 0; x < XS; x++)
+        if (row[x] != UI_BG_DAY) { if (lo < 0) lo = r; hi = r + 1; break; }
+    }
+    if (lo < 0) { lo = 0; hi = 0; }   // a blank page takes no room
+    if (keep && gStack.hi[i] > gStack.lo[i]) {
+      if (hi > lo) {
+        if (gStack.lo[i] < lo) lo = gStack.lo[i];
+        if (gStack.hi[i] > hi) hi = gStack.hi[i];
+      } else {
+        lo = gStack.lo[i]; hi = gStack.hi[i];
+      }
+    }
+    gStack.lo[i] = (int16_t)lo;
+    gStack.hi[i] = (int16_t)hi;
+  }
+  int y = STACK_PAD;
+  for (int i = 0; i < n; i++) {
+    gStack.at[i] = (int16_t)y;
+    const int h = gStack.hi[i] - gStack.lo[i];
+    if (h > 0) y += h + STACK_GAP;
+  }
+  gStack.total = (y > STACK_PAD ? y - STACK_GAP : y) + STACK_PAD;
+  if (!keep) { gStack.pos = 0; gStack.seenPage = 0xFF; }
+  gStack.scr = scr;
+  gStack.n = n;
+  gStack.probedAt = millis();
+}
+
+// The rows the column scrolls in: from the cutout down to just above the tab
+// bar (or the bottom edge, off the tile axis).
+static void stackBandRows(int *top, int *bot) {
+  *top = gInsetTop;
+  *bot = gPanelH - gInsetBot - uiStackNavH() - STACK_FOOT;
+}
+
+// The layout for the screen that is up. Only the renderer may measure on a
+// timer: a measurement draws on the canvas, so anywhere else it would wipe a
+// finished frame. Elsewhere it measures only if there is nothing to read.
+static bool stackLayout(bool mayProbe) {
+  if (!uiStackColumn()) return false;
+  const uint8_t scr = uiCurrentScreen(), n = stackItems(scr);
+  if (!n) return false;
+  const bool fresh = gStack.scr == scr && gStack.n == n;
+  if (!fresh || (mayProbe && millis() - gStack.probedAt >= 1000)) stackProbe(scr, n);
+  return true;
+}
+
+static float stackMaxPos() {
+  int top, bot;
+  stackBandRows(&top, &bot);
+  const int m = gStack.total - (bot - top);
+  return m > 0 ? (float)m : 0.0f;
+}
+static float stackClamp(float p) {
+  const float m = stackMaxPos();
+  return p < 0 ? 0 : (p > m ? m : p);
+}
+// The canvas row of item i's first drawn row.
+static int stackRow(int i) {
+  int top, bot;
+  stackBandRows(&top, &bot);
+  return top + gStack.at[i] - (int)gStack.pos;
+}
+
+// Follow the page variable if something other than the scroll moved it. True
+// if the column moved.
+bool uiStackSync() {
+  if (!stackLayout(false)) return false;
+  uint8_t n = 1;
+  uint8_t *p = uiRimTarget(&n);
+  if (!p) return false;
+  if (*p == gStack.seenPage) return false;
+  const int i = stackItemOf(gStack.scr, *p, gStack.n);
+  gStack.pos = stackClamp((float)(gStack.at[i] - STACK_PAD));
+  gStack.seenPage = *p;
+  return true;
+}
+
+bool uiStackBand(int *top, int *bot) {
+  if (!stackLayout(false)) return false;
+  uiStackSync();
+  if (stackMaxPos() <= 0) return false;   // it all fits: nothing to scroll
+  stackBandRows(top, bot);
+  return true;
+}
+
+float uiStackScrollPos() {
+  if (!stackLayout(false)) return 0;
+  uiStackSync();
+  return gStack.pos;
+}
+
+// The page at the top of the band: the first whose rows reach below it.
+static uint8_t stackTopPage() {
+  int top, bot;
+  stackBandRows(&top, &bot);
+  int i = 0;
+  while (i + 1 < gStack.n && stackRow(i) + (gStack.hi[i] - gStack.lo[i]) <= top) i++;
+  return stackItemPage(gStack.scr, i);
+}
+uint8_t uiStackTopPage() {
+  if (!stackLayout(false)) return 0;
+  uiStackSync();
+  return stackTopPage();
+}
+
+// The scroller's setter. The page variable follows, so whatever reads it
+// (the menu reopening at STATS, the tests) sees the page that is at the top.
+void uiStackScrollSet(float pos) {
+  if (!stackLayout(false)) return;
+  gStack.pos = stackClamp(pos);
+  uint8_t n = 1;
+  uint8_t *p = uiRimTarget(&n);
+  if (!p) return;
+  *p = stackTopPage();
+  gStack.seenPage = *p;
+}
+
+// The scroll bar: where the band starts and how much of the column it shows,
+// both as fractions. False when nothing scrolls.
+bool uiStackBar(float *at, float *len) {
+  int top, bot;
+  if (!uiStackBand(&top, &bot)) return false;
+  const float m = stackMaxPos();
+  *len = (float)(bot - top) / (float)gStack.total;
+  *at = m > 0 ? gStack.pos / m : 0;
+  return true;
+}
+
+// Which page a canvas row is on, and that row in the page's own coordinates;
+// -1 off every page. A gap is split between its two pages, as the board's
+// stacked sections were; above the first page and below the last is nothing.
+int uiStackLocate(int y, int *ly) {
+  if (!stackLayout(false)) return -1;
+  uiStackSync();
+  int top, bot;
+  stackBandRows(&top, &bot);
+  if (y < top || y >= bot) return -1;
+  for (int i = 0; i < gStack.n; i++) {
+    const int h = gStack.hi[i] - gStack.lo[i];
+    if (h <= 0) continue;
+    const int r0 = stackRow(i);
+    const int lo = r0 - (i ? STACK_GAP / 2 : 0);
+    const int hi = r0 + h + (i + 1 < gStack.n ? STACK_GAP / 2 : 0);
+    if (y >= lo && y < hi) {
+      *ly = y - (r0 - gStack.lo[i]);
+      return stackItemPage(gStack.scr, i);
+    }
+  }
+  return -1;
+}
+
+// The origin a page is drawn at right now, in canvas rows: what a test adds
+// to a page's own coordinate to aim at it. The page need not be on screen.
+int uiStackPageOy(uint8_t page) {
+  if (!stackLayout(false)) return 0;
+  uiStackSync();
+  const int i = stackItemOf(gStack.scr, page, gStack.n);
+  return stackRow(i) - gStack.lo[i];
+}
+
+void renderStackColumn() {
+  if (!stackLayout(true)) return;
+  uiStackSync();
+  const uint8_t scr = gStack.scr;
+  int top, bot;
+  stackBandRows(&top, &bot);
+  uiPanelBg();
+  for (int i = 0; i < gStack.n; i++) {
+    const int h = gStack.hi[i] - gStack.lo[i];
+    if (h <= 0) continue;
+    const int r0 = stackRow(i);
+    if (r0 >= bot || r0 + h <= top) continue;   // off the band
+    uiOrigin(r0 - gStack.lo[i]);
+    stackItemDraw(scr, i);
+    uiOrigin(0);
+    if (i && r0 - STACK_GAP / 2 >= top) gfx->drawFastHLine(40, r0 - STACK_GAP / 2, 466 - 80, UI_TRACK);
+  }
+  // A page cut by the band's edges stops there: the cutout above and the tab
+  // bar below are the frame's.
+  uiOrigin(0);
+  gfx->fillRect(0, 0, LCD_WIDTH, top, UI_BG_DAY);
+  gfx->fillRect(0, bot, LCD_WIDTH, gPanelH - bot, UI_BG_DAY);
   uiChrome();
   gfx->flush();
 }
 
 void renderCard() {
-  if (uiTall()) { renderCardTall(); return; }
+  if (uiTall()) { renderStackColumn(); return; }
   uiPanelBg();
   renderCardPage(cardPage);
 
@@ -16537,6 +16764,7 @@ static bool gScrollComposing = false;
 // across the seam. False when nothing scrolls: the board, a square screen, or
 // one view.
 static bool scrollBand(int *top, int *bot) {
+  if (uiStackColumn()) return uiStackBand(top, bot);   // by the pixel, see uiStackColumn()
   if (gPanelRound || !uiTall() || uiRimPages() < 2) return false;
   int t = 0, h = 0;
   const uint8_t mode = rpickModeNow();
@@ -16551,10 +16779,6 @@ static bool scrollBand(int *top, int *bot) {
       case SCR_GALLERY:  { const GalLayout L = galLayout(); t = L.y; h = L.rows * L.cell; break; }
       case SCR_BOX:      { const PartyTallLayout L = partyTall(true); t = L.gridTop; h = L.rows * (L.cellH + L.gapY); break; }
       case SCR_PICK:     { const PickTallLayout L = pickTall(); t = L.gridTop; h = L.rows * (L.cellH + L.gapY); break; }
-      // stacked board pages: everything between the cutout and the footer
-      case SCR_CARD:
-      case SCR_MEDALS:
-      case SCR_PLAYER:   t = gInsetTop; h = gPanelH - gInsetBot - uiStackFooterH() - t; break;
       default: return false;
     }
   }
@@ -16568,6 +16792,16 @@ static bool scrollBand(int *top, int *bot) {
 // list is back at the top of its view.
 static void scrollSync() {
   if (gScrollComposing) return;
+  if (uiStackColumn()) {   // the column keeps its own position (uiStackSync())
+    const uint8_t scr = uiCurrentScreen();
+    if (scr != gScroll.scr) {
+      gScroll.scr = scr; gScroll.view = 0xFF;
+      gScroll.vel = 0;
+      gScroll.engaged = gScroll.candidate = false;
+    }
+    gScroll.frac = 0;   // never spliced: renderStackColumn() draws any position
+    return;
+  }
   const uint8_t scr = uiCurrentScreen(), v = uiRimPage();
   if (scr != gScroll.scr || v != gScroll.view) {
     gScroll.scr = scr; gScroll.view = v;
@@ -16576,11 +16810,18 @@ static void scrollSync() {
   }
 }
 
-static float scrollPos(int bandH) { return gScroll.view * (float)bandH + gScroll.frac; }
+static float scrollPos(int bandH) {
+  if (uiStackColumn()) return uiStackScrollPos();
+  return gScroll.view * (float)bandH + gScroll.frac;
+}
 
 // Move to `pos` px down the whole stacked list, clamped to its ends. False if
 // it hit an end, which is what stops a fling.
 static bool scrollSetPos(float pos, int bandH) {
+  if (uiStackColumn()) {   // false at either end, which stops a fling
+    uiStackScrollSet(pos);
+    return uiStackScrollPos() == pos;
+  }
   const int n = uiRimPages();
   const float maxPos = (float)(n - 1) * bandH;
   bool inside = true;
@@ -16630,7 +16871,8 @@ void uiScrollMove(int16_t x, int16_t y) {
     if (abs(dy) < SCROLL_SLOP || abs(dy) < 2 * abs(dx)) return;
     // Pulling DOWN at the very top has nothing to scroll: leave it to the
     // swipe, where down is BACK, exactly as on a screen with one view.
-    if (dy > 0 && gScroll.view == 0 && gScroll.frac == 0) { gScroll.candidate = false; return; }
+    const bool atTop = uiStackColumn() ? uiStackScrollPos() <= 0 : (gScroll.view == 0 && gScroll.frac == 0);
+    if (dy > 0 && atTop) { gScroll.candidate = false; return; }
     gScroll.engaged = true;
     // measured from the slop's edge, so the list neither jumps by the slop
     // nor lags it for the rest of the drag

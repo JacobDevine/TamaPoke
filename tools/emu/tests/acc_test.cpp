@@ -43,8 +43,7 @@ void emuAdvanceMs(uint32_t ms);
 void emuSetClockPaused(bool paused);
 void rtcSetEpoch(uint32_t e);
 uint32_t rtcEpoch();
-int uiStackPer();
-int uiStackOy(int k, int per);
+int uiStackPageOy(uint8_t page);
 uint8_t uiWardrobeAt(int x, int y);
 void uiWardrobeCenter(uint8_t a, int *x, int *y);
 extern PmdMon pmd;
@@ -337,7 +336,7 @@ int main() {
   cardPage = uiCardWardrobePage();
   step(3);
   {
-    const int per = uiStackPer(), k = cardPage % per, oy = uiStackOy(k, per);
+    const int oy = uiStackPageOy(cardPage);
     int x, y;
     uiWardrobeCenter(FORK_ACC_CROWN, &x, &y);
     CHECK(uiWardrobeAt(x, y) == FORK_ACC_CROWN, "the crown's tile is where the page says");
