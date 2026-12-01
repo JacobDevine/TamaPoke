@@ -112,6 +112,33 @@ int main(){
     ck(p.lastEnd == CER_FAREWELL, "and still blesses the next egg");
   }
 
+  // --- ANDROID FORK: the farewell is OFFERED once. Declining is final, and
+  // the goodbye is the player's to start from RETIRE, still as the good ending.
+  {
+    Pet p; Party q; p.begin(); q.begin();
+    for (int i = 0; i < PARTY_SLOTS; i++) q.releaseAt(i);
+    p.dbgHatchAs(6, false);
+    p.ageMinutes = FAREWELL_AGE_MIN + 60;
+    p.fullness=p.joy=p.energy=p.hygiene=100;
+    ck(p.wantFarewellButton(), "the farewell is offered at three days");
+    p.declineFarewell();
+    ck(!p.wantFarewellButton(), "declining hides it");
+    p.ageMinutes += 3 * 1440;
+    ck(!p.wantFarewellButton(), "and three days later it has not come back");
+    Pet r; r.begin();
+    ck(r.speciesId == 6 && !r.wantFarewellButton(),
+       "nor after a reload: the decline is saved");
+    ck(r.canFarewellNow() && r.retireIsFree(),
+       "the farewell is still earned, so RETIRE is the free goodbye");
+    r.startRetire();
+    finish(r, q);
+    ck(r.lastEnd == CER_FAREWELL && q.count() == 1,
+       "and it is the full farewell: banked and blessing the next egg");
+    r.dbgHatchAs(6, false);
+    r.ageMinutes = FAREWELL_AGE_MIN + 60;
+    ck(r.wantFarewellButton(), "the next creature is offered its own farewell");
+  }
+
   // --- it does not compound
   {
     Pet p; Party q; p.begin(); q.begin();

@@ -29,6 +29,11 @@
 #define PM_BERRY    0x01   // found its favourite berry
 #define PM_FAREWELL 0x02   // its life is spent: it said its farewell, or was
                            // caught already past the farewell age
+// ANDROID FORK: the player said "stay together" to the farewell offer. It is
+// asked ONCE per creature; after that the goodbye is theirs to start, from the
+// menu's RETIRE row. Older readers only ever test their own bits, so this one
+// rides in the same byte with no change to the layout.
+#define PM_FAR_DECLINED 0x04
 
 struct PartyMon {
   int16_t dex = 0;      // Pokedex number, 0 = empty slot

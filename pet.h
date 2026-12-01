@@ -184,6 +184,10 @@ public:
   // this a retired creature could be activated and say goodbye again every few
   // minutes, each time handing out a blessed egg nobody raised.
   bool farewellDone = false;
+  // ANDROID FORK: the farewell was offered and declined -- never offered again.
+  bool farewellDeclined = false;
+  // The flags byte PartyMon::berryKnown and the pet checkpoint both store.
+  uint8_t careFlags() const;
   bool shiny = false;       // variante de color rara (se sortea en el huevo)
   uint32_t ageMinutes = 0;
   int16_t speciesId = -1;      // numero de Pokedex (1..DEX_COUNT), -1 = huevo
@@ -526,9 +530,10 @@ public:
   // el usuario decide en un dialogo; "mantener/quedaros" pospone y re-ofrece luego
   // ANDROID FORK: neither is offered while it is out on an expedition.
   bool wantEvolveButton() const { return canEvolveNow() && level() > evoDeclinedLv && !forkIsAway(); }
-  bool wantFarewellButton() const { return canFarewellNow() && ageMinutes >= farDeclinedAge && !forkIsAway(); }
+  // ANDROID FORK: offered once. Declining is final; RETIRE is how to say goodbye later.
+  bool wantFarewellButton() const { return canFarewellNow() && !farewellDeclined && !forkIsAway(); }
   void declineEvolve() { evoDeclinedLv = level(); }              // re-ofrece al subir de nivel
-  void declineFarewell() { farDeclinedAge = ageMinutes + 1440; } // re-ofrece dentro de 1 dia
+  void declineFarewell() { farewellDeclined = true; save(); }
   // primera partida: el jugador elige inicial (Bulbasaur/Charmander/Squirtle)
   bool awaitingStarter() const { return starterPick; }
   void chooseStarter(int16_t dex) { eggTarget = dex; starterPick = false; save(); }
@@ -710,7 +715,6 @@ private:
   uint8_t ticksSinceSave = 0;
   bool pendingSave = false;     // guardado periodico pendiente de volcar
   uint8_t evoDeclinedLv = 0;    // "mantener forma": no ofrecer evolucion hasta subir de nivel
-  uint32_t farDeclinedAge = 0;  // "quedaros juntos": no ofrecer despedida hasta esta edad
   bool starterPick = false;     // primera partida: esperando que el jugador elija inicial
   uint8_t evoPen = 0;           // levels added to this creature's evolution gate
   bool retirePending = false;   // an early retire is under way; newEgg() spends it
