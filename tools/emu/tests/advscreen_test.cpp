@@ -117,6 +117,14 @@ static bool silentWhileShown(int frames) {
   return g_emuSfxCount == before;
 }
 
+// 12l: lets an intro or a catch play out (advround_test is where they are checked).
+uint8_t uiAdvFx();
+static bool fxPlayedOut() {
+  const bool was = uiAdvFx() != 0;
+  for (int i = 0; i < 60 && uiAdvFx(); i++) { emuAdvanceMs(100); render(); }
+  return was && !uiAdvFx();
+}
+
 static uint16_t creatures() {
   return (uint16_t)(party.count() + party.boxCount());
 }
@@ -175,6 +183,7 @@ int main() {
   tapRect(R_DOOR, 1);
   ck(gAdv.phase == ADV_FIGHT && gAdv.battle.boss.mon.dex == behind.dex, "tapping the right door fights what is behind it");
   ck(flushes(), "the fight flushes");
+  ck(fxPlayedOut(), "(the fight opens with its intro, and it ends)");
   ck(silentWhileShown(20), "nor does the fight");
 
   {
@@ -202,7 +211,8 @@ int main() {
   ck(flushes(), "the catch flushes");
   tapRect(R_TWO, 0);   // the same finger, still tapping
   ck(gAdv.phase == ADV_CATCH, "a tap straight after the fight does not answer the catch");
-  ck(silentWhileShown(20), "nor the catch");
+  ck(fxPlayedOut(), "(the catch plays its ball first, and it ends)");
+  ck(silentWhileShown(20), "nor the catch, once it has played");
   emuAdvanceMs(1000);
   tapRect(R_TWO, 0);
   ck(gAdv.phase == ADV_DOOR && gAdv.seat[0].dex == gAdv.caught[0].dex, "SWAP takes the catch");

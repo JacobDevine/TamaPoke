@@ -1513,10 +1513,178 @@ the screen switched to the catch at once.
   than jumps, finishes by itself, 2X is not a skip, and the winning turn plays
   before the catch. Each of these was negative-checked. All 79 board shots are
   byte-identical.
-- Next, in later sessions (the owner's list): a bigger Dynamax boss, shield
-  break and stagger effects, seat faint/revive visuals, floating damage
-  numbers, effectiveness on the move buttons, the transform flash, the fight
-  intro, and the catch animation.
+- Next, in later sessions (the owner's list): ~~a bigger Dynamax boss~~ (12h),
+  ~~shield break and stagger effects~~ (12i), ~~seat faint/revive visuals~~ (12j),
+  floating damage numbers (skipped), ~~effectiveness on the move buttons~~ (12k),
+  ~~the transform flash~~ (12k), ~~the fight intro~~, ~~the catch animation~~,
+  ~~the stage transition~~ and ~~the final header~~ (12l).
+
+**12h. The boss (2026-11-29).** Item B of the owner's list.
+- **It fills its box.** Fitted by its canvas at the board's cap, EELEKTROSS
+  and CHI YU drew at about 60 px inside a 146 px glow: the Dynamax foe was the
+  smallest creature on the screen. `advBossScale()` fits the rows it paints
+  (`pmdActSpan()`) to a 126 px box, whatever its place in a line, as wide as
+  the panel allows, at most 7x. Over 329 species the smallest is 91 px.
+- **A Dynamax look:** a red-violet radial glow that breathes, sparks on two
+  orbits, a dark pool at its feet, and a slow bob. It replaces the flat disc.
+- **Its blows:** the seat it goes for is marked red from the windup, a streak
+  in the move's type colour joins the two as it lands, and everything under
+  the header shakes (harder for a super-effective hit or a crit).
+- **Its HP bar** keeps a pale ghost of what a hit took, which holds a moment
+  and then follows. A barrier the bar stops on flares as it is reached.
+- **Its attack and hurt frames are anchored by what each frame paints**
+  (`advBossFrame()`). PMD moves a creature about inside a bigger canvas for
+  those actions (RATICATE's attack is a leap in a 72 px canvas); at a boss's
+  5x that leap carried it up over the header. The lunge and shake carry the
+  motion instead.
+- Tests: `advboss_test` (new) checks the size over every third species, the
+  mark from the windup and only for a boss blow, the shake only as a boss blow
+  lands, the ghost holding and following, the flare not before the hit, and
+  the boss never reaching the header in any frame of any action.
+  Each was negative-checked. The board never draws this screen.
+
+**12i. Shields and the stagger (2026-11-29).** Item C of the owner's list.
+Shields were a row of diamonds that simply went away, a blow on one shook the
+boss exactly as a blow that hurt it did, so nothing said it had done no
+damage, and breaking the last one (the turn in the fight) looked like any hit.
+- **A bubble** sits round the boss while a shield stands, with a slow shimmer.
+  A blow on a shield flashes on it where it lands, and **the boss does not
+  flinch**: the shield took it (`advMotion()`).
+- **The diamonds keep their slots**, laid out for `shieldsMax`: a broken one
+  stays as an outline, so the row reads as how many are left of how many.
+  A broken diamond cracks and **shatters** into shards that fly up and fall.
+- **At a barrier** the bubble grows round the boss and the diamonds pop in one
+  after another, with a little overshoot. The event runs 1.35 s, not 1.15.
+- **The stagger:** the bubble bursts outward and fades, the boss reels (its
+  hurt frames, sinking over the pool and climbing back) with three stars
+  circling its head. The event runs 1.6 s.
+- **Its defences are marked down:** two amber chevrons where the diamonds were,
+  while no shield stands and its DEF stage is below zero (gone under the next
+  barrier's shields). `raidReplay()` now applies the stagger's DEF and SP.DEF
+  drop, so the mark appears as the shield breaks, not at the end of the turn.
+- Everything is timed from the event's hit and halves at 2X.
+- Tests: `advshield_test` (new) checks the bubble and the row standing, the
+  outline slots, nothing with no shields, no flinch on a shield blow (with the
+  companion that a blow on the boss does flinch), the flash, shards only for
+  the diamonds broken and gone after, the burst, the reel and stars only on the
+  last shield, the mark mid-turn and giving way to new shields, the pop-in,
+  and 2X. `raid_test` checks the replay lands on a stagger's stages. Twelve
+  deliberate breaks were each caught. All 76 board shots are byte-identical.
+
+**12j. Your team (2026-11-30).** Item D of the owner's list. Highlighting the
+acting seat, shaking the one hit and draining its bar were already done with
+12g/12h. What was missing was the faint: a seat that went down looked like one
+at 1 HP with an empty bar, and the heart it cost just went out in the header.
+- **Going down:** the bar drains first, then the row goes grey (darker than a
+  companion's row, which is already grey) and the creature slumps into a flat
+  silhouette. It stays that way until it comes back. `drawThumbFit()` gained an
+  optional silhouette colour; the board's callers pass nothing and draw as before.
+- **The heart:** one flies in an arc from the row to its place in the header,
+  then that heart flashes, cracks in two and falls. The header keeps counting
+  it until it lands. An event that knocks a seat out runs 1.75 s, so the
+  heart breaks before the next event, and before OUT OF HEARTS on the last one.
+- **The revive:** sparkles rise through the grey row, a ring flashes as the
+  creature comes back in colour, and its bar fills from empty to the revive
+  share. The event runs 1.15 s.
+- Timed from the event's hit and halved at 2X, as with the shields.
+- Not done: floating damage numbers (item 15). They were optional, and the
+  boss's ghost bar already shows how much a hit took.
+- Tests: `advteam_test` (new) checks that nobody is grey at rest, the drain
+  before the grey, the slump, the heart in the air while the header still
+  counts it, the break as the count drops, that nothing else greys a seat or
+  flies a heart, that a seat stays grey until its revive, the revive's
+  sparkle, flash and fill, 2X, and that the last heart breaks before the run
+  ends. Five deliberate breaks were each caught. All 86 host suites pass, and
+  all 75 board shots are byte-identical.
+
+**12k. Moves and pacing (2026-11-30).** Item E of the owner's list. A super-
+effective hit breaks two shields, but nothing said which moves those were: the
+owner watched a companion use THUNDERSHOCK on a GROUND boss with nothing on
+screen to warn either of them. A transform just changed a label.
+- **Each move button shows a chip** at its bottom right for what it does to
+  the boss: x2 / x4 green, x1/2 / x1/4 amber, x0 grey. Neutral and status moves
+  carry none. The number is `battleEffVs()` on the boss's own typing (a form's
+  included), the call the engine makes, so the chip cannot disagree with the
+  hit. Guests see the same: the boss's typing travels with the battle.
+- **The transform plays like an evolution**, on a dark stage where the caption
+  box is: the old form and the new one as white silhouettes, trading places
+  faster and faster under a halo and turning rays (1.3 s); then a white flash
+  closes onto the new form in colour, its row flashes, and sparkles rise. Its
+  typing and maximum land with the flash. Both sprites are streamed for the
+  event (the form's own, else the species') and freed once the turn has
+  played. `drawPmdActFit()` takes its silhouette colour from `gPmdSilCol`,
+  which the board never sets.
+- **Item 18, a sound per event, was already done** with 12g: hit, special,
+  super-effective, shield break, stagger, barrier, faint and heart, transform
+  and revive each have their cue.
+- The TRANSFORM toggle's rectangle is one function (`advMegaRect()`) for the
+  drawing, the tap and the test.
+- Tests: `advmove_test` (new) checks the chips over four typings (x4, x0, x1/2,
+  a pair that cancels out, a status move where its type would read x0), that a
+  hit lands at the multiplier its button showed, no chips while a turn plays,
+  the silhouettes until the hit, white on the dark stage, the flicker speeding
+  up, the flash at the hit, the colour after, the sprites freed, and 2X. Eight
+  deliberate breaks were each caught (one only after the GHOST case was added).
+  All 87 host suites pass; 78 of 79 board shots are byte-identical, and the
+  79th is `battleanim`, which differs between two runs of the same build.
+
+**12l. Around the fight (2026-11-30).** Item F of the owner's list. Every
+step of a run cut to the next: a door tap jumped to the move grid, a catch
+was a screen that appeared, and the stage number changed in place.
+- **How it is driven:** the screen notices the run change phase
+  (`advFxObserve()`, from the render, once a fight's last turn has played) and
+  plays the step between. A guest sees what its host decided the same way.
+  Nothing is saved: a run resumed after a restart opens on its phase. A tap
+  finishes an intro or a catch and does nothing else; 2X halves them, solo.
+- **19, the intro** (0.7 s at the door, then 1.7 s): the door picked swings
+  open on its hinge onto the foe's lit shape while the other fades. The foe
+  drops in at half its size from behind the header, lands with a thump, and
+  grows to its full size as its aura grows and its HP bar fills. Then "A wild
+  X appeared!" (upstream's string) slides in where the moves will be, and the
+  moves come after it. Shields and the ghost bar wait until it has grown. The
+  final stage has no doors, so its intro starts at the drop.
+- **20, the catch** (2.65 s): a ball arcs in spinning, opens, and draws the
+  creature in as a white shape; it falls with a bounce, wobbles three times,
+  and clicks with a burst of stars and its button lit. SWAP / KEEP MINE only
+  then. A cue each for the opening, the landing, two more wobbles and the click.
+- **21, the stage** (0.9 s): the old STAGE n/5 slides up and fades as the new
+  one slides up into place, a ring leaves the header, and the hearts bump in
+  turn.
+- **22, the header:** the waiting boss silhouette is fitted by what it paints
+  (it drew about 20 px; now 54), and the final fight shows a red BOSS badge
+  with a crown where the silhouette was, left of 2X.
+- Tests: `advround_test` (new) plays each frame by frame: the door opening,
+  the drop, the landing, the growth, the banner before the moves, a tap that
+  finishes the intro and plays no turn, the catch's beats in order (creature
+  in, level fall, wobbles, burst, five cues, no choice until the click), a
+  tap that finishes the catch and answers nothing, the stage slide and bump,
+  2X, the final stage's intro with no door, the badge only there, and the
+  silhouette's height measured off the frame. Thirteen deliberate breaks were
+  each caught. `advscreen_test` and `raidscreen_test` now let the intro and
+  the catch play before their move taps and their "makes no sound" checks.
+  All 88 host suites pass; 78 of 79 board shots are byte-identical
+  (`battleanim` again). No phone screenshot changed: they are each a first
+  frame, and the `advfight` shot varies run to run with the aura's sparks.
+
+**12m. From the first run on the S24 (2026-12-01).** An easy run played
+through on the phone by adb showed everything 12h-12l added working, and three
+gaps:
+- **A fainted seat was back in colour at the doors**, MOTHIM at 0/113 drawn
+  like a healthy one. `advDrawTeam()` now draws it down as the fight does
+  (`advDownRow()`, fully slumped) until the next fight's revive.
+- **The banner dropped the form:** "A wild MEDICHAM appeared!" over a boss
+  whose row read MEDICHAM MEGA. It now uses the row's own name.
+- **The final boss was never caught on screen.** Beating it cut straight to
+  KEEP ONE, so the one catch that matters most was the only one with no ball.
+  A WON run now plays the same catch (throw, wobbles, click, its five cues) on
+  the boss before the list appears; a tap finishes it and picks nothing. A lost
+  or abandoned run goes straight to the list, as there is nothing to catch.
+- Tests: `advround_test` checks the seat drawn down at the doors (and nobody
+  while all stand), the banner naming a boss's form, the boss's whole catch
+  with no list until the click, the tap, and no catch on a lost run. Five
+  deliberate breaks were each caught. All 88 host suites pass; 78 of 79 board
+  shots byte-identical (`battleanim`, which gave three different images in
+  three runs of the unchanged build). The boss catch was checked on the S24.
 
 ### Settled in the second round (2026-11-20)
 

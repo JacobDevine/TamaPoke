@@ -203,6 +203,7 @@ static void plug() {
   gForkHost.raidEnd = endNet; gForkHost.deviceId = devId;
 }
 
+uint8_t uiAdvFx();
 int main() {
   gRegionArt = 0xFFFF;
   gfx->resize(466, H);
@@ -397,6 +398,8 @@ int main() {
   ck(gAdv.phase == ADV_DOOR && O.run.phase == ADV_DOOR, "a guest cannot pick the door");
   as([] { advPickDoor(1); });
   ck(stepUntil([] { return gAdv.phase == ADV_FIGHT; }, 100), "the host's door takes us in");
+  ck(stepUntil([] { return uiAdvFx() != 0; }, 100) && stepUntil([] { return !uiAdvFx(); }, 100),
+     "a guest sees the fight's intro too, and it ends");
 
   as([] { tanky(); });
   step(5);
