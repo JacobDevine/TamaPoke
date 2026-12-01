@@ -16137,6 +16137,47 @@ void drawPmdActM(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bool
 // The same, sized to a box of the caller's: the idle frame is scaled to about
 // fitH (at most maxS), and an action whose frame is larger shrinks to capH.
 // The scale drawPmdActFit() gives the idle frame for a fitH box.
+// ANDROID FORK: draws a sprite frame as drawPmdActFit() always has, a block of
+// s x s per pixel, but with its OUTLINE smoothed: Scale2x (EPX) applied only
+// where the creature meets the background. Each pixel is split into quadrants,
+// and a quadrant at a staircase step in the silhouette takes the outside's
+// value -- a corner sticking out is cut off, a notch is filled in. Inside the
+// outline nothing changes, so a face, its eye highlights and the shading are
+// the art's own pixels; full Scale2x/Scale3x reshaped those and looked wrong.
+// No colour is ever invented: a filled notch takes its neighbours' colour.
+// fill >= 0 paints every pixel that colour (a silhouette).
+static void forkDrawSmoothEdge(const uint8_t *fr, int w, int h, const uint16_t *pal,
+                               int x0, int y0, int s, int32_t fill) {
+  const uint8_t T = 0xFF;
+  auto at = [&](int r, int c) -> uint8_t {
+    return r >= 0 && r < h && c >= 0 && c < w ? fr[r * w + c] : T;
+  };
+  const int hl = s / 2, hr = s - hl;   // an odd s splits unevenly, never leaving a gap
+  for (int r = 0; r < h; r++)
+    for (int c = 0; c < w; c++) {
+      const uint8_t P = fr[r * w + c];
+      const uint8_t A = at(r - 1, c), B = at(r, c + 1), C = at(r, c - 1), D = at(r + 1, c);
+      // A quadrant changes only across the edge: the neighbour it would take
+      // must be background when P is not, or the other way round.
+      auto edge = [&](uint8_t n) { return (n == T) != (P == T); };
+      uint8_t q[4] = { P, P, P, P };   // top-left, top-right, bottom-left, bottom-right
+      if (C == A && C != D && A != B && edge(A)) q[0] = A;
+      if (A == B && A != C && B != D && edge(B)) q[1] = B;
+      if (D == C && D != B && C != A && edge(C)) q[2] = C;
+      if (B == D && B != A && D != C && edge(D)) q[3] = D;
+      const int x = x0 + c * s, y = y0 + r * s;
+      if (q[0] == P && q[1] == P && q[2] == P && q[3] == P) {
+        if (P != T) gfx->fillRect(x, y, s, s, fill >= 0 ? (uint16_t)fill : pal[P]);
+        continue;
+      }
+      for (int k = 0; k < 4; k++) {
+        if (q[k] == T) continue;
+        const bool right = k & 1, bottom = k & 2;
+        gfx->fillRect(right ? x + hl : x, bottom ? y + hl : y, right ? hr : hl, bottom ? hr : hl,
+                      fill >= 0 ? (uint16_t)fill : pal[q[k]]);
+      }
+    }
+}
 // ANDROID FORK: the first row an action paints in any frame. With a.base, the
 // rows a creature actually covers; the canvas above it is padding, and how much
 // differs by species, so the canvas height is no measure of the creature.
@@ -16219,6 +16260,9 @@ void drawPmdActFit(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bo
   // anclar por los pies (a.base), no por el alto del lienzo: asi las acciones
   // con padding distinto (Hurt, Eat...) quedan todas a la misma altura de suelo
   int x0 = cx - a.w * s / 2, y0 = groundY - (a.base ? a.base : a.h) * s;
+  if (forkFeatures()) {   // ANDROID FORK: a smoother silhouette (fork.h)
+    forkDrawSmoothEdge(fr, a.w, a.h, m.pal, x0, y0, s, sil ? (int32_t)INK_K : -1);
+  } else {
   for (int r = 0; r < a.h; r++) {
     const uint8_t *row = fr + r * a.w;
     for (int c = 0; c < a.w; c++) {
@@ -16226,6 +16270,7 @@ void drawPmdActFit(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bo
       if (idx == 0xFF) continue;
       gfx->fillRect(x0 + c * s, y0 + r * s, s, s, sil ? INK_K : m.pal[idx]);
     }
+  }
   }
   // ANDROID FORK: where this frame's head is, for an accessory (fork.h
   // section 14). Draws nothing; skipped on the board.
