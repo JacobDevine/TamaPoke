@@ -1399,7 +1399,10 @@ int8_t btlSwapWho = -1;        // 0 = your side, 1 = the foe's, -1 = nothing due
 uint8_t btlMenu = 0;
 #define BTL_LUNGE_MS 260
 #define BTL_HIT_MS 420
-char btlMsg[6][40];
+// ANDROID FORK: room for a whole turn's lines on the phone, which plays them
+// back; the board still stops at 6 (btlSay).
+#define BTL_MSG_MAX 12
+char btlMsg[BTL_MSG_MAX][40];
 uint8_t btlMsgCount = 0;   // queued lines; a tap shows the next
 // THE battle screen's geometry. The board's numbers are the square ones below;
 // on a phone's full-height canvas the grid grows to finger size and sits near
@@ -10146,12 +10149,12 @@ void evoPickTap(int16_t x, int16_t y) {
 // The full-height battle draws its backdrop at 3x (720 wide, so the sides crop)
 // and places it in the scene's height: a little sky above it, more ground below,
 // because your creature stands nearer the viewer than the foe.
-#define BTL_TALL_SC 3
-int btlBackTop() {
-  const int artH = 112 * BTL_TALL_SC;   // every backdrop is 240x112
-  const int spare = btlLayout().sceneBot - gInsetTop - artH;
-  return gInsetTop + (spare > 0 ? spare * 2 / 5 : spare);
-}
+// ANDROID FORK: at 4x from the top of the canvas. At 3x, centred, the strip
+// above the art was its top row's colour continued: a flat band of treeline
+// green or cave brown, never sky, since the art is cropped scenery.
+#define BTL_TALL_SC 4
+static int gBtlQx = 0;   // this frame's shake (btlQuake); 0 on the board
+int btlBackTop() { return uiCanvasTop(); }
 // The colour covering most of one row of a backdrop.
 static uint16_t backRowColor(const BackScene &b, int r) {
   uint8_t cnt[256] = {0};
@@ -10162,8 +10165,8 @@ static uint16_t backRowColor(const BackScene &b, int r) {
   return b.pal[best];
 }
 
-static void drawBack(const BackScene &b, int y0, int SC) {
-  int x0 = CX - (b.w * SC) / 2;
+static void drawBack(const BackScene &b, int y0, int SC, int dx = 0) {
+  int x0 = CX - (b.w * SC) / 2 + dx;   // ANDROID FORK: dx, the phone's shake
   for (int r = 0; r < b.h; r++) {
     const uint8_t *row = b.idx + (uint32_t)r * b.w;
     int c = 0;
@@ -10192,10 +10195,9 @@ static void drawBattleBack() {
   // above it and its bottom row's as ground below, down to the lower band.
   // One flat colour each -- stretching a row turns a star into a line.
   const int y0 = btlBackTop();
-  gfx->fillRect(0, uiCanvasTop(), 466, y0 - uiCanvasTop(), backRowColor(b, 0));
   const int y1 = y0 + b.h * BTL_TALL_SC;
   gfx->fillRect(0, y1, 466, btlLayout().sceneBot - y1, backRowColor(b, b.h - 1));
-  drawBack(b, y0, BTL_TALL_SC);
+  drawBack(b, y0, BTL_TALL_SC, gBtlQx);
 }
 
 // Streams a side's sprite if it is not already the one loaded. Called whenever
@@ -10218,12 +10220,236 @@ static void btlFreeSprites() {
   for (int i = 0; i < 2; i++) { btlPmd[i].unload(); btlPmdDex[i] = 0; btlPmdForm[i] = 0; }
 }
 
+// --- ANDROID FORK: the gym battle, played back (phone only) -----------------
+//
+// A turn resolves in ONE call (btlResolve), so everything the screen reads is
+// already the end of the turn. The board shows that at once -- both creatures
+// lunge together, both flinch together, both bars drain together -- and then
+// pages of text about a turn already over, a tap a line. The winning blow was
+// never seen at all: the win screen replaced the fight on the same call.
+//
+// The phone plays the turn back instead, as the adventure's fight does (12g).
+// Every line the battle says is tagged with an EVENT: what one action did,
+// with the state it left behind (btlNarrate's BtlEvScope), or, for a line said
+// anywhere else, a plain caption with the state at the moment it was said.
+// The screen shows one event at a time: its lines together as a caption, the
+// actor lunging, the hit landing about 0.3 s in (the target flinches, the bars
+// start to drain, the sound plays), a knocked-out creature sinking away. Then
+// the next event starts by itself. A tap finishes the event on screen. The
+// fight's last line (a loss, a run, a catch) waits for a tap, as before; a
+// gym win plays its winning turn and THEN shows the badge.
+//
+// The board never tags anything: every hook below answers "not mine" there,
+// and its tap-a-line queue runs unchanged.
+enum : uint8_t { BEV_SAY, BEV_ACT, BEV_CHIP };
+struct BtlEv {
+  uint8_t ser = 0, kind = BEV_SAY;
+  int8_t actor = -1, hurt = -1;    // 0 your side, 1 the foe's
+  uint16_t hp[2] = { 0, 0 };       // the state it leaves
+  uint8_t ail[2] = { 0, 0 };
+  bool sfx = false;                // its sound is log's (btlSfxFor), played at the hit
+  TurnLog log;
+};
+static BtlEv btlLineEv[BTL_MSG_MAX];   // beside btlMsg, line for line
+static BtlEv btlEvOpenE;
+static bool btlEvOpen = false;
+static uint8_t btlEvSer = 0;
+static uint32_t btlEvFrom = 0;         // when the event at the head started
+static bool btlEvHitDone = false;      // and whether its state has landed
+static bool btlWinDue = false;         // a gym win, shown once the turn has played
+static bool btlEndDue = false;         // the end's music and fanfare, likewise
+static uint16_t btlShowHp[2] = { 0, 0 };   // what the plates and sprites show
+static uint8_t btlShowAil[2] = { 0, 0 };
+static uint32_t btlKoAt[2] = { 0, 0 };     // when a knocked-out creature starts to sink
+#define BTL_EV_HIT_MS 300
+static float easeToward(float cur, float target, uint32_t dt, float tau);
+#define BTL_KO_DELAY_MS 600              // the bar drains first
+static void btlDoSwap();
+static void btlSfxFor(const TurnLog &lg);
+static void btlGhostBar(int x, int y, int w, const Combatant &c, uint8_t who);
+
+static bool btlPlayOn() { return uiPolishOn() && uiBattleTall(); }
+
+static void btlEvSnap(BtlEv &e) {
+  e.hp[0] = btlYou.hp; e.hp[1] = btlFoe.hp;
+  e.ail[0] = btlYou.ailment; e.ail[1] = btlFoe.ailment;
+}
+
+// btlSay(): line i is part of the open event, or a caption of its own.
+static void btlEvTag(uint8_t i) {
+  if (!btlPlayOn() || i >= BTL_MSG_MAX) return;
+  if (btlEvOpen) {
+    btlLineEv[i] = btlEvOpenE;
+  } else {
+    BtlEv e;
+    e.ser = ++btlEvSer;
+    btlEvSnap(e);
+    btlLineEv[i] = e;
+  }
+  if (i == 0) { btlEvFrom = millis(); btlEvHitDone = false; }   // nothing was playing
+}
+
+// One action as one event: opened before btlNarrate says anything, its state
+// taken then (battleAct has already run), closed when btlNarrate returns.
+struct BtlEvScope {
+  bool on = false;
+  BtlEvScope(const Combatant &actor, const Combatant &target, const TurnLog &lg) {
+    if (!btlPlayOn()) return;
+    on = true;
+    BtlEv &e = btlEvOpenE;
+    e = BtlEv();
+    e.ser = ++btlEvSer;
+    e.log = lg;
+    const int8_t a = &actor == &btlFoe ? 1 : 0, t = &target == &btlFoe ? 1 : 0;
+    e.kind = (&actor == &target) ? BEV_CHIP : BEV_ACT;
+    e.actor = a;
+    e.hurt = lg.hurtSelf ? a : t;
+    e.sfx = true;
+    btlEvSnap(e);
+    btlEvOpen = true;
+  }
+  ~BtlEvScope() { if (on) btlEvOpen = false; }
+  bool keepsSfx() const { return on; }   // played at the hit instead
+};
+
+// The end of a fight waits for the turn that ended it.
+static bool btlEvDeferEnd() {
+  if (!btlPlayOn() || !btlMsgCount) return false;
+  btlEndDue = true;
+  return true;
+}
+static bool btlEvDeferWin() {
+  if (!btlPlayOn() || !btlMsgCount) return false;
+  btlWinDue = true;
+  return true;
+}
+
+static uint8_t btlEvLines() {   // lines in the head event
+  uint8_t n = 1;
+  while (n < btlMsgCount && btlLineEv[n].ser == btlLineEv[0].ser) n++;
+  return n;
+}
+
+// When an event's state lands, and when the next starts (ms).
+static void btlEvTiming(const BtlEv &e, uint32_t *hit, uint32_t *dur) {
+  const uint8_t extra = btlEvLines() - 1;
+  if (e.kind == BEV_SAY) { *hit = 0; *dur = 1100; }
+  else if (e.kind == BEV_CHIP) { *hit = 150; *dur = 900; }
+  else if (!e.log.move || e.log.charged) { *hit = BTL_EV_HIT_MS; *dur = 1000; }
+  else { *hit = BTL_EV_HIT_MS; *dur = 1200; }
+  *dur += extra * 350;   // time to read what else it says
+  // a creature this event knocks out sinks away before the next one starts
+  for (int i = 0; i < 2; i++)
+    if (e.hp[i] == 0 && (btlEvHitDone ? btlKoAt[i] != 0 : btlShowHp[i] > 0)) {
+      const uint32_t end = *hit + BTL_KO_DELAY_MS + BTL_FAINT_MS + 200;
+      if (*dur < end) *dur = end;
+    }
+}
+
+static void btlEvApply(const BtlEv &e, bool sound) {
+  for (int i = 0; i < 2; i++) {
+    if (e.hp[i] == 0 && btlShowHp[i] > 0) btlKoAt[i] = btlEvFrom + (e.kind == BEV_SAY ? 0 : BTL_EV_HIT_MS) + BTL_KO_DELAY_MS;
+    btlShowHp[i] = e.hp[i];
+    btlShowAil[i] = e.ail[i];
+  }
+  if (sound && e.sfx) btlSfxFor(e.log);
+}
+
+// The fight's last line waits for a tap: there is nothing after it to go to.
+static bool btlEvHolds() {
+  return btlOver && !btlWinDue && btlEvLines() == btlMsgCount;
+}
+
+static void btlEvPop() {
+  const uint8_t n = btlEvLines();
+  for (uint8_t i = n; i < btlMsgCount; i++) {
+    memcpy(btlMsg[i - n], btlMsg[i], sizeof(btlMsg[0]));
+    btlLineEv[i - n] = btlLineEv[i];
+  }
+  btlMsgCount -= n;
+  btlEvHitDone = false;
+}
+
+// Nothing left to play: the replacement steps in, the badge is shown, and the
+// screen shows the fight as it really is.
+static void btlPlayDrained(uint32_t now) {
+  if (btlEndDue) {
+    btlEndDue = false;
+    audioMusic(btlWon ? MUS_VICTORY : MUS_NONE);
+    if (btlWon) sfxPlay(SFX_VICTORY);
+  }
+  if (btlWinDue) { btlWinDue = false; btlWinUntil = now + 60000; }
+}
+
+void btlPlayTick() {
+  if (!btlPlayOn() || !battleOpen) return;
+  const uint32_t now = millis();
+  for (int guard = 0; guard < BTL_MSG_MAX + 4; guard++) {
+    for (int i = 0; i < 2; i++) {   // alive for real: never sinking
+      const Combatant &c = i ? btlFoe : btlYou;
+      if (!c.fainted()) btlKoAt[i] = 0;
+    }
+    if (!btlMsgCount) {
+      if (btlSwapWho >= 0) { btlDoSwap(); if (btlMsgCount) btlEvFrom = now; continue; }
+      btlPlayDrained(now);
+      btlShowHp[0] = btlYou.hp; btlShowHp[1] = btlFoe.hp;
+      btlShowAil[0] = btlYou.ailment; btlShowAil[1] = btlFoe.ailment;
+      return;
+    }
+    const BtlEv &e = btlLineEv[0];
+    uint32_t hit, dur;
+    btlEvTiming(e, &hit, &dur);
+    const uint32_t el = now - btlEvFrom;
+    if (!btlEvHitDone && el >= hit) { btlEvApply(e, true); btlEvHitDone = true; }
+    if (el < dur || btlEvHolds()) return;
+    const uint32_t next = btlEvFrom + dur;
+    btlEvPop();
+    btlEvFrom = next;
+  }
+}
+
+// A tap while a turn plays finishes the event on screen. The last line of a
+// finished fight, and the menus, are the board's own taps.
+static bool btlPlayTap() {
+  if (!btlPlayOn() || btlWinUntil || !btlMsgCount) return false;
+  if (btlEvHolds()) {
+    if (!btlEvHitDone) { btlEvApply(btlLineEv[0], true); btlEvHitDone = true; }
+    btlMsgCount = 1;   // the board's tap below takes the last line and leaves
+    return false;
+  }
+  if (!btlEvHitDone) btlEvApply(btlLineEv[0], true);
+  btlEvPop();
+  btlEvFrom = millis();
+  btlPlayTick();
+  return true;
+}
+
+// A fight starts: both creatures step in, and nothing is left over from the last.
+static void btlPlayStart() {
+  if (!btlPlayOn()) return;
+  btlEvOpen = btlWinDue = btlEndDue = false;
+  btlKoAt[0] = btlKoAt[1] = 0;
+  btlShowHp[0] = btlYou.hp; btlShowHp[1] = btlFoe.hp;
+  btlShowAil[0] = btlYou.ailment; btlShowAil[1] = btlFoe.ailment;
+  const uint32_t now = millis();
+  btlEnterUntil[1] = now + BTL_ENTER_MS * 8 / 5;   // the foe first, then you
+  btlEnterUntil[0] = now + BTL_ENTER_MS * 12 / 5;
+}
+
+// The HP the bars ease toward (uiBtlEaseSmooth).
+uint16_t btlShowHpOf(uint8_t who) {
+  if (!btlPlayOn() || !btlMsgCount) return who ? btlFoe.hp : btlYou.hp;
+  return btlShowHp[who & 1];
+}
+// --- end ANDROID FORK --------------------------------------------------------
+
 static void btlSay(const char *fmt, ...) {
-  if (btlMsgCount >= 6) return;
+  if (btlMsgCount >= (uiPolishOn() ? BTL_MSG_MAX : 6)) return;   // ANDROID FORK: the phone's turn is longer
   va_list ap;
   va_start(ap, fmt);
   vsnprintf(btlMsg[btlMsgCount], sizeof(btlMsg[0]), fmt, ap);
   va_end(ap);
+  btlEvTag(btlMsgCount);   // ANDROID FORK: what the line shows; nothing on the board
   btlMsgCount++;
 }
 
@@ -10244,7 +10470,8 @@ static void btlSfxFor(const TurnLog &lg) {
 
 static void btlNarrate(const Combatant &actor, const Combatant &target, const TurnLog &lg) {
   if (lg.skipped) return;
-  btlSfxFor(lg);
+  BtlEvScope ev(actor, target, lg);   // ANDROID FORK: the phone plays this back as one event
+  if (!ev.keepsSfx()) btlSfxFor(lg);
   if (lg.hurtSelf) { btlSay(T(S_BTL_HURTSELF)); return; }
   if (lg.charged) { btlSay(T(S_BTL_USED), actor.name, moveName(lg.move)); return; }
   if (lg.move) btlSay(T(S_BTL_USED), actor.name, moveName(lg.move));
@@ -10350,6 +10577,7 @@ void startLinkBattle() {
   btlSyncSprite(0, btlYou);
   btlSyncSprite(1, btlFoe);
   audioMusic(MUS_BATTLE);
+  btlPlayStart();   // ANDROID FORK: both step in; nothing on the board
   battleOpen = true;
 }
 
@@ -10384,6 +10612,7 @@ void startTrainerBattle(uint8_t idx, bool hard) {
   btlSyncSprite(0, btlYou);
   btlSyncSprite(1, btlFoe);
   audioMusic(MUS_BATTLE);
+  btlPlayStart();   // ANDROID FORK: both step in; nothing on the board
   btlLungeUntil[0] = btlLungeUntil[1] = 0;
   btlHitUntil[0] = btlHitUntil[1] = 0;
   battleOpen = true;
@@ -10422,6 +10651,7 @@ void startBattle(int16_t dex, uint8_t lvl) {
   btlSyncSprite(0, btlYou);
   btlSyncSprite(1, btlFoe);
   audioMusic(MUS_BATTLE);
+  btlPlayStart();   // ANDROID FORK: both step in; nothing on the board
   btlLungeUntil[0] = btlLungeUntil[1] = 0;
   btlHitUntil[0] = btlHitUntil[1] = 0;
   battleOpen = true;
@@ -10769,8 +10999,10 @@ static void btlResolve(uint8_t yourMove) {
       uint8_t amt = (btlHard ? 6 + random(5) : 3 + random(3)) + btlTrainer / 3;
       btlTrainGain = pet.rewardTraining(amt, btlTrainWhich);
     }
-    audioMusic(btlWon ? MUS_VICTORY : MUS_NONE);
-    if (btlWon) sfxPlay(SFX_VICTORY);
+    if (!btlEvDeferEnd()) {   // ANDROID FORK: the phone plays these once the turn has played
+      audioMusic(btlWon ? MUS_VICTORY : MUS_NONE);
+      if (btlWon) sfxPlay(SFX_VICTORY);
+    }
     // Tell the peer before anything else: if we stop here without sending, the
     // other device sits on a battle that will never take another turn.
     if (btlLink && btlLinkHost) lan.sendEnd(btlWon);
@@ -10789,7 +11021,12 @@ static void btlResolve(uint8_t yourMove) {
       if (btlCoinGain) btlSay(FT(FS_GOT_COINS), (unsigned long)btlCoinGain);
       return;
     }
-    if (btlWon && btlTrainer >= 0) { btlWinUntil = millis() + 60000; return; }
+    if (btlWon && btlTrainer >= 0) {
+      // ANDROID FORK: on the phone the winning turn plays first (btlPlayTick).
+      if (btlEvDeferWin()) return;
+      btlWinUntil = millis() + 60000;
+      return;
+    }
     btlSay("%s", T(S_BTL_LOSE));
   }
 }
@@ -10827,6 +11064,7 @@ static void btlSide(int tx, int ty, int sx, int sy, const Combatant &c, uint8_t 
   gfx->setCursor(tx, ty + row2);
   gfx->print("HP");
   btlHpBar(tx + lab, ty + row2 - 2, pw - 18 - lab, c, btlHpShown[who]);
+  btlGhostBar(tx + lab, ty + row2 - 2, pw - 18 - lab, c, who);   // ANDROID FORK: nothing on the board
   if (who == 0) {                 // your own numbers, as the games do
     char hp[16];
     snprintf(hp, sizeof(hp), "%u/%u", btlHpShown[who], c.maxHp);
@@ -10841,6 +11079,7 @@ static void btlSide(int tx, int ty, int sx, int sy, const Combatant &c, uint8_t 
     gfx->setCursor(tx + lab, ty + row3);
     gfx->print(T(AIL_STR[c.ailment]));
   }
+  if (btlPlayOn()) return;   // ANDROID FORK: the phone draws its creatures itself (btlPhoneMon)
   // a platform under each creature, so they stand in the scene rather than
   // floating over it
   uint32_t now = millis();
@@ -10890,6 +11129,313 @@ static void btlSide(int tx, int ty, int sx, int sy, const Combatant &c, uint8_t 
   if (now < btlHitUntil[who]) flash = ((btlHitUntil[who] - now) / 60) % 2 == 0;
   drawThumb(th, sx + ox, sy + oy, tall ? 4 : 3, flash);
 }
+
+// --- ANDROID FORK: the phone's fight, drawn ------------------------------------
+//
+// What the turn played back (btlPlayTick) looks like. The creatures are sized
+// by their line, as on the pet screen, the foe smaller because it stands
+// further off; they slide in from the sides when a fight starts. An attacker
+// lunges at its target and lands at the hit, in its PMD attack frames when it
+// has them; the one hit flashes white and shakes in its hurt frames, with a
+// burst in the move's type colour where it lands (a special move fires a beam
+// across first), and a super-effective hit or a critical shakes the scene. A
+// miss is dodged; a status move sparkles on whoever it changes; burn and
+// poison bubble up off the creature they chip. Bars keep a pale ghost of what
+// a hit took, which holds a moment and then follows. A knocked-out creature
+// goes dark and sinks away.
+
+static int btlMonCx[2] = { 0, 0 }, btlMonCy[2] = { 0, 0 };   // last drawn, for the effects
+static bool btlMonDrawn[2] = { false, false };              // and whether it was (btlplay_test)
+
+// The head event, if a resolved action is on screen, and how far into it.
+static const BtlEv *btlHeadAct(uint32_t now, uint32_t *el, uint32_t *hit) {
+  if (!btlPlayOn() || !btlMsgCount) return nullptr;
+  const BtlEv &e = btlLineEv[0];
+  if (e.kind == BEV_SAY) return nullptr;
+  uint32_t dur;
+  btlEvTiming(e, hit, &dur);
+  *el = now - btlEvFrom;
+  return &e;
+}
+
+static int btlQuake(uint32_t now) {
+  uint32_t el, hit;
+  const BtlEv *e = btlHeadAct(now, &el, &hit);
+  if (!e || e->kind != BEV_ACT || !e->log.damage || e->log.missed || e->log.immune) return 0;
+  if (!(e->log.effPct > 100 || e->log.crit) || el < hit || el >= hit + 320) return 0;
+  return (((el - hit) / 35) % 2 ? 1 : -1) * (int)(8 * (320 - (el - hit)) / 320);
+}
+
+static void btlPhoneMon(uint8_t who, int cx, int feet, int fitH, uint32_t now) {
+  const Combatant &c = who ? btlFoe : btlYou;
+  btlMonDrawn[who] = false;
+  int dx = gBtlQx, dy = 0;
+  uint8_t act = PMD_IDLE;
+  uint32_t t = now;
+  bool flash = false, dark = false;
+  // steps in from its own side: the foe from the right, you from the left
+  if (now < btlEnterUntil[who]) {
+    const uint32_t left = btlEnterUntil[who] - now;
+    const int p = left > BTL_ENTER_MS ? 100 : (int)(left * 100 / BTL_ENTER_MS);
+    dx += (who ? 1 : -1) * 330 * p * p / 10000;
+  }
+  if (btlKoAt[who] && now >= btlKoAt[who]) {   // goes dark, and sinks away
+    const uint32_t k = now - btlKoAt[who];
+    if (k >= BTL_FAINT_MS) return;   // gone, until its replacement steps in
+    dy += (int)(k * 90 / BTL_FAINT_MS);
+    dark = k > BTL_FAINT_MS / 4;
+  }
+  uint32_t el, hit;
+  if (const BtlEv *e = btlHeadAct(now, &el, &hit)) {
+    const TurnLog &l = e->log;
+    if (e->kind == BEV_ACT && e->actor == (int8_t)who && l.move && !l.hurtSelf && el < hit + 140) {
+      const int amt = el < hit ? (int)(el * 36 / hit) : (int)((hit + 140 - el) * 36 / 140);
+      dx += who ? -amt : amt;            // you lunge up and right, the foe down and left
+      dy += who ? amt / 2 : -amt / 2;
+      if (btlPmd[who].has(PMD_ATTACK)) { act = PMD_ATTACK; t = el; }
+    }
+    const bool struck = l.damage && !l.missed && !l.immune;
+    if (e->hurt == (int8_t)who && struck && el >= hit && el < hit + BTL_HIT_MS) {
+      const uint32_t k = el - hit;
+      dx += ((k / 45) % 2 ? 1 : -1) * (int)(6 * (BTL_HIT_MS - k) / BTL_HIT_MS);
+      if (btlPmd[who].has(PMD_HURT)) { act = PMD_HURT; t = k; }
+      flash = k < 70;
+    }
+    if (e->kind == BEV_ACT && e->hurt == (int8_t)who && l.missed && el + 60 >= hit && el < hit + 240) {
+      const float a = (float)(el + 60 - hit) / 300.0f * 3.14159f;   // a sidestep, and back
+      dx += (who ? 1 : -1) * (int)(30 * sinf(a));
+    }
+  }
+  btlMonDrawn[who] = true;
+  PmdMon &m = btlPmd[who];
+  if (m.loaded && m.has(PMD_IDLE)) {
+    gFitLine = true;   // sized by its line, as on the pet screen
+    const uint8_t s = pmdFitScale(m, 6, fitH);
+    const int span = pmdActSpan(m.acts[PMD_IDLE]) * s;
+    btlMonCx[who] = cx + dx;
+    btlMonCy[who] = feet + dy - span / 2;
+    if (flash || dark || act == PMD_IDLE) {
+      gPmdSilCol = flash ? UI_WHITE : dark ? C565(0x30, 0x30, 0x38) : -1;
+      drawPmdActFit(m, PMD_IDLE, cx + dx, feet + dy, t, true, flash || dark, 6, fitH, 4000);
+      gPmdSilCol = -1;
+    } else {
+      // An attack or hurt frame, anchored by what it paints: PMD moves the
+      // creature about inside a bigger canvas for those, as the boss found.
+      const int was = advBossTopY;
+      advBossFrame(m, act, cx + dx, feet + dy, t, s);
+      advBossTopY = was;
+    }
+    gFitLine = false;
+    return;
+  }
+  const uint8_t *th = thumbs.get(c.dex);   // no sprite: the flat thumbnail
+  btlMonCx[who] = cx + dx;
+  btlMonCy[who] = feet + dy - fitH / 3;
+  if (th) drawThumbFit(th, cx + dx, feet + dy - fitH / 3, fitH * 2 / 3,
+                       flash ? (int32_t)UI_WHITE : dark ? (int32_t)C565(0x30, 0x30, 0x38) : -1);
+}
+
+static void btlStar(int x, int y, int r, uint16_t col) {
+  if (r < 1) return;
+  gfx->fillRect(x - r, y - 1, 2 * r + 1, 3, col);
+  gfx->fillRect(x - 1, y - r, 3, 2 * r + 1, col);
+}
+
+static void btlThickLine(int x0, int y0, int x1, int y1, int w, uint16_t col) {
+  const float dx = (float)(x1 - x0), dy = (float)(y1 - y0);
+  const float len = sqrtf(dx * dx + dy * dy);
+  if (len < 1) return;
+  const float nx = -dy / len, ny = dx / len;
+  for (int k = -w / 2; k <= w / 2; k++)
+    gfx->drawLine(x0 + (int)(nx * k), y0 + (int)(ny * k), x1 + (int)(nx * k), y1 + (int)(ny * k), col);
+}
+
+static void btlPhoneFx(uint32_t now) {
+  uint32_t el, hit;
+  const BtlEv *e = btlHeadAct(now, &el, &hit);
+  if (!e || e->hurt < 0) return;
+  const TurnLog &l = e->log;
+  const int tx = btlMonCx[e->hurt], ty = btlMonCy[e->hurt];
+  if (e->kind == BEV_CHIP) {   // burn and poison bubble up off it
+    if (el < hit || el >= hit + 700) return;
+    const uint32_t k = el - hit;
+    const uint16_t col = btlShowAil[e->hurt] == AIL_BURN ? C565(0xff, 0x80, 0x30) : C565(0xb0, 0x50, 0xd0);
+    for (int i = 0; i < 5; i++) {
+      const int x = tx - 40 + i * 20, y = ty + 20 - (int)(k * (60 + i * 9) / 700);
+      gfx->fillCircle(x, y, 7 - (int)(k * 5 / 700), col);
+    }
+    return;
+  }
+  if (!l.move || l.move >= MOVE_COUNT || l.hurtSelf || l.charged) return;
+  const MoveEntry &mv = MOVE_TBL[l.move];
+  const uint16_t col = typeColor(mv.type);
+  const int ax = btlMonCx[e->actor], ay = btlMonCy[e->actor];
+  const bool lands = !l.missed && !l.immune;
+  if (mv.cat == MC_SPEC && lands && el + 150 >= hit && el < hit + 80) {   // a beam across first
+    const float head = el >= hit ? 1.0f : (float)(el + 150 - hit) / 150.0f;
+    const float tail = el <= hit ? 0.0f : (float)(el - hit) / 80.0f;
+    const int x0 = ax + (int)((tx - ax) * tail), y0 = ay + (int)((ty - ay) * tail);
+    const int x1 = ax + (int)((tx - ax) * head), y1 = ay + (int)((ty - ay) * head);
+    btlThickLine(x0, y0, x1, y1, 14, col);
+    btlThickLine(x0, y0, x1, y1, 4, UI_WHITE);
+  }
+  if (l.damage && lands && el >= hit && el < hit + 380) {   // the burst where it lands
+    const uint32_t k = el - hit;
+    const int r = 22 + (int)(k * 80 / 380);
+    for (int w = 0; w < (l.effPct > 100 ? 5 : 3); w++) gfx->drawCircle(tx, ty, r - w, col);
+    const float spin = k / 380.0f * 0.6f;
+    for (int i = 0; i < 8; i++) {
+      const float a = i * 0.7854f + 0.39f + spin;
+      const int r0 = r * 6 / 10, r1 = r + 10;
+      btlThickLine(tx + (int)(cosf(a) * r0), ty + (int)(sinf(a) * r0),
+                   tx + (int)(cosf(a) * r1), ty + (int)(sinf(a) * r1), 4, i % 2 ? UI_WHITE : col);
+    }
+    if (l.crit) btlStar(tx, ty, 26 - (int)(k * 20 / 380), UI_WHITE);
+  }
+  if (mv.cat == MC_STATUS && !l.missed && el >= hit && el < hit + 700) {   // sparkles on who it changes
+    const uint32_t k = el - hit;
+    const uint8_t on = mv.target == TG_SELF ? e->actor : e->hurt;
+    const int cx = btlMonCx[on], cy = btlMonCy[on];
+    for (int i = 0; i < 6; i++) {
+      const float a = i * 1.0472f + k / 700.0f * 1.6f;
+      btlStar(cx + (int)(cosf(a) * 56), cy + (int)(sinf(a) * 40) - (int)(k * 30 / 700),
+              7 - (int)(k * 5 / 700), i % 2 ? UI_WHITE : col);
+    }
+  }
+}
+
+// The pale ghost of what a hit took: it holds, then follows the bar down.
+static void btlGhostBar(int x, int y, int w, const Combatant &c, uint8_t who) {
+  if (!btlPlayOn() || !c.maxHp) return;
+  static float ghost[2] = { 0, 0 };
+  static uint32_t heldAt[2] = { 0, 0 }, last[2] = { 0, 0 };
+  const uint32_t now = millis();
+  const uint32_t dt = now - last[who] > 200 ? 16 : now - last[who];
+  last[who] = now;
+  const float shown = btlHpShown[who];
+  if (shown >= ghost[who] || ghost[who] > c.maxHp) { ghost[who] = shown; heldAt[who] = now; return; }
+  if (now - heldAt[who] > 450) ghost[who] = easeToward(ghost[who], shown, dt, 120.0f);
+  const int f0 = (int)((w - 4) * shown / c.maxHp), f1 = (int)((w - 4) * ghost[who] / c.maxHp);
+  if (f1 > f0) gfx->fillRect(x + 2 + f0, y + 2, f1 - f0, 10, C565(0xff, 0xd8, 0xa0));
+}
+
+// The trainer's team as balls under its plate: who is left to come.
+static void btlFoePips(int x, int y) {
+  uint8_t n = 0;
+  if (btlTrainer >= 0 && !btlWild) n = BTL_TRAINERS[btlTrainer].count;
+  else if (btlLink) n = btlFoeSquadN;
+  if (n < 2) return;
+  for (uint8_t i = 0; i < n; i++) {
+    const int cx = x + 9 + i * 22;
+    const bool down = i < btlFoeAt || (i == btlFoeAt && btlShowHp[1] == 0) ||
+                      (btlLink && i < btlFoeSquadN && i != btlFoeAt && btlFoeSquad[i].fainted());
+    gfx->fillCircle(cx, y, 8, down ? UI_TRACK : UI_WHITE);
+    if (!down)
+      for (int dy = -8; dy < 0; dy++) {
+        const int hw = (int)sqrtf((float)(64 - dy * dy));
+        gfx->drawFastHLine(cx - hw, y + dy, 2 * hw + 1, UI_BAR_BAD);
+      }
+    gfx->drawFastHLine(cx - 8, y, 17, UI_INK);
+    gfx->drawCircle(cx, y, 8, down ? 0x8410 : UI_INK);
+    gfx->fillCircle(cx, y, 2, UI_WHITE);
+    gfx->drawCircle(cx, y, 2, UI_INK);
+  }
+}
+
+// The caption: every line of the event on screen, as large as they fit.
+static void btlPhoneCaption() {
+  const int x = BTL_GRID_X, y = BTL_GRID_Y, w = BTL_GRID_W, h = BTL_GRID_H;
+  gfx->fillRoundRect(x, y, w, h, 12, UI_WHITE);
+  gfx->drawRoundRect(x, y, w, h, 12, UI_INK);
+  const uint8_t n = btlEvLines();
+  const bool hold = btlEvHolds();
+  char wrapped[12][40];
+  int lines = 0, ts = 3;
+  for (; ts >= 2; ts--) {
+    const int cols = (w - 36) / (6 * ts), pitch = ts * 8 + 10;
+    lines = 0;
+    for (uint8_t i = 0; i < n && lines < 12; i++) {
+      const char *p = btlMsg[i];
+      while (*p && lines < 12) {
+        while (*p == ' ') p++;
+        int take = (int)strlen(p);
+        if (take > cols) {
+          take = cols;
+          int word = take;
+          while (word > 0 && p[word] != ' ') word--;
+          if (word > 0) take = word;
+        }
+        memcpy(wrapped[lines], p, take);
+        wrapped[lines][take] = 0;
+        p += take;
+        lines++;
+      }
+    }
+    if (lines * pitch <= h - (hold ? 44 : 24) || ts == 2) break;
+  }
+  const int pitch = ts * 8 + 10;
+  int y0 = y + (h - (hold ? 20 : 0) - lines * pitch) / 2 + 5;
+  gfx->setTextColor(UI_INK);
+  gfx->setTextSize(ts);
+  for (int i = 0; i < lines; i++) {
+    gfx->setCursor(CX - (int)strlen(wrapped[i]) * 3 * ts, y0 + i * pitch);
+    gfx->print(wrapped[i]);
+  }
+  if (hold) {   // the one line that waits for you
+    gfx->setTextColor(UI_INK_SOFT);
+    gfx->setTextSize(2);
+    const char *tp = "tap...";
+    gfx->setCursor(CX - (int)strlen(tp) * 6, y + h - 28);
+    gfx->print(tp);
+  }
+}
+
+// Your squad under the grid, as the creatures themselves: dark when down,
+// the one fighting on a lit tile.
+static void btlPhoneSquadRow() {
+  const int cy = BTL_BACK_Y + BTL_BACK_H / 2, pitch = 68, box = 48;
+  int x = CX - (btlSquadN - 1) * pitch / 2;
+  for (uint8_t i = 0; i < btlSquadN; i++, x += pitch) {
+    const Combatant &m = (i == btlSquadAt) ? btlYou : btlSquad[i];
+    const bool down = (i == btlSquadAt) ? btlShowHp[0] == 0 && btlMsgCount : m.fainted();
+    if (i == btlSquadAt) {
+      gfx->fillRoundRect(x - 30, cy - 30, 60, 60, 12, UI_TRACK);
+      gfx->drawRoundRect(x - 30, cy - 30, 60, 60, 12, UI_INK);
+    }
+    const uint8_t *th = thumbs.get(m.dex);
+    if (th) drawThumbFit(th, x, cy, box, down ? (int32_t)0xA514 : -1);
+    else gfx->fillCircle(x, cy, 11, down ? UI_TRACK : UI_BAR_OK);
+  }
+}
+
+// What btlplay_test reads, rather than re-deriving the playback's rules.
+uint8_t uiBtlEvLines() { return btlPlayOn() && btlMsgCount ? btlEvLines() : 0; }
+bool uiBtlEvHolds() { return btlPlayOn() && btlMsgCount && btlEvHolds(); }
+int uiBtlQuake() { return btlQuake(millis()); }
+bool uiBtlMonDrawn(uint8_t who) { return btlMonDrawn[who & 1]; }
+int uiBtlEvActor() { return btlPlayOn() && btlMsgCount && btlLineEv[0].kind == BEV_ACT ? btlLineEv[0].actor : -1; }
+
+// The scene above the grid: both creatures, what hits them, both plates.
+static void btlPhoneScene(const BtlLayout &BL) {
+  const uint32_t now = millis();
+  const int top = btlBackTop();
+  // the foe a little past the middle of the scene, on the art's ground; you
+  // at the front, nearer the viewer and larger
+  const int foeFeet = top + (BL.sceneBot - top) * 57 / 100, youFeet = BL.sceneBot - 34;
+  btlPhoneMon(1, 334, foeFeet, 170, now);
+  btlPhoneMon(0, 128, youFeet, 210, now);
+  btlPhoneFx(now);
+  Combatant sf = btlFoe, sy = btlYou;   // the plates read the turn as played so far
+  if (btlMsgCount) {
+    sf.hp = btlShowHp[1]; sf.ailment = btlShowAil[1];
+    sy.hp = btlShowHp[0]; sy.ailment = btlShowAil[0];
+  }
+  const int foeTy = gInsetTop + 26;
+  btlSide(28, foeTy, 0, 0, sf, 1);
+  btlFoePips(28, foeTy - 8 + (sf.ailment != AIL_NONE ? 74 : 50) + 16);
+  btlSide(466 - 20 - 270 + 8, BL.sceneBot - 74 - 12 + 8, 0, 0, sy, 0);
+}
+// --- end ANDROID FORK --------------------------------------------------------
 
 // Bars drain rather than snap: a hit that removes half your health should be
 // visible as it happens, not as a value that was already different.
@@ -11036,8 +11582,10 @@ static void drawBtlSquadRow() {
 }
 
 void renderBattle() {
+  btlPlayTick();   // ANDROID FORK: the turn on the phone moves on by the clock
   if (btlWinUntil) { renderWin(); return; }
   btlEaseBars();
+  gBtlQx = btlPlayOn() ? btlQuake(millis()) : 0;   // ANDROID FORK: 0 on the board
   // black behind the round bezel; on a rectangle the bands are on show
   gfx->fillScreen(gPanelRound ? RGB565_BLACK : UI_BG_DAY);
   drawBattleBack();
@@ -11052,13 +11600,8 @@ void renderBattle() {
     btlSide(82, 82, 300, 40, btlFoe, 1);    // foe reads top-left, sprite top-right
     btlSide(250, 190, 76, 168, btlYou, 0);  // you read bottom-right, sprite bottom-left
   } else {
-    // The same arrangement with room: the foe stands on the art (its feet at
-    // the row they occupy on the board), you on the ground nearer the viewer.
-    // btlSide() takes a sprite's corner; its feet are 24 right and 78 down.
-    const int top = btlBackTop();
-    const int foeFeet = top + 44 * BTL_TALL_SC, youFeet = BL.sceneBot - 36;
-    btlSide(28, (gInsetTop > top ? gInsetTop : top) + 24, 340 - 24, foeFeet - 78, btlFoe, 1);
-    btlSide(466 - 20 - 270 + 8, BL.sceneBot - 74 - 12 + 8, 120 - 24, youFeet - 78, btlYou, 0);
+    // ANDROID FORK: the phone's scene, played back (btlPhoneScene).
+    btlPhoneScene(BL);
   }
 
   // Waiting on the other device. Without this the screen is identical to the
@@ -11075,6 +11618,8 @@ void renderBattle() {
     const char *w = T(S_LAN_WAITFOE);
     gfx->setCursor(CX - (int)strlen(w) * 6, BTL_GRID_Y + BTL_GRID_H / 2 - 10);
     gfx->print(w);
+  } else if (btlMsgCount && btlPlayOn()) {   // ANDROID FORK: the whole event, large
+    btlPhoneCaption();
   } else if (btlMsgCount) {            // narration takes over the menu area
     gfx->fillRoundRect(BTL_GRID_X, BTL_GRID_Y, BTL_GRID_W, BTL_GRID_H, 12, UI_WHITE);
     gfx->drawRoundRect(BTL_GRID_X, BTL_GRID_Y, BTL_GRID_W, BTL_GRID_H, 12, UI_INK);
@@ -11211,7 +11756,10 @@ void renderBattle() {
     }
   }
   // the strip under the grid holds BACK on the sub-menus and the squad otherwise
-  if (uiBattleTall() && (lanWait || btlMsgCount || btlMenu == 0)) drawBtlSquadRow();
+  if (uiBattleTall() && (lanWait || btlMsgCount || btlMenu == 0)) {
+    if (btlPlayOn()) btlPhoneSquadRow();   // ANDROID FORK: the creatures, not dots
+    else drawBtlSquadRow();
+  }
   if (btlMenu == 3) uiDrawRimBar();   // the bag pages: say so, as every list does
   gfx->flush();
 }
@@ -11358,6 +11906,7 @@ static void btlRun() {
 }
 
 void battleTap(int16_t x, int16_t y) {
+  if (btlPlayTap()) return;   // ANDROID FORK: a tap finishes the event on screen
   if (btlWinUntil) {          // dismiss the win screen and leave the fight
     btlWinUntil = 0;
     btlFreeSprites();
@@ -14876,6 +15425,7 @@ bool startWildBattle(uint8_t region, bool hard) {
   btlSyncSprite(0, btlYou);
   btlSyncSprite(1, btlFoe);
   audioMusic(MUS_BATTLE);
+  btlPlayStart();   // ANDROID FORK: both step in; nothing on the board
   btlLungeUntil[0] = btlLungeUntil[1] = 0;
   btlHitUntil[0] = btlHitUntil[1] = 0;
   battleOpen = true;
@@ -18510,6 +19060,7 @@ float uiWalkStep(uint32_t now) {
 
 // The battle's HP bars by the clock. Anything else that sets btlHpShown (a new
 // fight, a switch) snaps the bar, so a value that changed under us is adopted.
+uint16_t btlShowHpOf(uint8_t who);
 bool uiBtlEaseSmooth() {
   if (!uiPolishOn()) return false;
   static float f[2];
@@ -18519,7 +19070,7 @@ bool uiBtlEaseSmooth() {
   uint32_t dt = now - last;
   last = now;
   if (dt > 200) dt = 100;
-  const uint16_t real[2] = { btlYou.hp, btlFoe.hp };
+  const uint16_t real[2] = { btlShowHpOf(0), btlShowHpOf(1) };   // the turn as played back so far
   for (int i = 0; i < 2; i++) {
     if (btlHpShown[i] != mine[i]) f[i] = btlHpShown[i];
     f[i] = easeToward(f[i], real[i], dt, BTL_EASE_TAU_MS);

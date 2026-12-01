@@ -194,6 +194,77 @@ false on the round board, so every board shot stays byte-identical.
 clock paused: it renders the same half second at 60 and at 10 fps and checks
 the walk and the HP drain cover the same ground.
 
+## The fight, played back
+
+The gym, wild and LAN fights on the phone play each turn back instead of
+jumping to its end. Firmware, at the battle code in `TamaPoke.ino`, all of it
+behind `btlPlayOn()` (the phone's tall canvas), so the board keeps its
+tap-a-line queue and every board shot stays byte-identical.
+
+**Why.** A turn resolves in one call (`btlResolve()`), so everything the
+screen read was already the end of it: both creatures lunged together, both
+flinched together, both bars drained together, and then the story followed
+as a tap a line about a turn already over. A gym's winning blow was never
+seen: the badge screen replaced the fight on the same call. The adventure's
+fight had the same fault and was fixed the same way (FEATURES_PLAN 12g).
+
+**How.** Every line `btlSay()` adds carries an event beside it
+(`btlLineEv[]`). `btlNarrate()` opens one per action (`BtlEvScope`) holding
+the `TurnLog` and the HP and ailments it left behind; any other line is a
+caption of its own with the state when it was said. `btlPlayTick()` shows one
+event at a time from the fight as last drawn: its lines together as one
+caption (size 3 when they fit), the state landing at the hit, 0.3 s in, then
+the next event by itself. The bars ease toward that shown state
+(`btlShowHpOf()`), not the real one. The board's queue holds 6 lines; the
+phone's 12, since a whole turn is queued at once.
+
+- **Timing.** An action 1.2 s, a burn or poison chip 0.9 s, a plain line
+  1.1 s; 0.35 s more for each extra line. An event that knocks a creature out
+  lasts until it has sunk (0.6 s for the bar, 0.7 s to sink).
+- **A tap** finishes the event on screen (its state lands) and starts the
+  next. The fight's last line (a loss, a run, a catch, a wild win's drops)
+  waits for a tap and says so; that tap leaves, as on the board.
+- **The end waits for the turn.** A gym win sets the badge screen only once
+  the winning turn has played (`btlEvDeferWin()`); the victory music and
+  fanfare likewise (`btlEvDeferEnd()`). A replacement steps in by itself once
+  the knockout has played, rather than on the tap that dismissed it.
+- **Sound** plays at each hit, not on the tap: `btlNarrate()` hands its cue to
+  the event, and the same `btlSfxFor()` picks it.
+
+What it looks like (`btlPhoneScene()`):
+
+- **The scene.** The backdrop at 4x from the top of the canvas, its bottom row
+  continued as ground. It used to be 3x and centred, with its top row's colour
+  above it: a flat band of treeline green or cave brown, never sky, since the
+  art is cropped scenery.
+- **The creatures** are sized by their line as on the pet screen (`gFitLine`),
+  the foe in a 170 px box past the middle of the scene, you in a 210 px box at
+  the front. They slide in from their own sides when a fight starts.
+- **An action:** the attacker lunges and lands at the hit, in its PMD attack
+  frames, anchored by what each frame paints (`advBossFrame()`, as the boss
+  needed). The one hit flashes white and shakes in its hurt frames; a burst in
+  the move's type colour opens where it lands, and a special move fires a beam
+  across first. A super-effective hit or a critical shakes the whole scene. A
+  miss is sidestepped. A status move sparkles round whoever it changes; burn
+  and poison bubble off the creature they chip.
+- **A knockout** goes dark and sinks away; its replacement slides in.
+- **The plates** read the shown state, and the HP bar keeps a pale ghost of
+  what a hit took, which holds 0.45 s and then follows.
+- **The trainer's team** shows as balls under the foe's plate, dark once down.
+  Your squad under the grid is the creatures themselves, dark once down, the
+  one fighting on a lit tile (the dots it replaces read as a stray button).
+
+A LAN guest receives only the turn's end state (`LinkResult`), so its lines
+play as captions with that state rather than action by action.
+
+`btlplay_test` drives it through the real sketch at 466x1010 with the clock
+paused: nothing lands before its hit, the second action waits for the first,
+the sound comes at the hit, it moves on without a tap, a tap finishes one
+event, the knockout sinks before the replacement steps in, the winning turn
+plays before the badge, a super-effective hit shakes and a neutral one does
+not, a loss waits for its tap, and at 466x466 the board still shows one line a
+tap with the real HP. Each check was negative-checked by breaking the code.
+
 ## Save backup
 
 Settings has two phone-only buttons under RESET GAME: **BACK UP** and

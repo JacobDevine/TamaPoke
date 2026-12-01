@@ -110,6 +110,10 @@ Everything in the board game is here. On top of it, only in the app:
   what you beat, swap it in, face a giant boss at the end (Megas, G-Max and
   legendaries), and keep one creature you caught. On easy, normal and hard,
   one free run a day.
+- **Fights you can watch.** Gym, wild and LAN battles play each turn out move
+  by move: the attacker lunges, the hit bursts in the move's type colour, a
+  super-effective blow shakes the screen, and a knocked-out creature sinks
+  before the next one comes in. The winning blow plays before the badge.
 - **Play with friends on the same Wi-Fi.** Up to four phones on one adventure,
   with AI companions filling the empty seats. The 1v1 LAN battle works phone
   to phone too.
