@@ -630,7 +630,7 @@ int main() {
     for (uint8_t d = 0; d < RAID_DIFFS; d++) {
       const RaidRules &r = raidRules(d);
       int won = 0, lost = 0, stuck = 0, spent = 0, turns = 0;
-      bool heartsOk = true;
+      bool heartsOk = true, replayOk = true;
       for (int run = 0; run < 60; run++) {
         uint8_t hearts = RAID_HEARTS;
         RaidBattle b;
@@ -646,7 +646,14 @@ int main() {
           raidFillAI(b);
           if (!raidReady(b)) break;
           const uint8_t before = hearts;
+          RaidBattle shown = b;
           raidResolve(b, turn, nullptr);
+          uint8_t shownHearts = before;
+          for (uint8_t i = 0; i < turn.n; i++) raidReplay(shown, shownHearts, turn.ev[i], b);
+          bool lands = shown.boss.mon.hp == b.boss.mon.hp && shown.boss.shields == b.boss.shields &&
+                       shown.boss.barrier == b.boss.barrier && shownHearts == hearts;
+          for (uint8_t i = 0; i < RAID_SEATS; i++) lands &= shown.seat[i].mon.hp == b.seat[i].mon.hp;
+          replayOk &= lands || turn.n == RAID_EVENTS_MAX;   // past the cap, events go untold
           uint8_t faints = 0;
           for (uint8_t i = 0; i < turn.n; i++) faints += turn.ev[i].heartsLost;
           heartsOk &= before - hearts == (faints < before ? faints : before);
@@ -662,6 +669,7 @@ int main() {
       snprintf(what, sizeof what, "difficulty %u: every fight ends", d);
       ck(stuck == 0, what);
       ck(heartsOk, "hearts fall by exactly the faints, never below zero");
+      ck(replayOk, "played back event by event, every turn lands where it resolved");
     }
   }
 

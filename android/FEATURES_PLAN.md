@@ -1487,6 +1487,37 @@ See `android/README.md` § "Adventures with other players".
   background, which a force-stop skips); both phones then agree on the earlier
   turn. NSD between two real phones is still unchecked.
 
+**12g. The fight, played back (2026-11-29).** Asked for by the owner: the
+fight felt "jank, too fast, no visual feedback". The cause was one thing. A
+turn resolves in one call, and the screen drew the END of it: every bar,
+shield and heart jumped on the tap, and the story followed as pages of text
+about a fight already finished. The winning turn was not shown at all, because
+the screen switched to the catch at once.
+- **Each `RaidEvent` carries its after-state** (the actor's and target's HP,
+  the shields standing, the hearts left), stamped by the engine.
+  `raidReplay()` moves a copy of the pre-turn battle on by one event. The
+  screen plays the turn from the fight as last drawn. Each event gets about a
+  second: the actor lunges (the boss down, with its PMD attack frames; a seat
+  sideways, highlighted), the one hit shakes (the boss in its hurt frames), the
+  bars ease down, and the event's lines show as one caption. A turn that ends
+  the fight plays out, then shows "You win!" / THE BOSS IS BEATEN! / OUT OF
+  HEARTS, before the next screen. Sounds play per event, not once per turn.
+- A tap finishes the event on screen. **2X** (the header's right end) halves
+  every beat. It works solo only, so players in one run watch at the same pace.
+  It is not saved.
+- **Wire change: `RNET_PROTO` 2**, 20 bytes per event. Phones on different
+  builds refuse each other, as they should.
+- Tests: `raid_test` replays every turn of 180 fights and fails unless the
+  replay lands exactly where the turn resolved. `raidnet_test` checks that
+  guests receive the after-state. `advscreen_test` checks the turn plays rather
+  than jumps, finishes by itself, 2X is not a skip, and the winning turn plays
+  before the catch. Each of these was negative-checked. All 79 board shots are
+  byte-identical.
+- Next, in later sessions (the owner's list): a bigger Dynamax boss, shield
+  break and stagger effects, seat faint/revive visuals, floating damage
+  numbers, effectiveness on the move buttons, the transform flash, the fight
+  intro, and the catch animation.
+
 ### Settled in the second round (2026-11-20)
 
 - **A killed app resumes the run** exactly where it was, from the saved run

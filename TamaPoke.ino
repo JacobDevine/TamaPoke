@@ -5618,7 +5618,7 @@ static int16_t advKeepPick = -1;          // KEEP: -1 nothing chosen yet, a catc
 #define ADV_LINES 40
 #define ADV_LINE_LEN 36
 static char advLine[ADV_LINES][ADV_LINE_LEN];
-static uint8_t advLineN = 0, advLineAt = 0;   // the turn's narration, and the page shown
+static uint8_t advLineN = 0;              // the lines of the event on screen
 static char advNote[40] = "";             // the last thing the run said outside a fight
 // 12e part 3, with other players. A guest's lobby pick, shown until the host's
 // state confirms it; and which button the pay confirmation is for (START or HOST).
@@ -5642,47 +5642,45 @@ static const Combatant &advActor(uint8_t who) {
   return who == RAID_BOSS_ACTOR ? b.boss.mon : b.seat[who < RAID_SEATS ? who : 0].mon;
 }
 
-// One RaidTurn as lines, with upstream's battle wording wherever it has one.
-static void advNarrate(const RaidTurn &t) {
-  advLineN = advLineAt = 0;
-  for (uint8_t i = 0; i < t.n; i++) {
-    const RaidEvent &e = t.ev[i];
-    const Combatant &a = advActor(e.actor), &tg = advActor(e.target);
-    if (e.transformed) {
-      const uint8_t f = gAdv.battle.seat[e.actor].form;
-      advSay(FT(FS_ADV_BECAME_FMT), a.name, forkForm(f) ? forkForm(f)->label : "");
-      continue;
-    }
-    if (e.revived) { advSay(FT(FS_ADV_REVIVED_FMT), a.name); continue; }
-    if (e.endTurn) {
-      if (e.log.damage) advSay(FT(FS_ADV_HURT_FMT), a.name);
-    } else {
-      const TurnLog &lg = e.log;
-      if (lg.skipped) continue;
-      if (lg.hurtSelf) advSay("%s", T(S_BTL_HURTSELF));
-      else {
-        if (lg.move) advSay(T(S_BTL_USED), a.name, moveName(lg.move));
-        if (lg.missed) advSay(T(S_BTL_MISS), a.name);
-        else if (lg.immune) advSay("%s", T(S_BTL_IMMUNE));
-        else if (e.shielded) {
-          advSay(FT(FS_ADV_SHIELDS_HIT_FMT), (unsigned)e.shieldsBroken);
-          if (e.staggered) advSay("%s", FT(FS_ADV_STAGGER));
-        } else {
-          if (lg.crit) advSay("%s", T(S_BTL_CRIT));
-          if (lg.damage && lg.effPct > 100) advSay("%s", T(S_BTL_SUPER));
-          else if (lg.damage && lg.effPct < 100) advSay("%s", T(S_BTL_WEAK));
-          if (lg.inflicted && lg.inflicted < 7) {
-            static const StrId AIL_STR[] = { S_AIL_PARA, S_AIL_PARA, S_AIL_BURN, S_AIL_POISON,
-                                             S_AIL_SLEEP, S_AIL_FREEZE, S_AIL_CONFUSE };
-            advSay(T(S_BTL_STATUS), tg.name, T(AIL_STR[lg.inflicted]));
-          }
-          if (lg.targetFainted) advSay(T(S_BTL_FAINT), tg.name);
+// One event as lines, with upstream's battle wording wherever it has one. None
+// for an action that did nothing worth saying (asleep, recharging).
+static void advEventLines(const RaidEvent &e) {
+  advLineN = 0;
+  const Combatant &a = advActor(e.actor), &tg = advActor(e.target);
+  if (e.transformed) {
+    const uint8_t f = gAdv.battle.seat[e.actor < RAID_SEATS ? e.actor : 0].form;
+    advSay(FT(FS_ADV_BECAME_FMT), a.name, forkForm(f) ? forkForm(f)->label : "");
+    return;
+  }
+  if (e.revived) { advSay(FT(FS_ADV_REVIVED_FMT), a.name); return; }
+  if (e.endTurn) {
+    if (e.log.damage) advSay(FT(FS_ADV_HURT_FMT), a.name);
+  } else {
+    const TurnLog &lg = e.log;
+    if (lg.skipped) return;
+    if (lg.hurtSelf) advSay("%s", T(S_BTL_HURTSELF));
+    else {
+      if (lg.move) advSay(T(S_BTL_USED), a.name, moveName(lg.move));
+      if (lg.missed) advSay(T(S_BTL_MISS), a.name);
+      else if (lg.immune) advSay("%s", T(S_BTL_IMMUNE));
+      else if (e.shielded) {
+        advSay(FT(FS_ADV_SHIELDS_HIT_FMT), (unsigned)e.shieldsBroken);
+        if (e.staggered) advSay("%s", FT(FS_ADV_STAGGER));
+      } else {
+        if (lg.crit) advSay("%s", T(S_BTL_CRIT));
+        if (lg.damage && lg.effPct > 100) advSay("%s", T(S_BTL_SUPER));
+        else if (lg.damage && lg.effPct < 100) advSay("%s", T(S_BTL_WEAK));
+        if (lg.inflicted && lg.inflicted < 7) {
+          static const StrId AIL_STR[] = { S_AIL_PARA, S_AIL_PARA, S_AIL_BURN, S_AIL_POISON,
+                                           S_AIL_SLEEP, S_AIL_FREEZE, S_AIL_CONFUSE };
+          advSay(T(S_BTL_STATUS), tg.name, T(AIL_STR[lg.inflicted]));
         }
+        if (lg.targetFainted) advSay(T(S_BTL_FAINT), tg.name);
       }
     }
-    if (e.barrier) advSay("%s", FT(FS_ADV_SHIELDS_UP));
-    for (uint8_t h = 0; h < e.heartsLost; h++) advSay("%s", FT(FS_ADV_HEART));
   }
+  if (e.barrier) advSay("%s", FT(FS_ADV_SHIELDS_UP));
+  for (uint8_t h = 0; h < e.heartsLost; h++) advSay("%s", FT(FS_ADV_HEART));
 }
 
 // --- layout -----------------------------------------------------------------
@@ -5715,20 +5713,20 @@ static void advGiveUpRect(int *x, int *y, int *w, int *h) {
 
 // The header every phase of a run shares: hearts, the stage, and the boss as
 // a silhouette (in the fight it is drawn in full instead). Returns its bottom.
-static int advDrawHeader(bool bossShown) {
+static int advDrawHeader(bool bossShown, uint8_t hearts, uint8_t stage) {
   const AdvLayout L = advLayout();
   const int y = L.top, h = 84;
   gfx->fillRoundRect(L.x, y, L.w, h, 14, UI_BG_DAY);
   gfx->drawRoundRect(L.x, y, L.w, h, 14, UI_INK);
   for (uint8_t i = 0; i < RAID_HEARTS; i++) {   // a heart: two circles over a point
     const int hx = L.x + 26 + i * 36, hy = y + 26;
-    const uint16_t c = i < gAdv.hearts ? UI_BAR_BAD : UI_TRACK;
+    const uint16_t c = i < hearts ? UI_BAR_BAD : UI_TRACK;
     gfx->fillCircle(hx - 6, hy, 7, c);
     gfx->fillCircle(hx + 6, hy, 7, c);
     gfx->fillTriangle(hx - 13, hy + 2, hx + 13, hy + 2, hx, hy + 18, c);
   }
   char b[24];
-  snprintf(b, sizeof(b), FT(FS_ADV_STAGE_FMT), (unsigned)(gAdv.stage + 1), (unsigned)ADV_STAGES);
+  snprintf(b, sizeof(b), FT(FS_ADV_STAGE_FMT), (unsigned)(stage + 1), (unsigned)ADV_STAGES);
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(2);
   gfx->setCursor(L.x + 14, y + h - 26);
@@ -6012,7 +6010,7 @@ static int8_t advLobbyMine() {
 
 static void renderAdvLoan() {
   const AdvLayout L = advLayout();
-  const int hy = advDrawHeader(false);
+  const int hy = advDrawHeader(false, gAdv.hearts, gAdv.stage);
   gfx->setTextColor(gNight ? UI_INK_NIGHT : UI_INK);
   forkExpLine(FT(FS_ADV_LOAN), hy + 20, 3, L.w);
   const bool net = advNet();
@@ -6091,7 +6089,7 @@ static void advDrawTeam(int y) {
 
 static void renderAdvDoor() {
   const AdvLayout L = advLayout();
-  const int hy = advDrawHeader(false);
+  const int hy = advDrawHeader(false, gAdv.hearts, gAdv.stage);
   gfx->setTextColor(gNight ? UI_INK_NIGHT : UI_INK);
   // With others the host leads the way; a guest sees the doors and waits.
   const bool lead = !advNet() || gRaid.isHost;
@@ -6118,9 +6116,197 @@ static void renderAdvDoor() {
 static PmdMon advPmd;
 static uint32_t advPmdKey = 0;
 
+// --- the turn, played back -------------------------------------------------------
+//
+// A turn resolves in ONE call, so the state it leaves is the end of the turn.
+// Drawn straight from that, every bar, shield and heart jumped at once on the
+// tap, and the story followed as pages of text about a fight already finished.
+// So the fight screen draws a SHOWN state: the fight as it stood before the
+// turn, moved on one event at a time by what each event left behind
+// (RaidEvent's after-state, which a guest receives with the turn), while the
+// one acting lunges, the one hit shakes and the bars drain. That includes the
+// turn that ENDS a fight, which used to vanish on the way to the catch: the
+// fight stays on screen until it has played out, then says how it ended.
+//
+// One clock moves it, advPlayTick(), called by the render AND by a tap, so time
+// that passes with nothing drawn still counts. A tap finishes the event on
+// screen. 2X halves every beat, solo only: players in one run watch the same
+// fight at the same pace.
+
+struct AdvShow {
+  RaidBattle b;
+  uint8_t hearts = 0, stage = 0;
+  bool valid = false;
+};
+static AdvShow advPre;     // the fight as last drawn: where a turn is played FROM
+static AdvShow advShowS;   // what the playback shows now
+static RaidTurn advPlayT;
+static bool advPlayOn = false;
+static uint8_t advPlayAt = 0;       // the event on screen; advPlayT.n is the end beat
+static bool advPlayHit = false;     // that event's after-state is applied
+static uint32_t advPlayFrom = 0;    // when it started
+static bool adv2x = false;
+enum : uint8_t { ADV_END_NONE, ADV_END_STAGE, ADV_END_BOSS, ADV_END_LOST };
+static uint8_t advPlayEnd = ADV_END_NONE;
+#define ADV_PLAY_END_MS 1600
+static float advHpF[RAID_SEATS + 1];   // the bars, easing toward the shown HP
+static uint32_t advHpAt = 0;
+
+static uint8_t advPlaySpeed() { return adv2x && !advNet() ? 2 : 1; }
+
+static void advPreTake() {
+  advPre.b = gAdv.battle;
+  advPre.hearts = gAdv.hearts;
+  advPre.stage = gAdv.stage;
+  advPre.valid = true;
+}
+
+static Combatant &advShowMon(AdvShow &v, uint8_t who) {
+  return who == RAID_BOSS_ACTOR ? v.b.boss.mon : v.b.seat[who < RAID_SEATS ? who : 0].mon;
+}
+
+// When an event's after-state lands, and when the next event starts.
+static void advEvTiming(const RaidEvent &e, uint32_t *hit, uint32_t *dur) {
+  if (e.transformed || e.revived) { *hit = 250; *dur = 900; }
+  else if (e.endTurn) { *hit = 150; *dur = 800; }
+  else if (e.log.missed || e.log.immune || !e.log.move) { *hit = 300; *dur = 900; }
+  else { *hit = 300; *dur = 1150; }
+  const uint8_t k = advPlaySpeed();
+  *hit /= k;
+  *dur /= k;
+}
+
+// Who an event hurts: confusion turns a move on its user.
+static uint8_t advEvHurt(const RaidEvent &e) { return e.log.hurtSelf ? e.actor : e.target; }
+
+static void advPlayApply(const RaidEvent &e, bool sound) {
+  raidReplay(advShowS.b, advShowS.hearts, e, gAdv.battle);
+  if (!sound) return;
+  const TurnLog &l = e.log;
+  if (e.heartsLost || l.targetFainted) sfxPlay(SFX_FAINT);
+  else if (e.transformed) sfxPlay(SFX_EVOLVE);
+  else if (e.revived) sfxPlay(SFX_HEART);
+  else if (e.barrier) sfxPlay(SFX_STATUS);
+  else if (e.shielded && e.shieldsBroken) sfxPlay(e.staggered ? SFX_SUPER : SFX_BEAM);
+  else if (l.damage && l.effPct > 100) sfxPlay(SFX_SUPER);
+  else if (l.damage) sfxPlay(l.move && l.move < MOVE_COUNT && MOVE_TBL[l.move].cat == MC_SPEC ? SFX_BEAM : SFX_HIT);
+  else if (l.inflicted) sfxPlay(SFX_STATUS);
+}
+
+static void advPlayFinish() {
+  advPlayOn = false;
+  advLineN = 0;
+  // The screen after a fight sits under the same finger (advQuietUntil).
+  if (gAdv.phase != ADV_FIGHT) advQuietUntil = millis() + 800;
+}
+
+// Puts event `i` on screen from `from`. An event with nothing to say and
+// nothing to show (asleep, recharging) passes at once.
+static void advPlayGo(uint8_t i, uint32_t from) {
+  advPlayAt = i;
+  advPlayHit = false;
+  advPlayFrom = from;
+  while (advPlayAt < advPlayT.n) {
+    advEventLines(advPlayT.ev[advPlayAt]);
+    if (advLineN) return;
+    advPlayApply(advPlayT.ev[advPlayAt], false);
+    advPlayAt++;
+  }
+  advLineN = 0;   // the end beat
+  if (advPlayEnd == ADV_END_LOST) sfxPlay(SFX_FAINT);
+  else if (advPlayEnd != ADV_END_NONE) sfxPlay(SFX_VICTORY);
+}
+
+static void advPlayTick() {
+  for (int guard = 0; advPlayOn && guard < RAID_EVENTS_MAX + 2; guard++) {
+    const uint32_t el = millis() - advPlayFrom;
+    if (advPlayAt >= advPlayT.n) {
+      if (advPlayEnd == ADV_END_NONE || el >= ADV_PLAY_END_MS / advPlaySpeed()) advPlayFinish();
+      return;
+    }
+    const RaidEvent &e = advPlayT.ev[advPlayAt];
+    uint32_t hit, dur;
+    advEvTiming(e, &hit, &dur);
+    if (!advPlayHit && el >= hit) { advPlayApply(e, true); advPlayHit = true; }
+    if (el < dur) return;
+    advPlayGo(advPlayAt + 1, advPlayFrom + dur);
+  }
+}
+
+// A tap: the event on screen ends now (its after-state lands), or the end beat does.
+static void advPlaySkip() {
+  if (!advPlayOn) return;
+  if (advPlayAt >= advPlayT.n) { advPlayFinish(); return; }
+  if (!advPlayHit) advPlayApply(advPlayT.ev[advPlayAt], true);
+  advPlayGo(advPlayAt + 1, millis());
+}
+
+// A turn just resolved (here, or on the host). Played from advPre, the fight
+// as last drawn -- unless that is some other fight (a relaunch, a guest that
+// was not looking), when there is nothing true to play it from.
+static void advPlayBegin(const RaidTurn &t) {
+  const bool ended = gAdv.phase != ADV_FIGHT;
+  if (!ended) advPlayEnd = ADV_END_NONE;
+  else if (gAdv.phase == ADV_CATCH) advPlayEnd = ADV_END_STAGE;
+  else if (gAdv.won) advPlayEnd = ADV_END_BOSS;
+  else advPlayEnd = gAdv.hearts ? ADV_END_NONE : ADV_END_LOST;   // a forfeit says nothing here
+  const bool same = advPre.valid && advPre.stage == gAdv.stage &&
+                    advPre.b.boss.mon.dex == gAdv.battle.boss.mon.dex &&
+                    advPre.b.boss.final == gAdv.battle.boss.final;
+  if (!t.n || !same) {
+    advPlayOn = false;
+    advLineN = 0;
+    if (ended) advQuietUntil = millis() + 800;
+    return;
+  }
+  advShowS = advPre;
+  advPlayT = t;
+  advPlayOn = true;
+  advPlayGo(0, millis());
+}
+
+// The bars ease toward the shown HP while a turn plays; otherwise they are it.
+static void advEaseHp(AdvShow &v) {
+  const uint32_t now = millis();
+  const uint32_t dt = advHpAt ? now - advHpAt : 1000;
+  advHpAt = now;
+  const float k = 1.0f - expf(-(float)dt * advPlaySpeed() / 140.0f);
+  for (uint8_t i = 0; i <= RAID_SEATS; i++) {
+    const float to = advShowMon(v, i).hp;
+    if (!advPlayOn || fabsf(to - advHpF[i]) < 0.5f) advHpF[i] = to;
+    else advHpF[i] += (to - advHpF[i]) * k;
+  }
+}
+
+// This frame's push on an actor: the one acting lunges (the boss down, a seat
+// right), the one hit shakes.
+struct AdvMotion { int dx = 0, dy = 0; bool acting = false, hurt = false; uint32_t t = 0; };
+static AdvMotion advMotion(uint8_t who) {
+  AdvMotion m;
+  if (!advPlayOn || advPlayAt >= advPlayT.n) return m;
+  const RaidEvent &e = advPlayT.ev[advPlayAt];
+  uint32_t hit, dur;
+  advEvTiming(e, &hit, &dur);
+  const uint32_t el = millis() - advPlayFrom;
+  m.t = el;
+  const bool attack = !e.endTurn && !e.revived && !e.transformed && e.log.move && !e.log.skipped;
+  if (who == e.actor) {
+    m.acting = true;
+    if (attack && hit && el < 2 * hit) {
+      const int amt = (int)(el < hit ? el : 2 * hit - el) * 18 / (int)hit;
+      if (who == RAID_BOSS_ACTOR) m.dy = amt; else m.dx = amt;
+    }
+  }
+  const bool struck = (e.log.damage || e.shielded) && !e.log.missed && !e.log.immune;
+  if (who == advEvHurt(e) && struck && el >= hit && el < hit + 420 / advPlaySpeed()) {
+    m.hurt = true;
+    m.dx += ((el / 45) % 2) ? 6 : -6;
+  }
+  return m;
+}
+
 // The boss's sprite: its form's when it has one, scaled up as a Dynamax foe is.
-static void advBossSprite(int cx, int groundY, int fitH) {
-  const RaidBoss &k = gAdv.battle.boss;
+static void advBossSprite(const RaidBoss &k, int cx, int groundY, int fitH) {
   const uint32_t key = (uint32_t)k.mon.dex | (uint32_t)k.form << 16 | (k.mon.shiny ? 1u << 24 : 0);
   if (advPmdKey != key) {
     advPmd.unload();
@@ -6131,8 +6317,16 @@ static void advBossSprite(int cx, int groundY, int fitH) {
   }
   // the Dynamax glow
   gfx->fillCircle(cx, groundY - fitH / 2, fitH / 2 + 18, lerp565(UI_BG_DAY, UI_BAR_BAD, 70, 255));
+  const AdvMotion m = advMotion(RAID_BOSS_ACTOR);
+  cx += m.dx;
+  groundY += m.dy;
   if (advPmd.loaded && advPmd.has(PMD_IDLE)) {
-    drawPmdActFit(advPmd, PMD_IDLE, cx, groundY, millis(), true, false, 8, fitH, fitH + 40);
+    uint8_t act = PMD_IDLE;
+    bool loop = true;
+    uint32_t t = millis();
+    if (m.hurt && advPmd.has(PMD_HURT)) { act = PMD_HURT; loop = false; t = m.t; }
+    else if (m.acting && m.dy && advPmd.has(PMD_ATTACK)) { act = PMD_ATTACK; loop = false; t = m.t; }
+    drawPmdActFit(advPmd, act, cx, groundY, t, loop, false, 8, fitH, fitH + 40);
     return;
   }
   advThumb(k.mon.dex, cx, groundY - fitH / 2, fitH);
@@ -6170,6 +6364,15 @@ static void advCellRect(uint8_t i, int *x, int *y, int *w, int *h) {
   *y = F.gridY + (i / 2) * (F.cellH + 12);
 }
 
+// The 2X switch, in the header's right end (the boss is drawn in full below it
+// during a fight, so the silhouette's place is free). Solo only.
+static void advSpeedRect(int *x, int *y, int *w, int *h) {
+  const AdvLayout L = advLayout();
+  *w = 76; *h = 48;
+  *x = L.x + L.w - *w - 14;
+  *y = L.top + 18;
+}
+
 static bool advCanMega() {
   const RaidSeat &s = gAdv.battle.seat[0];
   return s.form && !s.formed && forkFormUsable(s.form) && !s.mon.fainted();
@@ -6178,9 +6381,25 @@ static bool advCanMega() {
 static void renderAdvFight() {
   const AdvLayout L = advLayout();
   const AdvFightLayout F = advFightLayout();
-  advDrawHeader(true);
-  const RaidBoss &k = gAdv.battle.boss;
-  advBossSprite(CX, F.bossGround, F.bossFit);
+  advPlayTick();
+  if (!advPlayOn && gAdv.phase == ADV_FIGHT) advPreTake();
+  static AdvShow live;
+  if (!advPlayOn) { live.b = gAdv.battle; live.hearts = gAdv.hearts; live.stage = gAdv.stage; }
+  AdvShow &V = advPlayOn ? advShowS : live;
+  advEaseHp(V);
+  advDrawHeader(true, V.hearts, V.stage);
+  if (!advNet()) {
+    int sx, sy, sw, sh;
+    advSpeedRect(&sx, &sy, &sw, &sh);
+    gfx->fillRoundRect(sx, sy, sw, sh, 12, adv2x ? UI_INK : UI_BG_DAY);
+    gfx->drawRoundRect(sx, sy, sw, sh, 12, UI_INK);
+    gfx->setTextColor(adv2x ? UI_WHITE : UI_INK);
+    gfx->setTextSize(2);
+    gfx->setCursor(sx + (sw - 24) / 2, sy + (sh - 16) / 2);
+    gfx->print(adv2x ? "2X" : "1X");
+  }
+  const RaidBoss &k = V.b.boss;
+  advBossSprite(k, CX, F.bossGround, F.bossFit);
 
   // the boss's name, HP and shields
   char nm[32];
@@ -6190,8 +6409,9 @@ static void renderAdvFight() {
   forkExpLine(nm, F.barY, 2, L.w);
   const int bw = L.w - 40, bx = L.x + 20, by = F.barY + 22;
   gfx->fillRoundRect(bx, by, bw, 14, 7, UI_TRACK);
-  const int fw = k.mon.maxHp ? (int)((uint32_t)bw * k.mon.hp / k.mon.maxHp) : 0;
-  if (fw) gfx->fillRoundRect(bx, by, fw, 14, 7, UI_BAR_BAD);
+  const float bossHp = advHpF[RAID_BOSS_ACTOR];
+  const int fw = k.mon.maxHp ? (int)(bw * bossHp / k.mon.maxHp) : 0;
+  if (fw > 0) gfx->fillRoundRect(bx, by, fw < bw ? fw : bw, 14, 7, UI_BAR_BAD);
   for (uint8_t i = k.barrier; i < RAID_BARRIERS_MAX && k.barrierPct[i]; i++)   // barriers still ahead
     gfx->fillRect(bx + bw * k.barrierPct[i] / 100 - 1, by - 3, 3, 20, UI_INK);
   for (uint8_t i = 0; i < k.shields; i++) {   // the shields standing, as diamonds
@@ -6202,10 +6422,17 @@ static void renderAdvFight() {
 
   const bool net = advNet();
   for (uint8_t i = 0; i < RAID_SEATS; i++) {
-    const RaidSeat &st = gAdv.battle.seat[i];
+    const RaidSeat &st = V.b.seat[i];
     const int ry = F.seatY + i * (F.seatH + 4);
-    advMonRow(st.mon, st.formed ? st.form : 0, L.x, ry, L.w, F.seatH, i == 0, true);
-    if (!net || !st.occupied()) continue;
+    Combatant c = st.mon;
+    const float hp = advHpF[i];
+    c.hp = (uint16_t)(hp < 0 ? 0 : hp + 0.5f);
+    const AdvMotion m = advMotion(i);
+    if (m.acting && st.occupied())   // whose action this is
+      gfx->fillRoundRect(L.x - 4 + m.dx, ry - 3, L.w + 8, F.seatH + 6, 12, UI_BAR_WARN);
+    advMonRow(c, st.formed ? st.form : 0, L.x + m.dx, ry, L.w, F.seatH, i == 0, true);
+    if (m.hurt) gfx->drawRoundRect(L.x + m.dx, ry, L.w, F.seatH, 10, UI_BAR_BAD);
+    if (!net || !st.occupied() || advPlayOn) continue;
     // whose seat, over its HP bar, and a dot once a person has chosen
     gfx->setTextSize(1);
     gfx->setTextColor(UI_INK_SOFT);
@@ -6215,33 +6442,29 @@ static void renderAdvFight() {
       gfx->fillCircle(L.x + L.w - 8, ry + 8, 4, ((gRaid.pickMask >> i) & 1) ? UI_BAR_OK : UI_TRACK);
   }
 
-  if (advLineN && gAdv.phase == ADV_FIGHT) {   // the turn's narration, a page at a time
-    int x0, y0, w0, h0, x3, y3, w3, h3;
-    advCellRect(0, &x0, &y0, &w0, &h0);
-    advCellRect(3, &x3, &y3, &w3, &h3);
-    const int top = F.megaY, h = y3 + h3 - top;
-    gfx->fillRoundRect(L.x, top, L.w, h, 12, UI_WHITE);
-    gfx->drawRoundRect(L.x, top, L.w, h, 12, UI_INK);
-    const int per = (h - 30) / 22;
+  int x0, y0, w0, h0, x3, y3, w3, h3;
+  advCellRect(0, &x0, &y0, &w0, &h0);
+  advCellRect(3, &x3, &y3, &w3, &h3);
+  const int top = F.megaY, boxH = y3 + h3 - top;
+  if (advPlayOn) {   // the event on screen, or how the fight ended
+    gfx->fillRoundRect(L.x, top, L.w, boxH, 12, UI_WHITE);
+    gfx->drawRoundRect(L.x, top, L.w, boxH, 12, UI_INK);
     gfx->setTextColor(UI_INK);
-    gfx->setTextSize(2);
-    for (int r = 0; r < per && advLineAt + r < advLineN; r++) {
-      gfx->setCursor(L.x + 14, top + 12 + r * 22);
-      gfx->print(advLine[advLineAt + r]);
+    if (advPlayAt >= advPlayT.n) {
+      const char *end = advPlayEnd == ADV_END_BOSS ? FT(FS_ADV_WON)
+                      : advPlayEnd == ADV_END_LOST ? FT(FS_ADV_LOST) : T(S_BTL_WIN);
+      gfx->setTextColor(advPlayEnd == ADV_END_LOST ? UI_BAR_BAD : UI_INK);
+      forkExpLine(end, top + boxH / 2 - 12, 3, L.w - 24);
+    } else {
+      const int rowH = 26, y = top + (boxH - advLineN * rowH) / 2;
+      for (uint8_t r = 0; r < advLineN; r++)
+        forkExpLine(advLine[r], y + r * rowH, 2, L.w - 24);
     }
-    gfx->setTextColor(UI_INK_SOFT);
-    gfx->setTextSize(1);
-    gfx->setCursor(CX - 18, top + h - 14);
-    gfx->print("tap...");
   } else if (!forkRaidMyTurn()) {   // chosen (or down): the others are still deciding
-    int x0, y0, w0, h0, x3, y3, w3, h3;
-    advCellRect(0, &x0, &y0, &w0, &h0);
-    advCellRect(3, &x3, &y3, &w3, &h3);
-    const int top = F.megaY, h = y3 + h3 - top;
-    gfx->fillRoundRect(L.x, top, L.w, h, 12, UI_BG_DAY);
-    gfx->drawRoundRect(L.x, top, L.w, h, 12, UI_INK_SOFT);
+    gfx->fillRoundRect(L.x, top, L.w, boxH, 12, UI_BG_DAY);
+    gfx->drawRoundRect(L.x, top, L.w, boxH, 12, UI_INK_SOFT);
     gfx->setTextColor(UI_INK);
-    forkExpLine(FT(FS_RAID_WAIT), top + h / 2 - 8, 2, L.w - 20);
+    forkExpLine(FT(FS_RAID_WAIT), top + boxH / 2 - 8, 2, L.w - 20);
   } else {
     if (advCanMega()) {
       const char *lab = forkForm(gAdv.battle.seat[0].form)->label;
@@ -6270,16 +6493,9 @@ static void renderAdvFight() {
   advDrawGiveUp();
 }
 
+// The fight's own taps. A turn being played back takes every tap before this
+// (forkAdvTap()), so here the moves are on screen.
 static bool advFightTap(int16_t x, int16_t y) {
-  if (advLineN) {   // page the narration, then back to the moves
-    const AdvFightLayout F = advFightLayout();
-    int x3, y3, w3, h3;
-    advCellRect(3, &x3, &y3, &w3, &h3);
-    const int per = (y3 + h3 - F.megaY - 30) / 22;
-    advLineAt += per > 0 ? per : 1;
-    if (advLineAt >= advLineN) advLineN = advLineAt = 0;
-    return true;
-  }
   const AdvFightLayout F = advFightLayout();
   if (advCanMega() && y >= F.megaY && y <= F.megaY + 44 && x >= CX - 110 && x <= CX + 110) {
     advMega = !advMega;
@@ -6297,18 +6513,13 @@ static bool advFightTap(int16_t x, int16_t y) {
       sfxPlay(SFX_TAP);
       return true;
     }
+    advPreTake();   // the fight this turn is played from
     RaidTurn t;
     if (!advTurn(i, advMega && advCanMega(), t)) { sfxPlay(SFX_DENY); return true; }
     advMega = false;
-    advNarrate(t);
-    sfxPlay(gAdv.phase == ADV_FIGHT ? SFX_HIT : (gAdv.phase == ADV_KEEP && !gAdv.won ? SFX_FAINT : SFX_VICTORY));
-    // The fight is over: its last turn is not shown on the next screen, and a
-    // narration left standing would hold every tap that waits on it.
-    if (gAdv.phase != ADV_FIGHT) {
-      advNote[0] = 0;
-      advLineN = advLineAt = 0;
-      advQuietUntil = millis() + 800;
-    }
+    sfxPlay(SFX_TAP);
+    advNote[0] = 0;
+    advPlayBegin(t);
     return true;
   }
   return false;
@@ -6325,7 +6536,7 @@ static void advTwoButtons(int *y, int *h, int *w) {
 
 static void renderAdvCatch() {
   const AdvLayout L = advLayout();
-  const int hy = advDrawHeader(false);
+  const int hy = advDrawHeader(false, gAdv.hearts, gAdv.stage);
   const AdvMon &m = gAdv.caught[gAdv.caughtN ? gAdv.caughtN - 1 : 0];
   Combatant c;
   advBuild(c, m, advLevel(), false);
@@ -6389,7 +6600,7 @@ const char *uiAdvKeepTitle() {
 
 static void renderAdvKeep() {
   const AdvLayout L = advLayout();
-  const int hy = advDrawHeader(false);
+  const int hy = advDrawHeader(false, gAdv.hearts, gAdv.stage);
   gfx->setTextColor(gNight ? UI_INK_NIGHT : UI_INK);
   forkExpLine(uiAdvKeepTitle(), hy + 12, 3, L.w);
   forkExpLine(FT(FS_ADV_KEEP), hy + 44, 2, L.w);
@@ -6636,14 +6847,7 @@ static void renderAdvAway() {
 static void advTakeTurn() {
   if (!gRaid.turnNew) return;
   gRaid.turnNew = false;
-  if (gAdv.phase != ADV_FIGHT) {
-    advLineN = advLineAt = 0;
-    advQuietUntil = millis() + 800;
-    sfxPlay(gAdv.phase == ADV_KEEP && !gAdv.won ? SFX_FAINT : SFX_VICTORY);
-    return;
-  }
-  advNarrate(gRaid.turn);
-  sfxPlay(SFX_HIT);
+  advPlayBegin(gRaid.turn);
 }
 
 // --- the tab -------------------------------------------------------------------------
@@ -6675,7 +6879,9 @@ void renderForkAdventure() {
   }
   drawForkExploreTabs();
   if (advSureUntil && millis() >= advSureUntil) advSureUntil = 0;
-  switch (gAdv.phase) {
+  advPlayTick();
+  if (advPlayOn) renderAdvFight();   // the last turn of a fight plays out first
+  else switch (gAdv.phase) {
     case ADV_LOAN:  renderAdvLoan(); break;
     case ADV_DOOR:  renderAdvDoor(); break;
     case ADV_FIGHT: renderAdvFight(); break;
@@ -6693,6 +6899,7 @@ static bool advTapIn(int16_t x, int16_t y, int bx, int by, int bw, int bh) {
 }
 
 bool forkAdvTap(int16_t x, int16_t y) {
+  advPlayTick();
   if (advQuietUntil && millis() < advQuietUntil) return true;
   const uint8_t view = forkRaidView();
   if (view == RAIDV_BROWSE || view == RAIDV_JOINING || view == RAIDV_FAILED)
@@ -6700,7 +6907,8 @@ bool forkAdvTap(int16_t x, int16_t y) {
   if (view == RAIDV_AWAY) {
     // A turn's story under the panel would hold GIVE UP (forkAdvTap() pages
     // it first): with no host there is nothing to read until a rejoin.
-    advLineN = advLineAt = 0;
+    advPlayOn = false;
+    advLineN = 0;
     int ax, ay, aw, ah;
     advAwayRect(&ax, &ay, &aw, &ah);
     if (advTapIn(x, y, ax, ay, aw, ah)) {
@@ -6711,7 +6919,17 @@ bool forkAdvTap(int16_t x, int16_t y) {
     advGiveUpRect(&gx, &gy, &gw, &gh);
     if (!advTapIn(x, y, gx, gy, gw, gh)) return true;   // GIVE UP below; nothing else
   }
-  if (gAdv.phase != ADV_IDLE && gAdv.phase != ADV_KEEP && !(gAdv.phase == ADV_FIGHT && advLineN)) {
+  if ((advPlayOn || gAdv.phase == ADV_FIGHT) && !advNet()) {   // 2X, which is not a skip
+    int sx, sy, sw, sh;
+    advSpeedRect(&sx, &sy, &sw, &sh);
+    if (advTapIn(x, y, sx, sy, sw, sh)) {
+      adv2x = !adv2x;
+      sfxPlay(SFX_TAP);
+      return true;
+    }
+  }
+  if (advPlayOn) { advPlaySkip(); return true; }   // a turn playing: finish what is on screen
+  if (gAdv.phase != ADV_IDLE && gAdv.phase != ADV_KEEP) {
     int gx, gy, gw, gh;
     advGiveUpRect(&gx, &gy, &gw, &gh);
     if (advTapIn(x, y, gx, gy, gw, gh)) {
@@ -6770,6 +6988,11 @@ bool forkAdvTap(int16_t x, int16_t y) {
   }
 }
 
+// A fight's turn is still being played back (advPlayBegin()): taps finish it.
+bool uiAdvPlaying() { return advPlayOn; }
+uint8_t uiAdvPlayAt() { return advPlayAt; }
+bool uiAdv2x() { return adv2x; }
+
 // Where the screens put things, for advscreen_test to aim at rather than retype
 // (CLAUDE.md, "A test that keeps its own copy of a LAYOUT").
 void uiAdvRect(uint8_t what, uint8_t i, int *x, int *y, int *w, int *h) {
@@ -6790,6 +7013,7 @@ void uiAdvRect(uint8_t what, uint8_t i, int *x, int *y, int *w, int *h) {
     case 11: advBrowseRow(i, x, y, w, h); break;
     case 12: advBrowseTypeRect(x, y, w, h); break;
     case 13: advAwayRect(x, y, w, h); break;
+    case 14: advSpeedRect(x, y, w, h); break;   // 2X
     default: *x = *y = *w = *h = 0;
   }
 }

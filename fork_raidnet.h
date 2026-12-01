@@ -49,13 +49,14 @@
 // are whatever the transport numbers its senders (0..RNET_PEERS-1); a guest
 // has one peer, the host, and ignores the number.
 
-#define RNET_PROTO 1   // bump on ANY wire change; a mismatch is refused
+#define RNET_PROTO 2   // bump on ANY wire change; a mismatch is refused
+                       // (2: each event carries the state it left behind)
 #define RNET_HDR 3     // type, u16 length
 #define RNET_MAX_PAYLOAD 1400   // a state is about 1 KB: one datagram on a LAN
 // Transport slots: three guests and one more, so a guest coming back from a
 // new address (a restarted app) can be heard before its old slot times out.
 #define RNET_PEERS (RAID_SEATS)
-#define RNET_EV_BYTES 15
+#define RNET_EV_BYTES 20
 #define RNET_RESEND_MS LINK_RESEND_MS
 #define RNET_JITTER_MS LINK_JITTER_MS
 #define RNET_JOIN_TIMEOUT_MS LINK_PAIR_TIMEOUT_MS
