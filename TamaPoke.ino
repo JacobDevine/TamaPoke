@@ -397,6 +397,9 @@ bool gPetBoost = false;
 // ANDROID FORK: set only while a phone screen draws a creature sized by what it
 // paints and where it stands in its line (pmdLineScale()). Never set on the board.
 bool gFitLine = false;
+// ANDROID FORK (12k): a PMD silhouette's colour while set (a transform's white
+// flicker); -1 keeps the board's INK_K. Never set on the board.
+int32_t gPmdSilCol = -1;
 // Where this frame's 466 square sits on the canvas, or -1 for a full-height
 // frame. The host reads it to fill the bands around a square frame.
 int16_t gFrameSquareY = 0;
@@ -5059,7 +5062,8 @@ static const char *tabLabel(int i) {
 // bitmap's margin -- fills a `box` px square centred on (cx, cy), at any
 // ratio. Whole-number scales left a small species at 1x in a 32 px icon slot,
 // a speck beside its neighbours. Nearest neighbour, so it stays pixel art.
-static void drawThumbFit(const uint8_t *b, int cx, int cy, int box) {
+// `sil` >= 0 draws it as a flat silhouette in that colour (the fork's fainted seat).
+static void drawThumbFit(const uint8_t *b, int cx, int cy, int box, int32_t sil = -1) {
   const int w = b[0], h = b[1], n = b[2];
   const uint8_t *pal = b + 3;
   const uint8_t *d = pal + n * 2;
@@ -5077,13 +5081,13 @@ static void drawThumbFit(const uint8_t *b, int cx, int cy, int box) {
   const int big = bw > bh ? bw : bh;
   const int dw = bw * box / big, dh = bh * box / big;
   const int ox = cx - dw / 2, oy = cy - dh / 2;
-  if (drawThumbHd(b, ox, oy, dw, dh, false, -1)) return;   // ANDROID FORK: smooth icons
+  if (drawThumbHd(b, ox, oy, dw, dh, false, sil)) return;   // ANDROID FORK: smooth icons
   for (int y = 0; y < dh; y++) {
     const int sr = y0 + y * bh / dh;
     for (int x = 0; x < dw; x++) {
       const uint8_t idx = d[sr * w + x0 + x * bw / dw];
       if (idx == 0xFF) continue;
-      gfx->fillRect(ox + x, oy + y, 1, 1, (uint16_t)(pal[idx * 2] | (pal[idx * 2 + 1] << 8)));
+      gfx->fillRect(ox + x, oy + y, 1, 1, sil >= 0 ? (uint16_t)sil : (uint16_t)(pal[idx * 2] | (pal[idx * 2 + 1] << 8)));
     }
   }
 }
@@ -5711,40 +5715,204 @@ static void advGiveUpRect(int *x, int *y, int *w, int *h) {
   *w = 200; *h = 48; *x = CX - 100; *y = L.bot - *h;
 }
 
+// Heart `i`'s place in the header (the middle of its two circles).
+static void advHeartAt(uint8_t i, int *x, int *y) {
+  const AdvLayout L = advLayout();
+  *x = L.x + 26 + i * 36;
+  *y = L.top + 26;
+}
+
+// A heart: two circles over a point. `r` is the circles' radius, 7 in the
+// header. `side` < 0 draws only its left half, > 0 only its right.
+static void advHeart(int hx, int hy, int r, uint16_t c, int side = 0) {
+  const int o = r * 6 / 7, w = r * 13 / 7, t = r * 2 / 7, d = r * 18 / 7;
+  if (side <= 0) {
+    gfx->fillCircle(hx - o, hy, r, c);
+    gfx->fillTriangle(hx - w, hy + t, hx, hy + t, hx, hy + d, c);
+  }
+  if (side >= 0) {
+    gfx->fillCircle(hx + o, hy, r, c);
+    gfx->fillTriangle(hx, hy + t, hx + w, hy + t, hx, hy + d, c);
+  }
+}
+
+// --- 12l. around the fight: the intro, the catch, the stage ----------------------
+//
+// Each phase of a run used to cut to the next: a door tap jumped straight to
+// the move grid, a catch was a screen that simply appeared, and the stage
+// number changed in place. Now the screen notices the run change phase
+// (advFxObserve(), from the render, so a guest sees what its host decided the
+// same way) and plays the step between:
+//  - INTRO, door -> fight: the door picked swings open on the foe's shape,
+//    the foe drops in at an ordinary size, lands, grows to Dynamax size in its
+//    aura, and "A wild X appeared!" shows where the moves will be. The final
+//    stage has no doors, so its intro starts at the drop.
+//  - CATCH, fight -> catch (after the winning turn has played): a ball is
+//    thrown, the creature goes into it as a white shape, it falls, wobbles
+//    three times and clicks, and then the swap choice appears.
+//  - STAGE, whenever the stage moves on: the old number slides up and out, the
+//    new one in, and the header and its hearts bump.
+// A tap finishes an intro or a catch; 2X halves them, solo only. Nothing here
+// is saved: a run resumed after a restart opens on its phase without them.
+enum : uint8_t { ADV_FX_NONE, ADV_FX_INTRO, ADV_FX_CATCH };
+#define ADV_DOOR_OPEN_MS 700    // the intro's door, when there is one
+#define ADV_DROP_MS      450    // the intro after it: the drop,
+#define ADV_LAND_MS      600    //   landing,
+#define ADV_GROWN_MS     1100   //   grown,
+#define ADV_INTRO_MS     1700   //   and the banner until here
+#define ADV_THROW_MS     600    // the catch: the throw,
+#define ADV_INBALL_MS    900    //   into the ball,
+#define ADV_FALL_END_MS  1200   //   the fall,
+#define ADV_WOBBLE_MS    350    //   three wobbles of this,
+#define ADV_CLICK_MS     2250   //   the click
+#define ADV_CATCH_MS     2650
+#define ADV_STAGE_MS     900
+static uint8_t advFx = ADV_FX_NONE;
+static uint32_t advFxFrom = 0;
+static bool advFxDoor = false;           // the intro opens with the door
+static uint8_t advFxBeat = 0;            // the catch's sounds already played
+static uint32_t advStageFxFrom = 0;      // 0: no stage change on screen
+static uint8_t advStageFxOld = 0;
+static uint8_t advSeenPhase = 0xFF, advSeenStage = 0;   // 0xFF: nothing seen yet
+static uint8_t advPlaySpeed();
+static bool advPlayOn = false;
+
+static uint32_t advFxLen() {
+  return advFx == ADV_FX_CATCH ? ADV_CATCH_MS : (advFxDoor ? ADV_DOOR_OPEN_MS : 0) + ADV_INTRO_MS;
+}
+// ms into the step on screen, at 1X; it ends itself when it has run.
+static uint32_t advFxT() {
+  if (!advFx) return 0;
+  const uint32_t t = (millis() - advFxFrom) * advPlaySpeed();
+  if (t >= advFxLen()) { advFx = ADV_FX_NONE; return 0; }
+  return t;
+}
+// The intro's clock after its door: -1 when there is no intro, or it is
+// still at the door.
+static int advIntroT() {
+  if (advFx != ADV_FX_INTRO) return -1;
+  const uint32_t t = advFxT(), d = advFxDoor ? ADV_DOOR_OPEN_MS : 0;
+  if (advFx != ADV_FX_INTRO || t < d) return -1;
+  return (int)(t - d);
+}
+
+static void advFxObserve() {
+  if (advPlayOn) return;   // a fight's last turn plays out first
+  const uint8_t ph = gAdv.phase, st = gAdv.stage;
+  if (ph == advSeenPhase && st == advSeenStage) return;
+  const uint8_t was = advSeenPhase, wasStage = advSeenStage;
+  advSeenPhase = ph;
+  advSeenStage = st;
+  if (was == 0xFF) return;   // the first frame: what is on screen is where we are
+  const uint32_t now = millis() ? millis() : 1;
+  advFx = ADV_FX_NONE;
+  if (ph == ADV_FIGHT && (was == ADV_DOOR || was == ADV_CATCH)) {
+    advFx = ADV_FX_INTRO;
+    advFxDoor = was == ADV_DOOR;
+  } else if (was == ADV_FIGHT && (ph == ADV_CATCH || (ph == ADV_KEEP && gAdv.won))) {
+    // The final boss is caught the same way, before KEEP ONE lists it.
+    advFx = ADV_FX_CATCH;
+  }
+  advFxFrom = now;
+  advFxBeat = 0;
+  if (st == wasStage + 1 && ph != ADV_KEEP && ph != ADV_IDLE) {
+    advStageFxFrom = now;
+    advStageFxOld = wasStage;
+  }
+}
+
+// What the header drew last frame, for advround_test.
+static int advStageOldDy = -1, advStageNewDy = 0, advHeartsBumped = 0;
+static bool advHdrFlash = false, advBossBadge = false;
+static void advSpeedRect(int *x, int *y, int *w, int *h);
+
 // The header every phase of a run shares: hearts, the stage, and the boss as
 // a silhouette (in the fight it is drawn in full instead). Returns its bottom.
 static int advDrawHeader(bool bossShown, uint8_t hearts, uint8_t stage) {
   const AdvLayout L = advLayout();
   const int y = L.top, h = 84;
+  uint32_t sT = ADV_STAGE_MS;
+  if (advStageFxFrom) {
+    sT = (millis() - advStageFxFrom) * advPlaySpeed();
+    if (sT >= ADV_STAGE_MS) advStageFxFrom = 0;
+  }
+  const bool moving = sT < ADV_STAGE_MS;
+  advStageOldDy = -1;
+  advStageNewDy = 0;
+  advHeartsBumped = 0;
+  advHdrFlash = false;
+  advBossBadge = false;
   gfx->fillRoundRect(L.x, y, L.w, h, 14, UI_BG_DAY);
   gfx->drawRoundRect(L.x, y, L.w, h, 14, UI_INK);
-  for (uint8_t i = 0; i < RAID_HEARTS; i++) {   // a heart: two circles over a point
-    const int hx = L.x + 26 + i * 36, hy = y + 26;
-    const uint16_t c = i < hearts ? UI_BAR_BAD : UI_TRACK;
-    gfx->fillCircle(hx - 6, hy, 7, c);
-    gfx->fillCircle(hx + 6, hy, 7, c);
-    gfx->fillTriangle(hx - 13, hy + 2, hx + 13, hy + 2, hx, hy + 18, c);
+  if (moving && sT < 320) {   // the bump: a ring leaving the header
+    const int g = (int)sT / 40;
+    gfx->drawRoundRect(L.x - 1 - g, y - 1 - g, L.w + 2 + 2 * g, h + 2 + 2 * g, 15 + g, UI_BAR_WARN);
+    gfx->drawRoundRect(L.x - 2 - g, y - 2 - g, L.w + 4 + 2 * g, h + 4 + 2 * g, 16 + g, UI_BAR_WARN);
+    advHdrFlash = true;
+  }
+  for (uint8_t i = 0; i < RAID_HEARTS; i++) {
+    int hx, hy;
+    advHeartAt(i, &hx, &hy);
+    int r = 7;
+    const int local = (int)sT - 120 - i * 70;
+    if (moving && local >= 0 && local < 240) {   // each heart bumps in turn
+      r += (int)(3.5f * sinf(3.14159f * local / 240));
+      advHeartsBumped++;
+    }
+    advHeart(hx, hy - (r - 7), r, i < hearts ? UI_BAR_BAD : UI_TRACK);
   }
   char b[24];
-  snprintf(b, sizeof(b), FT(FS_ADV_STAGE_FMT), (unsigned)(stage + 1), (unsigned)ADV_STAGES);
-  gfx->setTextColor(UI_INK);
   gfx->setTextSize(2);
-  gfx->setCursor(L.x + 14, y + h - 26);
-  gfx->print(b);
+  const uint16_t bg = UI_BG_DAY;
+  if (moving) {
+    // The old number slides up and fades, the new one slides up into place.
+    const int u1 = sT < 350 ? (int)sT * 255 / 350 : 255;
+    const int u2 = sT < 250 ? 0 : sT > 600 ? 255 : ((int)sT - 250) * 255 / 350;
+    if (u1 < 255) {
+      snprintf(b, sizeof(b), FT(FS_ADV_STAGE_FMT), (unsigned)(advStageFxOld + 1), (unsigned)ADV_STAGES);
+      advStageOldDy = 14 * u1 / 255;
+      gfx->setTextColor(lerp565(UI_INK, bg, u1, 255));
+      gfx->setCursor(L.x + 14, y + h - 26 - advStageOldDy);
+      gfx->print(b);
+    }
+    advStageNewDy = 8 - 8 * u2 / 255;   // from just under its place, inside the header
+    snprintf(b, sizeof(b), FT(FS_ADV_STAGE_FMT), (unsigned)(stage + 1), (unsigned)ADV_STAGES);
+    gfx->setTextColor(lerp565(bg, UI_INK, u2, 255));
+    gfx->setCursor(L.x + 14, y + h - 26 + advStageNewDy);
+    gfx->print(b);
+  } else {
+    snprintf(b, sizeof(b), FT(FS_ADV_STAGE_FMT), (unsigned)(stage + 1), (unsigned)ADV_STAGES);
+    gfx->setTextColor(UI_INK);
+    gfx->setCursor(L.x + 14, y + h - 26);
+    gfx->print(b);
+  }
+  if (bossShown && stage == ADV_STAGES - 1) {
+    // The final fight: the boss is below in full, and a badge says this is it,
+    // where the silhouette waited (left of 2X when that is there).
+    const char *lab = FT(FS_ADV_BOSS);
+    const int bw = (int)strlen(lab) * 12 + 44, bh = 34;
+    int right = L.x + L.w - 14;
+    if (!advNet()) { int sx, sy, sw, sh; advSpeedRect(&sx, &sy, &sw, &sh); right = sx - 12; }
+    const int bx = right - bw, by = y + (h - bh) / 2;
+    gfx->fillRoundRect(bx, by, bw, bh, 10, UI_BAR_BAD);
+    gfx->drawRoundRect(bx, by, bw, bh, 10, UI_INK);
+    // a crown: three points over a band
+    const int cx = bx + 18, cy = by + bh / 2 + 5;
+    gfx->fillRect(cx - 9, cy - 3, 18, 5, UI_BAR_WARN);
+    gfx->fillTriangle(cx - 9, cy - 3, cx - 9, cy - 12, cx - 4, cy - 3, UI_BAR_WARN);
+    gfx->fillTriangle(cx - 4, cy - 3, cx, cy - 13, cx + 4, cy - 3, UI_BAR_WARN);
+    gfx->fillTriangle(cx + 4, cy - 3, cx + 9, cy - 12, cx + 9, cy - 3, UI_BAR_WARN);
+    gfx->setTextColor(UI_WHITE);
+    gfx->setCursor(bx + 34, by + (bh - 16) / 2);
+    gfx->print(lab);
+    advBossBadge = true;
+  }
   if (!bossShown) {   // the boss, waiting at the end
     const uint8_t *th = thumbs.get(gAdv.boss.dex);
     const int bx = L.x + L.w - 70;
-    if (th) {
-      const int s = 62 / (th[0] > th[1] ? th[0] : th[1]);
-      const int ox = bx - th[0] * (s ? s : 1) / 2, oy = y + h / 2 - 6 - th[1] * (s ? s : 1) / 2;
-      const uint8_t *d = th + 3 + th[2] * 2;
-      if (!drawThumbHdAt(th, ox, oy, s ? s : 1, false, INK_K)) {   // ANDROID FORK: smooth icons
-        for (int r = 0; r < th[1]; r++)
-          for (int c = 0; c < th[0]; c++)
-            if (d[r * th[0] + c] != 0xFF) gfx->fillRect(ox + c * (s ? s : 1), oy + r * (s ? s : 1), s ? s : 1, s ? s : 1, INK_K);
-      }
-    }
+    if (th) drawThumbFit(th, bx, y + h / 2 - 8, 54, INK_K);
     gfx->setTextSize(1);
+    gfx->setTextColor(UI_INK);
     gfx->setCursor(bx - (int)strlen(FT(FS_ADV_BOSS)) * 3, y + h - 14);
     gfx->print(FT(FS_ADV_BOSS));
   }
@@ -6080,16 +6248,31 @@ static void advDoorRect(uint8_t i, int *x, int *y, int *w, int *h) {
   *h = 260;
 }
 
+static void advDownRow(const Combatant &c, int x, int y, int w, int h, int sink);
+static uint8_t advDoorGreyMask = 0;   // the seats drawn down last frame (advround_test)
+
+// A seat that went down stays down here too, as the fight drew it, until the
+// next fight's revive: on the S24 a fainted MOTHIM was back in colour at the
+// doors with 0/113 under it.
 static void advDrawTeam(int y) {
   const AdvLayout L = advLayout();
   const int h = 58;
-  for (uint8_t i = 0; i < RAID_SEATS; i++)
-    advMonRow(gAdv.seat[i], 0, L.x, y + i * (h + 6), L.w, h, i == 0, true);
+  advDoorGreyMask = 0;
+  for (uint8_t i = 0; i < RAID_SEATS; i++) {
+    const Combatant &c = gAdv.seat[i];
+    if (c.dex > 0 && !c.hp) { advDownRow(c, L.x, y + i * (h + 6), L.w, h, 255); advDoorGreyMask |= 1 << i; }
+    else advMonRow(c, 0, L.x, y + i * (h + 6), L.w, h, i == 0, true);
+  }
 }
 
-static void renderAdvDoor() {
+static int advDoorLeafW = -1;   // the opening door's leaf last frame (advround_test)
+
+// The doors; with `openT` >= 0 the intro's first beat, the one picked
+// swinging open on the foe's shape and the other fading away.
+static void renderAdvDoor(int openT = -1) {
   const AdvLayout L = advLayout();
   const int hy = advDrawHeader(false, gAdv.hearts, gAdv.stage);
+  advDoorLeafW = -1;
   gfx->setTextColor(gNight ? UI_INK_NIGHT : UI_INK);
   // With others the host leads the way; a guest sees the doors and waits.
   const bool lead = !advNet() || gRaid.isHost;
@@ -6099,6 +6282,28 @@ static void renderAdvDoor() {
     advDoorRect(i, &x, &y, &w, &h);
     const uint8_t t = DEX_TBL[gAdv.door[i].dex].type1;
     const uint16_t col = typeColor(t);
+    if (openT >= 0) {
+      const int u = openT >= ADV_DOOR_OPEN_MS ? 255 : openT * 255 / ADV_DOOR_OPEN_MS;
+      const uint16_t bg = gNight ? UI_BG_NIGHT : UI_BG_DAY;
+      if (i != gAdv.doorPicked) {   // the other way fades
+        gfx->fillRoundRect(x, y, w, h, 40, lerp565(col, bg, u, 255));
+        continue;
+      }
+      // The frame, dark inside, the foe's shape lit there, and the leaf
+      // narrowing on its hinge as it swings toward us.
+      gfx->fillRoundRect(x, y, w, h, 40, col);
+      gfx->drawRoundRect(x, y, w, h, 40, UI_INK);
+      gfx->fillRoundRect(x + 12, y + 12, w - 24, h - 24, 32, UI_INK);
+      const uint8_t *th = thumbs.get(gAdv.battle.boss.mon.dex);
+      if (th) drawThumbFit(th, x + w / 2, y + h / 2, (w - 40) * (128 + u / 2) / 255,
+                           lerp565(UI_INK, UI_WHITE, 80 + u * 120 / 255, 255));
+      const float e = 1.0f - (1.0f - u / 255.0f) * (1.0f - u / 255.0f);
+      const int lw = (int)((w - 24) * (1.0f - e)) + 8;
+      gfx->fillRoundRect(x + 12, y + 12, lw, h - 24, lw < 64 ? lw / 2 : 32, col);
+      gfx->drawRoundRect(x + 12, y + 12, lw, h - 24, lw < 64 ? lw / 2 : 32, UI_INK);
+      advDoorLeafW = lw;
+      continue;
+    }
     gfx->fillRoundRect(x, y, w, h, 40, col);   // an arched door in the type's colour
     gfx->drawRoundRect(x, y, w, h, 40, UI_INK);
     gfx->fillRoundRect(x + 18, y + 18, w - 36, h - 36, 30, lerp565(col, UI_INK, 64, 255));
@@ -6141,7 +6346,6 @@ struct AdvShow {
 static AdvShow advPre;     // the fight as last drawn: where a turn is played FROM
 static AdvShow advShowS;   // what the playback shows now
 static RaidTurn advPlayT;
-static bool advPlayOn = false;
 static uint8_t advPlayAt = 0;       // the event on screen; advPlayT.n is the end beat
 static bool advPlayHit = false;     // that event's after-state is applied
 static uint32_t advPlayFrom = 0;    // when it started
@@ -6165,12 +6369,34 @@ static Combatant &advShowMon(AdvShow &v, uint8_t who) {
   return who == RAID_BOSS_ACTOR ? v.b.boss.mon : v.b.seat[who < RAID_SEATS ? who : 0].mon;
 }
 
+// A seat going down, from the blow that does it (ms at 1X): the bar drains,
+// then the row goes grey as the creature slumps, then the heart it cost flies
+// from the row to the header and breaks there. A revive is sparkles, a flash
+// as it comes back, and its bar filling to the revive share.
+#define ADV_FALL_MS    380
+#define ADV_SINK_MS    180
+#define ADV_FLY_FROM   450
+#define ADV_FLY_MS     500
+#define ADV_BREAK_MS   420
+#define ADV_DOWN_MS    (ADV_FLY_FROM + ADV_FLY_MS + ADV_BREAK_MS)
+#define ADV_REVIVE_MS  1150
+// A transform (12k): its old and new silhouettes flicker in white, faster and
+// faster, under turning rays; a white flash at the hit; then the new form in
+// colour. The after-state (its typing, its maximum) lands with the flash.
+#define ADV_FORM_HIT_MS   1300
+#define ADV_FORM_FLASH_MS 260
+#define ADV_FORM_MS       1950
+
 // When an event's after-state lands, and when the next event starts.
 static void advEvTiming(const RaidEvent &e, uint32_t *hit, uint32_t *dur) {
-  if (e.transformed || e.revived) { *hit = 250; *dur = 900; }
+  if (e.revived) { *hit = 250; *dur = ADV_REVIVE_MS; }
+  else if (e.transformed) { *hit = ADV_FORM_HIT_MS; *dur = ADV_FORM_MS; }   // the flicker, then the flash
   else if (e.endTurn) { *hit = 150; *dur = 800; }
   else if (e.log.missed || e.log.immune || !e.log.move) { *hit = 300; *dur = 900; }
+  else if (e.staggered) { *hit = 300; *dur = 1600; }   // the last shield: the boss reels
+  else if (e.barrier) { *hit = 300; *dur = 1350; }     // the shields go up one by one
   else { *hit = 300; *dur = 1150; }
+  if (e.heartsLost && *dur < *hit + ADV_DOWN_MS + 80) *dur = *hit + ADV_DOWN_MS + 80;   // the heart breaks first
   const uint8_t k = advPlaySpeed();
   *hit /= k;
   *dur /= k;
@@ -6193,8 +6419,10 @@ static void advPlayApply(const RaidEvent &e, bool sound) {
   else if (l.inflicted) sfxPlay(SFX_STATUS);
 }
 
+static void advFormFree();
 static void advPlayFinish() {
   advPlayOn = false;
+  advFormFree();
   advLineN = 0;
   // The screen after a fight sits under the same finger (advQuietUntil).
   if (gAdv.phase != ADV_FIGHT) advQuietUntil = millis() + 800;
@@ -6297,7 +6525,10 @@ static AdvMotion advMotion(uint8_t who) {
       if (who == RAID_BOSS_ACTOR) m.dy = amt; else m.dx = amt;
     }
   }
-  const bool struck = (e.log.damage || e.shielded) && !e.log.missed && !e.log.immune;
+  // A shield takes a blow for the boss, so the boss does not flinch at it --
+  // except the one that breaks the last, which staggers it (advStaggerSink()).
+  const bool shieldTook = who == RAID_BOSS_ACTOR && e.shielded && !e.staggered;
+  const bool struck = (e.log.damage || e.shielded) && !e.log.missed && !e.log.immune && !shieldTook;
   if (who == advEvHurt(e) && struck && el >= hit && el < hit + 420 / advPlaySpeed()) {
     m.hurt = true;
     m.dx += ((el / 45) % 2) ? 6 : -6;
@@ -6305,8 +6536,426 @@ static AdvMotion advMotion(uint8_t who) {
   return m;
 }
 
+// --- the shields, and the stagger ------------------------------------------------
+//
+// Shields used to be a row of diamonds that simply went away, and a blow on one
+// shook the boss exactly like a blow that hurt it, so nothing said that the hit
+// had done no damage, and breaking the last one -- the moment the fight turns --
+// looked like any other hit. Now:
+//  - While a shield stands, a BUBBLE sits round the boss, and a blow flashes on
+//    it where it lands. The boss does not flinch: the shield took it.
+//  - The diamonds keep their slots: a broken one stays as an outline, so the
+//    row reads as how many are left of how many.
+//  - A broken diamond SHATTERS into shards that fly and fall.
+//  - At a barrier the bubble grows round the boss and the diamonds pop in one
+//    at a time.
+//  - Breaking the last is the STAGGER: the bubble bursts outward, the boss
+//    reels (its hurt frames, sinking over the pool and climbing back) with
+//    stars circling its head, and while its defences are down a mark of two
+//    down-chevrons sits where the diamonds were.
+// Everything is timed from the event's hit, as the HP bars are, and halves at 2X.
+
+#define ADV_SHIELD_COL   0x4C98   // the diamonds
+#define ADV_BUBBLE_COL   0x5DDF   // the bubble round the boss
+#define ADV_SHARD_MS     600
+#define ADV_SHARDS_EACH  5
+#define ADV_POP_MS       110      // between one diamond appearing and the next
+#define ADV_BURST_MS     450
+
+// The shield event on screen, from the moment its blow landed.
+struct AdvShieldFx {
+  bool on = false;
+  uint32_t since = 0;            // ms since the hit, at 1X (scaled for 2X here)
+  uint8_t broke = 0, before = 0; // diamonds it broke, and how many stood before it
+  bool raised = false, stagger = false;
+};
+static AdvShieldFx advShieldFx() {
+  AdvShieldFx f;
+  if (!advPlayOn || advPlayAt >= advPlayT.n || !advPlayHit) return f;
+  const RaidEvent &e = advPlayT.ev[advPlayAt];
+  if (!e.barrier && !e.shielded) return f;
+  uint32_t hit, dur;
+  advEvTiming(e, &hit, &dur);
+  const uint32_t el = millis() - advPlayFrom;
+  f.on = true;
+  f.since = (el > hit ? el - hit : 0) * advPlaySpeed();
+  f.raised = e.barrier;
+  f.broke = e.shieldsBroken;
+  f.before = e.shieldsAfter + e.shieldsBroken;
+  f.stagger = e.staggered;
+  return f;
+}
+
+// What the last frame drew, for advshield_test.
+static int advBubbleR = 0, advShardsN = 0, advSlotsFull = 0, advSlotsHollow = 0;
+static bool advStarsOn = false, advDefDownOn = false, advBubbleHitOn = false;
+
+// The boss sinking as it reels, then climbing back: px down this frame.
+static int advStaggerSink() {
+  const AdvShieldFx f = advShieldFx();
+  if (!f.on || !f.stagger) return 0;
+  const float t = f.since / 1000.0f;            // 0..~1.3 s
+  if (t >= 1.2f) return 0;
+  return (int)(14.0f * sinf(t * 2.6f) * expf(-t * 1.5f) + 0.5f);   // down, and back
+}
+
+// A small four-point star.
+static void advStar(int x, int y, int r, uint16_t c) {
+  gfx->fillTriangle(x - r, y, x + r, y, x, y - r - 2, c);
+  gfx->fillTriangle(x - r, y, x + r, y, x, y + r + 2, c);
+  gfx->fillTriangle(x, y - r, x, y + r, x - r - 2, y, c);
+  gfx->fillTriangle(x, y - r, x, y + r, x + r + 2, y, c);
+}
+
+// The bubble round the boss while a shield stands, and how it goes up, takes a
+// blow and bursts. Then the stagger's stars. Drawn over the boss.
+static void advShieldBubble(const RaidBoss &k, int cx, int cy, int r, int headY) {
+  const AdvShieldFx f = advShieldFx();
+  const uint16_t bg = gNight ? UI_BG_NIGHT : UI_BG_DAY;
+  const uint32_t t = millis();
+  if (k.shields) {
+    int rr = r;
+    if (f.raised && f.since < 260) rr = r * (int)f.since / 260;   // it grows round the boss
+    const bool flash = (f.raised && f.since < 260) || (!f.raised && f.since < 160 && f.on);
+    advBubbleHitOn = f.on && !f.raised && f.since < 160;
+    if (rr > 4) {
+      const uint16_t c = flash ? UI_WHITE : ADV_BUBBLE_COL;
+      gfx->drawCircle(cx, cy, rr, c);
+      gfx->drawCircle(cx, cy, rr - 1, c);
+      gfx->drawCircle(cx, cy, rr - 2, lerp565(bg, c, 120, 255));
+      // a shimmer: a short bright arc turning slowly round it
+      const float a0 = (float)(t % 3000) / 3000 * 6.2831853f;
+      for (int i = 0; i < 14; i++) {
+        const float a = a0 + i * 0.06f;
+        gfx->fillCircle(cx + (int)(cosf(a) * (rr - 1)), cy + (int)(sinf(a) * (rr - 1)), 2, UI_WHITE);
+      }
+      advBubbleR = rr;
+    }
+    if (advBubbleHitOn) {   // where the blow met it: the bubble's foot, toward the seats
+      const int ir = 6 + (int)f.since / 12;
+      gfx->fillCircle(cx, cy + rr, 8 - (int)f.since / 25, UI_WHITE);
+      gfx->drawCircle(cx, cy + rr, ir, ADV_BUBBLE_COL);
+      gfx->drawCircle(cx, cy + rr, ir + 1, UI_WHITE);
+    }
+  } else if (f.on && f.stagger && f.since < ADV_BURST_MS) {
+    // the last shield gone: the bubble bursts outward and fades
+    const int rr = r + (int)f.since * 46 / ADV_BURST_MS;
+    const int fade = 255 - (int)f.since * 255 / ADV_BURST_MS;
+    for (int j = 0; j < 4; j++)
+      gfx->drawCircle(cx, cy, rr - j, lerp565(bg, j < 2 ? UI_WHITE : ADV_BUBBLE_COL, fade, 255));
+    advBubbleR = rr;
+  }
+  if (f.on && f.stagger && f.since < 1300) {   // dizzy: three stars circling its head
+    const float a0 = (float)(t % 1200) / 1200 * 6.2831853f;
+    for (int i = 0; i < 3; i++) {
+      const float a = a0 + i * 2.0944f;
+      advStar(cx + (int)(cosf(a) * 30), headY + 4 + (int)(sinf(a) * 8), 4,
+              i == 1 ? UI_WHITE : UI_BAR_WARN);
+    }
+    advStarsOn = true;
+  }
+}
+
+// A slot's centre in the diamonds' row, laid out for every shield there is.
+static int advSlotX(uint8_t i, uint8_t n) { return CX - (n - 1) * 14 + i * 28; }
+
+static void advDiamond(int x, int y, int r, uint16_t c, bool fill) {
+  if (fill) {
+    gfx->fillTriangle(x - r, y, x + r, y, x, y - r, c);
+    gfx->fillTriangle(x - r, y, x + r, y, x, y + r, c);
+  } else {
+    gfx->drawLine(x - r, y, x, y - r, c); gfx->drawLine(x, y - r, x + r, y, c);
+    gfx->drawLine(x + r, y, x, y + r, c); gfx->drawLine(x, y + r, x - r, y, c);
+  }
+}
+
+// The diamonds (standing filled, broken as outlines, new ones popping in), the
+// shards of the ones just broken, and the stagger mark once none stand.
+static void advShieldRow(const RaidBoss &k, int sy) {
+  const AdvShieldFx f = advShieldFx();
+  const uint16_t bg = gNight ? UI_BG_NIGHT : UI_BG_DAY;
+  const uint8_t n = k.shieldsMax;
+  const bool shattering = f.on && f.broke && f.since < ADV_SHARD_MS;
+  if (n && (k.shields || shattering)) {
+    for (uint8_t i = 0; i < n; i++) {
+      const int x = advSlotX(i, n);
+      if (i < k.shields) {
+        int r = 10;
+        if (f.raised) {   // popping in, one after another, with a little overshoot
+          const int age = (int)f.since - i * ADV_POP_MS;
+          if (age < 0) { advDiamond(x, sy, 10, lerp565(bg, ADV_SHIELD_COL, 70, 255), false); advSlotsHollow++; continue; }
+          if (age < 160) r = age < 110 ? age * 13 / 110 : 13 - (age - 110) * 3 / 50;
+        }
+        if (r > 0) advDiamond(x, sy, r, ADV_SHIELD_COL, true);
+        advSlotsFull++;
+      } else {
+        advDiamond(x, sy, 10, lerp565(bg, ADV_SHIELD_COL, 110, 255), false);
+        advSlotsHollow++;
+      }
+    }
+  }
+  if (shattering) {   // the ones this blow broke fly apart
+    const float ts = (float)f.since;
+    const int fade = 255 - (int)f.since * 255 / ADV_SHARD_MS;
+    for (uint8_t j = f.before - f.broke; j < f.before && j < n; j++) {
+      const int x = advSlotX(j, n);
+      if (f.since < 90) gfx->fillCircle(x, sy, 13 - (int)f.since / 10, UI_WHITE);   // the crack
+      for (uint8_t q = 0; q < ADV_SHARDS_EACH; q++) {
+        const float a = -1.5708f + (q - 2) * 0.62f + (j % 2 ? 0.25f : -0.25f);
+        const float v = 0.16f + 0.03f * ((q + j) % 3);
+        const int px = x + (int)(cosf(a) * v * ts);
+        const int py = sy + (int)(sinf(a) * v * ts + 0.0006f * ts * ts);   // up, then falling
+        const int sz = 7 - (int)f.since * 5 / ADV_SHARD_MS;
+        const uint16_t c = lerp565(bg, q % 2 ? UI_WHITE : ADV_SHIELD_COL, fade, 255);
+        gfx->fillTriangle(px - sz, py + sz, px + sz, py + sz / 2, px, py - sz, c);
+        advShardsN++;
+      }
+    }
+  }
+  // Its defences are down (the stagger's drop, until the next barrier's shields).
+  if (!k.shields && !shattering && k.barrier && k.mon.stage[SI_DEF] < 0) {
+    for (int c = 0; c < 2; c++) {
+      const int x = CX - 9 + c * 18;
+      gfx->fillTriangle(x - 7, sy - 6, x + 7, sy - 6, x, sy + 2, UI_BAR_WARN);
+      gfx->fillTriangle(x - 7, sy, x + 7, sy, x, sy + 8, UI_BAR_WARN);
+    }
+    advDefDownOn = true;
+  }
+}
+
+// --- your team: going down, and coming back ----------------------------------
+//
+// A seat that went down used to look exactly like one at 1 HP with its bar
+// empty, and the heart it cost simply went out in the header. Now, timed from
+// the blow as the bars are (and halved at 2X):
+//  - the bar drains, then the row goes GREY and the creature slumps into a
+//    flat silhouette, and stays that way while it is down;
+//  - a heart flies from the row to the header, and the heart it cost there
+//    cracks in two and falls (until it lands, the header still counts it);
+//  - at the end of the turn the revive sparkles over the row, flashes as the
+//    creature comes back, and its bar fills from empty to the revive share.
+
+// The seats the event on screen knocks out, as a mask, and ms since its blow
+// at 1X. 0 when it knocks out none (or its blow has not landed).
+static uint8_t advDownFx(uint32_t *since) {
+  if (!advPlayOn || advPlayAt >= advPlayT.n || !advPlayHit) return 0;
+  const RaidEvent &e = advPlayT.ev[advPlayAt];
+  if (!e.heartsLost) return 0;
+  uint8_t m = 0;
+  if (e.target < RAID_SEATS && !e.targetHp) m |= 1 << e.target;
+  if (e.actor < RAID_SEATS && !e.actorHp) m |= 1 << e.actor;
+  uint32_t hit, dur;
+  advEvTiming(e, &hit, &dur);
+  const uint32_t el = millis() - advPlayFrom;
+  *since = (el > hit ? el - hit : 0) * advPlaySpeed();
+  return m;
+}
+
+// The header slot of the heart that seat `i` of `mask` cost (settleSeats()
+// takes them in seat order, from the top), or -1.
+static int advDownHeart(uint8_t mask, uint8_t i) {
+  if (!advPlayOn || advPlayAt >= advPlayT.n) return -1;
+  const RaidEvent &e = advPlayT.ev[advPlayAt];
+  int k = 0;
+  for (uint8_t j = 0; j < i; j++) k += (mask >> j) & 1;
+  if (k >= e.heartsLost) return -1;
+  const int slot = e.heartsAfter + e.heartsLost - 1 - k;
+  return slot >= 0 && slot < RAID_HEARTS ? slot : -1;
+}
+
+// Hearts still drawn whole in the header: those this event cost stay until
+// their flying heart arrives.
+static uint8_t advHeartsShown(uint8_t hearts) {
+  uint32_t since;
+  const uint8_t m = advDownFx(&since);
+  if (!m || since >= ADV_FLY_FROM + ADV_FLY_MS) return hearts;
+  const RaidEvent &e = advPlayT.ev[advPlayAt];
+  const int n = hearts + e.heartsLost;
+  return (uint8_t)(n > RAID_HEARTS ? RAID_HEARTS : n);
+}
+
+// The revive on screen: its seat, and ms since the event began at 1X. -1 if none.
+static int advReviveFx(uint32_t *t) {
+  if (!advPlayOn || advPlayAt >= advPlayT.n) return -1;
+  const RaidEvent &e = advPlayT.ev[advPlayAt];
+  if (!e.revived || e.actor >= RAID_SEATS) return -1;
+  *t = (millis() - advPlayFrom) * advPlaySpeed();
+  return e.actor;
+}
+
+// What the last frame drew, for advteam_test.
+static uint8_t advGreyMask = 0, advHeartsDrawn = 0;
+static int advFlyingN = 0, advBreakingN = 0, advSparkN = 0, advSinkPx = 0;
+static bool advReviveFlashOn = false;
+
+// A seat that is down: grey, its creature a slumped silhouette, an empty bar.
+// `sink` 0..255 is how far it has slumped.
+static void advDownRow(const Combatant &c, int x, int y, int w, int h, int sink) {
+  // Darker than a companion's row, which is already UI_TRACK.
+  const uint16_t fill = lerp565(UI_TRACK, UI_INK_SOFT, 2, 5), ink = lerp565(UI_INK_SOFT, UI_INK, 1, 3);
+  gfx->fillRoundRect(x, y, w, h, 10, fill);
+  gfx->drawRoundRect(x, y, w, h, 10, UI_INK_SOFT);
+  const uint8_t *th = thumbs.get(c.dex);
+  const int box = (h - 8) - 10 * sink / 255, cy = y + h / 2 + 5 * sink / 255;
+  if (th) drawThumbFit(th, x + h / 2 + 4, cy, box, ink);
+  advSinkPx = 5 * sink / 255;
+  gfx->setTextColor(ink);
+  gfx->setTextSize(2);
+  gfx->setCursor(x + h + 12, y + 8);
+  gfx->print(c.name);
+  const int bw = 120, bx = x + w - bw - 12, by = y + h / 2 - 6;
+  gfx->fillRoundRect(bx, by, bw, 12, 6, UI_TRACK);
+  gfx->drawRoundRect(bx, by, bw, 12, 6, ink);
+  char hp[16];
+  snprintf(hp, sizeof(hp), "0/%u", c.maxHp);
+  gfx->setTextSize(1);
+  gfx->setCursor(bx, by + 16);
+  gfx->print(hp);
+}
+
+// The revive over a seat's row: sparkles rising through it, and a flash as the
+// creature comes back. `t` is ms since the event began, at 1X.
+static void advReviveSparkle(int x, int y, int w, int h, uint32_t t) {
+  if (t >= ADV_REVIVE_MS) return;
+  const uint16_t bg = gNight ? UI_BG_NIGHT : UI_BG_DAY;
+  for (int q = 0; q < 8; q++) {
+    const int age = (int)t - q * 60;
+    if (age < 0 || age > 700) continue;
+    const int sx = x + 30 + (q * 5 % 8) * (w - 60) / 7;
+    const int sy = y + h - age * (h + 24) / 700;
+    const int fade = 255 - age * 255 / 700;
+    advStar(sx, sy, 3 + (q % 2), lerp565(bg, q % 3 ? UI_WHITE : UI_BAR_WARN, fade, 255));
+    advSparkN++;
+  }
+  if (t >= 250 && t < 250 + 260) {   // it comes back: a white ring leaves the row
+    const int g = (int)(t - 250) / 26;
+    gfx->drawRoundRect(x - 2 - g, y - 2 - g, w + 4 + 2 * g, h + 4 + 2 * g, 12 + g, UI_WHITE);
+    gfx->drawRoundRect(x - 3 - g, y - 3 - g, w + 6 + 2 * g, h + 6 + 2 * g, 13 + g, UI_BAR_WARN);
+    advReviveFlashOn = true;
+  }
+}
+
+// The hearts the event on screen cost: each flies from its seat's row to its
+// place in the header, then cracks in two there and falls. Drawn last, over
+// everything. `rowY(i)` is the seat's row top, `rowH` its height.
+static void advHeartFlight(int rowX, const int *rowY, int rowH) {
+  uint32_t since;
+  const uint8_t m = advDownFx(&since);
+  if (!m || since < ADV_FLY_FROM || since >= ADV_DOWN_MS) return;
+  const uint16_t hbg = UI_BG_DAY;   // the header's own fill
+  for (uint8_t i = 0; i < RAID_SEATS; i++) {
+    if (!((m >> i) & 1)) continue;
+    const int slot = advDownHeart(m, i);
+    if (slot < 0) continue;
+    int hx, hy;
+    advHeartAt((uint8_t)slot, &hx, &hy);
+    const uint32_t f = since - ADV_FLY_FROM;
+    if (f < ADV_FLY_MS) {   // on its way: an arc up from the row, easing in
+      const float u = (float)f / ADV_FLY_MS, e = 1.0f - (1.0f - u) * (1.0f - u);
+      const int x0 = rowX + rowH / 2 + 4, y0 = rowY[i] + rowH / 2 - 4;
+      const int x = x0 + (int)((hx - x0) * e);
+      const int y = y0 + (int)((hy - y0) * e) - (int)(50.0f * sinf(u * 3.14159f));
+      const int r = 5 + (int)(2 * u);
+      advHeart(x, y, r + 1, UI_WHITE);
+      advHeart(x, y, r, UI_BAR_BAD);
+      advFlyingN++;
+      continue;
+    }
+    // arrived: a white flash, then the two halves part and fall, fading
+    const int b = (int)(f - ADV_FLY_MS);
+    if (b < 90) advHeart(hx, hy, 7 + (90 - b) / 30, UI_WHITE);
+    const int fade = 255 - b * 255 / ADV_BREAK_MS;
+    const int dx = 2 + b / 18, dy = b * b / 4000;
+    advHeart(hx - dx, hy + dy, 7, lerp565(hbg, UI_BAR_BAD, fade, 255), -1);
+    advHeart(hx + dx, hy + dy + b / 40, 7, lerp565(hbg, UI_BAR_BAD, fade, 255), 1);
+    advBreakingN++;
+  }
+}
+
 // The boss's sprite: its form's when it has one, scaled up as a Dynamax foe is.
-static void advBossSprite(const RaidBoss &k, int cx, int groundY, int fitH) {
+//
+// It FILLS its box, whatever its place in a line. Fitted by its canvas at the
+// board's cap, EELEKTROSS and CHI YU drew at about 60 px inside a 146 px glow:
+// the smallest creature on the screen was the Dynamax one, while the catch
+// screen drew the same creature three times the size. A Dynamax foe is the
+// whole box, measured by the rows it paints (pmdActSpan()), as wide as the
+// panel allows.
+static int pmdActSpan(const PmdAct &a);
+#define ADV_BOSS_MAX_S 7   // past this a small creature is all blocks
+static uint8_t advBossScale(PmdMon &m, int box, int maxW) {
+  const PmdAct &a = m.acts[PMD_IDLE];
+  if (!a.h) return 2;
+  const int span = pmdActSpan(a);
+  int s = (box + span / 3) / span;   // to the nearest, a little over the box at most
+  if (s > ADV_BOSS_MAX_S) s = ADV_BOSS_MAX_S;
+  if (a.w && s > maxW / a.w) s = maxW / a.w;
+  return (uint8_t)(s < 2 ? 2 : s);
+}
+static int advBossPx = 0;     // the painted height last drawn (advboss_test)
+static int advBossTopY = 0;   // and the highest row it painted on screen
+
+// A slow 0..255..0 wave over `period` ms, for the aura and the bob.
+static int advWave(uint32_t t, uint32_t period, uint32_t phase = 0) {
+  const float a = (float)((t + phase) % period) / period * 6.2831853f;
+  return (int)((sinf(a) + 1.0f) * 127.5f);
+}
+
+// The Dynamax aura: a red-violet glow that breathes, brightest at its heart,
+// sparks circling it, and a dark pool at the feet. Drawn behind the sprite.
+static void advBossAura(int cx, int cy, int r, int groundY) {
+  const uint32_t t = millis();
+  const uint16_t bg = gNight ? UI_BG_NIGHT : UI_BG_DAY;
+  const uint16_t violet = 0x881F, red = UI_BAR_BAD;
+  const int p = advWave(t, 1600), q = advWave(t, 2300, 700);
+  const int outer = r + 12 + p * 8 / 255;
+  for (int j = 0; j < 8; j++) {   // rings, outside in: violet and faint to red and strong
+    const int rr = outer - j * (outer - r / 3) / 8;
+    const uint16_t hue = lerp565(violet, red, j, 7);
+    gfx->fillCircle(cx, cy, rr, lerp565(bg, hue, 30 + j * (14 + q * 6 / 255), 255));
+  }
+  for (int i = 0; i < 10; i++) {   // sparks, on two orbits turning opposite ways
+    const bool in = i % 2;
+    const float a = (in ? 1 : -1) * (float)(t % 5000) / 5000 * 6.2831853f + i * 0.6283f;
+    const int sr = in ? outer - 10 : outer + 4;
+    gfx->fillCircle(cx + (int)(cosf(a) * sr), cy + (int)(sinf(a) * sr), in ? 2 : 3,
+                    in ? UI_WHITE : (i % 4 ? violet : red));
+  }
+  const int pw = r * 3 / 4;   // the pool at its feet: an ellipse, row by row
+  for (int dy = -6; dy <= 6; dy++) {
+    const int hw = (int)(pw * sqrtf(1.0f - dy * dy / 36.0f));
+    gfx->drawFastHLine(cx - hw, groundY + dy, 2 * hw, lerp565(bg, violet, 150, 255));
+  }
+}
+
+// One frame of a boss's attack or hurt, anchored by what THAT frame paints:
+// its lowest row on the ground, its middle on cx. PMD moves a creature around
+// inside a bigger canvas for those actions (RATICATE's attack is a leap in a
+// 72 px canvas), and at a boss's scale that leap carried it over the header.
+// The lunge and the shake give the motion instead.
+uint8_t pmdFrameAt(const PmdAct &a, uint32_t t, bool loop);
+static void advBossFrame(const PmdMon &m, uint8_t act, int cx, int groundY, uint32_t t, uint8_t s) {
+  const PmdAct &a = m.acts[act];
+  if (!a.frames || !a.data) return;
+  const uint8_t *fr = a.data + (uint32_t)pmdFrameAt(a, t, false) * a.w * a.h;
+  int l = a.w, r = -1, top = -1, bot = -1;
+  for (int y = 0; y < a.h; y++)
+    for (int x = 0; x < a.w; x++)
+      if (fr[y * a.w + x] != 0xFF) { if (x < l) l = x; if (x > r) r = x; if (top < 0) top = y; bot = y; }
+  if (bot < 0) return;
+  const int x0 = cx - (l + r + 1) * s / 2, y0 = groundY - (bot + 1) * s;
+  advBossTopY = y0 + top * s;
+  for (int y = 0; y <= bot; y++)
+    for (int x = l; x <= r; x++) {
+      const uint8_t idx = fr[y * a.w + x];
+      if (idx != 0xFF) gfx->fillRect(x0 + x * s, y0 + y * s, s, s, m.pal[idx]);
+    }
+}
+
+// The intro's hold on the boss: grown 0..100 (-1: no intro), and how far
+// above its ground it is falling.
+static int advBossGrow = -1, advBossDrop = 0;
+
+static void advBossSprite(const RaidBoss &k, int cx, int groundY, int fitH, int maxW) {
   const uint32_t key = (uint32_t)k.mon.dex | (uint32_t)k.form << 16 | (k.mon.shiny ? 1u << 24 : 0);
   if (advPmdKey != key) {
     advPmd.unload();
@@ -6315,21 +6964,106 @@ static void advBossSprite(const RaidBoss &k, int cx, int groundY, int fitH) {
     if (!ok) ok = advPmd.load(k.mon.dex, k.mon.shiny);
     advPmdKey = key;
   }
-  // the Dynamax glow
-  gfx->fillCircle(cx, groundY - fitH / 2, fitH / 2 + 18, lerp565(UI_BG_DAY, UI_BAR_BAD, 70, 255));
+  if (advBossGrow < 0) advBossAura(cx, groundY - fitH / 2, fitH / 2 + 4, groundY);   // stays clear of the header
+  else if (advBossGrow > 0)   // it grows into its aura
+    advBossAura(cx, groundY - fitH * advBossGrow / 200, (fitH / 2 + 4) * advBossGrow / 100, groundY);
+  groundY -= advBossDrop;
   const AdvMotion m = advMotion(RAID_BOSS_ACTOR);
   cx += m.dx;
-  groundY += m.dy;
+  groundY += m.dy - advWave(millis(), 2400) * 5 / 255;   // a slow bob over the pool
+  groundY += advStaggerSink();
   if (advPmd.loaded && advPmd.has(PMD_IDLE)) {
     uint8_t act = PMD_IDLE;
     bool loop = true;
     uint32_t t = millis();
     if (m.hurt && advPmd.has(PMD_HURT)) { act = PMD_HURT; loop = false; t = m.t; }
     else if (m.acting && m.dy && advPmd.has(PMD_ATTACK)) { act = PMD_ATTACK; loop = false; t = m.t; }
-    drawPmdActFit(advPmd, act, cx, groundY, t, loop, false, 8, fitH, fitH + 40);
+    // Drawn at exactly the boss's scale: the canvas fit at its own cap, and no
+    // shrinking for an action's bigger canvas (it is anchored by the feet).
+    uint8_t s = advBossScale(advPmd, fitH, maxW);
+    if (advBossGrow >= 0) {   // half its size, growing to all of it
+      const int s0 = s / 2 > 2 ? s / 2 : 2;
+      if (s > s0) s = (uint8_t)(s0 + (s - s0) * advBossGrow / 100);
+    }
+    if (act == PMD_IDLE) {
+      const bool was = gFitLine;
+      gFitLine = false;
+      drawPmdActFit(advPmd, act, cx, groundY, t, loop, false, s, s * advPmd.acts[PMD_IDLE].h, 255 * s);
+      gFitLine = was;
+      const PmdAct &a = advPmd.acts[PMD_IDLE];
+      advBossTopY = groundY - pmdActSpan(a) * s;   // its feet are on groundY
+    } else {
+      advBossFrame(advPmd, act, cx, groundY, t, s);
+    }
+    advBossPx = pmdActSpan(advPmd.acts[PMD_IDLE]) * s;
     return;
   }
-  advThumb(k.mon.dex, cx, groundY - fitH / 2, fitH);
+  const int box = advBossGrow >= 0 ? fitH * (40 + 60 * advBossGrow / 100) / 100 : fitH;
+  advThumb(k.mon.dex, cx, groundY - box / 2, box);
+  advBossPx = box;
+}
+
+// The boss's own blows: the screen shakes as one lands. Its offset this frame.
+static int advQuake() {
+  if (!advPlayOn || advPlayAt >= advPlayT.n) return 0;
+  const RaidEvent &e = advPlayT.ev[advPlayAt];
+  if (e.actor != RAID_BOSS_ACTOR || e.endTurn || !e.log.damage || e.log.missed || e.log.immune) return 0;
+  uint32_t hit, dur;
+  advEvTiming(e, &hit, &dur);
+  const uint32_t el = millis() - advPlayFrom;
+  if (el < hit || el >= hit + 320 / advPlaySpeed()) return 0;
+  const int amp = e.log.effPct > 100 || e.log.crit ? 6 : 4;
+  return ((el - hit) / 40) % 2 ? amp : -amp;
+}
+
+// Which seat the boss is going for, and the blow itself: the seat's row is
+// marked from the windup, and a streak in the move's type colour joins the two
+// as it lands. Without it the only way to tell was to scan four HP bars.
+// Returns the seat, or -1 with no boss attack on screen.
+static int advBossTarget(uint32_t *el, uint32_t *hit, uint16_t *col) {
+  if (!advPlayOn || advPlayAt >= advPlayT.n) return -1;
+  const RaidEvent &e = advPlayT.ev[advPlayAt];
+  if (e.actor != RAID_BOSS_ACTOR || e.endTurn || !e.log.move || e.log.skipped || e.log.hurtSelf ||
+      e.target >= RAID_SEATS)
+    return -1;
+  uint32_t dur;
+  advEvTiming(e, hit, &dur);
+  *el = millis() - advPlayFrom;
+  *col = e.log.move < MOVE_COUNT ? typeColor(MOVE_TBL[e.log.move].type) : UI_BAR_BAD;
+  return e.target;
+}
+
+// The seat the boss's mark is on this frame (windup to just after the blow), or -1.
+static int advBossAim() {
+  uint32_t el, hit;
+  uint16_t col;
+  const int t = advBossTarget(&el, &hit, &col);
+  return t >= 0 && el < hit + 420 / advPlaySpeed() ? t : -1;
+}
+
+// The boss's HP trails a pale "ghost" of what it just lost, which holds a
+// moment and then follows, so a hit reads as an amount rather than a jump.
+static float advGhostF = 0;
+static float advGhostTo = -1;
+static uint32_t advGhostHold = 0;
+static void advEaseGhost(float to, uint32_t dt) {
+  const uint32_t now = millis();
+  if (!advPlayOn || to >= advGhostF) { advGhostF = to; advGhostTo = to; return; }
+  if (to != advGhostTo) { advGhostTo = to; advGhostHold = now + 450 / advPlaySpeed(); }
+  if ((int32_t)(now - advGhostHold) < 0) return;
+  advGhostF += (to - advGhostF) * (1.0f - expf(-(float)dt * advPlaySpeed() / 260.0f));
+  if (advGhostF - to < 0.5f) advGhostF = to;
+}
+
+// A barrier just reached, on screen: the event that crossed it, from its hit.
+static bool advBarrierFlash(uint32_t *since) {
+  if (!advPlayOn || advPlayAt >= advPlayT.n) return false;
+  const RaidEvent &e = advPlayT.ev[advPlayAt];
+  if (!e.barrier || !advPlayHit) return false;
+  uint32_t hit, dur;
+  advEvTiming(e, &hit, &dur);
+  *since = millis() - advPlayFrom - hit;
+  return true;
 }
 
 struct AdvFightLayout {
@@ -6341,9 +7075,9 @@ static AdvFightLayout advFightLayout() {
   const AdvLayout L = advLayout();
   AdvFightLayout F;
   F.bossTop = L.top + 84 + 8;
-  F.bossFit = 110;
-  F.bossGround = F.bossTop + F.bossFit + 20;
-  F.barY = F.bossGround + 26;   // under the glow, which reaches 18 below the feet
+  F.bossFit = 126;   // the boss fills this, feet to head
+  F.bossGround = F.bossTop + F.bossFit + 4;
+  F.barY = F.bossGround + 26;   // under the pool at its feet
   F.seatH = 44;
   F.seatY = F.barY + 62;
   F.megaY = F.seatY + RAID_SEATS * (F.seatH + 4) + 4;
@@ -6373,10 +7107,167 @@ static void advSpeedRect(int *x, int *y, int *w, int *h) {
   *y = L.top + 18;
 }
 
+// The TRANSFORM toggle, above the moves.
+static void advMegaRect(int *x, int *y, int *w, int *h) {
+  *w = 220; *h = 44;
+  *x = CX - *w / 2;
+  *y = advFightLayout().megaY;
+}
+
+// 2X in the header, solo only.
+static void advDrawSpeed() {
+  if (advNet()) return;
+  int sx, sy, sw, sh;
+  advSpeedRect(&sx, &sy, &sw, &sh);
+  gfx->fillRoundRect(sx, sy, sw, sh, 12, adv2x ? UI_INK : UI_BG_DAY);
+  gfx->drawRoundRect(sx, sy, sw, sh, 12, UI_INK);
+  gfx->setTextColor(adv2x ? UI_WHITE : UI_INK);
+  gfx->setTextSize(2);
+  gfx->setCursor(sx + (sw - 24) / 2, sy + (sh - 16) / 2);
+  gfx->print(adv2x ? "2X" : "1X");
+}
+
 static bool advCanMega() {
   const RaidSeat &s = gAdv.battle.seat[0];
   return s.form && !s.formed && forkFormUsable(s.form) && !s.mon.fainted();
 }
+
+// --- 12k. what a move does to the boss, and the transform ----------------------
+//
+// A move button shows its effectiveness against the boss before you choose:
+// a super-effective hit breaks two shields (raidShieldBreak()), and nothing on
+// screen said which moves those were. The number is the engine's own
+// (battleEffVs(), on the boss's typing, a form's included), so the chip cannot
+// disagree with the hit. A status move and a neutral one carry no chip.
+
+// The boss's multiplier for a move, in percent; -1 for no chip.
+static int advMoveEff(uint8_t mv) {
+  if (!mv || mv >= MOVE_COUNT || MOVE_TBL[mv].cat == MC_STATUS) return -1;
+  const int e = battleEffVs(MOVE_TBL[mv].type, gAdv.battle.boss.mon);
+  return e == 100 ? -1 : e;
+}
+static char advEffShown[MOVE_SLOTS][6];   // what each button's chip said last frame (advmove_test)
+
+// The chip at a button's bottom right: x2 / x4 green, x1/2 / x1/4 amber, x0 grey.
+static void advEffChip(int x, int y, int w, int h, int eff, char *said) {
+  said[0] = 0;
+  if (eff < 0) return;
+  if (eff == 0) snprintf(said, 6, "x0");
+  else if (eff > 100) snprintf(said, 6, "x%d", eff / 100);
+  else snprintf(said, 6, "x1/%d", 100 / eff);
+  const int cw = (int)strlen(said) * 12 + 12, ch = 22;
+  const int cx = x + w - cw - 8, cy = y + h - ch - 6;
+  const uint16_t fill = eff == 0 ? UI_INK_SOFT : eff > 100 ? UI_BAR_OK : UI_BAR_WARN;
+  gfx->fillRoundRect(cx, cy, cw, ch, 6, fill);
+  gfx->drawRoundRect(cx, cy, cw, ch, 6, UI_INK);
+  gfx->setTextSize(2);
+  gfx->setTextColor(eff == 0 ? UI_WHITE : UI_INK);
+  gfx->setCursor(cx + 6, cy + 3);
+  gfx->print(said);
+}
+
+// The transform on screen: its seat, and ms since the event began at 1X. -1 if none.
+static int advFormFx(uint32_t *t) {
+  if (!advPlayOn || advPlayAt >= advPlayT.n) return -1;
+  const RaidEvent &e = advPlayT.ev[advPlayAt];
+  if (!e.transformed || e.actor >= RAID_SEATS) return -1;
+  *t = (millis() - advPlayFrom) * advPlaySpeed();
+  return e.actor;
+}
+
+// Its two sprites, streamed when a transform comes on screen and freed when the
+// turn has played: what it was, and the form (the species' own if the form is
+// not packed). Only a phone draws this screen, so the board never holds them.
+static PmdMon advFormPmd[2];
+static uint32_t advFormKey = 0;
+static void advFormFree() {
+  advFormPmd[0].unload();
+  advFormPmd[1].unload();
+  advFormKey = 0;
+}
+static void advFormLoad(const Combatant &c, uint8_t form) {
+  const uint32_t key = (uint32_t)c.dex | (uint32_t)form << 16 | (c.shiny ? 1u << 24 : 0) | 1u << 25;
+  if (advFormKey == key) return;
+  advFormFree();
+  advFormKey = key;
+  advFormPmd[0].load(c.dex, c.shiny);
+  const FormEntry *f = forkForm(form);
+  if (!(f && advFormPmd[1].loadForm(c.dex, f->sub, c.shiny))) advFormPmd[1].load(c.dex, c.shiny);
+}
+
+// What the last frame drew (advmove_test): 0 nothing, 1 the old silhouette,
+// 2 the new silhouette, 3 the new form in colour; and whether the flash was up.
+static uint8_t advFormDrawn = 0;
+static bool advFormFlashOn = false;
+
+// One of its two looks, standing on groundY in a fitH box.
+static void advFormSprite(uint8_t which, const Combatant &c, int cx, int groundY, int fitH, int maxW, bool white) {
+  PmdMon &m = advFormPmd[which];
+  if (m.loaded && m.has(PMD_IDLE)) {
+    const uint8_t s = advBossScale(m, fitH, maxW);
+    const bool was = gFitLine;
+    gFitLine = false;
+    gPmdSilCol = white ? UI_WHITE : -1;
+    drawPmdActFit(m, PMD_IDLE, cx, groundY, millis(), true, white, s, s * m.acts[PMD_IDLE].h, 255 * s);
+    gPmdSilCol = -1;
+    gFitLine = was;
+    return;
+  }
+  const uint8_t *th = thumbs.get(c.dex);
+  if (th) drawThumbFit(th, cx, groundY - fitH / 2, fitH, white ? (int32_t)UI_WHITE : -1);
+}
+
+// The stage, in the caption box above its line: x, top, w, h are the box.
+static void advFormStage(const Combatant &c, uint8_t form, int x, int top, int w, int h, uint32_t t) {
+  advFormLoad(c, form);
+  const int fitH = h - 84 > 60 ? h - 84 : 60;
+  const int cx = x + w / 2, ground = top + h - 48, cy = ground - fitH / 2;
+  const int reach = (h - 56) / 2;
+  if (t < ADV_FORM_HIT_MS) {
+    const float u = (float)t / ADV_FORM_HIT_MS;
+    // a halo that grows, and rays that turn, behind it
+    const uint16_t glow = lerp565(UI_WHITE, UI_BAR_WARN, 1, 2);
+    const int halo = 20 + (int)(u * (reach - 20));
+    for (int k = 0; k < 3; k++) if (halo - k * 6 > 0) gfx->drawCircle(cx, cy, halo - k * 6, glow);
+    const float base = millis() * 0.004f;
+    for (int i = 0; i < 12; i++) {
+      const float a = base + i * 0.5235988f;
+      const int len = reach * 2 / 3 + (int)(reach / 3 * (0.5f + 0.5f * sinf(millis() * 0.012f + i)));
+      gfx->drawLine(cx, cy, cx + (int)(cosf(a) * len), cy + (int)(sinf(a) * len), glow);
+    }
+    // the two shapes in white, trading places faster and faster
+    const uint32_t period = 60 + (uint32_t)(220 * (1.0f - u));
+    const uint8_t which = (t / period) % 2 ? 1 : 0;
+    advFormSprite(which, c, cx, ground, fitH, w - 40, true);
+    advFormDrawn = (uint8_t)(1 + which);
+    return;
+  }
+  advFormSprite(1, c, cx, ground, fitH, w - 40, false);
+  advFormDrawn = 3;
+  const uint32_t f = t - ADV_FORM_HIT_MS;
+  if (f < ADV_FORM_FLASH_MS) {   // the flash: a white disc over it that closes, then a ring leaving
+    advFormFlashOn = true;
+    const int half = ADV_FORM_FLASH_MS / 2;
+    if ((int)f < half) gfx->fillCircle(cx, cy, 8 + (reach + 12) * (half - (int)f) / half, UI_WHITE);
+    else {
+      const int r = reach + ((int)f - half) * 30 / half;
+      gfx->drawCircle(cx, cy, r, UI_BAR_WARN);
+      gfx->drawCircle(cx, cy, r + 1, UI_BAR_WARN);
+      gfx->drawCircle(cx, cy, r + 2, UI_WHITE);
+    }
+    return;
+  }
+  for (int q = 0; q < 6; q++) {   // and a few sparkles rising off the new form
+    const int age = (int)f - ADV_FORM_FLASH_MS - q * 50;
+    if (age < 0 || age > 500) continue;
+    const int sx = cx - fitH / 2 + (q * 37 % 6) * fitH / 5;
+    const int sy = ground - age * (fitH + 10) / 500;
+    advStar(sx, sy, 3 + q % 2, q % 2 ? UI_BAR_WARN : UI_INK_SOFT);
+  }
+}
+
+static bool advMovesOn = false, advBannerOn = false;   // what the move area drew last frame
+static char advBannerText[64] = "";   // what the banner said last (advround_test)
 
 static void renderAdvFight() {
   const AdvLayout L = advLayout();
@@ -6386,52 +7277,121 @@ static void renderAdvFight() {
   static AdvShow live;
   if (!advPlayOn) { live.b = gAdv.battle; live.hearts = gAdv.hearts; live.stage = gAdv.stage; }
   AdvShow &V = advPlayOn ? advShowS : live;
+  const uint32_t ghostDt = advHpAt ? millis() - advHpAt : 1000;
   advEaseHp(V);
-  advDrawHeader(true, V.hearts, V.stage);
-  if (!advNet()) {
-    int sx, sy, sw, sh;
-    advSpeedRect(&sx, &sy, &sw, &sh);
-    gfx->fillRoundRect(sx, sy, sw, sh, 12, adv2x ? UI_INK : UI_BG_DAY);
-    gfx->drawRoundRect(sx, sy, sw, sh, 12, UI_INK);
-    gfx->setTextColor(adv2x ? UI_WHITE : UI_INK);
-    gfx->setTextSize(2);
-    gfx->setCursor(sx + (sw - 24) / 2, sy + (sh - 16) / 2);
-    gfx->print(adv2x ? "2X" : "1X");
-  }
+  advEaseGhost(advShowMon(V, RAID_BOSS_ACTOR).hp, ghostDt);
+  advGreyMask = 0;
+  advFlyingN = advBreakingN = advSparkN = advSinkPx = 0;
+  advReviveFlashOn = false;
+  advFormDrawn = 0;
+  advFormFlashOn = false;
+  advHeartsDrawn = advHeartsShown(V.hearts);
+  advDrawHeader(true, advHeartsDrawn, V.stage);
+  advDrawSpeed();
   const RaidBoss &k = V.b.boss;
-  advBossSprite(k, CX, F.bossGround, F.bossFit);
+  int qy = advQuake();   // everything under the header shakes as the boss lands a blow
+  // 12l: the intro. It drops in at an ordinary size from behind the header,
+  // lands with a thump, then grows to its full size in its aura.
+  const int iT = advPlayOn ? -1 : advIntroT();
+  advBossGrow = -1;
+  advBossDrop = 0;
+  if (iT >= 0) {
+    if (iT < ADV_DROP_MS) {
+      const float u = (float)iT / ADV_DROP_MS;
+      advBossDrop = (int)(F.bossFit * 1.4f * (1.0f - u * u));
+      advBossGrow = 0;
+    } else if (iT < ADV_LAND_MS) {
+      advBossGrow = 0;
+      qy = ((iT / 40) % 2 ? 1 : -1) * 5 * (ADV_LAND_MS - iT) / (ADV_LAND_MS - ADV_DROP_MS);
+    } else if (iT < ADV_GROWN_MS) {
+      const float u = (float)(iT - ADV_LAND_MS) / (ADV_GROWN_MS - ADV_LAND_MS);
+      advBossGrow = (int)(100 * (1.0f - (1.0f - u) * (1.0f - u)));
+    }
+  }
+  advBossSprite(k, CX, F.bossGround + qy, F.bossFit, L.w - 40);
+  if (advBossDrop) { advDrawHeader(true, advHeartsDrawn, V.stage); advDrawSpeed(); }   // it falls from behind the header
+  advBubbleR = advShardsN = advSlotsFull = advSlotsHollow = 0;
+  advStarsOn = advDefDownOn = advBubbleHitOn = false;
+  if (advBossGrow < 0)
+    advShieldBubble(k, CX, F.bossGround + qy - F.bossFit / 2, F.bossFit / 2 + 8,
+                    advBossTopY > F.bossTop - 20 ? advBossTopY : F.bossTop);
 
   // the boss's name, HP and shields
   char nm[32];
   const FormEntry *f = forkForm(k.form);
   snprintf(nm, sizeof(nm), f ? "%s %s" : "%s", k.mon.name, f ? f->label : "");
   gfx->setTextColor(gNight ? UI_INK_NIGHT : UI_INK);
-  forkExpLine(nm, F.barY, 2, L.w);
-  const int bw = L.w - 40, bx = L.x + 20, by = F.barY + 22;
+  forkExpLine(nm, F.barY + qy, 2, L.w);
+  const int bw = L.w - 40, bx = L.x + 20, by = F.barY + 22 + qy;
   gfx->fillRoundRect(bx, by, bw, 14, 7, UI_TRACK);
-  const float bossHp = advHpF[RAID_BOSS_ACTOR];
+  float bossHp = advHpF[RAID_BOSS_ACTOR];
+  if (advBossGrow >= 0) bossHp = bossHp * advBossGrow / 100;   // 12l: the bar fills as it grows
   const int fw = k.mon.maxHp ? (int)(bw * bossHp / k.mon.maxHp) : 0;
+  const int gw = k.mon.maxHp ? (int)(bw * advGhostF / k.mon.maxHp) : 0;
+  if (gw > fw && advBossGrow < 0) gfx->fillRoundRect(bx, by, gw < bw ? gw : bw, 14, 7, 0xFF2D);   // what it just lost
   if (fw > 0) gfx->fillRoundRect(bx, by, fw < bw ? fw : bw, 14, 7, UI_BAR_BAD);
   for (uint8_t i = k.barrier; i < RAID_BARRIERS_MAX && k.barrierPct[i]; i++)   // barriers still ahead
     gfx->fillRect(bx + bw * k.barrierPct[i] / 100 - 1, by - 3, 3, 20, UI_INK);
-  for (uint8_t i = 0; i < k.shields; i++) {   // the shields standing, as diamonds
-    const int sx = CX - (k.shields - 1) * 14 + i * 28, sy = by + 28;
-    gfx->fillTriangle(sx - 10, sy, sx + 10, sy, sx, sy - 10, 0x4C98);
-    gfx->fillTriangle(sx - 10, sy, sx + 10, sy, sx, sy + 10, 0x4C98);
+  uint32_t since;
+  if (k.barrier && advBarrierFlash(&since) && since < 700 / advPlaySpeed()) {
+    // The bar stopped dead on a barrier: its marker flares where the HP stopped.
+    const int mx = bx + bw * k.barrierPct[k.barrier - 1] / 100;
+    const bool on = (since / 90) % 2 == 0;
+    gfx->fillRect(mx - 3, by - 9, 7, 32, on ? UI_WHITE : UI_BAR_WARN);
+    gfx->drawRect(mx - 4, by - 10, 9, 34, UI_INK);
+    const int rr = 8 + (int)since * 18 / (700 / advPlaySpeed());
+    gfx->drawCircle(mx, by + 7, rr, UI_BAR_WARN);
+    gfx->drawCircle(mx, by + 7, rr + 1, UI_BAR_WARN);
   }
+  if (advBossGrow < 0) advShieldRow(k, by + 28);   // the shields, as diamonds (shakes with the bar)
 
   const bool net = advNet();
+  uint32_t bEl = 0, bHit = 0;
+  uint16_t bCol = 0;
+  const int bTarget = advBossTarget(&bEl, &bHit, &bCol), bAim = advBossAim();
+  uint32_t dSince = 0, rT = 0;
+  const uint8_t dMask = advDownFx(&dSince);
+  const int rSeat = advReviveFx(&rT);
+  uint32_t fT = 0;
+  const int fSeat = advFormFx(&fT);
+  int rowYs[RAID_SEATS];
   for (uint8_t i = 0; i < RAID_SEATS; i++) {
     const RaidSeat &st = V.b.seat[i];
-    const int ry = F.seatY + i * (F.seatH + 4);
+    const int ry = F.seatY + i * (F.seatH + 4) + qy;
     Combatant c = st.mon;
     const float hp = advHpF[i];
     c.hp = (uint16_t)(hp < 0 ? 0 : hp + 0.5f);
+    rowYs[i] = ry;
     const AdvMotion m = advMotion(i);
+    const bool aimed = bAim == i;
+    // Down: grey from the moment its bar has drained, until it comes back.
+    const bool falling = (dMask >> i) & 1;
+    if (st.occupied() && !st.mon.hp && !(falling && dSince < ADV_FALL_MS)) {
+      const int sink = !falling ? 255
+                     : dSince >= ADV_FALL_MS + ADV_SINK_MS ? 255
+                     : (int)(dSince - ADV_FALL_MS) * 255 / ADV_SINK_MS;
+      advDownRow(st.mon, L.x, ry, L.w, F.seatH, sink);
+      advGreyMask |= 1 << i;
+      if (rSeat == i) advReviveSparkle(L.x, ry, L.w, F.seatH, rT);
+      continue;
+    }
     if (m.acting && st.occupied())   // whose action this is
       gfx->fillRoundRect(L.x - 4 + m.dx, ry - 3, L.w + 8, F.seatH + 6, 12, UI_BAR_WARN);
+    else if (aimed)   // the boss's mark on the seat it is going for, from the windup
+      gfx->fillRoundRect(L.x - 4 + m.dx, ry - 3, L.w + 8, F.seatH + 6, 12,
+                         m.hurt && (bEl / 70) % 2 == 0 ? UI_WHITE : UI_BAR_BAD);
     advMonRow(c, st.formed ? st.form : 0, L.x + m.dx, ry, L.w, F.seatH, i == 0, true);
-    if (m.hurt) gfx->drawRoundRect(L.x + m.dx, ry, L.w, F.seatH, 10, UI_BAR_BAD);
+    if (m.hurt) {
+      gfx->drawRoundRect(L.x + m.dx, ry, L.w, F.seatH, 10, UI_BAR_BAD);
+      gfx->drawRoundRect(L.x + m.dx + 1, ry + 1, L.w - 2, F.seatH - 2, 9, UI_BAR_BAD);
+    }
+    if (rSeat == i) advReviveSparkle(L.x, ry, L.w, F.seatH, rT);
+    if (fSeat == i && fT >= ADV_FORM_HIT_MS && fT < ADV_FORM_HIT_MS + ADV_FORM_FLASH_MS) {
+      // its row flashes as it takes the form (its typing and maximum land now)
+      const int g = (int)(fT - ADV_FORM_HIT_MS) / 26;
+      gfx->drawRoundRect(L.x - 2 - g, ry - 2 - g, L.w + 4 + 2 * g, F.seatH + 4 + 2 * g, 12 + g, UI_WHITE);
+      gfx->drawRoundRect(L.x - 3 - g, ry - 3 - g, L.w + 6 + 2 * g, F.seatH + 6 + 2 * g, 13 + g, UI_BAR_WARN);
+    }
     if (!net || !st.occupied() || advPlayOn) continue;
     // whose seat, over its HP bar, and a dot once a person has chosen
     gfx->setTextSize(1);
@@ -6442,11 +7402,46 @@ static void renderAdvFight() {
       gfx->fillCircle(L.x + L.w - 8, ry + 8, 4, ((gRaid.pickMask >> i) & 1) ? UI_BAR_OK : UI_TRACK);
   }
 
+  if (bTarget >= 0 && bEl + 90 / advPlaySpeed() >= bHit && bEl < bHit + 200 / advPlaySpeed()) {
+    // the blow: a streak from the boss down to the seat's creature, as it lands
+    const int x1 = CX, y1 = F.bossGround - F.bossFit / 3 + qy;
+    const int x2 = L.x + F.seatH / 2 + 4, y2 = F.seatY + bTarget * (F.seatH + 4) + F.seatH / 2 + qy;
+    for (int o = -3; o <= 3; o++) gfx->drawLine(x1 + o, y1, x2 + o, y2, o == 0 || o == 1 ? UI_WHITE : bCol);
+    gfx->fillCircle(x2, y2, 10, UI_WHITE);
+    gfx->drawCircle(x2, y2, 12, bCol);
+    gfx->drawCircle(x2, y2, 13, bCol);
+  }
+
   int x0, y0, w0, h0, x3, y3, w3, h3;
   advCellRect(0, &x0, &y0, &w0, &h0);
   advCellRect(3, &x3, &y3, &w3, &h3);
   const int top = F.megaY, boxH = y3 + h3 - top;
-  if (advPlayOn) {   // the event on screen, or how the fight ended
+  for (uint8_t i = 0; i < MOVE_SLOTS; i++) advEffShown[i][0] = 0;
+  advMovesOn = false;
+  advBannerOn = false;
+  if (iT >= 0 || (advFx == ADV_FX_INTRO && !advPlayOn)) {
+    // 12l: no moves until it has arrived; then the banner, sliding in
+    if (iT >= ADV_GROWN_MS) {
+      const int sl = iT - ADV_GROWN_MS < 160 ? (160 - (iT - ADV_GROWN_MS)) * L.w / 160 : 0;
+      const int bh = 96, by2 = top + (boxH - bh) / 2;
+      gfx->fillRoundRect(L.x - sl, by2, L.w, bh, 14, UI_WHITE);
+      gfx->fillRect(L.x - sl + 14, by2 + 10, L.w - 28, 6, UI_BAR_BAD);
+      gfx->fillRect(L.x - sl + 14, by2 + bh - 16, L.w - 28, 6, UI_BAR_BAD);
+      gfx->drawRoundRect(L.x - sl, by2, L.w, bh, 14, UI_INK);
+      char b[64];   // the name as the boss's row says it, form and all
+      snprintf(b, sizeof(b), T(S_WILD_MET), nm);
+      strncpy(advBannerText, b, sizeof(advBannerText) - 1);
+      gfx->setTextColor(UI_INK);
+      forkExpLine(b, by2 + bh / 2 - 8, 2, L.w - 24);
+      advBannerOn = true;
+    }
+  } else if (advPlayOn && fSeat >= 0) {   // a transform: its own stage, dark, its line beneath
+    gfx->fillRoundRect(L.x, top, L.w, boxH, 12, UI_INK);
+    gfx->drawRoundRect(L.x, top, L.w, boxH, 12, UI_INK_SOFT);
+    advFormStage(V.b.seat[fSeat].mon, V.b.seat[fSeat].form, L.x, top, L.w, boxH, fT);
+    gfx->setTextColor(UI_WHITE);
+    if (advLineN) forkExpLine(advLine[0], top + boxH - 34, 2, L.w - 24);
+  } else if (advPlayOn) {   // the event on screen, or how the fight ended
     gfx->fillRoundRect(L.x, top, L.w, boxH, 12, UI_WHITE);
     gfx->drawRoundRect(L.x, top, L.w, boxH, 12, UI_INK);
     gfx->setTextColor(UI_INK);
@@ -6468,13 +7463,15 @@ static void renderAdvFight() {
   } else {
     if (advCanMega()) {
       const char *lab = forkForm(gAdv.battle.seat[0].form)->label;
-      const int mw = 220;
-      gfx->fillRoundRect(CX - mw / 2, F.megaY, mw, 44, 12, advMega ? UI_BAR_BAD : UI_BG_DAY);
-      gfx->drawRoundRect(CX - mw / 2, F.megaY, mw, 44, 12, UI_INK);
+      int mx, my, mw, mh;
+      advMegaRect(&mx, &my, &mw, &mh);
+      gfx->fillRoundRect(mx, my, mw, mh, 12, advMega ? UI_BAR_BAD : UI_BG_DAY);
+      gfx->drawRoundRect(mx, my, mw, mh, 12, UI_INK);
       gfx->setTextColor(advMega ? UI_WHITE : UI_INK);
-      forkExpLine(lab, F.megaY + 14, 2, mw - 12);
+      forkExpLine(lab, my + 14, 2, mw - 12);
     }
     const Combatant &me = gAdv.battle.seat[0].mon;
+    advMovesOn = true;
     for (uint8_t i = 0; i < MOVE_SLOTS; i++) {
       int x, y, w, h;
       advCellRect(i, &x, &y, &w, &h);
@@ -6488,16 +7485,19 @@ static void renderAdvFight() {
       gfx->setCursor(x + 10, y + 8);
       gfx->print(name);
       drawTypeChip(x + 10, y + h - 22, MOVE_TBL[mv].type);
+      advEffChip(x, y, w, h, advMoveEff(mv), advEffShown[i]);
     }
   }
   advDrawGiveUp();
+  advHeartFlight(L.x, rowYs, F.seatH);   // over everything
 }
 
 // The fight's own taps. A turn being played back takes every tap before this
 // (forkAdvTap()), so here the moves are on screen.
 static bool advFightTap(int16_t x, int16_t y) {
-  const AdvFightLayout F = advFightLayout();
-  if (advCanMega() && y >= F.megaY && y <= F.megaY + 44 && x >= CX - 110 && x <= CX + 110) {
+  int mx, my, mw, mh;
+  advMegaRect(&mx, &my, &mw, &mh);
+  if (advCanMega() && y >= my && y <= my + mh && x >= mx && x <= mx + mw) {
     advMega = !advMega;
     sfxPlay(SFX_TAP);
     return true;
@@ -6534,10 +7534,116 @@ static void advTwoButtons(int *y, int *h, int *w) {
   *w = (advLayout().w - 20) / 2;
 }
 
+// --- 12l. the catch, played --------------------------------------------------------
+
+// A ball of radius r at (cx, cy) turned by `ang` radians: red over white, a
+// dark band and its button. Drawn a pixel at a time so it can tilt.
+static void advBall(int cx, int cy, int r, float ang, bool lit) {
+  const float c = cosf(ang), sn = sinf(ang);
+  const int band = r / 6 + 1, btn = r / 3;
+  for (int dy = -r; dy <= r; dy++)
+    for (int dx = -r; dx <= r; dx++) {
+      if (dx * dx + dy * dy > r * r) continue;
+      const float ux = dx * c + dy * sn, uy = -dx * sn + dy * c;   // into the ball's own frame
+      uint16_t col;
+      if (ux * ux + uy * uy <= (float)btn * btn) col = ux * ux + uy * uy <= (float)(btn - 3) * (btn - 3) ? (lit ? UI_BAR_WARN : UI_WHITE) : UI_INK;
+      else if (uy < -band) col = UI_BAR_BAD;
+      else if (uy > band) col = UI_WHITE;
+      else col = UI_INK;
+      if (dx * dx + dy * dy > (r - 2) * (r - 2)) col = UI_INK;   // its outline
+      gfx->fillRect(cx + dx, cy + dy, 1, 1, col);
+    }
+}
+
+// What the catch drew last frame (advround_test): its beat (0 the throw,
+// 1 into the ball, 2 the fall, 3 a wobble, 4 the click), the creature's box
+// (0 once it is in), and the ball's tilt.
+static int advCatchBeat = -1, advCatchMonBox = 0, advCatchSparks = 0;
+static float advCatchTilt = 0;
+
+static void advCatchScene(const AdvMon &m, int hy, uint32_t t) {
+  const AdvLayout L = advLayout();
+  const int cy = hy + 150, ground = hy + 250, r = 22;
+  int bx = CX, by = cy - 20, box = 180;
+  float ang = 0;
+  bool lit = false;
+  const uint8_t *th = thumbs.get(m.dex);
+  advCatchMonBox = 0;
+  advCatchSparks = 0;
+  // its sounds, once each, as their beats are reached
+  static const uint32_t AT[6] = { ADV_INBALL_MS - 300, ADV_FALL_END_MS, ADV_FALL_END_MS + ADV_WOBBLE_MS,
+                                  ADV_FALL_END_MS + 2 * ADV_WOBBLE_MS, ADV_CLICK_MS, 0xFFFFFFFF };
+  static const uint8_t CUE[5] = { SFX_BEAM, SFX_TAP, SFX_TAP, SFX_TAP, SFX_MEDAL };
+  while (advFxBeat < 5 && t >= AT[advFxBeat]) sfxPlay(CUE[advFxBeat++]);
+  if (t < ADV_THROW_MS) {   // the throw: an arc up from the bottom left, spinning
+    advCatchBeat = 0;
+    if (th) drawThumbFit(th, CX, cy, box);
+    advCatchMonBox = box;
+    const float u = (float)t / ADV_THROW_MS;
+    const int x0 = L.x + 30, y0 = hy + 430;
+    bx = x0 + (int)((CX - x0) * u);
+    by = y0 + (int)((cy - 20 - y0) * u) - (int)(160 * sinf(u * 3.14159f));
+    ang = u * 12.0f;
+  } else if (t < ADV_INBALL_MS) {   // it opens: the creature goes in as a white shape
+    advCatchBeat = 1;
+    const float u = (float)(t - ADV_THROW_MS) / (ADV_INBALL_MS - ADV_THROW_MS);
+    box = (int)(180 * (1.0f - u));
+    by = cy - 70;
+    if (th && box > 4) drawThumbFit(th, CX, cy - (int)(50 * u), box, UI_WHITE);
+    advCatchMonBox = box > 4 ? box : 0;
+    for (int i = -2; i <= 2; i++)   // the beam that draws it in
+      gfx->drawLine(bx + i * 4, by + r - 4, CX + i * box / 6, cy - (int)(50 * u), UI_BAR_WARN);
+    lit = true;
+  } else if (t < ADV_FALL_END_MS) {   // the fall, and a small bounce
+    advCatchBeat = 2;
+    const float u = (float)(t - ADV_INBALL_MS) / (ADV_FALL_END_MS - ADV_INBALL_MS);
+    const float f = u < 0.8f ? (u / 0.8f) * (u / 0.8f) : 1.0f - 0.15f * sinf((u - 0.8f) / 0.2f * 3.14159f);
+    by = cy - 70 + (int)((ground - r - (cy - 70)) * f);
+  } else if (t < ADV_CLICK_MS) {   // three wobbles, a pause after each
+    advCatchBeat = 3;
+    by = ground - r;
+    const uint32_t local = (t - ADV_FALL_END_MS) % ADV_WOBBLE_MS;
+    if (local < 250) ang = 0.5f * sinf(6.2831853f * local / 250);
+    bx += (int)(ang * 12);
+  } else {   // the click: it settles, its button lights, stars burst
+    advCatchBeat = 4;
+    by = ground - r;
+    lit = true;
+    const int age = (int)(t - ADV_CLICK_MS);
+    for (int q = 0; q < 6; q++) {
+      const float a = q * 1.0471976f - 1.5707963f;
+      const int d = 26 + age * 70 / (ADV_CATCH_MS - ADV_CLICK_MS);
+      advStar(bx + (int)(cosf(a) * d), by + (int)(sinf(a) * d), 4, q % 2 ? UI_BAR_WARN : UI_INK_SOFT);
+      advCatchSparks++;
+    }
+  }
+  // a shadow under it on the ground, from the fall on
+  if (advCatchBeat >= 2) {
+    for (int dy = -3; dy <= 3; dy++) {
+      const int hw = (int)(18 * sqrtf(1.0f - dy * dy / 9.0f));
+      gfx->drawFastHLine(bx - hw, ground + 4 + dy, 2 * hw, UI_TRACK);
+    }
+  }
+  advCatchTilt = ang;
+  advBall(bx, by, r, ang, lit);
+}
+
+static bool advCatchButtonsOn = false;   // last frame (advround_test)
+
 static void renderAdvCatch() {
   const AdvLayout L = advLayout();
   const int hy = advDrawHeader(false, gAdv.hearts, gAdv.stage);
   const AdvMon &m = gAdv.caught[gAdv.caughtN ? gAdv.caughtN - 1 : 0];
+  advCatchButtonsOn = false;
+  advCatchBeat = -1;
+  if (advFx == ADV_FX_CATCH) {   // 12l: the ball first; the choice once it has clicked
+    const uint32_t t = advFxT();
+    if (advFx == ADV_FX_CATCH) {
+      advCatchScene(m, hy, t);
+      advDrawGiveUp();
+      return;
+    }
+  }
   Combatant c;
   advBuild(c, m, advLevel(), false);
   char b[40];
@@ -6557,6 +7663,7 @@ static void renderAdvCatch() {
     return;
   }
   const char *lab[2] = { FT(FS_ADV_SWAP), FT(FS_ADV_STAY) };
+  advCatchButtonsOn = true;
   for (int i = 0; i < 2; i++) {
     const int x = L.x + i * (w + 20);
     gfx->fillRoundRect(x, y, w, h, 16, i == 0 ? UI_BAR_OK : UI_BG_DAY);
@@ -6598,9 +7705,20 @@ const char *uiAdvKeepTitle() {
   return gAdv.hearts ? FT(FS_ADV_ENDED) : FT(FS_ADV_LOST);
 }
 
+static bool advKeepListOn = false;   // the KEEP ONE list drawn last frame (advround_test)
 static void renderAdvKeep() {
   const AdvLayout L = advLayout();
   const int hy = advDrawHeader(false, gAdv.hearts, gAdv.stage);
+  advCatchBeat = -1;
+  if (advFx == ADV_FX_CATCH && gAdv.caughtN) {   // a won run: the boss into the ball first
+    const uint32_t t = advFxT();
+    if (advFx == ADV_FX_CATCH) {
+      advCatchScene(gAdv.caught[gAdv.caughtN - 1], hy, t);
+      advKeepListOn = false;
+      return;
+    }
+  }
+  advKeepListOn = true;
   gfx->setTextColor(gNight ? UI_INK_NIGHT : UI_INK);
   forkExpLine(uiAdvKeepTitle(), hy + 12, 3, L.w);
   forkExpLine(FT(FS_ADV_KEEP), hy + 44, 2, L.w);
@@ -6880,11 +7998,16 @@ void renderForkAdventure() {
   drawForkExploreTabs();
   if (advSureUntil && millis() >= advSureUntil) advSureUntil = 0;
   advPlayTick();
+  advFxObserve();
+  const uint32_t fxT = advFxT();
   if (advPlayOn) renderAdvFight();   // the last turn of a fight plays out first
   else switch (gAdv.phase) {
     case ADV_LOAN:  renderAdvLoan(); break;
     case ADV_DOOR:  renderAdvDoor(); break;
-    case ADV_FIGHT: renderAdvFight(); break;
+    case ADV_FIGHT:   // 12l: the intro opens at the door it came through
+      if (advFx == ADV_FX_INTRO && advFxDoor && fxT < ADV_DOOR_OPEN_MS) renderAdvDoor((int)fxT);
+      else renderAdvFight();
+      break;
     case ADV_CATCH: renderAdvCatch(); break;
     case ADV_KEEP:  renderAdvKeep(); break;
     default:        renderAdvIdle(); break;
@@ -6929,6 +8052,7 @@ bool forkAdvTap(int16_t x, int16_t y) {
     }
   }
   if (advPlayOn) { advPlaySkip(); return true; }   // a turn playing: finish what is on screen
+  if (advFx && advFxT()) { advFx = ADV_FX_NONE; return true; }   // 12l: an intro or a catch: finish it
   if (gAdv.phase != ADV_IDLE && gAdv.phase != ADV_KEEP) {
     int gx, gy, gw, gh;
     advGiveUpRect(&gx, &gy, &gw, &gh);
@@ -6990,6 +8114,59 @@ bool forkAdvTap(int16_t x, int16_t y) {
 
 // A fight's turn is still being played back (advPlayBegin()): taps finish it.
 bool uiAdvPlaying() { return advPlayOn; }
+int uiAdvBossPx() { return advBossPx; }
+// (The comment before each brace keeps these two out of the emulator's proto.h,
+// which is included before fork_adv.h declares RaidEvent.)
+void advEvTimingT(const RaidEvent &e, uint32_t *hit, uint32_t *dur) /* test */ { advEvTiming(e, hit, dur); }
+int uiAdvBossAim() { return advBossAim(); }
+int uiAdvQuake() { return advQuake(); }
+bool uiAdvBarrierFlash() { uint32_t since; return advBarrierFlash(&since); }
+int uiAdvBubbleR() { return advBubbleR; }
+int uiAdvShards() { return advShardsN; }
+void uiAdvSlots(int *full, int *hollow) { *full = advSlotsFull; *hollow = advSlotsHollow; }
+bool uiAdvStars() { return advStarsOn; }
+bool uiAdvDefDown() { return advDefDownOn; }
+bool uiAdvBubbleHit() { return advBubbleHitOn; }
+uint8_t uiAdvGreyMask() { return advGreyMask; }
+uint8_t uiAdvHeartsDrawn() { return advHeartsDrawn; }
+int uiAdvHeartsFlying() { return advFlyingN; }
+int uiAdvHeartsBreaking() { return advBreakingN; }
+int uiAdvSparks() { return advSparkN; }
+int uiAdvSinkPx() { return advSinkPx; }
+bool uiAdvReviveFlash() { return advReviveFlashOn; }
+const char *uiAdvEffShown(uint8_t i) { return advEffShown[i < MOVE_SLOTS ? i : 0]; }
+uint8_t uiAdvFormDrawn() { return advFormDrawn; }
+uint32_t uiAdvFormFlashMs() { return ADV_FORM_FLASH_MS; }
+bool uiAdvFormFlash() { return advFormFlashOn; }
+uint8_t uiAdvFx() { return advFx; }
+int uiAdvDoorLeafW() { return advDoorLeafW; }
+int uiAdvBossGrow() { return advBossGrow; }
+int uiAdvBossDrop() { return advBossDrop; }
+bool uiAdvMovesOn() { return advMovesOn; }
+bool uiAdvBannerOn() { return advBannerOn; }
+int uiAdvCatchBeat() { return advCatchBeat; }
+int uiAdvCatchMonBox() { return advCatchMonBox; }
+float uiAdvCatchTilt() { return advCatchTilt; }
+int uiAdvCatchSparks() { return advCatchSparks; }
+bool uiAdvCatchButtonsOn() { return advCatchButtonsOn; }
+void uiAdvStageFx(int *oldDy, int *newDy, int *bumped, bool *flash) {
+  *oldDy = advStageOldDy; *newDy = advStageNewDy; *bumped = advHeartsBumped; *flash = advHdrFlash;
+}
+bool uiAdvBossBadge() { return advBossBadge; }
+uint8_t uiAdvDoorGrey() { return advDoorGreyMask; }
+const char *uiAdvBannerText() { return advBannerText; }
+bool uiAdvKeepListOn() { return advKeepListOn; }
+int uiAdvKeepPick() { return advKeepPick; }
+bool uiAdvFormLoaded() { return advFormPmd[0].loaded || advFormPmd[1].loaded; }
+float uiAdvSeatHpShown(uint8_t i) { return advHpF[i < RAID_SEATS ? i : 0]; }
+int uiAdvStaggerSink() { return advStaggerSink(); }
+bool uiAdvBossFlinch() { return advMotion(RAID_BOSS_ACTOR).hurt; }
+const RaidEvent *uiAdvEvent() /* test */ { return advPlayOn && advPlayAt < advPlayT.n ? &advPlayT.ev[advPlayAt] : nullptr; }
+int uiAdvBossBox() { return advFightLayout().bossFit; }
+int uiAdvBossTopY() { return advBossTopY; }
+int uiAdvHeaderBottom() { return advLayout().top + 84; }
+float uiAdvBossGhost() { return advGhostF; }
+float uiAdvBossHpShown() { return advHpF[RAID_BOSS_ACTOR]; }
 uint8_t uiAdvPlayAt() { return advPlayAt; }
 bool uiAdv2x() { return adv2x; }
 
@@ -7014,6 +8191,7 @@ void uiAdvRect(uint8_t what, uint8_t i, int *x, int *y, int *w, int *h) {
     case 12: advBrowseTypeRect(x, y, w, h); break;
     case 13: advAwayRect(x, y, w, h); break;
     case 14: advSpeedRect(x, y, w, h); break;   // 2X
+    case 15: advMegaRect(x, y, w, h); break;   // TRANSFORM
     default: *x = *y = *w = *h = 0;
   }
 }
@@ -16492,7 +17670,7 @@ void drawPmdActFit(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bo
     for (int c = 0; c < a.w; c++) {
       uint8_t idx = row[c];
       if (idx == 0xFF) continue;
-      gfx->fillRect(x0 + c * s, y0 + r * s, s, s, sil ? INK_K : m.pal[idx]);
+      gfx->fillRect(x0 + c * s, y0 + r * s, s, s, sil ? (gPmdSilCol >= 0 ? (uint16_t)gPmdSilCol : INK_K) : m.pal[idx]);
     }
   }
   }
