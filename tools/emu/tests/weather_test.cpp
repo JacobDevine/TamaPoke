@@ -304,12 +304,16 @@ int main() {
   CHECK(clear == none, "a clear day is the scene as it always was");
   CHECK(rain != none && cloudy != none && rain != cloudy, "rain and cloud each draw something, and not the same");
   {
-    // the day's sun, by its own colour (drawScene()'s C565(0xff, 0xe7, 0x9f))
-    const uint16_t SUN = (uint16_t)((0xff >> 3) << 11 | (0xe7 >> 2) << 5 | (0x9f >> 3));
-    auto suns = [SUN](const std::vector<uint16_t> &f) { long n = 0; for (uint16_t c : f) n += c == SUN; return n; };
-    // Some of the UI shares the colour, so it is the DISC's worth that must go:
-    // radius 26 is about 2100 pixels.
-    CHECK(suns(clear) - suns(cloudy) > 2000 && suns(rain) == suns(cloudy),
+    // The day's sun by its own colours: upstream's drawSun() (v5.1) paints a
+    // core ring of C565(0xff, 0xd9, 0x5c) round a disc a third of the way to
+    // white. The UI may share a colour, so it is the DISC's worth that must go:
+    // radius 24, less the highlight, is about 1700 pixels of the two.
+    auto c565 = [](int r, int g, int b) { return (uint16_t)((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3)); };
+    const uint16_t CORE = c565(0xff, 0xd9, 0x5c);
+    uint16_t lerp565(uint16_t a, uint16_t b, int i, int n);   // the sketch's own blend
+    const uint16_t INNER = lerp565(CORE, c565(0xff, 0xff, 0xff), 1, 3);
+    auto suns = [=](const std::vector<uint16_t> &f) { long n = 0; for (uint16_t c : f) n += c == CORE || c == INNER; return n; };
+    CHECK(suns(clear) - suns(cloudy) > 1500 && suns(rain) == suns(cloudy),
           "under cloud the sun is gone (%ld sun-coloured pixels clear, %ld cloudy, %ld rain)",
           suns(clear), suns(cloudy), suns(rain));
   }

@@ -245,7 +245,7 @@ int main() {
     for (uint8_t i = 0; i < PARTY_SLOTS; i++) {
       const PartyMon &m = party.slots[i];
       if (m.dex == boss.dex && m.level == 50 && m.ivAtk == boss.iv[0] && m.ivHp == boss.iv[3] &&
-          (m.shiny != 0) == boss.shiny && m.stateVersion == 1)
+          (m.shiny != 0) == boss.shiny && m.stateVersion == PARTYMON_STATE_VERSION)
         found = true;
     }
     for (uint16_t i = 0; i < BOX_SLOTS && !found; i++) {

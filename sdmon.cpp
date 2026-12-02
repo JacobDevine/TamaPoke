@@ -2,6 +2,7 @@
 #include "pin_config.h"
 #include "pet.h"   // gRegionArt, REGIONS -- the mask this narrows
 #include "crc32.h"
+#include "adpcm.h"
 #include <FS.h>
 #include <SD_MMC.h>
 
@@ -171,6 +172,7 @@ bool sdBegin(bool formatIfUnreadable) {
   if (sdReady) {
     Serial.printf("SD montada: %llu MB\n", SD_MMC.cardSize() / (1024ULL * 1024ULL));
     SD_MMC.mkdir("/mons");
+    SD_MMC.mkdir("/cries");
     sdScanRegionArt();
   } else {
     Serial.println(formatIfUnreadable
@@ -266,11 +268,30 @@ void SdMon::unload() {
 // ---------------------------------------------------------------------------
 
 static void packMarkerPath(uint8_t region, char *path, size_t cap) {
-  snprintf(path, cap, "/mons/.pack-%u", (unsigned)region);
+  if (region == PACK_CRIES_INDEX) snprintf(path, cap, "/cries/.pack-cries");
+  else snprintf(path, cap, "/mons/.pack-%u", (unsigned)region);
 }
 
 static bool validPackRegion(int region) {
-  return region >= 0 && region < REGION_COUNT && region != REGION_ALL;
+  return (region >= 0 && region < REGION_COUNT && region != REGION_ALL) ||
+         region == PACK_CRIES_INDEX;
+}
+
+static bool anyCryOnCard() {
+  if (SD_MMC.exists("/cries/c001.adp") || SD_MMC.exists("/cries/c025.adp")) return true;
+  File dir = SD_MMC.open("/cries");
+  if (!dir || !dir.isDirectory()) { if (dir) dir.close(); return false; }
+  bool found = false;
+  File e;
+  while ((e = dir.openNextFile())) {
+    const char *n = e.name();
+    size_t nl = n ? strlen(n) : 0;
+    bool isAdp = nl > 4 && !strcmp(n + nl - 4, ".adp");
+    e.close();
+    if (isAdp) { found = true; break; }
+  }
+  dir.close();
+  return found;
 }
 
 static int8_t activePackRegion = -1;
@@ -300,6 +321,28 @@ static void invalidatePackForPath(const String &path) {
     invalidatePackMarker(regionOfDex((int16_t)dex));
 }
 
+bool sdLoadCry(int16_t dexNum, uint8_t **outBuf, uint32_t *outLen) {
+  if (!sdReady || !outBuf || !outLen || dexNum < 1 || dexNum > DEX_COUNT) return false;
+  char path[28];
+  snprintf(path, sizeof(path), "/cries/c%03u.adp", (unsigned)dexNum);
+  File f = SD_MMC.open(path, FILE_READ);
+  if (!f) return false;
+  uint32_t size = f.size();
+  if (size < CRY_ADPCM_HDR || size > CRY_ADPCM_MAX) { f.close(); return false; }
+  uint8_t *buf = (uint8_t *)ps_malloc(size);
+  if (!buf) buf = (uint8_t *)malloc(size);
+  if (!buf) { f.close(); return false; }
+  size_t rd = f.read(buf, size);
+  f.close();
+  if (rd != size || !adpcmValidHeader(buf, size)) {
+    free(buf);
+    return false;
+  }
+  *outBuf = buf;
+  *outLen = size;
+  return true;
+}
+
 bool sdSerialCommand(const String &line) {
   if (line.startsWith("PUT ")) {
     int sp = line.lastIndexOf(' ');
@@ -311,7 +354,14 @@ bool sdSerialCommand(const String &line) {
     }
     if (!path.startsWith("/")) path = "/" + path;
     if (!sdTransferAt || millis() - sdTransferAt >= SD_TRANSFER_IDLE_MS) sdTransferFiles = 0;
-    invalidatePackForPath(path);
+    const bool isCry = path.startsWith("/cries/");
+    if (isCry) {
+      SD_MMC.mkdir("/cries");
+      if (activePackRegion != PACK_CRIES_INDEX && SD_MMC.exists("/cries/.pack-cries"))
+        SD_MMC.remove("/cries/.pack-cries");
+    } else {
+      invalidatePackForPath(path);
+    }
     File f = SD_MMC.open(path, FILE_WRITE);
     if (!f) {
       Serial.println("ERR");
@@ -333,13 +383,11 @@ bool sdSerialCommand(const String &line) {
     Serial.setTimeout(1000);
     // Set, never cleared: during a transfer the reload waits, and a later failed PUT
     // must not cancel it.
-    if (remaining == 0) sdDirty = true;
-    // A pack file just landed, so which regions are playable may have changed.
-    // Flag it rather than rescanning here: this runs between the last data block
-    // and the DONE the host is waiting on, and 15 file opens belong nowhere near
-    // that. loop() picks it up.
     if (remaining == 0) {
-      sdArtDirty = true;
+      if (!isCry) {
+        sdDirty = true;
+        sdArtDirty = true;
+      }
       sdTransferFiles++;
       if (path == "/mons/thumbs.bin") sdThumbsDirty = true;
     }
@@ -399,6 +447,15 @@ bool sdSerialCommand(const String &line) {
       const char *state = marked ? crc : ((gRegionArt & (1u << r)) ? "legacy" : "missing");
       Serial.printf("PACK %u %s\n", (unsigned)r, state);
     }
+    {
+      char path[28], crc[9] = {0};
+      packMarkerPath(PACK_CRIES_INDEX, path, sizeof(path));
+      File f = SD_MMC.open(path, FILE_READ);
+      bool marked = f && f.size() == 8 && f.read((uint8_t *)crc, 8) == 8;
+      if (f) f.close();
+      const char *state = marked ? crc : (anyCryOnCard() ? "legacy" : "missing");
+      Serial.printf("PACK %u %s\n", (unsigned)PACK_CRIES_INDEX, state);
+    }
     Serial.println("DONE");
     return true;
   } else if (line.startsWith("PACK BEGIN ")) {
@@ -407,6 +464,7 @@ bool sdSerialCommand(const String &line) {
       Serial.println("ERR");
       return true;
     }
+    if (region == PACK_CRIES_INDEX) SD_MMC.mkdir("/cries");
     char path[28];
     packMarkerPath((uint8_t)region, path, sizeof(path));
     if (SD_MMC.exists(path) && !SD_MMC.remove(path)) {
@@ -432,8 +490,14 @@ bool sdSerialCommand(const String &line) {
       Serial.println("ERR");
       return true;
     }
-    sdScanRegionArt(false);
-    if (!(gRegionArt & (1u << region))) {
+    bool present = false;
+    if (region == PACK_CRIES_INDEX) {
+      present = anyCryOnCard();
+    } else {
+      sdScanRegionArt(false);
+      present = (gRegionArt & (1u << region)) != 0;
+    }
+    if (!present) {
       activePackRegion = -1;
       Serial.println("ERR");
       return true;
