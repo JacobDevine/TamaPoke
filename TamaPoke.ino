@@ -11500,12 +11500,13 @@ static bool setPhoneItem() { return gHostSaveBackup && gHostSaveRestore && uiTal
 // the standby clock's, section 11, on its right), then BACK UP and RESTORE a
 // finger tall, then the version line. The public rects below add the item's
 // origin; the drawing works in these.
-#define SET_PHONE_X 24
-#define SET_PHONE_W (466 - 2 * SET_PHONE_X - RIM_EDGE_W)
+// Centred, and as wide as RESET GAME just above it: the column's rows line up.
 #define SET_PHONE_TOP 24
+static void setPhoneSpan(int *x, int *w) { gameToggleRect(GAME_RESET_Y, GAME_RESET_H, x, w); }
 static bool chargeRowLocal(int *x, int *y, int *w, int *h) {
   if (!forkFeatures() || !setPhoneItem()) return false;
-  *x = SET_PHONE_X; *y = SET_PHONE_TOP; *w = SET_PHONE_W; *h = SET_ROW_H;
+  setPhoneSpan(x, w);
+  *y = SET_PHONE_TOP; *h = SET_ROW_H;
   return true;
 }
 static bool saveBtnLocal(int i, int *x, int *y, int *w, int *h) {
@@ -11513,8 +11514,10 @@ static bool saveBtnLocal(int i, int *x, int *y, int *w, int *h) {
   int top = SET_PHONE_TOP;
   int cx, cy, cw, ch;
   if (chargeRowLocal(&cx, &cy, &cw, &ch)) top = cy + ch + SAVE_BTN_GAP;
-  const int bw = (SET_PHONE_W - SAVE_BTN_GAP) / 2;
-  *x = i ? SET_PHONE_X + SET_PHONE_W - bw : SET_PHONE_X;
+  int sx, sw;
+  setPhoneSpan(&sx, &sw);
+  const int bw = (sw - SAVE_BTN_GAP) / 2;
+  *x = i ? sx + sw - bw : sx;
   *y = top; *w = bw; *h = UI_TAP_FINGER;
   return true;
 }
