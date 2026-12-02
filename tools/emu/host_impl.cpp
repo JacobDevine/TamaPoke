@@ -6,6 +6,7 @@
 #include "audio.h"
 #include "linknow.h"
 #include "link_radio.h"
+#include "../../adpcm.h"
 #include <cstdio>
 #include <string>
 
@@ -226,6 +227,11 @@ int batPercent() { return 87; }
 bool batCharging() { return false; }
 #endif
 bool usbPresent() { return true; }
+bool usbPresentNow() { return true; }
+void cpuLightSleep(uint32_t) {}
+bool batShouldShutdown() { return false; }
+void batPowerOff() {}
+void batSetPollMs(uint32_t) {}
 void pwrSetup() {}
 void pwrPoll() {}
 bool pwrShortPressed() { return false; }
@@ -235,6 +241,14 @@ bool pwrShortPressed() { return false; }
 // flush through Pet directly instead.
 bool pwrLongPressed() { return false; }
 bool batLowWarning() { return false; }
+uint32_t pmuReadErrors() { return 0; }
+
+// --- IMU (stubbed; steps_test drives StepDetector directly) ---
+#include "../../imu.h"
+bool imuBegin() { return false; }
+bool imuPresent() { return false; }
+void imuSetEnabled(bool) {}
+bool imuReadAccel(float &, float &, float &) { return false; }
 
 // --- NVS headroom (nvsinfo.cpp on the board) ---
 // The emulator's NVS is a std::map in Preferences.h: there is no partition to
@@ -280,11 +294,21 @@ const LinkNowStats &linkNowStats() { return gNoStats; }
 // audio is silent here, but the sketch calls these, so they have to exist
 #ifndef TAMA_REAL_AUDIO
 static uint8_t g_emuVol = 7, g_emuMusic = 0;
+static bool g_emuSnd = true;
 void audioMusic(uint8_t id) { g_emuMusic = id; }
+#include "../../music.h"
+void audioPlayTrack(uint8_t track) { g_emuMusic = (track < MUSIC_TRACKS) ? 16 + track : 0; }
+uint8_t audioTrackCount() { return MUSIC_TRACKS; }
+uint8_t audioCurrentTrack() {
+  return (g_emuMusic >= 16 && g_emuMusic < 16 + MUSIC_TRACKS) ? (uint8_t)(g_emuMusic - 16) : 0xFF;
+}
+const char *audioTrackName(uint8_t track) {
+  return (track < MUSIC_TRACKS) ? MUSIC_TBL[track].name : "";
+}
 void audioSetVolume(uint8_t v) { g_emuVol = v > 10 ? 10 : v; }
 uint8_t audioVolume() { return g_emuVol; }
-void audioSetEnabled(bool on) { (void)on; }
-bool audioEnabled() { return true; }
+void audioSetEnabled(bool on) { g_emuSnd = on; }
+bool audioEnabled() { return g_emuSnd; }
 #endif
 
 // Why the last run ended. The tests link this file but not main_sdl.cpp, so the
@@ -292,3 +316,19 @@ bool audioEnabled() { return true; }
 static int g_resetReason = ESP_RST_POWERON;
 esp_reset_reason_t emuResetReason() { return g_resetReason; }
 void emuSetResetReason(int r) { g_resetReason = r; }
+
+bool sdLoadCry(int16_t dexNum, uint8_t **outBuf, uint32_t *outLen) {
+  if (!sdReady || !outBuf || !outLen || dexNum < 1 || dexNum > DEX_COUNT) return false;
+  char name[28];
+  snprintf(name, sizeof(name), "/../cries/c%03u.adp", (unsigned)dexNum);
+  uint32_t size = 0;
+  uint8_t *buf = slurp(g_spriteDir + name, &size);
+  if (!buf) return false;
+  if (!adpcmValidHeader(buf, size)) {
+    free(buf);
+    return false;
+  }
+  *outBuf = buf;
+  *outLen = size;
+  return true;
+}

@@ -183,7 +183,8 @@ int main() {
   {
     int hx, hy, hw, hh;
     void uiMenuRowRect(int i, int *x, int *y, int *w, int *h);
-    uiMenuRowRect(5, &hx, &hy, &hw, &hh);
+    int uiMenuRowNamed(const char *n);
+    uiMenuRowRect(uiMenuRowNamed("close"), &hx, &hy, &hw, &hh);
     const MotionView open = motionViewNow();
     g_touchX = 233; g_touchY = hy + hh / 2; g_touchDown = true; emuFireInterrupt();
     pump(2);

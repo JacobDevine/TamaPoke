@@ -57,6 +57,9 @@ static void ck(bool ok, const char *what) {
 // A healthy, awake, unrisky creature: nothing about it can make it sick.
 static void healthy() {
   pet.dbgHatchAs(4, false);   // CHARMANDER: SCRATCH from level 1
+  // A hatch unlocks a jukebox song (upstream v5.1), and its toast takes the
+  // header; with the clock paused it never expires.
+  pet.tuneToastUntil = 0;
   // EASYGOING: no nature drain, whose minute counter is shared between runs
   // and would put the two twins below out of step.
   pet.ivDef = 20; pet.ivSpe = 7; pet.ivHp = 25;

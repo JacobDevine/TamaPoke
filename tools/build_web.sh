@@ -130,19 +130,35 @@ for name in modules:
 installer.write_text(src)
 
 installer_key = key('web/installer.js')
+manifest_key = key('web/manifest.json')
 index = pathlib.Path('web/index.html')
 html = index.read_text()
 html, n = re.subn(r'(src="installer\.js)(?:\?v=[0-9a-f]+)?"',
                   lambda m: f'{m.group(1)}?v={installer_key}"', html)
 if n != 1:
     raise SystemExit(f"expected exactly one installer.js script tag, found {n}")
+html, nm = re.subn(r'(manifest="manifest\.json)(?:\?v=[0-9a-f]+)?"',
+                   lambda m: f'{m.group(1)}?v={manifest_key}"', html)
+if nm != 1:
+    raise SystemExit(f"expected exactly one manifest.json attribute, found {nm}")
 index.write_text(html)
-print(f"js cache keys -> {', '.join(modules)}, installer {installer_key}")
+print(f"js cache keys -> {', '.join(modules)}, installer {installer_key}, manifest {manifest_key}")
 PYEOF
 
 # Fails the build if anything the manifest writes would land on the save.
 echo "Checking the installer cannot erase a save..."
 python3 tools/check_installer.py || { echo "installer would wipe saves -- refusing"; exit 1; }
+
+echo "Empaquetando sprites..."
+if compgen -G "tools/sdcard/mons/*.bin" >/dev/null; then
+    python3 tools/pack_bundle.py
+else
+    echo "Sin fuentes de sprites; conservando los .pak y regenerando su indice..."
+    python3 - <<'PYEOF'
+from tools.pack_bundle import write_index
+write_index()
+PYEOF
+fi
 
 # The page's save backup and pack upload, tested. Gated on node so a machine
 # without it can still build; check_release.py runs them regardless, so a tag
@@ -154,15 +170,4 @@ if command -v node >/dev/null; then
   node tools/check_packs.mjs >/dev/null || { echo "web/packs.js FAILED its tests -- refusing"; exit 1; }
 else
   echo "node not installed; SKIPPING the web tests (check_release.py will not)"
-fi
-
-echo "Empaquetando sprites..."
-if compgen -G "tools/sdcard/mons/*.bin" >/dev/null; then
-    python3 tools/pack_bundle.py
-else
-    echo "Sin fuentes de sprites; conservando los .pak y regenerando su indice..."
-    python3 - <<'PYEOF'
-from tools.pack_bundle import write_index
-write_index()
-PYEOF
 fi

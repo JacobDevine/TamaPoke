@@ -19,6 +19,11 @@ FakeSerial Serial;
 FakeESP ESP;
 FakeWire Wire;
 uint32_t millis() { return 0; }
+// audio.cpp reads a creature's cry off the SD (upstream v5.1); no card here,
+// so every cry is the synthesized one -- as audio_test stands them in.
+bool sdReady = false;
+uint32_t sdTransferAt = 0;
+bool sdLoadCry(int16_t, uint8_t **, uint32_t *) { return false; }
 void FakeESP::restart() { exit(0); }
 int FakeSerial::available() { return 0; }
 String FakeSerial::readStringUntil(char) { return String(""); }

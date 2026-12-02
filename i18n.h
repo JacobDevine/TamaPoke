@@ -9,7 +9,7 @@ enum Lang : uint8_t { LANG_ES = 0, LANG_EN, LANG_FR, LANG_DE, LANG_IT, LANG_PT, 
 extern Lang gLang;  // idioma activo (definido en i18n.cpp)
 
 // IDs de cadena. El orden debe coincidir con la tabla STRINGS de i18n.cpp.
-enum StrId : uint8_t {
+enum StrId : uint16_t {   // ANDROID FORK: past 255 with the fork's strings
   // estado del bicho (statusMsg)
   S_EVOLVING, S_EATING, S_LIKES, S_HUNGRY, S_NEEDS_BATH,
   S_EXHAUSTED, S_SAD, S_CHUBBY, S_IS_SHINY, S_HAPPY,
@@ -181,6 +181,26 @@ enum StrId : uint8_t {
   S_TAB_PLAYER, S_TAB_HOME, S_TAB_DEX,
   S_BACK_BTN,       // the phone: a BACK button's label, where the board says "tap: back"
   S_EVO_PICK,       // choose which form this creature evolves into
+  S_LEVEL_SPEED_FMT, // GAME page: label of the minutes-per-level row
+  S_STARTER_RANDOM, // starter/region screen: a random starter
+  S_FAREWELL_LVL,   // GAME page: label of the farewell level row
+  S_LIFE_FMT,       // GAME page: "one life: %s" (a duration)
+  S_GAME_TITLE,     // GAME page: its title
+  S_EGG_NEW,        // GAME page: label of the "eggs prefer new lines" toggle
+  S_FILT_HATCHED,   // Pokedex view: hatched from your eggs (and their evolutions)
+  // The jukebox. Song names are in TUNE_* order (music_ids.h); the hints are
+  // one per TuneRule kind, so a locked row reads the rule that unlocks it.
+  S_JUKEBOX,        // menu row and screen title
+  S_TUNE_GYM, S_TUNE_TRN, S_TUNE_WILD, S_TUNE_WIN, S_TUNE_TITLE,
+  S_TUNE_PALLET, S_TUNE_LAVENDER, S_TUNE_CENTER, S_TUNE_ROUTE1,
+  S_TRULE_HATCH, S_TRULE_BADGE, S_TRULE_BADGES_FMT, S_TRULE_GOODBYE,
+  S_TRULE_STREAK_FMT, S_TRULE_CAUGHT,
+  S_JUKE_SOUND_OFF, // the jukebox, while the sound switch is off
+  S_NEW_TUNE_FMT,   // "NEW SONG: %s" when one unlocks
+  S_JUKE_HELP,      // "tap: play / stop"
+  S_STEP_ON,        // GAME page: step counter enabled toggle
+  S_STEP_OFF,       // GAME page: step counter disabled toggle
+  S_STEP_GOAL_FMT,  // status toast when a step milestone pays
   STR_COUNT
 };
 
