@@ -294,6 +294,10 @@ int main() {
   { extern uint32_t lastRender; lastRender = millis(); }
   as([] { O.net.act(0, false); });
   ck(stepUntil([&] { return gAdv.battle.turn != turn; }, 1), "the guest's move resolves the turn");
+  // The next turn's 45 s starts NOW, not after the waits below: telling the
+  // guest takes a varying number of steps, and counting from after them put
+  // "44 s" past the deadline in some runs.
+  const uint32_t opened = millis();
   ck(gRaid.turnNew, "the turn waits to be told");
   render();
   ck(!gRaid.turnNew, "and the screen tells it");
@@ -303,7 +307,8 @@ int main() {
   tanky();
   turn = gAdv.battle.turn;
   ck(hostPick(), "the host picks the next move");
-  step(20 * 44);
+  step((int)(44000 - (millis() - opened)) / 50);
+  if (gAdv.battle.turn != turn) printf("     resolved %lu ms after the turn opened\n", (unsigned long)(millis() - opened));
   ck(gAdv.battle.turn == turn, "44 s later the turn still waits for the guest");
   step(20 * 2);
   ck(gAdv.battle.turn != turn, "at 45 s the AI plays the guest's turn");

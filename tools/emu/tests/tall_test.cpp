@@ -125,6 +125,9 @@ uint8_t rpickModeNow();
 void uiGalleryCellRect(int i, int *x, int *y, int *w, int *h);
 void uiGalleryFilterBand(int *top, int *bot);
 void galleryViewRect(uint8_t i, int *x, int *w);
+extern bool gStepCounterEnabled;
+void setStepCounter(bool on);
+int uiSetStepsRow();
 int uiGalleryViewLabelW(uint8_t i);
 void uiStarterRowRect(int i, int *x, int *y, int *w, int *h);
 void uiDexEntryLayout(int *headY, int *groundY, int *statY, int *backY);
@@ -203,6 +206,7 @@ bool uiTabBarOn();
 bool uiBackArrowOn();
 void uiBackArrowRect(int *x, int *y, int *w, int *h);
 int uiTabBarTop();
+void uiTabLabelSpan(int i, int *l, int *r);
 void uiTabCellRect(int i, int *x, int *y, int *w, int *h);
 int uiTileIndex();
 extern uint32_t confirmUntil;
@@ -1098,6 +1102,22 @@ int main() {
     setRowRect(1, &rx, &ry, &rw, &rh);
     click(rx + rw - 10, oyO + ry + rh - 3);
     CHECK(audioVolume() == 6, "VOL + answers in the options section (%u)", audioVolume());
+    // Upstream's STEPS switch drives the board's IMU counter. The phone counts
+    // its own steps, so with fork features on the row is not drawn and a tap
+    // where it would be changes nothing. Off (the board), the same tap toggles:
+    // the companion that proves the tap is aimed at the row.
+    {
+      setRowRect(uiSetStepsRow(), &rx, &ry, &rw, &rh);
+      const bool was = gStepCounterEnabled;
+      forkSetFeatures(false);
+      click(rx + rw / 2, oyO + ry + rh / 2);
+      CHECK(gStepCounterEnabled != was, "on the board, STEPS toggles where the test taps");
+      setStepCounter(was);
+      forkSetFeatures(true);
+      click(rx + rw / 2, oyO + ry + rh / 2);
+      CHECK(gStepCounterEnabled == was, "on the phone, upstream's STEPS switch is not there");
+      forkSetFeatures(false);
+    }
     // RESET is on the game page: it opens the confirm; NO closes it, where the
     // centred dialog draws it
     clockOpen = false; pump(2);
@@ -1625,6 +1645,38 @@ int main() {
       }
     }
     CHECK(tiles, "the six cells span the width and sit on the bottom edge");
+
+    // Each stop's label, read off the PIXELS in every language: its ink stays
+    // inside the canvas and inside uiTabLabelSpan(). POKEDEX ran off the right
+    // edge once the proportional font arrived, past a clamp that still assumed
+    // 12 px a character.
+    {
+      int worstL = 999, worstR = -999, outside = 0;
+      for (uint8_t lg = 0; lg < LANG_COUNT; lg++) {
+        setLang((Lang)lg);
+        for (int i = 0; i < uiTileCount(); i++) {
+          uiTileGo(i);
+          pump(2);
+          uiTabCellRect(i, &bx, &by, &bw, &bh);
+          const uint16_t *fb = gfx->buffer();
+          // the bar's own colour, from the bottom row under the label
+          const uint16_t bg = fb[(size_t)(by + bh - 1) * 466 + 233];
+          int lo = 999, hi = -1;
+          for (int y = by + 50; y < by + bh - 1; y++)
+            for (int x = 0; x < 466; x++)
+              if (fb[(size_t)y * 466 + x] != bg) { if (x < lo) lo = x; if (x > hi) hi = x; }
+          int l, r;
+          uiTabLabelSpan(i, &l, &r);
+          if (hi < 0) { outside++; printf("     no label for stop %d (lang %u)\n", i, lg); continue; }
+          if (lo < worstL) worstL = lo;
+          if (hi > worstR) worstR = hi;
+          if (lo < l - 3 || hi > r + 3) { outside++; printf("     stop %d lang %u ink %d..%d span %d..%d\n", i, lg, lo, hi, l, r); }
+        }
+      }
+      setLang(LANG_EN);
+      CHECK(outside == 0 && worstL >= 2 && worstR <= 463,
+            "every tab label is drawn where its span says, inside the canvas (ink %d..%d)", worstL, worstR);
+    }
     CHECK(corners, "every stop answers a tap at both corners of its cell");
 
     // Between two cells there is no dead pixel: the last column of one and the

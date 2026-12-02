@@ -202,11 +202,25 @@ static void indexAllPaks() {
   // The adventure forms (PmdMon::loadForm), packed by tools/pack_forms.py.
   // Not a region, so it unlocks nothing: without it a form draws as its species.
   indexPak("sprites-forms.pak");
+  // Upstream's cries (sdLoadCry() in host_impl.cpp), entries "cries/cNNN.adp".
+  indexPak("cries.pak");
 }
 
 // host_impl.cpp asks for "<spriteDir>/pNNN.bin"; spriteDir is "mons", which is
 // exactly how the bundles name their entries.
-uint8_t *hostSlurp(const std::string &path, uint32_t *size) {
+// sdLoadCry() asks for "<spriteDir>/../cries/cNNN.adp", a path the board's SD
+// resolves; the index holds plain names, so each "dir/../" is collapsed first.
+static std::string collapseDots(std::string p) {
+  for (size_t at; (at = p.find("/../")) != std::string::npos;) {
+    const size_t seg = p.rfind('/', at ? at - 1 : 0);
+    const size_t from = (seg == std::string::npos || seg >= at) ? 0 : seg + 1;
+    p.erase(from, at + 4 - from);
+  }
+  return p;
+}
+
+uint8_t *hostSlurp(const std::string &rawPath, uint32_t *size) {
+  const std::string path = collapseDots(rawPath);
   auto it = g_pakIndex.find(path);
   if (it == g_pakIndex.end() || it->second.size == 0) return nullptr;
   const PakEntry &e = it->second;
@@ -929,6 +943,13 @@ int main(int argc, char **argv) {
   phoneClockBegin();   // the zone the save was written in, for setup()'s syncClock()
   emuSetSpriteDir("mons");
   indexAllPaks();
+  {
+    // Asked the way sdLoadCry() asks, so the log says whether a cry would load.
+    uint32_t n = 0;
+    uint8_t *c = hostSlurp("mons/../cries/c025.adp", &n);
+    printf("cries: %s\n", c ? "yes" : "NO (the synth's generated cries)");
+    free(c);
+  }
 
   SDL_Window *win = SDL_CreateWindow("TamaPoke", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
                                      0, 0, SDL_WINDOW_FULLSCREEN | SDL_WINDOW_ALLOW_HIGHDPI);

@@ -91,6 +91,12 @@ def copyPaks = tasks.register('copyPaks', Sync) {
     from(new File(repoRoot, 'android/packs')) {
         include 'sprites-forms.pak'
     }
+    // Upstream's creature cries (v5.1, tools/pack_cries.py): one pack for every
+    // species, so it ships whatever the regions. Without it each cry falls
+    // back to the synth's generated one.
+    from(new File(repoRoot, 'web')) {
+        include 'cries.pak'
+    }
     into layout.buildDirectory.dir('generated/paks')
     doLast {
         def got = destinationDir.listFiles()?.findAll { it.name.endsWith('.pak') } ?: []

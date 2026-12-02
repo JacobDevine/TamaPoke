@@ -1714,6 +1714,7 @@ static inline bool btlCellHit(int i, int16_t x, int16_t y) {
 #define SET_BRIGHT 2
 #define SET_LANG  3
 #define SET_STEPS 4
+int uiSetStepsRow() { return SET_STEPS; }   // for tall_test, never a copied number
 
 // The type quiz (it took the memory game's place). See the essay above startMemoGame().
 #define QUIZ_MS 20000UL      // one clock for the whole game, like the ball game
@@ -7058,6 +7059,19 @@ static void tabIcon(int i, int cx, int cy) {
   }
 }
 
+// Where tab i's label is drawn, in canvas x: centred under its icon, kept
+// 4 px inside both edges. Size 2 is UiCanvas's UIF_SMALL.
+void uiTabLabelSpan(int i, int *l, int *r) {
+  int x, y, w, h;
+  uiTabCellRect(i, &x, &y, &w, &h);
+  const char *lab = tabLabel(i);
+  const int dw = UiCanvas::measureUi(UIF_SMALL, (const uint8_t *)lab, strlen(lab));
+  int left = x + w / 2 - dw / 2;
+  if (left + dw > LCD_WIDTH - 4) left = LCD_WIDTH - 4 - dw;
+  if (left < 4) left = 4;
+  *l = left; *r = left + dw;
+}
+
 static void uiDrawTabBar(int t) {
   // Under the pull-down menu the bar is still the pet screen's own: the same
   // night colours, and no cream surface of its own.
@@ -7095,11 +7109,14 @@ static void uiDrawTabBar(int t) {
     const int cx = x + w / 2, cy = y + 28;
     tabIcon(i, cx, cy);
     if (i == t) {
+      // Clamp on the width the font DRAWS, not the old 12 px a character:
+      // UiCanvas centres the proportional text on that monospace box and may
+      // overrun it, which ran POKEDEX off the right edge. uiTabLabelSpan() is
+      // the one answer, for tall_test too.
       const char *lab = tabLabel(i);
-      int lw = (int)strlen(lab) * 12;
-      int lx = cx - lw / 2;
-      if (lx < 4) lx = 4;
-      if (lx + lw > 462) lx = 462 - lw;
+      int l, r;
+      uiTabLabelSpan(i, &l, &r);
+      const int lx = l - ((int)strlen(lab) * 12 - (r - l)) / 2;   // the cursor that draws at l
       gfx->setTextColor(ink);
       gfx->setTextSize(2);
       gfx->setCursor(lx, y + 52);
@@ -11287,8 +11304,10 @@ static void renderClockOptions() {
       gfx->print(wl);
     }
   }
-  // steps: a full-width switch alongside Sound and Brightness
-  {
+  // steps: a full-width switch alongside Sound and Brightness.
+  // ANDROID FORK: upstream's counter reads the board's IMU; the phone counts
+  // its own steps (fork.h), so the switch is the board's alone, like its pill.
+  if (!forkFeatures()) {
     setRowRect(SET_STEPS, &rx, &ry, &rw, &rh);
     const char *sl = T(gStepCounterEnabled ? S_STEP_ON : S_STEP_OFF);
     gfx->fillRoundRect(rx, ry, rw, rh, 10, gStepCounterEnabled ? UI_BAR_OK : UI_WHITE);
@@ -11850,7 +11869,7 @@ void clockTap(int16_t x, int16_t y) {
         sfxPlay(SFX_TAP);
         return;
       }
-      if (i == SET_STEPS) {
+      if (i == SET_STEPS && !forkFeatures()) {
         setStepCounter(!gStepCounterEnabled);
         sfxPlay(SFX_TAP);
         return;
