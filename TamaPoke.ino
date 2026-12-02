@@ -4247,7 +4247,10 @@ void onTap(int16_t x, int16_t y) {
       // b2 is simply "no": nothing to decline, the row is always there
     } else if (choiceKind == 2) {          // despedida
       if (b1) pet.startFarewell();
-      else if (b2) pet.declineFarewell();
+      // ANDROID FORK: the farewell is offered ONCE, so anything but GOODBYE
+      // declines it -- STAY, or a tap beside both buttons. Only STAY used to,
+      // and a dialog closed any other way left the offer to come back.
+      else pet.declineFarewell();
     }
     choiceKind = 0;
     return;
@@ -8466,7 +8469,11 @@ void drawMainDialogs() {
 
   // dialogo de decision (evolucionar/mantener, despedirse/quedaros)
   if (choiceKind) {
-    if (millis() > choiceUntil) choiceKind = 0;
+    if (millis() > choiceUntil) {
+      // ANDROID FORK: a farewell offer left to time out is declined too (see onTap()).
+      if (choiceKind == 2) pet.declineFarewell();
+      choiceKind = 0;
+    }
     else if (!uiChoiceTall()) drawChoiceDialog();   // the phone's: drawChoiceDialogTall()
   }
 

@@ -563,7 +563,7 @@ means "you raised this", so it happens when you actually make it the one you rai
 ### The three endings (you choose & witness each — none auto-fire)
 - 💛 **Farewell** — when it's a **final form** that has lived **3 days**. A button
   appears; triggering it **blesses your next egg**. You can **decline** ("stay
-  together"); it is not offered again, and **Retire** in the menu says goodbye whenever you choose. The good ending.
+  together"), and closing the question any other way counts as declining too; it is not offered again, and **Retire** in the menu says goodbye whenever you choose. The good ending.
 - 💔 **Run-away** — if you let **all four stats sit at 0 for a full hour**. A single
   act of care cancels it. It **curses the next egg** (forces Common). The sad ending.
 - 👋 **Release** — long-press the creature to let it go on your terms (neutral).
