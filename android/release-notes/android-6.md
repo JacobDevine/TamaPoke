@@ -6,9 +6,8 @@ the app now finds updates sooner.
 
 ### New
 
-- **A new look.** Smoother, bolder text throughout, redrawn habitats behind
-  your creature (including a graveyard for Ghost types), and bigger buttons on
-  the home screen.
+- **A new look.** Smoother, bolder text throughout, and redrawn habitats
+  behind your creature, including a graveyard for Ghost types.
 - **Cries.** Creatures call out when they hatch, evolve, come out in a battle
   and when you open their Pokedex entry.
 - **Hold your creature to cuddle it.** It plays its cry, looks happy, and
