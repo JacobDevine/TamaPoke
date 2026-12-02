@@ -264,6 +264,7 @@ void emuSetSpriteDir(const char *);
 void startBattle(int16_t dex, uint8_t lvl);
 extern Combatant btlYou, btlFoe;
 extern uint32_t btlLungeUntil[2], btlHitUntil[2];
+extern uint32_t btlEnterUntil[2];   // ANDROID FORK: see the shot below
 extern uint8_t btlMenu;
 void startTrainerBattle(uint8_t idx, bool hard);
 uint8_t currentExploreRegion();
@@ -675,6 +676,9 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
     fprintf(stderr, "unknown screenshot: %s\n", screen);
     return 1;
   }
+  // ANDROID FORK: a fight on the phone opens with both creatures sliding in;
+  // a shot shows the fight, not its first frame. Never set on the board.
+  btlEnterUntil[0] = btlEnterUntil[1] = 0;
   if (g_shotBdayM) forkSetBirthday((uint8_t)g_shotBdayM, (uint8_t)g_shotBdayD);
   if (g_shotWeather) forkSetWeather(true);   // which asks the fake host to fetch
   if (g_shotDay) pet.lastSeenEpoch = g_shotDay * 86400 + pet.lastSeenEpoch % 86400;
