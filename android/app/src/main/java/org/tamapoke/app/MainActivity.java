@@ -108,7 +108,7 @@ public class MainActivity extends SDLActivity {
     }
 
     // The app updating itself (Updater.java): checked from native on coming
-    // to the front, at most once a day.
+    // to the front, at most once an hour.
     private Updater updater;
 
     // From native, with the game's language for the dialog.

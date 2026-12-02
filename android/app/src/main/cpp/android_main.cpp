@@ -896,7 +896,7 @@ static void onForeground() {
   callVoid("cancelSickReminder", "()V");
   callVoid("cancelExpedReminder", "()V");
   audioPause(false);
-  callVoid("checkForUpdate", "(I)V", (jint)gLang);   // at most daily (Updater.java)
+  callVoid("checkForUpdate", "(I)V", (jint)gLang);   // at most hourly (Updater.java)
   emuClockSkipGap();
   pet.syncClock(rtcEpoch());         // measured in the zone it left in...
   phoneClockAdopt(pet);              // ...then the new zone, without aging
@@ -1015,7 +1015,7 @@ int main(int argc, char **argv) {
   if (forkChargeReturn(pet, rtcEpoch())) saveNow();
   // A reminder left from the last run is moot: the creature is on screen.
   callVoid("cancelReminder", "()V");
-  callVoid("checkForUpdate", "(I)V", (jint)gLang);   // at most daily (Updater.java)
+  callVoid("checkForUpdate", "(I)V", (jint)gLang);   // at most hourly (Updater.java)
 
   // The panel is round; the phone is not. The board hides the square's corners
   // behind its bezel, and the first build masked them black here -- which left
