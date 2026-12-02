@@ -353,7 +353,9 @@ int main() {
     int gx = 233, gy = y + 94 / 2 + 3;   // in the gap between the rows
     CHECK(uiWardrobeAt(gx, gy) == FORK_ACC_NONE, "between the rows is no tile");
     tap(gx, gy + oy);
-    CHECK(!cardOpen && forkAccWorn(pet) == FORK_ACC_CROWN, "anywhere else closes the card, and keeps what is on");
+    // Upstream #24: a stray tap on the card no longer exits it (only the
+    // board's bottom band does, and the phone's back arrow).
+    CHECK(cardOpen && forkAccWorn(pet) == FORK_ACC_CROWN, "a miss does nothing, and keeps what is on");
   }
 
   printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);

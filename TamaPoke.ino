@@ -36,8 +36,11 @@
 #include "wild.h"
 #include "sdmon.h"
 #include "rtcbat.h"
+#include "imu.h"
+#include "steps.h"
 #include "nvsinfo.h"
 #include "i18n.h"
+#include "uifont.h"
 #include "audio.h"
 #include "fork.h"   // the Android fork's own state; inert on the board
 #include "fork_adv.h"   // the fork's adventures (android/FEATURES_PLAN.md, Phase 12)
@@ -46,17 +49,101 @@
 #include "fork_i18n.h"   // the fork's strings
 #include "fork_acc_art.h"   // the accessories' pixel art (fork.h section 14)
 #include "fork_ritual.h"   // the type ritual (section 19)
+#include "power.h"
+#include "blit.h"
 
 // Version del firmware. Subir este numero en cada release (y manifest.json para
 // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
-#define FW_VERSION "4.3.0"
+#define FW_VERSION "5.1.0"
+
+// Antialiased bold Fredoka UI font renderer (uifont.h, SIL OFL 1.1; adapted from
+// crenberries428/TamaPoke, MIT). Overrides write(buf, len) on Arduino_Canvas so
+// every gfx->print() / printf() at textSize >= 2 draws smooth 4-bit alpha-blended
+// glyphs inside the caller's [cursor_x, cursor_x + len * 6 * textsize_x] box.
+// ANDROID FORK: the phone's canvas (defined below). On the board they are the
+// panel's own -- 466 rows, round, no origin -- so the glyphs land exactly where
+// they always did; on a phone a page drawn at an origin (uiOrigin()) carries
+// its text with it, rows past 466 exist, and there is no bezel chord to fit.
+extern int16_t gPanelH, gGfxOriginY;
+extern bool gPanelRound;
+class UiCanvas : public Arduino_Canvas {
+public:
+  using Arduino_Canvas::Arduino_Canvas;
+
+  static int measureUi(const UiFont &f, const uint8_t *s, size_t len) {
+    int w = 0;
+    for (size_t i = 0; i < len; i++)
+      if (s[i] >= 32 && s[i] < 127) w += f.g[s[i] - 32].adv;
+    return w;
+  }
+
+  size_t write(const uint8_t *buf, size_t len) override {
+    if (!buf || !len) return 0;
+    // Stay on the 5x7 bitmap path for size-1 micro-labels or non-ASCII bytes.
+    if (textsize_x <= 1) {
+      for (size_t i = 0; i < len; i++) Arduino_Canvas::write(buf[i]);
+      return len;
+    }
+    for (size_t i = 0; i < len; i++) {
+      if (buf[i] < 32 || buf[i] >= 127) {
+        for (size_t j = 0; j < len; j++) Arduino_Canvas::write(buf[j]);
+        return len;
+      }
+    }
+    const int monoW = (int)len * 6 * textsize_x;
+    const int monoH = 7 * textsize_y;
+    // Choose the bold Fredoka size that matches textsize_x, stepping down only if
+    // a long string would overflow its allocated box or the round panel chord.
+    static const UiFont *const LADDER[] = { &UIF_TINY, &UIF_SMALL, &UIF_MID, &UIF_BIG, &UIF_HUGE };
+    int idx = (textsize_x >= 5) ? 4 : (textsize_x == 4) ? 3 : (textsize_x == 3) ? 2 : 1;
+    int cyMid = cursor_y + monoH / 2;
+    int dy = cyMid - 233;
+    int maxChord = (abs(dy) < 228) ? (int)(2.0f * sqrtf((float)(228 * 228 - dy * dy))) - 16 : 440;
+    if (!gPanelRound) maxChord = LCD_WIDTH - 16;   // a rectangle's rows are all full width
+    int maxW = (len >= 11) ? (monoW + 18) : (monoW + 32);
+    if (maxW > maxChord) maxW = maxChord;
+    while (idx > 0 && measureUi(*LADDER[idx], buf, len) > maxW) idx--;
+    const UiFont &f = *LADDER[idx];
+    const int propW = measureUi(f, buf, len);
+    int x = cursor_x + (monoW - propW) / 2;
+    int baseY = cursor_y + gGfxOriginY + (monoH + f.ascent) / 2;
+    uint16_t *fb = getFramebuffer();
+    const int fr = textcolor >> 11, fg = (textcolor >> 5) & 63, fb_ = textcolor & 31;
+    for (size_t k = 0; k < len; k++) {
+      const UiGlyph &g = f.g[buf[k] - 32];
+      for (int j = 0; j < g.h; j++) {
+        int py = baseY + g.yo + j;
+        if (py < 0 || py >= gPanelH) continue;
+        for (int i = 0; i < g.w; i++) {
+          int n = j * g.w + i;
+          uint8_t a = (f.bits[g.off + (n >> 1)] >> ((n & 1) ? 0 : 4)) & 15;
+          if (!a) continue;
+          int px = x + g.xo + i;
+          if (px < 0 || px >= LCD_WIDTH) continue;
+          uint16_t &dst = fb[(size_t)py * LCD_WIDTH + px];
+          if (a == 15) dst = textcolor;
+          else {
+            uint16_t bg = dst;
+            int r = (bg >> 11) + (fr - (bg >> 11)) * a / 15;
+            int gg = ((bg >> 5) & 63) + (fg - ((bg >> 5) & 63)) * a / 15;
+            int b = (bg & 31) + (fb_ - (bg & 31)) * a / 15;
+            dst = (uint16_t)((r << 11) | (gg << 5) | b);
+          }
+        }
+      }
+      x += g.adv;
+    }
+    cursor_x += monoW;
+    return len;
+  }
+};
 
 Arduino_DataBus *bus = new Arduino_ESP32QSPI(
   LCD_CS, LCD_SCLK, LCD_SDIO0, LCD_SDIO1, LCD_SDIO2, LCD_SDIO3);
 Arduino_CO5300 *panel = new Arduino_CO5300(
   bus, LCD_RESET, 0 /*rotation*/, LCD_WIDTH, LCD_HEIGHT, 6, 0, 0, 0);
 // Framebuffer completo en PSRAM: dibujamos todo y hacemos flush() (sin parpadeo)
-Arduino_Canvas *gfx = new Arduino_Canvas(LCD_WIDTH, LCD_HEIGHT, panel);
+Arduino_Canvas *gfx = new UiCanvas(LCD_WIDTH, LCD_HEIGHT, panel);
 
 TouchDrvCST92xx touch;
 Pet pet;
@@ -114,12 +201,30 @@ uint8_t galleryPage = 0;    // GAL_PAGES paginas de GAL_PER_PAGE
 // ever fires for the LIVE creature -- on hatch, on a focus swap, on revive -- so
 // a wild capture that went straight into the box has never touched dexReg. The
 // dex knows what you have RAISED; the party and box know what you HAVE.
-enum : uint8_t { GFILT_ALL = 0, GFILT_RAISED, GFILT_CAUGHT, GFILT_SHINY, GFILT_COUNT };
+// Separated Pokedex views: ALL (everything raised, hatched or caught), HATCHED
+// (your eggs and what they became), CAUGHT (wild captures and what they became),
+// and SHINY (shinies from any source). ALL / HATCHED / CAUGHT show the full
+// region with silhouettes for missing entries; SHINY filters to shinies only.
+enum : uint8_t { GFILT_ALL = 0, GFILT_HATCHED, GFILT_CAUGHT, GFILT_SHINY, GFILT_COUNT };
 uint8_t galleryFilter = GFILT_ALL;
+static inline uint8_t gvWhich() {
+  return galleryFilter == GFILT_HATCHED ? DEXV_HATCHED
+       : galleryFilter == GFILT_CAUGHT  ? DEXV_CAUGHT
+                                        : DEXV_COMPLETE;
+}
+static inline bool gvShiny() { return galleryFilter == GFILT_SHINY; }
+bool galleryMember(int16_t dex) { return pet.inDex(gvWhich(), gvShiny(), dex); }
 // Published so view_test can walk every filter without keeping its own copy of
 // how many there are -- a test that restates a count silently stops covering the
 // mode somebody adds next.
 uint8_t galleryFilterCount() { return GFILT_COUNT; }
+#define GAL_VIEWS GFILT_COUNT
+#define GAL_VBTN_Y 61
+#define GAL_VBTN_H 21
+#define GAL_VBTN_GAP 4
+void galleryViewRect(uint8_t i, int *x, int *w);
+int8_t galleryViewAt(int16_t x, int16_t y);
+void uiGalleryFilterBand(int *top, int *bot);   // the view buttons' rows, both shapes
 int16_t galleryDetail = 0;  // dex en vista detalle, 0 = rejilla
 
 bool screenOff = false;       // pulsacion corta del boton PWR
@@ -153,23 +258,33 @@ bool helpOpen = false;
 uint8_t helpPage = 0;
 // The menu's HELP tile: an index after CLOSE, so upstream's rows keep theirs.
 #define MENU_HELP MENU_ROWS
-#define MENU_X 73
-// Four rows: PARTY and GYMS came out, since a swipe right and a swipe left now
-// reach them directly. Sized to the bezel -- the panel is 320 wide, so 160 from
-// the centre, and sqrt(233^2 - 160^2) = 169 means it can only span y 64..402.
-#define MENU_Y 70
-#define MENU_W 320
-#define MENU_H 326
+#define MENU_W 280
+// menuLayout() (an ANDROID FORK addition) reads MENU_X above where CX is
+// defined; an identical redefinition there is allowed.
+#define CX 233
+#define MENU_X (CX - MENU_W / 2)
+#define MENU_Y 56
+#define MENU_H 354
 #define MENU_ROW_H 44
-#define MENU_ROW_GAP 6
-// 6 rows: STATS / BAG / POKEDEX / SETTINGS / RETIRE / CLOSE. The row height came
-// down from 52 to fit the sixth: the panel spans 70..396, and the round display
-// gives a half-width of 166 there against the 160 a row needs, so the corners
-// stay on glass. Anything taller does not -- at 6 rows of 52 it would reach 413
-// and the bottom corners would fall off the bezel.
-#define MENU_ROWS 6
+#define MENU_ROW_GAP 4
+// 7 rows by name: STATS / BAG / POKEDEX / JUKEBOX / SETTINGS / RETIRE / CLOSE.
+// Panel spans (93..373) x (56..410), max corner radius ~226 <= 233 bezel.
+enum : uint8_t { MENU_STATS = 0, MENU_BAG, MENU_DEX, MENU_JUKE, MENU_SETTINGS, MENU_RETIRE, MENU_CLOSE, MENU_ROWS };
 #define MENU_DIM 128   // how dark the pet screen goes behind the open shade, /256
-#define MENU_ROW_Y(i) (MENU_Y + 16 + (i) * (MENU_ROW_H + MENU_ROW_GAP))
+#define MENU_ROW_Y(i) (MENU_Y + 11 + (i) * (MENU_ROW_H + MENU_ROW_GAP))
+
+// Jukebox modal, reached from MENU_JUKE. Active track comes from
+// audioCurrentTrack() so a battle override never leaves a stale row lit.
+bool jukeOpen = false;
+uint8_t jukePage = 0;
+#define JUKE_PER_PAGE 5
+#define JUKE_PAGES ((TUNE_COUNT + JUKE_PER_PAGE - 1) / JUKE_PER_PAGE)
+#define JUKE_ROW_H 48
+#define JUKE_ROW_GAP 6
+#define JUKE_ROW_Y(i) (90 + (i) * (JUKE_ROW_H + JUKE_ROW_GAP))
+#define JUKE_NAV_Y 372
+#define JUKE_NAV_H UI_TAP_MIN
+#define JUKE_BEAT_MS 400.0f
 
 // Party screen. partyPick != 0 means the newcomer needs a slot: the player
 // either taps someone to replace or lets it go.
@@ -224,7 +339,7 @@ int clockH = 12, clockM = 0;  // hora en edicion
 // the reset. Declared up here with the other screen state because openClock()
 // resets both, and uiRimTarget() pages it -- both of which sit above the
 // settings screen's own section.
-#define CLOCK_PAGES 2
+#define CLOCK_PAGES 3   // the clock, the options, and GAME (speed, farewell, eggs)
 uint8_t clockPage = 0;
 // The reset confirm, on the settings screen. Its own flag rather than another
 // choiceKind: that dialog is drawn over the MAIN screen, and this one is modal
@@ -310,7 +425,7 @@ enum : uint8_t {
   SCR_STARTER = 0, SCR_REGION, SCR_GALLERY, SCR_DEXPICK, SCR_MOVEPICK, SCR_BOX,
   SCR_PARTY, SCR_KEYBOARD, SCR_CARD, SCR_PLAYER, SCR_CLOCK, SCR_GYM, SCR_GYMPICK,
   SCR_EXPLORE, SCR_LAN, SCR_PICK, SCR_BATTLE, SCR_WIN, SCR_LEARN, SCR_TRAIN, SCR_MENU,
-  SCR_BAGSCR, SCR_GAME, SCR_MAIN, SCR_TRANSFER, SCR_MEDALS, SCR_EVOPICK,
+  SCR_BAGSCR, SCR_GAME, SCR_JUKEBOX, SCR_MAIN, SCR_TRANSFER, SCR_MEDALS, SCR_EVOPICK,
   SCR_HELP,   // ANDROID FORK: the help (fork.h section 18); never on the board
   SCR_COUNT
 };
@@ -774,16 +889,36 @@ bool clearHandover();
 // arduino-cli does not always auto-prototype -- see the note at the top of this
 // block. The emulator's generated proto.h would have hidden it.
 void focusRecover();
+// The GAME settings page (clockPage == 2) and random starters.
+int gameStepAt(int r, int16_t x, int16_t y);
+int uiGameRowY(int r);
+int uiGameEggY();
+int uiGameResetY();
+bool gameEggAt(int16_t x, int16_t y);
+bool gameResetAt(int16_t x, int16_t y);
+void setStepCounter(bool on);
+void drawStepPill();
+bool mainPetHold(int16_t x, int16_t y);
+int uiGameBtnX(int step);
+void lifeSpanText(char *out, size_t cap);
+void renderGameOptions();
+void gameOptionsTap(int16_t x, int16_t y);
+int16_t randomStarterIn(uint8_t region);
+int16_t randomStarter();
 // The Pokedex filter and the box's on-screen order. Both are reached by
 // uiRimTarget(), ~4000 lines above where they are defined, because the number of
 // PAGES now depends on them -- and both are non-static so a test can drive the
 // firmware's own answer instead of recomputing it.
 bool galleryPass(int16_t dex);
+bool galleryMember(int16_t dex);
 uint16_t galleryCount();
 int16_t galleryAt(uint16_t visual);
 uint8_t galleryPages();
 const char *galleryFilterName();
 void galleryClampPage();
+void galleryViewRect(uint8_t i, int *x, int *w);
+int8_t galleryViewAt(int16_t x, int16_t y);
+void uiGalleryFilterBand(int *top, int *bot);   // the view buttons' rows, both shapes
 // The type quiz. render() and onTap() reach these ~2000 lines above where they
 // are defined, and arduino-cli does not always auto-prototype.
 void startMemoGame();
@@ -812,11 +947,20 @@ int uiGoalsMet();
 void drawConfirmPanel(const char *q, const char *sub1, const char *sub2,
                       uint16_t subCol, const char *o1, uint16_t c1, uint16_t t1,
                       const char *o2, uint16_t c2, uint16_t t2);
+void openJukebox();
+bool jukeAudible();
+void drawMusicNotes(uint32_t now);
+void renderJukebox();
+void jukeTap(int16_t x, int16_t y);
+void jukeSwipe(int dir);
+void jukeRowRect(int i, int *x, int *y, int *w, int *h);
+void jukeNavRect(int which, int *x, int *y, int *w, int *h);
+const char *tuneName(uint8_t t);
 const char *const SCREEN_NAME[SCR_COUNT] = {
   "starter", "region", "gallery", "dexpick", "movepick", "box",
   "party", "keyboard", "card", "player", "clock", "gym", "gympick",
   "explore", "lan", "pick", "battle", "win", "learn", "train", "menu",
-  "bag", "minigame", "main", "transfer", "medals", "evopick",
+  "bag", "minigame", "jukebox", "main", "transfer", "medals", "evopick",
   "help"
 };
 
@@ -938,8 +1082,8 @@ uint8_t btlMyAct = 0;        // host: our own action, latched until theirs lands
 // all read this, so the rows cannot answer somewhere they are not drawn.
 struct MenuLayout {
   int x, y, w, h, rowX, rowW, rowH, pitch, row0, textSize;
-  // The phone's pull-down shade (shade == true): four tiles in two columns,
-  // RETIRE across the width under them, and the handle strip (the CLOSE row)
+  // The phone's pull-down shade (shade == true): the tiles (every row above
+  // RETIRE) in two columns, RETIRE across the width under them, and the handle strip (the CLOSE row)
   // along the shade's bottom edge.
   bool shade;
   int tileW, tileH, gap, retY, retH, hdlY, hdlH;
@@ -951,8 +1095,8 @@ static MenuLayout menuLayout() {
   L.tileW = L.tileH = L.gap = L.retY = L.retH = L.hdlY = L.hdlH = 0;
   if (!uiTallFor(SCR_MENU)) {
     L.x = MENU_X; L.y = MENU_Y; L.w = MENU_W; L.h = MENU_H;
-    L.rowX = MENU_X + 18; L.rowW = MENU_W - 36; L.rowH = MENU_ROW_H;
-    L.pitch = MENU_ROW_H + MENU_ROW_GAP; L.row0 = MENU_Y + 16; L.textSize = 2;
+    L.rowX = MENU_X + 12; L.rowW = MENU_W - 24; L.rowH = MENU_ROW_H;
+    L.pitch = MENU_ROW_H + MENU_ROW_GAP; L.row0 = MENU_Y + 11; L.textSize = 2;
     return L;
   }
   // A shade hanging from the top edge, pulled down from the pet screen
@@ -965,7 +1109,9 @@ static MenuLayout menuLayout() {
   L.tileW = (L.rowW - L.gap) / 2;
   L.tileH = 120;
   L.row0 = gInsetTop + 16;
-  L.retY = L.row0 + 2 * (L.tileH + L.gap);
+  // MENU_RETIRE tiles, plus the fork's HELP tile beside the odd one out
+  const int tiles = MENU_RETIRE + (forkFeatures() ? 1 : 0);
+  L.retY = L.row0 + (tiles + 1) / 2 * (L.tileH + L.gap);
   L.retH = UI_TAP_FINGER;
   L.hdlY = L.retY + L.retH + 6;
   L.hdlH = 48;
@@ -977,20 +1123,30 @@ static MenuLayout menuLayout() {
 // How many rows the menu answers taps on: upstream's, and on the phone with
 // the switch on the shade's HELP tile (ANDROID FORK, fork.h section 18).
 int uiMenuRowCount() { return MENU_ROWS + (forkFeatures() && menuLayout().shade ? 1 : 0); }
+// A row by name, for the tests: upstream inserts rows (JUKEBOX moved RETIRE
+// and CLOSE down one), so a test that types an index aims at the wrong one.
+int uiMenuRowNamed(const char *n) {
+  static const char *const NAMES[] = { "stats", "bag", "dex", "jukebox", "settings", "retire", "close", "help" };
+  static_assert(MENU_STATS == 0 && MENU_BAG == 1 && MENU_DEX == 2 && MENU_JUKE == 3 && MENU_SETTINGS == 4 &&
+                MENU_RETIRE == 5 && MENU_CLOSE == 6 && MENU_HELP == 7, "NAMES follows the menu's order");
+  for (int i = 0; i < (int)(sizeof(NAMES) / sizeof(NAMES[0])); i++)
+    if (!strcmp(NAMES[i], n)) return i;
+  return -1;
+}
 void uiMenuRowRect(int i, int *x, int *y, int *w, int *h) {
   const MenuLayout L = menuLayout();
   if (L.shade) {
     int rx = L.rowX, ry, rw = L.rowW, rh;
-    if (i < 4) {
-      rx = L.rowX + (i % 2) * (L.tileW + L.gap);
-      ry = L.row0 + (i / 2) * (L.tileH + L.gap);
+    // ANDROID FORK: HELP is the tile after the last one (fork.h section 18)
+    const int t = i == MENU_HELP ? MENU_RETIRE : i;
+    if (t < MENU_RETIRE || (i == MENU_HELP && forkFeatures())) {
+      rx = L.rowX + (t % 2) * (L.tileW + L.gap);
+      ry = L.row0 + (t / 2) * (L.tileH + L.gap);
       rw = L.tileW; rh = L.tileH;
-    } else if (i == 4) {
+      // a tile alone on its line takes the whole width
+      if (t % 2 == 0 && t + 1 >= MENU_RETIRE + (forkFeatures() ? 1 : 0)) rw = L.rowW;
+    } else if (i == MENU_RETIRE) {
       ry = L.retY; rh = L.retH;
-      if (forkFeatures()) rw = L.tileW;   // ANDROID FORK: HELP takes the right half
-    } else if (i == MENU_HELP) {
-      // ANDROID FORK: beside RETIRE, under the right-hand tiles (fork.h section 18)
-      rx = L.rowX + L.tileW + L.gap; rw = L.tileW; ry = L.retY; rh = L.retH;
     } else {   // CLOSE is the handle strip, the shade's whole width
       rx = 0; rw = 466; ry = L.hdlY; rh = L.hdlH;
     }
@@ -1147,6 +1303,7 @@ bool gEmuDebug = false;
 bool btlPetIn = false;       // was the live pet in the squad?
 uint8_t btlTrainGain = 0;    // what the win trained, for the win screen
 uint8_t btlTrainWhich = 0;
+ItemKey btlWinItem = ITEM_NONE;  // item dropped on gym/E4 victory
 bool btlLink = false;      // this fight is against another device
 // ANDROID FORK (12f): one TRANSFORM a battle, and whether the move screen's
 // TRANSFORM toggle is armed. Never set on the board (fork_adv.h).
@@ -1556,7 +1713,7 @@ static inline bool btlCellHit(int i, int16_t x, int16_t y) {
 #define SET_VOL   1
 #define SET_BRIGHT 2
 #define SET_LANG  3
-#define SET_RESET 4
+#define SET_STEPS 4
 
 // The type quiz (it took the memory game's place). See the essay above startMemoGame().
 #define QUIZ_MS 20000UL      // one clock for the whole game, like the ball game
@@ -1666,16 +1823,92 @@ int uiSafeHalfWidthFor(int y0, int y1) {
   return a < b ? a : b;
 }
 
-// An arc segment: Arduino_GFX has no arc primitive, so it is stamped from
-// overlapping dots. Angles are degrees clockwise from 12 o'clock.
+// An arc segment: Arduino_GFX has no arc primitive, and building the band out
+// of fillTriangle slices left 1 px diagonal seam cracks on ESP32 hardware.
+// Rasterize the annular wedge + round endcaps directly into the canvas buffer
+// over its tight bounding box so every arc is watertight on board and emulator.
+// Angles are degrees clockwise from 12 o'clock.
 void uiArc(int cx, int cy, int r, int a0, int a1, int w, uint16_t col) {
   if (a1 < a0) { int t = a0; a0 = a1; a1 = t; }
   int rad = w / 2;
   if (rad < 1) rad = 1;
-  int n = (int)(((a1 - a0) * 0.01745f * r) / rad) + 1;   // dots must overlap
-  for (int i = 0; i <= n; i++) {
-    float ang = ((float)a0 + (float)(a1 - a0) * (float)i / (float)n - 90.0f) * 0.01745329f;
-    gfx->fillCircle(cx + (int)(cosf(ang) * r), cy + (int)(sinf(ang) * r), rad, col);
+  int ri = r - rad;
+  if (ri < 0) ri = 0;
+  int ro = r + rad;
+  const int ri2 = ri * ri, ro2 = ro * ro;
+  const int capLo2 = (ri > 1) ? (ri - 1) * (ri - 1) : 0;
+  const int capHi2 = (ro + 1) * (ro + 1);
+  const int32_t rad2_256 = (int32_t)rad * rad * 256;
+
+  float e0 = ((float)a0 - 90.0f) * 0.01745329f;
+  float e1 = ((float)a1 - 90.0f) * 0.01745329f;
+  float c0 = cosf(e0), s0 = sinf(e0);
+  float c1 = cosf(e1), s1 = sinf(e1);
+  const int32_t ic0 = (int32_t)lroundf(c0 * 16384.0f), is0 = (int32_t)lroundf(s0 * 16384.0f);
+  const int32_t ic1 = (int32_t)lroundf(c1 * 16384.0f), is1 = (int32_t)lroundf(s1 * 16384.0f);
+  const int32_t cap0x16 = (int32_t)lroundf(c0 * (float)r * 16.0f);
+  const int32_t cap0y16 = (int32_t)lroundf(s0 * (float)r * 16.0f);
+  const int32_t cap1x16 = (int32_t)lroundf(c1 * (float)r * 16.0f);
+  const int32_t cap1y16 = (int32_t)lroundf(s1 * (float)r * 16.0f);
+
+  float minX = c0 * ri, maxX = minX, minY = s0 * ri, maxY = minY;
+  auto expand = [&](float px, float py) {
+    if (px < minX) minX = px;
+    if (px > maxX) maxX = px;
+    if (py < minY) minY = py;
+    if (py > maxY) maxY = py;
+  };
+  expand(c0 * ro, s0 * ro);
+  expand(c1 * ri, s1 * ri);
+  expand(c1 * ro, s1 * ro);
+  for (int k = -8; k <= 8; k++) {
+    int ak = k * 90;
+    if (a0 <= ak && ak <= a1) {
+      float ek = ((float)ak - 90.0f) * 0.01745329f;
+      expand(cosf(ek) * ro, sinf(ek) * ro);
+    }
+  }
+  int bx0 = cx + (int)floorf(minX) - rad - 2;
+  int bx1 = cx + (int)ceilf(maxX) + rad + 2;
+  int by0 = cy + (int)floorf(minY) - rad - 2;
+  int by1 = cy + (int)ceilf(maxY) + rad + 2;
+  if (bx0 < 0) bx0 = 0;
+  if (by0 < 0) by0 = 0;
+  if (bx1 >= LCD_WIDTH) bx1 = LCD_WIDTH - 1;
+  if (by1 >= LCD_HEIGHT) by1 = LCD_HEIGHT - 1;
+
+  const int span = a1 - a0;
+  const bool reflex = span > 180;
+  const bool full = span >= 360;
+  uint16_t *fb = gfx->getFramebuffer();
+  for (int y = by0; y <= by1; y++) {
+    const int32_t dy = y - cy;
+    const int32_t dy16 = dy * 16;
+    uint16_t *row = fb + (size_t)y * LCD_WIDTH;
+    for (int x = bx0; x <= bx1; x++) {
+      const int32_t dx = x - cx;
+      const int d2 = (int)(dx * dx + dy * dy);
+      bool hit = false;
+      if (span > 0 && d2 >= ri2 && d2 <= ro2) {
+        if (full) {
+          hit = true;
+        } else {
+          bool ge0 = (ic0 * dy - is0 * dx) >= 0;
+          bool le1 = (ic1 * dy - is1 * dx) <= 0;
+          hit = reflex ? (ge0 || le1) : (ge0 && le1);
+        }
+      }
+      if (!hit && d2 >= capLo2 && d2 <= capHi2) {
+        int32_t dx0 = dx * 16 - cap0x16, dy0 = dy16 - cap0y16;
+        if (dx0 * dx0 + dy0 * dy0 <= rad2_256) {
+          hit = true;
+        } else {
+          int32_t dx1 = dx * 16 - cap1x16, dy1 = dy16 - cap1y16;
+          if (dx1 * dx1 + dy1 * dy1 <= rad2_256) hit = true;
+        }
+      }
+      if (hit) row[x] = col;
+    }
   }
 }
 
@@ -1779,6 +2012,10 @@ struct Btn {
 // the row stays on glass. At 80 px and 88 px apart the outermost reaches radius
 // 220 of 233 -- the row cannot grow again without losing an icon, because four
 // UI_TAP_FINGER targets need 392 px of chord and reach radius 222.
+// What the creature is eating, remembered from the food picker so the animation
+// can draw it (0 apple, 1 blueberry, 2 pear, 3 candy). Not saved.
+static uint8_t eatItem = 0;
+
 #define BTN_COUNT 4
 // Referred to by NAME, never by literal index. Removing the ball icon shifted
 // every index by one and drawButtons() still had `i != 2` meaning LIGHT -- which
@@ -1805,7 +2042,7 @@ Btn buttons[BTN_COUNT] = {
 static const uint8_t CRACK1[][2] = { {15,8},{16,9},{15,10} };
 static const uint8_t CRACK2[][2] = { {11,13},{12,14},{11,15},{20,12},{19,13},{20,14} };
 // estrellas del modo noche
-static const uint16_t STARS[][2] = { {120,140},{330,120},{370,210},{95,230},{280,90},{160,95} };
+#define STAR_COUNT 40
 
 bool wasPressed = false;
 // eleccion de inicial (primera partida): Bulbasaur / Charmander / Squirtle, 3 filas
@@ -1829,7 +2066,7 @@ uint8_t starterCountShown(uint8_t region) {
 // First boot runs region -> starter. This is NOT persisted: a reset between the
 // two lands back on the region, which is the harmless direction to fail in --
 // nothing has been chosen yet, and pet.setRegion() is idempotent.
-static bool starterRegionDone = false;
+bool starterRegionDone = false;   // not static: starter_test drives both steps
 #define STARTER_ROW_Y 110
 #define STARTER_ROW_H 70
 #define STARTER_ROW_GAP 8
@@ -1878,6 +2115,29 @@ static StarterLayout starterLayout() {
 void uiStarterRowRect(int i, int *x, int *y, int *w, int *h) {
   const StarterLayout L = starterLayout();
   *x = L.rowX; *y = L.row0 + i * L.pitch; *w = L.rowW; *h = L.rowH;
+}
+// Two random buttons, neither of which says which starter it chose: the egg
+// hatches as a surprise, the same as every egg after it.
+//  * Under the three rows of the starter screen: one of THAT region's three.
+//  * On the region screen, where the gyms' LAN button sits elsewhere: one of the
+//    canonical three of EVERY region whose sprites are on the card, all equally
+//    likely. No region was chosen, so the eggs after it come from all of them.
+#define STARTER_RAND_X 110
+#define STARTER_RAND_W 246
+#define STARTER_RAND_Y 350
+#define STARTER_RAND_H 48
+int16_t randomStarterIn(uint8_t region) {
+  const uint8_t n = starterCountShown(region);
+  return starterOf(region, n ? (uint8_t)random(n) : 0);
+}
+int16_t randomStarter() {
+  int16_t pool[REGION_COUNT * STARTER_SHOWN];
+  int n = 0;
+  for (uint8_t r = 0; r < REGION_COUNT; r++) {
+    if (r == REGION_ALL || !regionAvailable(r)) continue;
+    for (uint8_t i = 0; i < starterCountShown(r); i++) pool[n++] = starterOf(r, i);
+  }
+  return n ? pool[random(n)] : starterOf(pet.region, 0);
 }
 // boton-CTA de evolucion (centrado, mitad de pantalla)
 #define EVO_BTN_W 256
@@ -2000,6 +2260,7 @@ static bool uiMenuChevronHit(int x, int y) {
 volatile bool gTouchIrq = false;
 void IRAM_ATTR touchIsr() { gTouchIrq = true; }
 uint32_t lastRender = 0;
+bool gFirstFrame = true;
 // proteccion del AMOLED: atenuado por inactividad
 uint32_t lastInteract = 0;
 uint8_t dimStage = 0;        // 0 despierto, 1 atenuado (90s), 2 casi apagado (5min)
@@ -2125,6 +2386,10 @@ void setup() {
   }
   loadLang();  // idioma guardado (ES por defecto)
   brightLoad();  // brillo guardado (por defecto: el de siempre)
+  levelSpeedLoad();     // minutos por nivel (por defecto: 60, el juego original)
+  farewellLevelLoad();  // nivel de despedida (por defecto: 73, el juego original)
+  eggPreferNewLoad();   // huevos: priorizar lineas nuevas (por defecto: si)
+  stepCounterLoad();    // contador de pasos: activado por defecto ("stepen")
   Wire.begin(IIC_SDA, IIC_SCL);
   // CST9217 (tactil), AXP2101 (PMU) y PCF85063 (RTC) comparten este bus I2C.
   // Red de seguridad para PMU/RTC (SensorLib NO respeta este timeout en el
@@ -2140,13 +2405,17 @@ void setup() {
   // QSPI a 80MHz (por defecto 40): el flush del framebuffer es el cuello de
   // botella del fps (~56ms a 40MHz). Si el panel mostrara basura, bajar a 40M.
   if (!gfx->begin(80000000)) Serial.println("gfx->begin() fallo");
-  // The player's own level, not a literal 180: booting to full brightness and
-  // then dropping to a dim setting a frame later is a flash in the eye every
-  // time the device starts. usbPresent() is not readable yet -- the PMU is set
-  // up further down -- so this takes the battery figure and the first
-  // updateBrightness() corrects it if the cable is in.
-  gBrightNow = brightBase(gBrightLevel, false);
-  panel->setBrightness(gBrightNow);
+  // Keep the panel dark with a cleared black framebuffer until loop() renders
+  // the first real frame. PSRAM holds uninitialized data on boot, and setup()
+  // still has touch retries, SD mount, and RTC catch-up to run; lighting the
+  // panel here flashes garbage before the first frame appears. Setting
+  // gBrightNow = 0 ensures updateBrightness() applies the player's saved level
+  // right after the first frame is flushed.
+  gfx->fillScreen(RGB565_BLACK);
+  gfx->flush();
+  gBrightNow = 0;
+  panel->setBrightness(0);
+  gFirstFrame = true;
 
   touch.setPins(TP_RESET, TP_INT);
   bool touchOk = false;
@@ -2185,6 +2454,8 @@ void setup() {
   rtcBegin();
   batBegin();
   pwrSetup();
+  imuBegin();
+  imuSetEnabled(gStepCounterEnabled);
   uint32_t e = rtcEpoch();
   if (e == 0) {
     // CLOCK_EPOCH_FLOOR, not a literal: the same number is what clockVerdict()
@@ -2256,7 +2527,14 @@ void ensureMon() {
 }
 
 void loop() {
-  if (focusBlocked) { focusRecover(); render(); delay(20); return; }
+  if (focusBlocked) {
+    focusRecover();
+    render();
+    gFirstFrame = false;
+    updateBrightness(millis());
+    delay(20);
+    return;
+  }
   uint32_t now = millis();
   pet.update(now);
 
@@ -2379,8 +2657,40 @@ void loop() {
     ritualLoop(now);
   }
 
+  static StepDetector stepper;
+  if (gStepCounterEnabled) {
+    float ax, ay, az;
+    if (imuReadAccel(ax, ay, az)) pet.addSteps(stepper.feed(ax, ay, az, now));
+    uint8_t stepMs = pet.claimSteps(bagStepDrop);
+    if (stepMs && !screenOff && !pet.sleeping)
+      sfxPlay(stepMs >= STEP_MS_COUNT ? SFX_MEDAL : SFX_HEART);
+  } else {
+    stepper.reset();
+  }
+
+  // On the first pass after boot, flush the first real frame while the panel
+  // is still dark so updateBrightness() lights straight onto rendered content.
+  if (gFirstFrame) {
+    gFirstFrame = false;
+    lastRender = now;
+    render();
+  }
+
   updateBrightness(now);
   uiStandbyPoll(now);   // ANDROID FORK: the standby clock (fork.h section 11)
+
+  // Stop any jukebox loop when the screen goes dark or the companion sleeps,
+  // and mirror audible playback onto Pet so it dances and gains listening joy.
+  if (audioCurrentTrack() != 0xFF && (screenOff || pet.sleeping)) audioMusic(MUS_NONE);
+  pet.musicOn = jukeAudible();
+
+  // Battery at the safe limit (no USB): save the pet and power the PMU off before the cell
+  // drops further; the RTC keeps the time. See batcurve.h.
+  if (batShouldShutdown() && !usbPresentNow()) {
+    flushBeforePowerLoss("battery cutoff");
+    panel->setBrightness(0);
+    batPowerOff();
+  }
 
   // vuelca el autoguardado periodico SOLO con la pantalla atenuada/apagada o
   // durmiendo: la escritura a NVS congela ~1s ambos cores (caché de flash off),
@@ -2412,10 +2722,11 @@ void loop() {
   static uint32_t lastHealth = 0;
   if (now - lastHealth > 300000) {
     lastHealth = now;
-    Serial.printf("HEALTH up=%lus heap=%u min=%u save=%s collection=%s\n",
+    Serial.printf("HEALTH up=%lus heap=%u min=%u save=%s collection=%s pmu_err=%u\n",
                   (unsigned long)(now / 1000), ESP.getFreeHeap(),
                   ESP.getMinFreeHeap(), pet.saveHealthy() ? "ok" : "BROKEN",
-                  party.saveHealthy() ? "ok" : "BROKEN");
+                  party.saveHealthy() ? "ok" : "BROKEN",
+                  (unsigned)pmuReadErrors());
     // NVS headroom rides the same heartbeat as the heap, and for the same
     // reason: the value on its own says little, the trend over a soak says
     // everything. See nvsinfo.cpp for what running out costs.
@@ -2439,13 +2750,22 @@ void loop() {
   //
   // So the frame still happens, just far less often, and anything with motion or
   // a peer waiting on it keeps its full rate.
-  // On a phone the 85 ms is not needed -- there is no DMA to race, flush() only
-  // marks the frame -- and 12 fps reads as stutter, so a game draws every 16 ms.
-  // Its physics do not speed up with it: see GAME_TICK_MS.
-  const bool inGame = gameOpen || sackOpen || spdOpen || memoOpen;
-  uint32_t period = inGame ? (uiTallFor(SCR_GAME) ? 16 : 85) : 100;
-  if (gBrightNow == 0 && !battleOpen && !gameOpen && !sackOpen && !spdOpen && !memoOpen)
-    period = 500;
+  PowerCtx pc = {};
+  pc.idleMs = idleSince(now, lastInteract);
+  pc.screenOff = screenOff;
+  pc.sleeping = pet.sleeping;
+  pc.gameOpen = gameOpen || sackOpen || spdOpen || memoOpen || battleOpen;
+  pc.usb = usbPresent();
+  pc.charging = batCharging();
+  pc.batPct = batPercent();
+  pc.stepActive = gStepCounterEnabled && imuPresent();
+  uint32_t period = frameIntervalMs(pc);
+  if (screenOff && !battleOpen) period = 500;   // dark panel: the frame stretches, it does not stop (see above)
+  if (period == 0) period = 500;
+  // ANDROID FORK: on a phone the 85 ms is not needed -- there is no DMA to race,
+  // flush() only marks the frame -- and 12 fps reads as stutter, so a game draws
+  // every 16 ms. Its physics do not speed up with it: see GAME_TICK_MS.
+  if ((gameOpen || sackOpen || spdOpen || memoOpen) && uiTallFor(SCR_GAME)) period = 16;
   // The one pause, and transferMode() already excludes the fights and minigames above.
   if (transferMode()) period = 1000;
   // A list moving under a finger, or coasting after one, needs every frame the
@@ -2456,9 +2776,16 @@ void loop() {
   if (uiMenuPullAnimating()) period = 16;   // the shade under a finger, or settling
   period = uiPhonePeriod(period, now);      // ANDROID FORK: 60 fps while active; the board's own value there
   if (uiStandby()) period = FORK_STANDBY_FRAME_MS;   // ANDROID FORK: a clock needs one frame a second
+  batSetPollMs(powerCacheMs(pc));
   if (now - lastRender >= period) {
     lastRender = now;
     render();
+  } else if (!transferMode() && !battleOpen && lightSleepAllowed(pc) && !usbPresentNow()) {
+    // Battery only, screen dark or nearly: sleep the CPU between frames. A touch (TP_INT)
+    // or the timer wakes it. Never on USB (the serial port would vanish) or mid-transfer.
+    cpuLightSleep(lightSleepMs(pc));
+  } else {
+    delay(idleDelayMs(pc));
   }
 }
 
@@ -2476,7 +2803,11 @@ void updateBrightness(uint32_t now) {
   if (pet.evolving() || pet.ceremony || pet.eating() || pet.showHeart()) {
     lastInteract = now;
   }
-  uint32_t idle = now - lastInteract;
+  // `now` was captured at the top of loop(), before handleTouch() stamped
+  // lastInteract with a fresh millis() after the CST9217 I2C read. Unsigned
+  // subtraction wrapped a few negative ms into ~4.29e9 -> dimStage 2
+  // (brightness 8) on every press and release. Clamp negative deltas to 0.
+  uint32_t idle = (int32_t)(now - lastInteract) > 0 ? (now - lastInteract) : 0;
   dimStage = (idle > 300000) ? 2 : (idle > 90000) ? 1 : 0;
   const uint8_t base = brightBase(gBrightLevel, usbPresent());
   uint8_t target = pet.sleeping ? 25 : base;
@@ -2486,6 +2817,12 @@ void updateBrightness(uint32_t now) {
   // upwards by the dim ladder's own numbers -- at level 1 the base is ~20 and
   // dimStage 1's flat 60 would make an idle screen BRIGHTER than an attended one.
   if (target > base) target = base;
+  {
+    PowerCtx bc = {};
+    bc.usb = usbPresent(); bc.charging = batCharging(); bc.batPct = batPercent();
+    if (batteryCritical(bc) && target > 60) target = 60;
+    else if (batteryLow(bc) && target > 100) target = 100;
+  }
   if (screenOff) target = 0;
   if (target != gBrightNow) {
     gBrightNow = target;
@@ -2494,6 +2831,16 @@ void updateBrightness(uint32_t now) {
 }
 
 // ---------- consola serie (provision de SD + depuracion) ----------
+
+// The values are what dex.h stores in `DexEntry::biome`, plus BIOME_GRAVEYARD
+// for Ghost-type species (from crenberries428/TamaPoke, MIT).
+enum Biome : uint8_t {
+  BIOME_MEADOW, BIOME_BEACH, BIOME_FOREST, BIOME_VOLCANO, BIOME_MOUNTAIN, BIOME_SNOW, BIOME_GRAVEYARD,
+  BIOME_COUNT
+};
+
+// Debug override set by the BIOME console command; -1 = follow the species.
+int8_t gBiomeOverride = -1;
 
 void handleSerial() {
   if (!Serial.available()) return;
@@ -2513,6 +2860,13 @@ void handleSerial() {
       Serial.printf("especie #%d %s\n", n, DEX_TBL[n].name);
     }
     Serial.println("DONE");
+  } else if (line.startsWith("BIOME ")) {
+    int n = line.substring(6).toInt();
+    if (n >= 0 && n < BIOME_COUNT) {
+      gBiomeOverride = (int8_t)n;
+      Serial.printf("biome %d\n", n);
+    }
+    Serial.println("DONE");
   } else if (line.startsWith("LVL ")) {
     // level() is 1 + age/rate, so the age for level N is (N-1) rates -- this
     // used to set N and hand back N+1, which is a poor thing for a command
@@ -2523,6 +2877,22 @@ void handleSerial() {
     pet.ageMinutes = (uint32_t)(want - 1) * MINUTES_PER_LEVEL;
     pet.saveNow();
     Serial.printf("lvl=%u\n", pet.level());
+  } else if (line == "STEPS ON") {
+    setStepCounter(true);
+    Serial.println("steps_enabled=1");
+  } else if (line == "STEPS OFF") {
+    setStepCounter(false);
+    Serial.println("steps_enabled=0");
+  } else if (line.startsWith("STEPS ")) {
+    long want = line.substring(6).toInt();
+    if (want < 0) want = 0;
+    if (want > STEP_MAX) want = STEP_MAX;
+    pet.setStepsToday((uint32_t)want);
+    pet.saveNow();
+    Serial.printf("steps=%lu\n", (unsigned long)pet.stepsToday());
+  } else if (line == "STEPS") {
+    Serial.printf("steps=%lu enabled=%u claim=%u\n", (unsigned long)pet.stepsToday(),
+                  gStepCounterEnabled ? 1 : 0, (unsigned)pet.stepClaim);
   } else if (line == "MAX" && gEmuDebug) {
     // MAX: the fully-raised creature, in one command. LVL 100 + IV 31 x4 + TR at
     // the ceiling + no care mistakes, which is otherwise four commands in the
@@ -2706,6 +3076,25 @@ void handleSerial() {
   } else if (line == "BEEP") {
     sfxPlay(SFX_HATCH);  // prueba de audio
     Serial.println("DONE");
+  } else if (line == "MUSIC") {
+    for (uint8_t i = 0; i < audioTrackCount(); i++)
+      Serial.printf("%u %s\n", i, audioTrackName(i));
+    Serial.println("DONE");
+  } else if (line == "MUSIC OFF") {
+    audioMusic(MUS_NONE);
+    Serial.println("DONE");
+  } else if (line.startsWith("MUSIC ")) {
+    const char *arg = line.c_str() + 6;
+    int t = atoi(arg);
+    if (*arg < '0' || *arg > '9' || t >= audioTrackCount()) { Serial.println("MUSIC ?"); return; }
+    if (!audioEnabled()) Serial.println("sound is OFF in settings");
+    audioPlayTrack((uint8_t)t);
+    Serial.printf("playing %s\n", audioTrackName((uint8_t)t));
+  } else if (line == "TUNES" || line == "TUNES ALL") {
+    if (line == "TUNES ALL") { pet.tunes = (uint16_t)((1u << TUNE_COUNT) - 1); pet.saveNow(); }
+    for (uint8_t t = 0; t < TUNE_COUNT; t++)
+      Serial.printf("%u %s %s\n", t, audioTrackName(t), pet.tuneUnlocked(t) ? "OPEN" : "locked");
+    Serial.println("DONE");
   } else if (line == "ABANDON") {
     pet.dbgRunawayReady();  // fuerza el estado "lista para escaparse" (test del boton)
     Serial.println("DONE");
@@ -2843,9 +3232,11 @@ void handleSerial() {
     // The same two lines the periodic heartbeat prints. Typed on a board is when
     // you actually want them, and a console HEALTH that reported LESS than the
     // automatic one is § "A rule enforced in one path but not in its twin".
-    Serial.printf("save=%s collection=%s pending=%d\n", pet.saveHealthy() ? "ok" : "BROKEN",
+    Serial.printf("save=%s collection=%s pending=%d pmu_err=%u\n",
+                  pet.saveHealthy() ? "ok" : "BROKEN",
                   party.saveHealthy() ? "ok" : "BROKEN",
-                  pet.savePending() ? 1 : 0);
+                  pet.savePending() ? 1 : 0,
+                  (unsigned)pmuReadErrors());
     nvsReport("health");
     gNvsLow = nvsLowOnSpace();
     Serial.println("DONE");
@@ -2881,6 +3272,28 @@ void handleSerial() {
 bool inPetZone(int16_t x, int16_t y) {
   // Taller on a phone, where the creature is drawn bigger (gPetBoost).
   return x > 110 && x < 356 && y > (uiPetTall() ? 40 : 95) && y < 310;
+}
+
+// Holding on an awake, hatched companion on Home cuddles it (+joy/+bond),
+// plays its species cry, and strikes a happy pose without ever opening a
+// destructive confirmation dialog (issue #24).
+bool mainPetHold(int16_t x, int16_t y) {
+  if (uiCurrentScreen() != SCR_MAIN || feedMenuUntil || choiceKind ||
+      confirmUntil || bathUntil || pet.isEgg() || pet.sleeping ||
+      pet.ceremony != CER_NONE || pet.evolving() || !inPetZone(x, y))
+    return false;
+  pet.cuddle();
+  audioCry(pet.speciesId);
+  uint8_t flair = pmd.has(PMD_POSE) ? PMD_POSE
+                  : (pmd.has(PMD_NOD) ? PMD_NOD : 0xFF);
+  if (flair != 0xFF) {
+    uint32_t now = millis();
+    beh.mode = 2;
+    beh.act = flair;
+    beh.t0 = now;
+    beh.until = now + pmdActTotalMs(pmd.acts[flair]) * 2;
+  }
+  return true;
 }
 
 // el toque se resuelve al LEVANTAR el dedo para distinguir tap de deslizar
@@ -3061,13 +3474,14 @@ void handleTouch() {
     if (!holdFired && !swallowGesture && !rimActive && millis() - tStart >= 1000 &&
         abs(tXl - tX0) < 30 && abs(tYl - tY0) < 30 && boxHubHold(tX0, tY0))
       holdFired = true;
-    if (!holdFired && !swallowGesture && uiCurrentScreen() == SCR_MAIN && millis() - tStart > 3000 &&
-        abs(tXl - tX0) < 30 && abs(tYl - tY0) < 30 && inPetZone(tX0, tY0 - uiSceneOy()) &&
-        !pet.isEgg() && !confirmUntil && !pet.ceremony && !forkAway(pet) &&   // ANDROID FORK: not while it is out,
-        !forkStrokeBusy()) {                                                  // nor mid-tickle (false on the board)
-      confirmUntil = millis() + 10000;
+    if (!holdFired && !swallowGesture && !rimActive && millis() - tStart >= 900 &&
+        abs(tXl - tX0) < 30 && abs(tYl - tY0) < 30 &&
+        !forkAway(pet) && !forkStrokeBusy() &&   // ANDROID FORK: not while it is out, nor mid-tickle (false on the board)
+        mainPetHold(tX0, tY0 - uiSceneOy()))     // the phone's scene sits lower; 0 on the board
       holdFired = true;
-    }
+    // There used to be a 3 s hold on the creature here that opened the release
+    // dialog. It is gone (issue #24): holding a pet you are petting is too easy
+    // to do by accident, and the same action lives in MENU -> RETIRE.
   } else if (wasPressed) {  // levanta el dedo: resolver gesto
     lastInteract = millis();
     int dx = tXl - tX0, dy = tYl - tY0;
@@ -3154,6 +3568,7 @@ void onSwipeV(int dir) {
   if (sackOpen) { leaveSack(); return; }
   if (spdOpen)  { leaveSpeed(); return; }
   if (memoOpen) { leaveMemo(); return; }
+  if (jukeOpen) { if (back) jukeOpen = false; return; }
   if (kbOpen || pet.ceremony) return;
   if (clockOpen) {
     // The confirm is a level of depth: down dismisses it rather than leaving the
@@ -3498,7 +3913,7 @@ void uiButtonHeights(int *out, int max, int *n) {
 void uiRowHeights(int *out, int max, int *n) {
   // The type quiz's three answers are rows too: 240 px wide, stacked, nothing
   // beside them to hit instead.
-  const int h[] = { MENU_ROW_H, TRAIN_ROW_H, SET_ROW_H, GOAL_ROW_H, GYM_ROW_H, QUIZ_OPT_H };
+  const int h[] = { MENU_ROW_H, TRAIN_ROW_H, SET_ROW_H, GOAL_ROW_H, GYM_ROW_H, QUIZ_OPT_H, JUKE_ROW_H };
   int c = (int)(sizeof(h) / sizeof(h[0]));
   if (c > max) c = max;
   for (int i = 0; i < c; i++) out[i] = h[i];
@@ -3724,9 +4139,11 @@ void partyTap(int16_t x, int16_t y) {
       sfxPlay(SFX_TAP);
       return;
     }
-    partyDetail = 0;
-    releaseConfirm = false;
-    sfxPlay(SFX_TAP);
+    if (y > 380) {                           // only the BACK band at the bottom
+      partyDetail = 0;
+      releaseConfirm = false;
+      sfxPlay(SFX_TAP);
+    }
     return;
   }
   if (!partyPick && partyHubAt(x, y)) {
@@ -3736,8 +4153,8 @@ void partyTap(int16_t x, int16_t y) {
     sfxPlay(SFX_TAP);
     return;
   }
-  // exit button, and the top band, both always work
-  if (partyCloseAt(x, y) || y < 34) {
+  // exit button only (no unmarked top-edge exit trap: issue #24)
+  if (partyCloseAt(x, y)) {
     if (partyPick) {                 // declined the swap: the pet is let go
       if (!clearHandover()) { sfxPlay(SFX_DENY); return; }
       partyPick = false;
@@ -3833,19 +4250,41 @@ void onSwipe(int dir) {
   if (gameOpen) { leaveGame(); return; }   // swipe out, keeping what you earned
   if (spdOpen) { leaveSpeed(); return; }
   if (memoOpen) { leaveMemo(); return; }
-  if (kbOpen || clockOpen) return;
+  if (jukeOpen) { jukeSwipe(dir); return; }
+  if (kbOpen) return;
+  if (clockOpen) {
+    if (resetConfirm) return;
+    if (dir < 0 && clockPage + 1 < CLOCK_PAGES) { clockPage++; sfxPlay(SFX_TAP); }
+    else if (dir > 0 && clockPage > 0) { clockPage--; sfxPlay(SFX_TAP); }
+    else sfxPlay(SFX_DENY);
+    return;
+  }
   if (cardOpen) { cardOpen = false; return; }
 }
 
 void onTap(int16_t x, int16_t y) {
   if (pet.awaitingStarter()) {  // primera partida: region y luego inicial
     if (!starterRegionDone) {
+      if (x >= LANBTN_X && x <= LANBTN_X + LANBTN_W &&
+          y >= LANBTN_Y && y <= LANBTN_Y + LANBTN_H) {      // random, any region
+        pet.setRegion(REGION_ALL);   // first: setRegion re-rolls a waiting egg
+        pet.chooseStarter(randomStarter());
+        starterRegionDone = true;
+        sfxPlay(SFX_TAP);
+        return;
+      }
       int r = regionPickTap(x, y, RPICK_FOR_START);
       if (r >= 0) {
         pet.setRegion((uint8_t)r);   // the region picked here is where eggs come from too
         starterRegionDone = true;
         sfxPlay(SFX_TAP);
       }
+      return;
+    }
+    if (x >= STARTER_RAND_X && x <= STARTER_RAND_X + STARTER_RAND_W &&
+        y >= STARTER_RAND_Y && y <= STARTER_RAND_Y + STARTER_RAND_H) {
+      pet.chooseStarter(randomStarterIn(pet.region));
+      sfxPlay(SFX_TAP);
       return;
     }
     for (int i = 0; i < starterCountShown(pet.region); i++) {
@@ -3938,14 +4377,14 @@ void onTap(int16_t x, int16_t y) {
       sfxPlay(SFX_TAP);
       return;
     }
-    // the avatar is the only other live target; everything else backs out
+    // only the bottom BACK band closes; a miss near the avatar/name stays put (#24)
     if (playerPage == 0 && x > CX - 40 && x < CX + 40 && y > 70 && y < 146) {
       pet.avatar = (uint8_t)((pet.avatar + 1) % AVATAR_COUNT);
       pet.saveNow();
       sfxPlay(SFX_TAP);
       return;
     }
-    playerOpen = false;
+    if (y > 380) playerOpen = false;
     return;
   }
   if (medalsOpen) {   // nothing on it is live: a tap backs out, as on the card
@@ -4030,7 +4469,7 @@ void onTap(int16_t x, int16_t y) {
       pickOpen = true;
       return;
     }
-    gymOpen = false;
+    if (y > 380) gymOpen = false;   // only the bottom BACK band, not a missed row (#24)
     return;
   }
   if (pet.hasLearnOffer()) {
@@ -4072,6 +4511,7 @@ void onTap(int16_t x, int16_t y) {
   // anywhere on the dimmed area outside the panel, and any swipe (see onSwipe).
   // Deliberately no timeout: a menu that vanishes while you read it is worse
   // than one that lingers.
+  if (jukeOpen) { jukeTap(x, y); return; }
   if (menuOpen) {
     const MenuLayout ML = menuLayout();
     bool inPanel = (x >= ML.x && x <= ML.x + ML.w &&
@@ -4084,16 +4524,17 @@ void onTap(int16_t x, int16_t y) {
       if (y < ry || y > ry + rh) continue;
       sfxPlay(SFX_TAP);
       menuOpen = false;
-      if (i == 0) { cardOpen = true; cardPage = 1; }   // straight to the stats page
-      else if (i == 1) { bagOpen = true; bagPage = 0; }
-      else if (i == 2) { galleryOpen = true; galleryPick = true; galleryPage = 0; rpickPage = 0; galleryDetail = 0; galleryDirty = true; }
-      else if (i == 3) { openClock(); }
+      if (i == MENU_STATS) { cardOpen = true; cardPage = 1; }   // straight to the stats page
+      else if (i == MENU_BAG) { bagOpen = true; bagPage = 0; }
+      else if (i == MENU_DEX) { galleryOpen = true; galleryPick = true; galleryPage = 0; rpickPage = 0; galleryDetail = 0; galleryDirty = true; }
+      else if (i == MENU_JUKE) { openJukebox(); }
+      else if (i == MENU_SETTINGS) { openClock(); }
       else if (i == MENU_HELP) { openForkHelp(); }   // ANDROID FORK: the shade's HELP tile
-      else if (i == 4) {
+      else if (i == MENU_RETIRE) {
         if (!pet.canRetireNow()) { sfxPlay(SFX_DENY); return; }
         choiceKind = 3; choiceUntil = millis() + 12000;
       }
-      return;                                     // i == 5 is CLOSE: just shut
+      return;                                     // MENU_CLOSE: just shut
     }
     return;
   }
@@ -4127,7 +4568,7 @@ void onTap(int16_t x, int16_t y) {
       movePickOpen = false;
       return;
     }
-    movePickOpen = false;   // tap anywhere else = back to the moves page
+    if (y > 380) movePickOpen = false;   // only the bottom BACK band (#24)
     return;
   }
   if (partyOpen) {
@@ -4185,14 +4626,16 @@ void onTap(int16_t x, int16_t y) {
         movePickOpen = true;
         return;
       }
-      cardOpen = false;            // anywhere else on the page still exits
+      // Only the bottom BACK band exits (#24). The phone's stacked card has no
+      // band -- its way out is the back arrow -- so a stray tap there does nothing.
+      if (y > 380 && !uiStackColumn()) cardOpen = false;
     } else if (pg == CARD_PAGES + 1 && forkFeatures()) {
       // ANDROID FORK: the wardrobe (section 14). A tile wears, takes off or
-      // explains; anywhere else exits, like the moves page.
-      if (!wardrobeTap(x, y)) cardOpen = false;
+      // explains; a miss does nothing, as on the moves page.
+      wardrobeTap(x, y);
     } else if (pg == CARD_PAGES + 2 && forkFeatures()) {
-      if (!charmTap(x, y)) cardOpen = false;   // ANDROID FORK: the charms, likewise
-    } else {
+      charmTap(x, y);   // ANDROID FORK: the charms, likewise
+    } else if (y > 380 && !uiStackColumn()) {
       cardOpen = false;
     }
     return;
@@ -4270,6 +4713,7 @@ void onTap(int16_t x, int16_t y) {
         x >= FEED_MENU_X && x <= FEED_MENU_X + FEED_MENU_W) {
       int item = (x - FEED_MENU_X) / (FEED_MENU_W / 4);
       if (item > 3) item = 3;
+      eatItem = (uint8_t)item;
       if (item == 3) pet.feedCandy();
       else pet.feedBerry(item);
       sfxPlay(SFX_EAT);
@@ -4371,6 +4815,21 @@ uint16_t lerp565(uint16_t a, uint16_t b, int i, int n) {
                     (((ag + (bg - ag) * i / n) << 5)) | (ab + (bb - ab) * i / n));
 }
 
+void drawPmdActZ(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bool loop, bool sil,
+                 uint8_t maxS, uint16_t zoom100, uint16_t maxPx);
+
+static uint8_t speciesBiome(int16_t dex) {
+  if (dex < 1 || dex > DEX_COUNT) return BIOME_MEADOW;
+  const DexEntry &d = DEX_TBL[dex];
+  if (d.type1 == T_GHOST || d.type2 == T_GHOST) return BIOME_GRAVEYARD;
+  return d.biome;
+}
+
+static uint8_t sceneBiome() {
+  if (gBiomeOverride >= 0) return (uint8_t)gBiomeOverride;
+  return pet.isEgg() ? BIOME_MEADOW : speciesBiome(pet.speciesId);
+}
+
 // hora del dia 0-23 (de la hora real cacheada cada 30s; 13 si no hay reloj)
 int sceneHour() {
   uint32_t e = pet.lastSeenEpoch;
@@ -4380,7 +4839,7 @@ int sceneHour() {
 // ANDROID FORK: the sky's phase -- the real sun on the phone (fork.h section
 // 11), upstream's fixed hours everywhere else: forkSkyPhase() IS those hours
 // with the switch off, so the board draws exactly what it always drew. Every
-// scene asks these two, never the hour, or one screen keeps the old rule.
+// scene asks these, never the hour, or one screen keeps the old rule.
 uint8_t sceneSky() { return forkSkyPhase(pet.lastSeenEpoch); }
 bool sceneNight() { return sceneSky() == FORK_SKY_NIGHT; }
 // A lit sky's colours for a caller drawing it lit whatever the hour (a night
@@ -4391,114 +4850,1542 @@ static uint8_t sceneSkyLit() {
   if (ph != FORK_SKY_NIGHT) return ph;
   return sceneHour() < 12 ? FORK_SKY_DAWN : FORK_SKY_DUSK;
 }
-
-// suelo de cada bioma de dia (de noche se mezcla hacia el azul nocturno)
-static const uint16_t BIOME_SOIL[6] = {
-  C565(0x7e, 0xc0, 0x7f),  // 0 pradera
-  C565(0xdc, 0xca, 0x94),  // 1 playa (arena)
-  C565(0x4f, 0x8a, 0x55),  // 2 bosque
-  C565(0x8a, 0x55, 0x44),  // 3 volcan
-  C565(0xa8, 0x90, 0x6a),  // 4 montana
-  C565(0xe6, 0xee, 0xf5),  // 5 nieve
-};
-
-void drawClouds(uint32_t now, uint16_t col, int lift) {
-  for (int k = 0; k < 2; k++) {
-    int cx = (int)((now / 50 + k * 250) % 560) - 40;
-    int cy = 70 + k * 34 - lift + (lift ? k * lift / 2 : 0);
-    gfx->fillCircle(cx, cy, 16, col);
-    gfx->fillCircle(cx + 18, cy + 3, 13, col);
-    gfx->fillCircle(cx - 15, cy + 4, 12, col);
+// The hour upstream's scenery is drawn at (its sky, its sun, every biome reads
+// it). The board's clock hour, untouched; on the phone an hour standing for the
+// real sun's phase, so the scenery follows the sun rather than the clock.
+static int sceneSkyHour() {
+  if (!forkFeatures()) return sceneHour();
+  switch (sceneSkyLit()) {
+    case FORK_SKY_DAWN: return 6;
+    case FORK_SKY_DAY:  return 12;
+    default:            return 19;   // dusk
   }
 }
 
+// ground of each biome by day (at night it blends toward the night blue)
+static const uint16_t BIOME_SOIL[BIOME_COUNT] = {
+  C565(0x7e, 0xc0, 0x7f),  // BIOME_MEADOW
+  C565(0xdc, 0xca, 0x94),  // BIOME_BEACH (sand)
+  C565(0x3f, 0x78, 0x4c),  // BIOME_FOREST
+  C565(0x5e, 0x40, 0x3c),  // BIOME_VOLCANO (dark basalt)
+  C565(0xa8, 0x90, 0x6a),  // BIOME_MOUNTAIN
+  C565(0xe6, 0xee, 0xf5),  // BIOME_SNOW
+  C565(0x5e, 0x5a, 0x6e),  // BIOME_GRAVEYARD (cold violet-grey earth)
+};
+
+// One puffy cloud: a flat-bottomed body of overlapping circles, a soft shadow
+// band under it and a highlight on the top puffs (from crenberries428/TamaPoke, MIT).
+static void drawCloud(int cx, int cy, int s, uint16_t col, uint16_t shade) {
+  auto px = [&](int v) { return v * s / 100; };
+  int r1 = px(17), r2 = px(13), r3 = px(11), r4 = px(9);
+  gfx->fillRoundRect(cx - px(30), cy + px(2), px(60), px(14), px(7), shade);
+  gfx->fillCircle(cx + px(20), cy + px(5), r3, shade);
+  gfx->fillCircle(cx - px(20), cy + px(6), r4, shade);
+  gfx->fillRoundRect(cx - px(30), cy - px(2), px(60), px(14), px(7), col);
+  gfx->fillCircle(cx - px(2), cy - px(6), r1, col);
+  gfx->fillCircle(cx + px(18), cy + px(1), r2, col);
+  gfx->fillCircle(cx - px(19), cy + px(3), r3, col);
+  gfx->fillCircle(cx + px(30), cy + px(6), r4, col);
+  gfx->fillCircle(cx - px(30), cy + px(7), r4, col);
+}
+
+void drawClouds(uint32_t now, uint16_t col, uint16_t shade) {
+  static const int Y[3] = { 62, 108, 170 };
+  static const int S[3] = { 120, 80, 100 };
+  static const int OFS[3] = { 0, 190, 360 };
+  static const int DIV[3] = { 70, 110, 90 };
+  for (int k = 0; k < 3; k++) {
+    int cx = (int)((now / DIV[k] + OFS[k]) % 600) - 70;
+    drawCloud(cx, Y[k], S[k], col, shade);
+  }
+}
+
+static void drawSun(int cx, int cy, int r, uint16_t core, uint16_t sky, uint32_t now) {
+  for (int i = 0; i < 4; i++)
+    gfx->fillCircle(cx, cy, r + 30 - i * 8, lerp565(sky, core, i + 1, 9));
+  float a0 = (now % 24000) * (2.0f * PI / 24000.0f);
+  for (int k = 0; k < 8; k++) {
+    float a = a0 + k * (PI / 4.0f);
+    float ca = cosf(a), sa = sinf(a), cb = cosf(a + 0.16f), sb = sinf(a + 0.16f);
+    int r0 = r + 4, r1 = r + (k & 1 ? 20 : 28);
+    gfx->fillTriangle(cx + (int)(ca * r0), cy + (int)(sa * r0),
+                      cx + (int)(cb * r0), cy + (int)(sb * r0),
+                      cx + (int)(ca * r1 + cb * r1) / 2, cy + (int)(sa * r1 + sb * r1) / 2,
+                      lerp565(sky, core, 6, 9));
+  }
+  gfx->fillCircle(cx, cy, r, core);
+  gfx->fillCircle(cx, cy, r - 5, lerp565(core, C565(0xff, 0xff, 0xff), 1, 3));
+  gfx->fillCircle(cx - r / 3, cy - r / 3, r / 4, C565(0xff, 0xff, 0xff));
+}
+
+static void drawStars(uint32_t now, uint16_t top, uint16_t bot, int yMax) {
+  static struct { int16_t x, y; uint16_t period, phase; uint8_t size; } st[STAR_COUNT];
+  static bool rolled = false;
+  if (!rolled) {
+    for (int i = 0; i < STAR_COUNT; i++) {
+      int x, y;
+      do {
+        x = 20 + random(426); y = 24 + random(yMax - 24);
+      } while ((x - 233) * (x - 233) + (y - 233) * (y - 233) > 215 * 215);
+      st[i] = { (int16_t)x, (int16_t)y, (uint16_t)(1400 + random(2600)),
+                (uint16_t)random(4000), (uint8_t)(random(4) == 0 ? 2 : 1) };
+    }
+    rolled = true;
+  }
+  for (int i = 0; i < STAR_COUNT; i++) {
+    int t = (int)((now + st[i].phase) % st[i].period) * 16 / st[i].period;
+    int b = t < 8 ? t : 16 - t;
+    int sy = st[i].y;
+    uint16_t sky = lerp565(top, bot, sy, HORIZON);
+    uint16_t c = lerp565(sky, C565(0xff, 0xff, 0xf0), 3 + b, 11);
+    int sz = st[i].size * 2;
+    gfx->fillRect(st[i].x, sy, sz, sz, c);
+    if (st[i].size == 2 && b >= 5) {
+      uint16_t d = lerp565(sky, c, 1, 2);
+      gfx->fillRect(st[i].x - 3, sy + 1, 10, 2, d);
+      gfx->fillRect(st[i].x + 1, sy - 3, 2, 10, d);
+    }
+  }
+}
+
+static void drawMoon(int cx, int cy, uint16_t sky) {
+  const int R = 26, CR = 22, cutX = cx + 12;
+  for (int i = 0; i < 4; i++)
+    gfx->fillCircle(cx, cy, 50 - i * 6, lerp565(sky, C565(0xb8, 0xc4, 0xe0), i + 1, 12));
+  uint16_t lit = C565(0xf2, 0xf0, 0xdc);
+  for (int dy = -R; dy <= R; dy++) {
+    int mw = (int)sqrtf((float)(R * R - dy * dy));
+    int x0 = cx - mw, x1 = cx + mw;
+    if (abs(dy) >= CR) { gfx->fillRect(x0, cy + dy, x1 - x0 + 1, 1, lit); continue; }
+    int cw = (int)sqrtf((float)(CR * CR - dy * dy));
+    int c0 = cutX - cw;
+    if (c0 > x0) gfx->fillRect(x0, cy + dy, min(c0, x1 + 1) - x0, 1, lit);
+    if (cutX + cw < x1) gfx->fillRect(cutX + cw + 1, cy + dy, x1 - cutX - cw, 1, lit);
+  }
+  uint16_t cr = C565(0xd6, 0xd6, 0xc2);
+  gfx->fillCircle(cx - 18, cy + 8, 3, cr);
+  gfx->fillCircle(cx - 20, cy - 8, 2, cr);
+  gfx->fillCircle(cx - 12, cy + 18, 2, cr);
+}
+
+// Volcano biome, in the forest's style: layered tones lit from the sun side, and
+// hand-built shapes rather than flat triangles. Back to front: a jagged distant
+// range with a small second cone, a smoke plume lit from below, the main cone
+// (craggy scanline-built edges, four rock tones, eroded gullies, a rim warmed by
+// the crater), lava streams, an occasional eruption burst and lava bombs, glowing
+// ground cracks, a small SLUGMA crawling far back, faceted boulders and a charred
+// dead tree. The cone sits left of centre so its plume stays clear of the sun and
+// moon (upper right). Keep the ground's lower left clear: poops land there (see
+// drawPoops). The step counter covers the far left, the HUD everything below ~310.
+
+// Cheap deterministic noise 0..255: fixed per (a, seed), so edges never shimmer.
+static int volNoise(int a, int seed) {
+  uint32_t v = (uint32_t)a * 374761393u + (uint32_t)seed * 668265263u;
+  v = (v ^ (v >> 13)) * 1274126177u;
+  return (int)((v >> 16) & 0xff);
+}
+
+// A boulder: a fan of facets around a noisy outline, tone chosen by the facet's
+// facing (lit toward the upper right), with a lava rim-light on the lower left.
+static void volBoulder(int cx, int cy, int r, int seed, bool night, uint16_t lava) {
+  uint16_t t[4];
+  if (night) { t[0] = C565(0x0c, 0x08, 0x0e); t[1] = C565(0x18, 0x12, 0x18); t[2] = C565(0x24, 0x1c, 0x24); t[3] = C565(0x34, 0x28, 0x30); }
+  else       { t[0] = C565(0x2a, 0x1e, 0x22); t[1] = C565(0x42, 0x30, 0x34); t[2] = C565(0x5e, 0x46, 0x46); t[3] = C565(0x80, 0x60, 0x58); }
+  const int N = 8;
+  int vx[N + 1], vy[N + 1];
+  for (int i = 0; i < N; i++) {
+    float an = i * 6.2832f / N;
+    int rr = r * (78 + volNoise(i, seed) % 30) / 100;
+    vx[i] = cx + (int)(cosf(an) * rr * 1.25f);                // wider than tall: it sits on the ground
+    vy[i] = cy + (int)(sinf(an) * rr * 0.8f);
+  }
+  vx[N] = vx[0]; vy[N] = vy[0];
+  for (int i = 0; i < N; i++) {
+    float an = (i + 0.5f) * 6.2832f / N;                       // facet facing; y is down, so up-right is negative sin
+    float lit = cosf(an) * 0.6f - sinf(an) * 0.8f;             // dot with the sun direction
+    uint16_t c = lit > 0.75f ? t[3] : (lit > 0.2f ? t[2] : (lit > -0.4f ? t[1] : t[0]));
+    gfx->fillTriangle(cx, cy - r / 6, vx[i], vy[i], vx[i + 1], vy[i + 1], c);
+  }
+  uint16_t rim = lerp565(t[0], lava, 1, 2);                    // lava glow along the lower-left edge
+  for (int i = 3; i <= 5; i++) gfx->drawLine(vx[i], vy[i], vx[i + 1], vy[i + 1], rim);
+}
+
+// Charred dead tree: forked bare limbs, a lit edge, and ember cracks that pulse.
+// Thickness steps down limb by limb; the tips sway.
+static void volDeadTree(int cx, int footY, uint32_t now, float sway, bool night, uint16_t lava) {
+  uint16_t ch  = night ? C565(0x14, 0x0e, 0x10) : C565(0x2e, 0x22, 0x22);
+  uint16_t chL = night ? C565(0x24, 0x1a, 0x1c) : C565(0x58, 0x40, 0x3a);
+  static const int16_t LB[12][5] = {                          // x0 y0 x1 y1 width
+    { 0, 0, -3, -50, 4 }, { -3, -50, 2, -96, 3 },
+    { -3, -50, -26, -74, 2 }, { -26, -74, -38, -98, 2 },
+    { -3, -56, 22, -72, 2 }, { 22, -72, 34, -100, 2 },
+    { 2, -96, -12, -122, 2 }, { 2, -96, 16, -118, 2 },
+    { -38, -98, -47, -110, 1 }, { 34, -100, 45, -111, 1 },
+    { -12, -122, -18, -136, 1 }, { 16, -118, 25, -132, 1 } };
+  for (int i = 0; i < 4; i++)                                // root flare
+    gfx->fillTriangle(cx + (i < 2 ? -14 : 14), footY + 2, cx + (i < 2 ? -4 : 4), footY - 14, cx + (i < 2 ? -4 : 4), footY + 2, ch);
+  for (int i = 0; i < 12; i++) {
+    int x0 = cx + LB[i][0] + (int)(sway * -LB[i][1] / 100.0f), y0 = footY + LB[i][1];
+    int x1 = cx + LB[i][2] + (int)(sway * -LB[i][3] / 100.0f), y1 = footY + LB[i][3];
+    for (int w = 0; w < LB[i][4]; w++) gfx->drawLine(x0 + w - LB[i][4] / 2, y0, x1 + w - LB[i][4] / 2, y1, ch);
+    gfx->drawLine(x0 + LB[i][4] / 2, y0, x1 + LB[i][4] / 2, y1, chL);            // lit right edge
+  }
+  float pulse = (sinf(now / 600.0f) + 1.0f) * 0.5f;
+  uint16_t ember = lerp565(lava, C565(0xff, 0xd0, 0x58), (int)(pulse * 4), 8);
+  static const int8_t EM[5][3] = { { -1, -14, 8 }, { 0, -30, 6 }, { -3, -52, 6 }, { 1, -74, 7 }, { -27, -80, 5 } };
+  for (int i = 0; i < 5; i++)                                // glowing cracks in the char
+    gfx->fillRect(cx + EM[i][0] + (int)(sway * -EM[i][1] / 100.0f), footY + EM[i][1], 1, EM[i][2], ember);
+}
+
+// A small SLUGMA creeping along the ground far behind the pet. Loaded once on
+// entering the volcano (~140 KB of PSRAM) and freed when the biome changes.
+static PmdMon gVolcanoMon;
+static bool gVolcanoTried = false;
+
+static void drawVolcano(uint32_t now, bool night, uint16_t top, uint16_t bot) {
+  const int VX = 170, VT = HORIZON - 104, B = HORIZON + 2;   // crater centre, cone top, base
+  float pulse = (sinf(now / 420.0f) + 1.0f) * 0.5f;          // 0..1
+  uint16_t rockD = night ? C565(0x0e, 0x0a, 0x10) : C565(0x34, 0x24, 0x28);
+  uint16_t rock  = night ? C565(0x1c, 0x16, 0x1c) : C565(0x56, 0x3e, 0x40);
+  uint16_t rockM = night ? C565(0x2a, 0x20, 0x28) : C565(0x74, 0x52, 0x4c);
+  uint16_t rockL = night ? C565(0x3a, 0x2e, 0x36) : C565(0x98, 0x6c, 0x60);
+  uint16_t lava  = lerp565(C565(0xe8, 0x4a, 0x14), C565(0xff, 0x9a, 0x2a), (int)(pulse * 8), 8);
+  uint16_t hot   = C565(0xff, 0xd0, 0x58);
+  auto skyAt = [&](int y) { return lerp565(top, bot, y < 0 ? 0 : y, HORIZON); };
+  auto hw = [&](int y) { return 26 + (y - VT) * 100 / (B - VT); };   // cone half-width at y
+  auto seg = [&](int x0, int x1, int y, uint16_t c) { if (x1 > x0) gfx->fillRect(x0, y, x1 - x0, 2, c); };
+
+  // heat glow along the horizon, then a jagged distant range and a small far cone
+  gfx->fillRect(0, HORIZON - 12, 466, 14, lerp565(skyAt(HORIZON), lava, 1, 7));
+  uint16_t far = lerp565(rock, skyAt(HORIZON - 40), 1, 2);
+  for (int x = -10; x < 480; x += 14) {                      // ridge profile interpolated between noisy peaks
+    int h1 = 14 + volNoise(x / 14, 11) % 30, h2 = 14 + volNoise(x / 14 + 1, 11) % 30;
+    gfx->fillTriangle(x, B, x + 14, B, x, B - h1, far);
+    gfx->fillTriangle(x + 14, B, x + 14, B - h2, x, B - h1, far);
+  }
+  gfx->fillTriangle(330, B, 480, B, 400, HORIZON - 54, far);                              // far second cone
+  gfx->fillRect(393, HORIZON - 56, 14, 3, lerp565(far, lava, 1, 3 + (int)(pulse * 1)));  // its faint crater glow
+
+  // smoke: puffs rise, grow and fade; each is a dark body with a lighter disc
+  // low on it, so the young ones read as lit orange from the crater below
+  uint16_t smoke = night ? C565(0x34, 0x2c, 0x3c) : C565(0x5c, 0x4a, 0x50);
+  for (int k = 0; k < 7; k++) {
+    int t = (int)((now / 36 + k * 31) % 217);               // 0..216 life of one puff
+    int y = VT - 6 - t;
+    int x = VX + 6 + t / 3 + (int)(sinf((t + k * 20) / 22.0f) * 8);
+    int r = 10 + t / 8;
+    uint16_t c = lerp565(smoke, skyAt(y), t, 217);
+    uint16_t glowC = t < 90 ? lerp565(c, lava, 90 - t, 260) : lerp565(c, C565(0xff, 0xff, 0xff), 1, night ? 14 : 8);
+    gfx->fillCircle(x, y, r, c);
+    gfx->fillCircle(x + 1, y + r / 4, r * 65 / 100, glowC);
+  }
+
+  // lightning flickering inside the plume every few seconds
+  if (now % 5200 < 140) {
+    int lx = VX + 30, ly = VT - 120;
+    uint16_t bolt = C565(0xff, 0xf4, 0xc8);
+    static const int8_t Z[5][2] = { { 0, 0 }, { -9, 14 }, { 6, 28 }, { -8, 44 }, { 2, 62 } };
+    for (int i = 0; i < 4; i++) {
+      gfx->drawLine(lx + Z[i][0], ly + Z[i][1], lx + Z[i + 1][0], ly + Z[i + 1][1], bolt);
+      gfx->drawLine(lx + Z[i][0] + 1, ly + Z[i][1], lx + Z[i + 1][0] + 1, ly + Z[i + 1][1], bolt);
+    }
+  }
+
+  // main cone, one 2 px scanline at a time: noisy edges, four rock bands whose
+  // borders wobble, lava warmth near the rim, and rock/light specks
+  for (int y = VT; y <= B; y += 2) {
+    int w = hw(y);
+    int xl = VX - w + volNoise(y / 4, 1) % 5 - 2, xr = VX + w + volNoise(y / 4, 2) % 5 - 2, W = xr - xl;   // noise per 8 px: craggy, not stair-stepped
+    int wob = (int)(sinf(y / 9.0f) * 4.0f);
+    int b1 = xl + W * 30 / 100 + wob + volNoise(y, 3) % 7 - 3;
+    int b2 = xl + W * 55 / 100 - wob + volNoise(y, 4) % 7 - 3;
+    int b3 = xl + W * 76 / 100 + wob + volNoise(y, 5) % 7 - 3;
+    int k = y < VT + 30 ? (30 - (y - VT)) * (50 + (int)(pulse * 14)) / 30 : 0;   // lava warmth, 0..~64
+    seg(xl, b1, y, k ? lerp565(rockD, lava, k, 160) : rockD);
+    seg(b1, b2, y, k ? lerp565(rock, lava, k, 160) : rock);
+    seg(b2, b3, y, k ? lerp565(rockM, lava, k, 160) : rockM);
+    seg(b3, xr, y, k ? lerp565(rockL, lava, k, 160) : rockL);
+    if (volNoise(y, 6) < 70 && W > 4) gfx->fillRect(xl + volNoise(y, 7) % W, y, 3, 2, rockD);
+    if (volNoise(y, 8) < 60 && xr > b3 + 3) gfx->fillRect(b3 + volNoise(y, 9) % (xr - b3 - 2), y, 2, 2, lerp565(rockL, C565(0xff, 0xff, 0xff), 1, 6));
+  }
+  for (int g = 0; g < 6; g++)                                // eroded gullies fanning from the rim
+    for (int y = VT + 12; y < B - 4; y += 3) {
+      int x = VX + (g * 46 - 115) * (y - VT) / (B - VT) + volNoise(y + g * 31, 12) % 5 - 2;
+      gfx->fillRect(x, y, 2, 3, rockD);
+    }
+  volBoulder(VX - 98, B + 6, 8, 5, night, lava);              // a few boulders at the foot
+  volBoulder(VX + 58, B + 8, 9, 6, night, lava);
+  volBoulder(VX + 108, B + 4, 6, 7, night, lava);
+
+  // crater: a rocky lip, a dark throat, a lava lake with a hot centre and bubbles
+  gfx->fillRoundRect(VX - 34, VT - 9, 68, 17, 8, rockM);
+  gfx->fillRoundRect(VX - 34, VT - 9, 68, 5, 3, rockL);                       // lit lip
+  gfx->fillRoundRect(VX - 28, VT - 6, 56, 11, 5, rockD);
+  gfx->fillRoundRect(VX - 25, VT - 5, 50, 9, 4, lava);
+  gfx->fillRoundRect(VX - 13, VT - 3, 26, 4, 2, hot);
+  for (int i = 0; i < 3; i++)                                                  // bubbles popping
+    if ((now / 260 + i * 2) % 5 < 2) gfx->fillCircle(VX - 16 + i * 16 + (int)(sinf(now / 300.0f + i) * 3), VT - 3, 2, hot);
+
+  // lava streams, wiggling, white-hot at the top, with a bright core and a glow at the foot
+  const int SX[3] = { VX - 10, VX + 8, VX + 18 };
+  const int SD[3] = { -34, -4, 40 };                         // total drift of each stream
+  const int SL[3] = { 96, 70, 100 };                         // length
+  for (int i = 0; i < 3; i++) {
+    for (int y = 0; y < SL[i]; y += 2) {
+      int x = SX[i] + SD[i] * y / SL[i] + (int)(sinf(y / 9.0f + i * 2) * 3);
+      gfx->fillRect(x - 3, VT + 4 + y, 7, 3, lerp565(lava, rockD, 1, 5));   // dark crust edge
+      gfx->fillRect(x - 2, VT + 4 + y, 5, 3, y < 10 ? hot : lava);
+      gfx->fillRect(x - 1, VT + 4 + y, 2, 3, lerp565(lava, hot, 1, 2));     // core
+      if (y > 20 && volNoise(y + i * 17, 16) < 50) gfx->fillRect(x - 2, VT + 4 + y, 5, 3, lerp565(lava, rockD, 2, 3));   // cooled crust patches
+    }
+    int fx = SX[i] + SD[i];
+    if (VT + 4 + SL[i] > B - 14) gfx->fillCircle(fx, B - 2, 6 + (int)(pulse * 2), lerp565(rock, lava, 1, 2));
+  }
+
+  // every ~9 s the crater erupts for a second: a fountain of sparks and a flare
+  uint32_t ep = now % 9000;
+  if (ep < 1100) {
+    int et = (int)(ep * 100 / 1100);                         // 0..99
+    gfx->fillCircle(VX, VT - 2, 16 * (100 - et) / 100 + 4, lerp565(lava, hot, 1, 2));
+    for (int i = 0; i < 16; i++) {
+      int dx = (volNoise(i, 17) % 121) - 60, vy = 70 + volNoise(i, 18) % 70;
+      int x = VX + dx * et / 100, y = VT - vy * et / 100 + 90 * et * et / 10000;
+      if (y > 14 && y < B - 4) gfx->fillRect(x, y, 3, 3, i & 1 ? hot : lava);
+    }
+  }
+
+  // lava bombs: thrown from the crater on arcs, trailing sparks
+  static const int8_t BVX[4] = { -92, -40, 56, 104 };         // horizontal reach
+  static const uint8_t BH[4] = { 130, 104, 120, 90 };         // arc height
+  for (int k = 0; k < 4; k++) {
+    for (int tr = 0; tr < 3; tr++) {                         // head, then two fading trail dots
+      int ph = (int)((now / 12 + k * 50) % 210) - tr * 5;     // 0..209, tr steps back in time
+      if (ph < 0 || ph >= 150) continue;
+      int x = VX + BVX[k] * ph / 150;
+      int y = VT - 4 * BH[k] * ph * (150 - ph) / (150 * 150);
+      uint16_t c = tr == 0 ? hot : (tr == 1 ? lava : lerp565(skyAt(y), lava, 1, 2));
+      int sz = tr == 0 ? 5 : (tr == 1 ? 4 : 3);
+      if (y > 14 && y < B - 4) gfx->fillRect(x - sz / 2, y - sz / 2, sz, sz, c);
+    }
+  }
+
+  // cracked ground: thin jagged fissures with dim lava showing through, kept to
+  // the edges and well under the stream brightness so the pet stays the focus
+  static const int16_t CK[5][8][2] = {                        // x,y points, x < 0 ends the line
+    { { 332, 236 }, { 348, 248 }, { 338, 262 }, { 362, 274 }, { 354, 290 }, { 378, 304 }, { -1, 0 } },
+    { { 348, 248 }, { 372, 254 }, { 390, 246 }, { -1, 0 } },
+    { { 414, 240 }, { 426, 256 }, { 416, 270 }, { 442, 284 }, { -1, 0 } },
+    { { 112, 238 }, { 126, 250 }, { 116, 262 }, { 138, 272 }, { -1, 0 } },
+    { { 262, 246 }, { 274, 260 }, { 266, 274 }, { 286, 286 }, { -1, 0 } } };
+  uint16_t crack = lerp565(lerp565(rockD, lava, 5, 8), lava, (int)(pulse * 3), 8);
+  for (int c = 0; c < 5; c++)
+    for (int i = 0; CK[c][i + 1][0] >= 0; i++) {
+      int x0 = CK[c][i][0], y0 = CK[c][i][1], x1 = CK[c][i + 1][0], y1 = CK[c][i + 1][1];
+      gfx->drawLine(x0 - 1, y0, x1 - 1, y1, rockD);           // dark lip either side
+      gfx->drawLine(x0 + 1, y0, x1 + 1, y1, rockD);
+      gfx->drawLine(x0, y0, x1, y1, crack);
+    }
+
+  // a SLUGMA creeping along behind the pet, slowly
+  if (!gVolcanoTried) { gVolcanoTried = true; gVolcanoMon.load(218, false); }
+  if (gVolcanoMon.loaded) {
+    const uint32_t P = 34000;
+    uint32_t u = now % (2 * P);
+    bool right = u < P;
+    uint32_t tri = right ? u : 2 * P - u;
+    int x = 250 + (int)(100ULL * tri / P);
+    uint8_t act = right ? PMD_WALKR : PMD_WALKL;
+    if (!gVolcanoMon.has(act)) act = PMD_IDLE;
+    drawPmdActZ(gVolcanoMon, act, x, 262, now, true, false, 2, 70, 220);
+  }
+
+  // faceted boulders in front, on the right and the middle ground
+  volBoulder(412, 296, 17, 1, night, lava);
+  volBoulder(380, 302, 10, 2, night, lava);
+  volBoulder(306, 292, 11, 3, night, lava);
+  volBoulder(452, 300, 12, 4, night, lava);
+  // the charred tree last, so it stands in front
+  volDeadTree(436, 274, now, sinf(now / 1700.0f) * 2.0f, night, lava);
+
+  // ash drifting down across the sky, embers rising from the crater
+  for (int a = 0; a < 14; a++) {
+    int x = (a * 67 + (int)(now / 70) + a * a * 5) % 466;
+    int y = (a * 41 + (int)(now / 34)) % (HORIZON - 30) + 24;
+    gfx->fillRect(x, y, 2, 2, lerp565(skyAt(y), rockD, 1, 2));
+  }
+  for (int e = 0; e < 8; e++) {
+    int life = (int)((now / (14 + e * 2) + e * 53) % 190);
+    int x0 = VX - 20 + e * 6;
+    int y0 = VT;
+    int x = x0 + (int)(sinf((life + e * 17) / 14.0f) * 10);
+    int y = y0 - life;
+    if (y < 20) continue;
+    gfx->fillRect(x, y, life < 120 ? 3 : 2, life < 120 ? 3 : 2, life < 120 ? hot : lava);
+  }
+}
+
+// Beach biome: a hazy island and a sailboat on a banded sea whose crests drift
+// at depth-scaled speeds, a glitter path under the sun or moon, gulls by day, a
+// tide that washes foam in and out over wet sand, an EXEGGUTOR pacing the
+// shore, a WINGULL overhead and shells.
+// The sea horizon is higher than HORIZON so there is room for water above the
+// pet; the lower left stays bare (poops land there, see drawPoops).
+#define SEA_TOP 176   // sea horizon y
+
+// A small EXEGGUTOR strolls the shore far behind the pet and a WINGULL flies
+// over. Each PMD sprite (~140 KB of PSRAM) is loaded once on entering the beach
+// and freed when the biome changes.
+static PmdMon gBeachMon;
+static PmdMon gBeachBird;          // WINGULL, wheeling across the sky by day
+static bool gBeachBirdTried = false;
+static bool gBeachTried = false;   // one load attempt per visit: no SD must not retry every frame
+
+static void drawBeach(uint32_t now, bool night, int h, uint16_t top, uint16_t bot, uint16_t soil) {
+  bool sunset = !night && h >= 18, sunrise = !night && h < 8;
+  auto skyAt = [&](int y) { return lerp565(top, bot, y < 0 ? 0 : y, HORIZON); };
+
+  uint16_t farC, nearC;
+  if (night)  { farC = C565(0x1e, 0x38, 0x58); nearC = C565(0x0c, 0x1c, 0x34); }
+  else        { farC = C565(0x86, 0xcc, 0xdc); nearC = C565(0x2a, 0x82, 0xb0); }
+  if (sunset || sunrise) {                                  // tint the water by the sky
+    farC = lerp565(farC, bot, 1, 3);
+    nearC = lerp565(nearC, bot, 1, 5);
+  }
+  uint16_t crest = night ? lerp565(nearC, C565(0x8a, 0xa8, 0xd0), 1, 3) : lerp565(farC, C565(0xff, 0xff, 0xff), 2, 3);
+
+  // distant island and sailboat sit on the horizon, hazed toward the sky
+  uint16_t isl = lerp565(night ? C565(0x10, 0x20, 0x1c) : C565(0x3e, 0x72, 0x56), skyAt(SEA_TOP), 1, 3);
+  gfx->fillCircle(408, SEA_TOP + 2, 24, isl);
+  gfx->fillCircle(380, SEA_TOP + 4, 15, isl);
+  if (!night) {
+    int bob = (int)(sinf(now / 700.0f) * 1.5f);
+    int bx = 172;
+    gfx->fillTriangle(bx - 1, SEA_TOP - 22 + bob, bx - 1, SEA_TOP - 4 + bob, bx + 11, SEA_TOP - 4 + bob, C565(0xff, 0xff, 0xff));
+    gfx->fillTriangle(bx - 3, SEA_TOP - 17 + bob, bx - 3, SEA_TOP - 4 + bob, bx - 13, SEA_TOP - 4 + bob, lerp565(C565(0xff, 0xff, 0xff), skyAt(SEA_TOP), 1, 4));
+    gfx->fillRect(bx - 12, SEA_TOP - 3 + bob, 26, 3, C565(0x7a, 0x4a, 0x30));
+  }
+
+  // sea: depth bands, haze at the horizon
+  const int ROWS = 6, RH = 11;
+  for (int r = 0; r < ROWS; r++)
+    gfx->fillRect(0, SEA_TOP + r * RH, 466, RH, lerp565(farC, nearC, r, ROWS - 1));
+  gfx->fillRect(0, SEA_TOP, 466, 3, lerp565(skyAt(SEA_TOP), farC, 1, 2));
+
+  // drifting crests: farther rows are slower and shorter (parallax)
+  for (int r = 0; r < ROWS; r++) {
+    int y0 = SEA_TOP + r * RH;
+    for (int k = 0; k < 7; k++) {
+      int x = ((k * 83 + r * 37) + (int)(now / (52 - r * 6))) % 540 - 40;
+      int yy = y0 + 5 + (int)(sinf(now / 520.0f + k + r) * 2);
+      int w = 10 + r * 5;
+      gfx->fillRect(x, yy, w, 2, crest);
+      gfx->fillRect(x + w / 3, yy + 2, w / 3, 1, lerp565(lerp565(farC, nearC, r, ROWS - 1), crest, 1, 2));
+    }
+  }
+
+  // glitter path under the sun (or moon): flickering dashes that widen toward us
+  int gx = sunset ? 233 : 360;
+  uint16_t gl = night ? C565(0xd8, 0xe0, 0xf0) : C565(0xff, 0xf4, 0xd0);
+  for (int r = 0; r < ROWS; r++)
+    for (int k = 0; k < 4; k++) {
+      if ((now / 140 + k * 2 + r * 3) % 4 == 0) continue;     // flicker
+      int dx = (int)(sinf(now / 420.0f + k * 1.9f + r) * (5 + r * 5));
+      int w = 4 + r * 2;
+      gfx->fillRect(gx + dx - w / 2, SEA_TOP + r * RH + 2 + k * 2, w, 1, gl);
+    }
+
+  // sand, then the tide: per column the water reaches ye(x), wet sand just beyond
+  gfx->fillRect(0, SEA_TOP + ROWS * RH, 466, 466 - (SEA_TOP + ROWS * RH), soil);
+  uint16_t wet = lerp565(soil, night ? C565(0x08, 0x0c, 0x18) : C565(0x70, 0x5a, 0x3c), 1, 4);
+  for (int x = 0; x < 466; x += 4) {
+    int ye = 252 + (int)(sinf(now / 1100.0f + x / 46.0f) * 6);
+    gfx->fillRect(x, SEA_TOP + ROWS * RH, 4, ye - (SEA_TOP + ROWS * RH), nearC);
+    gfx->fillRect(x, ye, 4, 14, wet);
+    gfx->fillRect(x, ye - 1, 4, 3, night ? C565(0xa8, 0xc0, 0xe0) : C565(0xff, 0xff, 0xff));      // foam line
+    if (((x / 4) + (int)(now / 300)) % 3) gfx->fillRect(x, ye + 5, 4, 1, lerp565(wet, crest, 1, 2));  // thin trail
+  }
+
+  // a WINGULL crossing the sky by day, turning round at each edge: the same
+  // triangle-wave beat as the walkers, with a slow bob. Its walk cycle is the
+  // wingbeat, so the walk action doubles as flying.
+  if (!night && !gBeachBirdTried) { gBeachBirdTried = true; gBeachBird.load(278, false); }
+  if (!night && gBeachBird.loaded) {
+    const uint32_t P = 17000;
+    uint32_t u = (now + 5000) % (2 * P);
+    bool right = u < P;
+    uint32_t tri = right ? u : 2 * P - u;
+    int x = -40 + (int)(540ULL * tri / P);
+    int y = 156 + (int)(sinf(now / 900.0f) * 9.0f);
+    uint8_t act = right ? PMD_WALKR : PMD_WALKL;
+    if (!gBeachBird.has(act)) act = PMD_IDLE;
+    drawPmdActZ(gBeachBird, act, x, y, now, true, false, 1, 140, 220);
+  }
+
+  // an EXEGGUTOR pacing the waterline, small and far, turning at each end of its
+  // beat. Behind the pet, in front of the sea.
+  if (!gBeachTried) { gBeachTried = true; gBeachMon.load(103, false); }
+  if (gBeachMon.loaded) {
+    static const struct { int16_t y; uint16_t zoom; uint32_t period; uint32_t phase; int16_t lo, hi; } WK[1] = {
+      { 262, 125, 30000, 0, 50, 420 } };
+    for (int i = 0; i < 1; i++) {
+      uint32_t u = (now + WK[i].phase) % (2 * WK[i].period);
+      bool right = u < WK[i].period;
+      uint32_t tri = right ? u : 2 * WK[i].period - u;
+      int x = WK[i].lo + (int)((WK[i].hi - WK[i].lo) * (uint64_t)tri / WK[i].period);
+      uint8_t act = right ? PMD_WALKR : PMD_WALKL;
+      if (!gBeachMon.has(act)) act = PMD_IDLE;
+      drawPmdActZ(gBeachMon, act, x, WK[i].y, now, true, false, 1, WK[i].zoom, 220);
+    }
+  }
+
+  // shells and a starfish on the dry sand, on the right where the pet is not
+  gfx->fillCircle(366, 296, 5, night ? C565(0x70, 0x58, 0x60) : C565(0xf0, 0xb8, 0xb0));
+  gfx->fillCircle(366, 296, 2, lerp565(soil, C565(0xff, 0xff, 0xff), 1, 3));
+  uint16_t star = night ? C565(0x80, 0x48, 0x30) : C565(0xf0, 0x7a, 0x3a);
+  for (int a = 0; a < 5; a++) {
+    float an = a * 1.2566f - 1.5708f;
+    gfx->fillTriangle(424, 292, 424 + (int)(cosf(an) * 11), 292 + (int)(sinf(an) * 11),
+                      424 + (int)(cosf(an + 0.6f) * 4), 292 + (int)(sinf(an + 0.6f) * 4), star);
+  }
+
+  // gulls drifting across the sky by day, clear of the header text above y 120
+  if (!night)
+    for (int g = 0; g < 2; g++) {
+      int x = (int)(now / 30 + g * 260) % 540 - 40;
+      int y = 130 + g * 18 + (int)(sinf(now / 600.0f + g) * 4);
+      int up = ((now / 200 + g) & 1) ? -4 : 2;
+      uint16_t gc = lerp565(C565(0x30, 0x38, 0x48), skyAt(y), 1, 4);
+      gfx->drawLine(x - 7, y + up, x, y, gc);
+      gfx->drawLine(x, y, x + 7, y + up, gc);
+    }
+}
+
+// Forest biome, back to front: two hazy tree lines, drifting mist, a small
+// BEEDRILL and CATERPIE, two big trees on the right that sway, ferns and mushrooms on the ground, leaves
+// drifting down by day and fireflies by night. The big trees stay right of the
+// pet and below the sun and moon; the lower left is bare (poops land there, see
+// drawPoops) and the step counter covers the far left.
+// Tree-line layer: a mix of spiky pines and rounded leafy crowns, the kind and
+// height fixed per x so nothing flickers. Crowns are two overlapping circles on
+// a filled base; pines are single triangles.
+static void forestRidge(int baseY, int step, int w, int hmin, int hmax, int seed, int x0, uint16_t col) {
+  for (int x = x0; x < 480; x += step) {
+    int hsh = (x * 37 + seed * 91) & 0x7fff;
+    int ht = hmin + hsh % (hmax - hmin + 1);
+    if ((hsh / 7) % 3 == 0) {                                // pine
+      gfx->fillTriangle(x, baseY, x + w, baseY, x + w / 2, baseY - ht, col);
+    } else {                                                 // leafy crown
+      int r = ht * 2 / 5 + 4, cy = baseY - ht + r;
+      gfx->fillCircle(x + w / 2 - r / 2, cy + r / 4, r, col);
+      gfx->fillCircle(x + w / 2 + r / 2, cy, r - 1, col);
+      gfx->fillRect(x + w / 2 - r, cy, 2 * r, baseY - cy, col);
+    }
+  }
+}
+
+// Leaf canopy tones, dark to bright, by day or night.
+static void forestTones(bool night, uint16_t t[4]) {
+  if (night) { t[0] = C565(0x08, 0x18, 0x12); t[1] = C565(0x0e, 0x26, 0x1a); t[2] = C565(0x16, 0x36, 0x24); t[3] = C565(0x20, 0x46, 0x30); }
+  else       { t[0] = C565(0x24, 0x62, 0x38); t[1] = C565(0x38, 0x80, 0x44); t[2] = C565(0x5c, 0xa6, 0x4a); t[3] = C565(0x92, 0xcc, 0x58); }
+}
+
+// A leafy clump lit from the upper right: dark body, then mid, light and
+// highlight discs stepping toward the sun, with a few leaf specks.
+static void forestClump(int cx, int cy, int r, int seed, bool night) {
+  uint16_t t[4]; forestTones(night, t);
+  gfx->fillCircle(cx, cy, r, t[0]);
+  gfx->fillCircle(cx + r / 8, cy - r / 8, r * 85 / 100, t[1]);
+  gfx->fillCircle(cx + r / 4, cy - r / 4, r * 58 / 100, t[2]);
+  gfx->fillCircle(cx + r * 3 / 8, cy - r * 3 / 8, r * 30 / 100, t[3]);
+  for (int i = 0; i < 5; i++) {                              // specks of light and shade
+    int hsh = (seed * 53 + i * 29) & 0xff;
+    int dx = (hsh % (r + 1)) - r / 3, dy = ((hsh * 7) % (r + 1)) - r * 2 / 3;
+    if (dx * dx + dy * dy < r * r * 7 / 10) gfx->fillRect(cx + dx, cy + dy, 2, 2, i & 1 ? t[3] : t[0]);
+  }
+}
+
+// Broadleaf tree: flared roots, a barked trunk that forks, and a crown of
+// clumps, with Oran berries in it. The whole crown sways; each clump also
+// flutters a little on its own.
+static void forestOak(int cx, int footY, uint32_t now, float sway, bool night) {
+  uint16_t bark  = night ? C565(0x1c, 0x14, 0x12) : C565(0x5a, 0x3c, 0x28);
+  uint16_t barkD = night ? C565(0x10, 0x0c, 0x0a) : C565(0x3c, 0x26, 0x1a);
+  uint16_t barkL = night ? C565(0x2a, 0x1e, 0x1a) : C565(0x84, 0x5c, 0x3a);
+  const int FORK = footY - 74;
+  gfx->fillTriangle(cx - 16, footY + 2, cx - 6, footY - 16, cx - 6, footY + 2, bark);   // roots
+  gfx->fillTriangle(cx + 16, footY + 2, cx + 6, footY - 16, cx + 6, footY + 2, bark);
+  gfx->fillRect(cx - 7, FORK, 14, footY - FORK + 2, bark);
+  gfx->fillRect(cx + 3, FORK, 4, footY - FORK + 2, barkL);                              // lit edge
+  gfx->fillRect(cx - 7, FORK, 3, footY - FORK + 2, barkD);                              // shaded edge
+  for (int i = 0; i < 5; i++)                                                           // bark grooves
+    gfx->fillRect(cx - 2 + (i % 2) * 3, FORK + 8 + i * 13, 1, 9, barkD);
+  int csx = (int)sway, ctop = FORK - 38;                                                // crown centre
+  for (int k = 0; k < 2; k++) {                                                         // the two limbs
+    int ex = cx + (k ? 24 : -22) + csx, ey = FORK - 26;
+    for (int w = -1; w <= 1; w++) gfx->drawLine(cx + w, FORK + 2, ex + w, ey, bark);
+  }
+  static const int8_t CL[8][3] = { { -34, 26, 20 }, { 32, 28, 21 }, { -16, 6, 26 }, { 22, 4, 24 },
+                                   { 0, -18, 24 }, { -40, 4, 16 }, { 38, 2, 16 }, { 0, 30, 20 } };
+  for (int i = 0; i < 8; i++)                                                           // back to front, lower first
+    forestClump(cx + CL[i][0] + csx + (int)(sinf(now / 1100.0f + i) * 1.5f),
+                ctop + 28 + CL[i][1], CL[i][2], i + 3, night);
+  uint16_t berry = night ? C565(0x20, 0x30, 0x70) : C565(0x4a, 0x78, 0xe0);
+  static const int8_t BERRY[4][2] = { { -18, 18 }, { 14, 30 }, { 30, 14 }, { -4, 2 } };
+  for (int i = 0; i < 4; i++) {
+    int bx = cx + BERRY[i][0] + csx, by = ctop + 28 + BERRY[i][1];
+    gfx->fillCircle(bx, by, 3, berry);
+    gfx->fillRect(bx - 1, by - 1, 1, 1, night ? berry : C565(0xc8, 0xe0, 0xff));
+  }
+}
+
+// A ragged pine: trunk plus four tiers with a jagged hem, three tones, the top
+// tiers swaying most. The sun-facing (right) side is lit by day.
+static void forestPine(int cx, int footY, int h, int w, float sway, bool night) {
+  uint16_t trunk = night ? C565(0x20, 0x18, 0x14) : C565(0x5a, 0x3c, 0x28);
+  uint16_t dark  = night ? C565(0x08, 0x14, 0x0e) : C565(0x1a, 0x4c, 0x32);
+  uint16_t mid   = night ? C565(0x0c, 0x1e, 0x16) : C565(0x2a, 0x6c, 0x40);
+  uint16_t lit   = night ? C565(0x12, 0x2c, 0x20) : C565(0x44, 0x92, 0x4c);
+  int top = footY - 22 - h, tierH = h * 45 / 100, step = (h - tierH) / 3;
+  gfx->fillRect(cx - 4, footY - 26, 8, 28, trunk);
+  gfx->fillRect(cx + 1, footY - 26, 3, 28, night ? C565(0x2a, 0x1e, 0x1a) : C565(0x84, 0x5c, 0x3a));
+  for (int i = 0; i < 4; i++) {
+    int ay = top + i * step, by = ay + tierH;
+    int hw = w * (45 + 18 * i) / 200;
+    int sx = (int)(sway * (4 - i) / 4.0f);
+    gfx->fillTriangle(cx + sx, ay, cx - hw, by, cx + hw, by, dark);
+    gfx->fillTriangle(cx + sx, ay, cx + hw, by, cx - hw / 4, by, mid);
+    gfx->fillTriangle(cx + sx, ay, cx + hw, by, cx + hw / 2, by, lit);
+    for (int x = cx - hw; x < cx + hw; x += 7) {             // jagged hem: drooping boughs
+      int t = x - cx + hw;
+      uint16_t c = t > hw * 3 / 2 ? lit : (t > hw * 3 / 4 ? mid : dark);
+      gfx->fillTriangle(x, by - 1, x + 7, by - 1, x + 3, by + 5 + (x & 3), c);
+    }
+  }
+}
+
+// A low bush: three clumps.
+static void forestBush(int x, int y, int r, bool night) {
+  forestClump(x - r * 2 / 3, y, r * 3 / 4, 1, night);
+  forestClump(x + r * 2 / 3, y + 1, r * 3 / 4, 2, night);
+  forestClump(x, y - r / 3, r, 3, night);
+}
+
+// A small BEEDRILL hovers and a CATERPIE crawls far behind the pet by day; a
+// ZUBAT flutters about at night, swapped in as the hour changes. Each
+// PMD sprite (~140 KB of PSRAM) is loaded once on entering the forest and freed
+// when the biome changes.
+static PmdMon gForestBee, gForestBug, gForestBat;   // bat: ZUBAT, night only
+static bool gForestTried = false, gForestBatTried = false;
+
+static void drawForest(uint32_t now, bool night, int h, uint16_t top, uint16_t bot, uint16_t soil) {
+  auto skyAt = [&](int y) { return lerp565(top, bot, y < 0 ? 0 : y, HORIZON); };
+  uint16_t farC = lerp565(night ? C565(0x10, 0x24, 0x2c) : C565(0x4a, 0x8c, 0x6c), skyAt(HORIZON - 40), 1, 2);
+  uint16_t midC = lerp565(night ? C565(0x0c, 0x1c, 0x1c) : C565(0x2e, 0x6c, 0x4a), skyAt(HORIZON - 40), 1, 5);
+  float sway = sinf(now / 1500.0f) * 3.0f;
+
+  forestRidge(HORIZON + 2, 20, 30, 28, 50, 1, -10, farC);
+
+  // mist: long soft streaks drifting slowly along the tree line
+  uint16_t mist = lerp565(skyAt(HORIZON - 8), C565(0xff, 0xff, 0xff), 1, night ? 12 : 5);
+  for (int k = 0; k < 4; k++) {
+    int x = (int)((k * 170 + now / 70) % 640) - 140;
+    gfx->fillRoundRect(x, HORIZON - 22 + (k & 1) * 12, 130, 9, 4, mist);
+  }
+
+  forestRidge(HORIZON + 2, 26, 38, 40, 72, 2, -4, midC);
+
+  // the BEEDRILL drifts on a slow lissajous across the mid air, facing the way it
+  // is heading; the CATERPIE crawls back and forth on the ground behind the ferns
+  if (night) {                                               // day critters out, bat in
+    if (gForestBee.loaded || gForestBug.loaded) { gForestBee.unload(); gForestBug.unload(); }
+    gForestTried = false;
+    if (!gForestBatTried) { gForestBatTried = true; gForestBat.load(41, false); }
+  } else {
+    if (gForestBat.loaded) gForestBat.unload();
+    gForestBatTried = false;
+  }
+  if (night && gForestBat.loaded) {                          // erratic: two beats of different speed
+    float a = now / 3100.0f, b = now / 1300.0f;
+    int x = 190 + (int)(120.0f * sinf(a) + 30.0f * sinf(b * 1.7f));
+    int y = 178 + (int)(22.0f * sinf(b) + 8.0f * sinf(a * 3.0f));
+    uint8_t act = cosf(a) > 0 ? PMD_WALKR : PMD_WALKL;
+    if (!gForestBat.has(act)) act = PMD_IDLE;
+    drawPmdActZ(gForestBat, act, x, y, now, true, false, 1, 100, 220);
+  }
+  if (!night && !gForestTried) { gForestTried = true; gForestBee.load(15, false); gForestBug.load(10, false); }
+  if (!night && gForestBug.loaded) {
+    const uint32_t P = 26000;
+    uint32_t u = now % (2 * P);
+    bool right = u < P;
+    uint32_t tri = right ? u : 2 * P - u;
+    int x = 230 + (int)(150ULL * tri / P);
+    uint8_t act = right ? PMD_WALKR : PMD_WALKL;
+    if (!gForestBug.has(act)) act = PMD_IDLE;
+    drawPmdActZ(gForestBug, act, x, 258, now, true, false, 2, 70, 220);
+  }
+  if (!night && gForestBee.loaded) {
+    float ph = now / 5200.0f;
+    int x = 190 + (int)(130.0f * sinf(ph));
+    int y = 176 + (int)(16.0f * sinf(now / 1700.0f));
+    uint8_t act = cosf(ph) > 0 ? PMD_WALKR : PMD_WALKL;
+    if (!gForestBee.has(act)) act = PMD_IDLE;
+    drawPmdActZ(gForestBee, act, x, y, now, true, false, 1, 110, 220);
+  }
+
+  // ferns and mushrooms, to the right of the pet
+  uint16_t fern = night ? C565(0x16, 0x3a, 0x28) : C565(0x4c, 0xa0, 0x58);
+  static const int16_t FN[3][2] = { { 306, 266 }, { 322, 288 }, { 338, 262 } };
+  for (int f = 0; f < 3; f++)
+    for (int b = -2; b <= 2; b++) {
+      int ex = FN[f][0] + b * 7, ey = FN[f][1] - 16 + abs(b) * 4 + (int)(sway * 0.3f);
+      gfx->drawLine(FN[f][0], FN[f][1], ex, ey, fern);
+      gfx->drawLine(FN[f][0] + 1, FN[f][1], ex + 1, ey, fern);
+    }
+  uint16_t cap = night ? C565(0x70, 0x20, 0x28) : C565(0xe0, 0x44, 0x40);
+  uint16_t stem = night ? C565(0x80, 0x78, 0x70) : C565(0xf4, 0xec, 0xdc);
+  static const int16_t MU[3][3] = { { 360, 298, 7 }, { 376, 304, 5 }, { 346, 306, 4 } };
+  for (int m = 0; m < 3; m++) {
+    int x = MU[m][0], y = MU[m][1], r = MU[m][2];
+    gfx->fillRect(x - r / 3, y - 2, r * 2 / 3 + 1, r, stem);
+    gfx->fillRoundRect(x - r, y - r, r * 2, r + 1, r / 2 + 1, cap);
+    gfx->fillRect(x - r / 2, y - r + 2, 2, 2, stem);
+    gfx->fillRect(x + r / 3, y - r + 3, 2, 2, stem);
+  }
+
+  // the two big pines last, so they stand in front of everything else
+  forestPine(384, 262, 66, 44, sway * 0.7f, night);
+  forestOak(440, 272, now, sway, night);
+  forestBush(404, 296, 13, night);
+
+  if (!night) {  // leaves drifting down on a slow slant
+    static const uint16_t LC[3] = { C565(0x6c, 0xb8, 0x4c), C565(0xd8, 0xc0, 0x40), C565(0xd8, 0x80, 0x38) };
+    for (int i = 0; i < 6; i++) {
+      int x = (i * 83 + (int)(now / 55) + (int)(sinf(now / 600.0f + i * 2.0f) * 12)) % 520 - 30;
+      int y = (i * 47 + (int)(now / 30)) % 270 + 36;
+      gfx->fillRect(x, y, 4, 2, LC[i % 3]);
+      gfx->fillRect(x + 1, y + 2, 2, 1, LC[i % 3]);
+    }
+  } else {       // fireflies: bob about, each pulsing on its own beat
+    uint16_t glow = C565(0xd8, 0xff, 0x70);
+    for (int i = 0; i < 10; i++) {
+      float pulse = (sinf(now / 350.0f + i * 2.0f) + 1.0f) * 0.5f;
+      if (pulse < 0.25f) continue;
+      int x = 40 + (i * 97) % 400 + (int)(sinf(now / 700.0f + i) * 14);
+      int y = 170 + (i * 53) % 120 + (int)(cosf(now / 900.0f + i * 1.3f) * 10);
+      gfx->fillRect(x - 1, y, 5, 3, lerp565(soil, glow, (int)(pulse * 4), 16));   // halo
+      gfx->fillRect(x, y - 1, 3, 5, lerp565(soil, glow, (int)(pulse * 4), 16));
+      gfx->fillRect(x, y, 3, 3, lerp565(soil, glow, (int)(pulse * 16), 16));
+    }
+  }
+}
+
+// Snow biome, drawn as the POLAR ICE: a flat pale sheet under a wide cold sky,
+// a few faceted icebergs standing on it, one open lead, soft pressure ridges and
+// cracks, and a thin wind-blown snowfall. At night a full aurora: swaying
+// curtains of rays, bright at the base and fading green to cyan to violet,
+// mirrored faintly in the ice. Deliberately sparse. Critters: a PIPLUP waddling
+// slowly.
+// Keep the lower left bare (poops land there, see drawPoops) and everything below
+// the sun and moon.
+
+// scanline ellipse (the emulator's GFX has no fillEllipse, and 1 px rows are cheap here)
+static void snowEll(int cx, int cy, int rx, int ry, uint16_t c) {
+  for (int dy = -ry; dy <= ry; dy++) {
+    int w = (int)(rx * sqrtf(1.0f - (float)(dy * dy) / (float)(ry * ry)));
+    if (w > 0) gfx->fillRect(cx - w, cy + dy, 2 * w, 1, c);
+  }
+}
+
+// An iceberg: a fan of seven facets around a centre point, dark on the left to
+// bright on the lit right, a darker waterline band and a turquoise glow where it
+// meets the ice. 'haze' (0..8) fades it toward the sky for the distant ones.
+static void iceberg(int cx, int baseY, int w, int h, int haze, uint16_t sky, uint16_t soil, bool night) {
+  static const int8_t P[8][2] = {                              // x, y as percent of w, h (y up)
+    { -50, 0 }, { -34, 50 }, { -12, 68 }, { 8, 100 }, { 30, 62 }, { 50, 0 }, { 0, 0 }, { -5, 25 } };
+  uint16_t tone[4];
+  if (night) { tone[0] = C565(0x20, 0x30, 0x58); tone[1] = C565(0x30, 0x44, 0x74); tone[2] = C565(0x44, 0x5c, 0x90); tone[3] = C565(0x64, 0x80, 0xb4); }
+  else       { tone[0] = C565(0x8c, 0xb0, 0xd4); tone[1] = C565(0xb4, 0xd0, 0xe8); tone[2] = C565(0xd8, 0xea, 0xf6); tone[3] = C565(0xff, 0xff, 0xff); }
+  for (int i = 0; i < 4; i++) tone[i] = lerp565(tone[i], sky, haze, 10);
+  auto X = [&](int i) { return cx + P[i][0] * w / 100; };
+  auto Y = [&](int i) { return baseY - P[i][1] * h / 100; };
+  static const uint8_t FACE[7][3] = { { 7, 0, 1 }, { 7, 1, 2 }, { 7, 2, 3 }, { 7, 3, 4 }, { 7, 4, 5 }, { 7, 5, 6 }, { 7, 6, 0 } };
+  static const uint8_t TONE[7] = { 0, 1, 2, 3, 2, 1, 0 };
+  snowEll(cx, baseY + 2, w * 55 / 100, 4, lerp565(soil, night ? C565(0x30, 0x60, 0x90) : C565(0x70, 0xc8, 0xe0), 1, 3 + haze / 2));   // glow in the ice
+  for (int f = 0; f < 7; f++)
+    gfx->fillTriangle(X(FACE[f][0]), Y(FACE[f][0]), X(FACE[f][1]), Y(FACE[f][1]), X(FACE[f][2]), Y(FACE[f][2]), tone[TONE[f]]);
+  gfx->fillRect(cx - w / 2, baseY - 2, w, 3, lerp565(tone[0], night ? C565(0x10, 0x20, 0x50) : C565(0x40, 0x78, 0xb0), 1, 2));   // waterline band
+}
+
+// Aurora: swaying curtains of vertical rays. Each column has its own base height,
+// ray length and brightness, all moving; rays are brightest at the base, fade
+// upward, and shift green -> cyan -> violet. Two layers at different phases give
+// depth. Kept clear of the moon by dimming near it. Returns nothing; also tints
+// the ice faintly through 'glowAt' so the sky seems to light the ground.
+static void drawAurora(uint32_t now, uint16_t top, uint16_t bot, int moonX, int moonY) {
+  float t = now / 1000.0f;
+  for (int layer = 0; layer < 2; layer++)
+    for (int x = 12; x < 454; x += 4) {
+      float ph = layer * 1.9f;
+      int base = 118 + layer * 14 + (int)(20.0f * sinf(x / 71.0f + t * 0.35f + ph) + 9.0f * sinf(x / 23.0f - t * 0.9f + ph));
+      int len = 34 + (int)(24.0f * sinf(x / 43.0f + t * 0.5f + ph) + 12.0f * sinf(x / 15.0f + t * 1.3f));
+      float br = 0.55f + 0.45f * sinf(x / 19.0f + t * 1.1f + ph * 2.0f);          // flicker along the curtain
+      int dx = x - moonX, dy = base - len / 2 - moonY;
+      float d2 = (float)(dx * dx + dy * dy);
+      if (d2 < 3600.0f) continue;                                                    // inside 60 px of the moon: leave it alone
+      if (d2 < 10000.0f) br *= (d2 - 3600.0f) / 6400.0f;                             // fade in out to 100 px
+      if (len < 8 || br < 0.12f) continue;
+      for (int j = 0; j < len; j += 6) {
+        float f = (float)j / len;                                                    // 0 at the base, 1 at the tip
+        int a = (int)(br * (1.0f - f) * (1.0f - f * 0.3f) * 20.0f) + 1;              // brighter at the base
+        uint16_t c = f < 0.5f ? lerp565(C565(0x40, 0xff, 0x98), C565(0x40, 0xd8, 0xff), (int)(f * 20), 10)
+                              : lerp565(C565(0x40, 0xd8, 0xff), C565(0xb0, 0x60, 0xff), (int)((f - 0.5f) * 20), 10);
+        int y = base - j - 6;
+        if (y < 18) break;
+        gfx->fillRect(x, y, 4, 6, lerp565(lerp565(top, bot, y, HORIZON), c, a, 28));
+      }
+    }
+}
+
+// small walker (PIPLUP, or SEEL without the Sinnoh pack). The sprite is resident
+// only while the biome is on screen (~110 KB of PSRAM).
+static PmdMon gSnowMon;
+static int16_t gSnowMonDex = 0;
+
+static void drawSnow(uint32_t now, bool night, int h, uint16_t top, uint16_t bot, uint16_t soil) {
+  auto skyAt = [&](int y) { return lerp565(top, bot, y < 0 ? 0 : y, HORIZON); };
+  const int B = HORIZON + 2;
+  uint16_t sW = night ? C565(0x98, 0xaa, 0xd0) : C565(0xf6, 0xfb, 0xff);
+  uint16_t haze = skyAt(HORIZON - 30);
+
+  if (night) drawAurora(now, top, bot, 360, 122);
+
+  // distant icebergs on the horizon, hazed toward the sky
+  iceberg(92, B, 120, 62, 3, haze, soil, night);
+  iceberg(300, B, 80, 40, 4, haze, soil, night);
+  gfx->fillRect(0, B - 1, 466, 3, lerp565(soil, haze, 1, 3));            // soft horizon line
+
+  // the ice sheet: faint aurora glow in it at night, soft ridges, cracks, one open lead
+  if (night) {
+    float t = now / 1000.0f;
+    for (int x = 0; x < 466; x += 8) {
+      int a = 1 + (int)((sinf(x / 40.0f + t * 0.5f) + 1.0f) * 2.5f);
+      gfx->fillRect(x, B + 2, 8, 22, lerp565(soil, C565(0x40, 0xe0, 0x98), a, 40));
+    }
+  }
+  uint16_t shade = night ? C565(0x30, 0x40, 0x70) : C565(0xc0, 0xd4, 0xea);
+  uint16_t lite = night ? C565(0x78, 0x8c, 0xb8) : C565(0xff, 0xff, 0xff);
+  snowEll(240, 256, 84, 4, shade);                                      // two long, low pressure ridges
+  snowEll(244, 254, 80, 3, lite);
+  snowEll(150, 284, 60, 3, shade);
+  snowEll(153, 283, 56, 2, lite);
+  uint16_t crack = night ? C565(0x28, 0x38, 0x68) : C565(0x88, 0xa8, 0xd0);
+  static const int16_t CK[2][6][2] = { { { 296, 246 }, { 312, 258 }, { 306, 270 }, { 330, 282 }, { 326, 296 }, { -1, 0 } },
+                                       { { 100, 248 }, { 118, 256 }, { 112, 266 }, { -1, 0 } } };
+  for (int c = 0; c < 2; c++)
+    for (int i = 0; CK[c][i + 1][0] >= 0; i++)
+      gfx->drawLine(CK[c][i][0], CK[c][i][1], CK[c][i + 1][0], CK[c][i + 1][1], crack);
+  uint16_t water = night ? C565(0x10, 0x20, 0x4c) : C565(0x3c, 0x6c, 0x9c);   // the open lead, ice-rimmed
+  snowEll(398, 272, 62, 6, night ? C565(0x70, 0x84, 0xb0) : C565(0xe8, 0xf2, 0xfa));
+  snowEll(398, 272, 56, 4, water);
+  snowEll(404, 271, 28, 1, lerp565(water, sW, 1, 3));                    // sky reflected in it
+  iceberg(418, 276, 56, 42, 1, haze, soil, night);                       // one nearer berg beside it
+
+  // sparkles on the ice: a few fixed spots, each twinkling on its own beat
+  for (int i = 0; i < 8; i++) {
+    int x = 130 + volNoise(i, 23) % 320, y = 244 + volNoise(i, 24) % 54;
+    if (x < 200 && y > 262) continue;                        // poops land bottom left
+    if ((now / 260 + i * 3) % 8 != 0) continue;
+    gfx->fillRect(x, y, 2, 2, sW);
+    gfx->fillRect(x - 2, y, 6, 1, lerp565(soil, sW, 1, 2));
+    gfx->fillRect(x, y - 2, 1, 6, lerp565(soil, sW, 1, 2));
+  }
+
+  // the walker: a PIPLUP waddling slowly behind the pet at any hour (SEEL
+  // instead if the Sinnoh pack is not on the card, so it is not left empty)
+  if (!gSnowMonDex) {
+    gSnowMonDex = 393;
+    if (!gSnowMon.load(393, false)) { gSnowMonDex = 86; gSnowMon.load(86, false); }
+  }
+  if (gSnowMon.loaded) {
+    const uint32_t P = 30000;
+    uint32_t u = now % (2 * P);
+    bool right = u < P;
+    uint32_t tri = right ? u : 2 * P - u;
+    int x = 250 + (int)(80ULL * tri / P);
+    uint8_t act = right ? PMD_WALKR : PMD_WALKL;
+    if (!gSnowMon.has(act)) act = PMD_IDLE;
+    drawPmdActZ(gSnowMon, act, x, 262, now, true, false, 2, 70, 220);
+  }
+
+  // heavy snowfall in three depths, blown sideways by the wind: many small far
+  // flakes, fewer big near ones, each with its own speed and a little wobble
+  for (int d = 0; d < 3; d++) {
+    int n = 46 - d * 12, sz = 2 + d, drift = 22 - d * 5, fall = 60 + d * 25;
+    for (int i = 0; i < n; i++) {
+      int x = (i * 71 + d * 37 + 466 + (int)(now / drift) + (int)(sinf(now / 700.0f + i) * 5.0f)) % 466;
+      int y = (i * 53 + d * 29 + (int)(now / (38 - d * 9 - i % 3 * 3))) % (HORIZON + fall) - 10;
+      if (night) { gfx->fillRect(x, y, sz, sz, d == 0 ? lerp565(skyAt(y), sW, 2, 3) : sW); continue; }
+      uint16_t tint = C565(0xa8, 0xc4, 0xe4);                // by day white-on-pale is invisible: tint, plus a shadow
+      if (d == 0) { gfx->fillRect(x, y, sz, sz, lerp565(skyAt(y), tint, 2, 3)); continue; }
+      gfx->fillRect(x + 1, y + 1, sz, sz, tint);
+      gfx->fillRect(x, y, sz, sz, C565(0xff, 0xff, 0xff));
+    }
+  }
+}
+
+// Meadow biome: an open flower meadow of tall grass in the wind. Layered rolling
+// hills behind; in front, seven rows of long curved blades whose tips sway in a
+// wave that travels across the field (brighter where it crests, stronger in
+// gusts), with wildflowers standing above the grass and seed fluff drifting.
+// Day: a small BUTTERFREE overhead and a RATTATA scurrying through the grass;
+// night: fireflies and a VENOMOTH, everything darker. Kept calm. The lower left
+// stays short and bare (poops land there, see drawPoops), the sun and moon clear.
+
+// small residents: a flyer (BUTTERFREE by day, VENOMOTH at night) and a RATTATA
+// by day, each loaded only while wanted and freed when the biome changes.
+static PmdMon gMeadowFly, gMeadowWalk;
+static int16_t gMeadowFlyDex = 0;
+static bool gMeadowWalkTried = false;
+
+static void drawMeadow(uint32_t now, bool night, int h, uint16_t top, uint16_t bot, uint16_t soil) {
+  auto skyAt = [&](int y) { return lerp565(top, bot, y < 0 ? 0 : y, HORIZON); };
+  const int B = HORIZON + 2;
+  float gust = 1.0f + 0.6f * sinf(now / 3300.0f);             // 0.4..1.6: the wind comes and goes
+
+  // layered hills: pale and hazy far away, richer green near, tiny bushes on the middle one
+  uint16_t farH = lerp565(night ? C565(0x18, 0x34, 0x34) : C565(0x6c, 0xaa, 0x8c), skyAt(HORIZON - 30), 1, 3);
+  uint16_t midH = night ? C565(0x14, 0x38, 0x2a) : C565(0x4c, 0x98, 0x58);
+  snowEll(70, B, 150, 26, farH);
+  snowEll(330, B, 170, 22, farH);
+  snowEll(455, B, 100, 30, farH);
+  snowEll(190, B + 2, 165, 18, midH);
+  snowEll(425, B + 2, 125, 20, midH);
+  forestBush(150, B - 14, 9, night);
+  forestBush(322, B - 12, 8, night);
+  forestBush(262, B - 8, 6, night);
+
+  // residents: the flyer by day/night (the rattata is drawn mid-grass below)
+  int16_t wantFly = night ? 49 : 12;
+  if (gMeadowFlyDex != wantFly) { gMeadowFly.unload(); gMeadowFlyDex = wantFly; gMeadowFly.load(wantFly, false); }
+  if (gMeadowFly.loaded) {
+    float ph = now / 6200.0f;
+    int x = 200 + (int)(120.0f * sinf(ph)), y = 188 + (int)(14.0f * sinf(now / 1500.0f));
+    uint8_t act = cosf(ph) > 0 ? PMD_WALKR : PMD_WALKL;
+    if (!gMeadowFly.has(act)) act = PMD_IDLE;
+    drawPmdActZ(gMeadowFly, act, x, y, now, true, false, 1, 110, 220);
+  }
+  if (night) { if (gMeadowWalk.loaded) gMeadowWalk.unload(); gMeadowWalkTried = false; }
+  else if (!gMeadowWalkTried) { gMeadowWalkTried = true; gMeadowWalk.load(19, false); }
+
+  // grass tones, dark to bright, and the flower palette (day / night)
+  uint16_t gT[4];
+  if (night) { gT[0] = C565(0x0e, 0x24, 0x1a); gT[1] = C565(0x18, 0x38, 0x28); gT[2] = C565(0x26, 0x50, 0x36); gT[3] = C565(0x5a, 0x7c, 0x5a); }
+  else       { gT[0] = C565(0x34, 0x7c, 0x3c); gT[1] = C565(0x4c, 0x9c, 0x46); gT[2] = C565(0x70, 0xbc, 0x54); gT[3] = C565(0xdc, 0xf2, 0x8c); }
+  static const uint16_t FC[2][4] = {
+    { C565(0xff, 0xff, 0xff), C565(0xe8, 0x40, 0x3c), C565(0x58, 0x88, 0xf0), C565(0xff, 0xd8, 0x3c) },
+    { C565(0xa0, 0xa8, 0xc0), C565(0x80, 0x34, 0x40), C565(0x34, 0x4c, 0x90), C565(0xa0, 0x90, 0x40) } };
+  uint16_t lav = night ? C565(0x58, 0x40, 0x80) : C565(0xa8, 0x70, 0xe0);
+
+  // seven rows of grass, back to front, each with the flowers that stand in it
+  for (int r = 0; r < 7; r++) {
+    int y0 = 238 + r * 11, len = 10 + r * 4, sp = 9 + r / 2;
+    float amp = 2.0f + r * 0.8f;
+    gfx->fillRect(0, y0 - 2, 466, 8, lerp565(soil, gT[0], 1, 3));        // shadowed root band under the blades
+    if (r == 3 && gMeadowWalk.loaded && !night) {                         // the rattata runs through the middle of the grass
+      const uint32_t P = 22000;
+      uint32_t u = now % (2 * P);
+      bool right = u < P;
+      uint32_t tri = right ? u : 2 * P - u;
+      int rx = 236 + (int)(90ULL * tri / P);
+      uint8_t act = right ? PMD_WALKR : PMD_WALKL;
+      if (!gMeadowWalk.has(act)) act = PMD_IDLE;
+      drawPmdActZ(gMeadowWalk, act, rx, 262, now, true, false, 2, 70, 220);
+    }
+    for (int i = -1; i * sp < 480; i++) {
+      int x = i * sp + volNoise(i + r * 17, 45) % sp;
+      if (x < 170 && y0 > 262) continue;                                  // keep the poop corner short and bare
+      float wv = sinf(now / 560.0f + x / 48.0f + r * 0.5f);              // the travelling wave
+      int off = (int)(wv * amp * gust) + volNoise(i + r * 7, 46) % 5 - 2;
+      int bl = len - volNoise(i + r * 11, 47) % (len / 3 + 1);
+      int mx = x + off * 2 / 5, my = y0 - bl * 55 / 100, tx = x + off, ty = y0 - bl;
+      uint16_t c = gT[volNoise(i + r * 5, 48) % 3];
+      uint16_t tip = (wv * gust > 0.8f) ? gT[3] : lerp565(c, gT[3], 1, 4); // crests glint
+      gfx->drawLine(x, y0 + 4, mx, my, c);
+      gfx->drawLine(mx, my, tx, ty, tip);
+      if (r >= 3) { gfx->drawLine(x + 1, y0 + 4, mx + 1, my, c); gfx->drawLine(mx + 1, my, tx + 1, ty, tip); }
+    }
+    for (int f = 0; f < 44; f++) {                                       // wildflowers rooted in this row
+      int fy = 240 + volNoise(f, 42) % 66;
+      if (fy < y0 || fy >= y0 + 11) continue;
+      int fx = 14 + volNoise(f, 43) % 440;
+      if (fx < 170 && fy > 262) continue;
+      float wv = sinf(now / 560.0f + fx / 48.0f + r * 0.5f);
+      int sw = (int)(wv * (amp + 1.0f) * gust), fl = len + 8 + volNoise(f, 49) % 8;
+      int hx = fx + sw, hy = fy - fl, kind = volNoise(f, 44) % 6;
+      gfx->drawLine(fx, fy + 2, fx + sw / 2, fy - fl / 2, gT[1]);
+      gfx->drawLine(fx + sw / 2, fy - fl / 2, hx, hy, gT[1]);
+      if (kind == 5) {                                                    // lavender: a tall violet spike
+        gfx->fillRect(hx - 1, hy - 7, 3, 9, lav);
+        gfx->fillRect(hx - 2, hy - 4, 5, 2, lav);
+      } else {
+        uint16_t fc = FC[night][kind % 4];
+        if (kind == 1) { gfx->fillRect(hx - 3, hy - 2, 7, 5, fc); gfx->fillRect(hx - 1, hy - 1, 3, 3, night ? C565(0x20, 0x10, 0x14) : C565(0x30, 0x20, 0x20)); }   // poppy
+        else if (kind == 3) { gfx->fillRect(hx - 2, hy - 2, 5, 5, fc); gfx->fillRect(hx - 1, hy - 2, 2, 1, C565(0xff, 0xf4, 0xa0)); }                              // buttercup
+        else { gfx->fillRect(hx - 3, hy - 1, 7, 3, fc); gfx->fillRect(hx - 1, hy - 3, 3, 7, fc); gfx->fillRect(hx - 1, hy - 1, 3, 3, night ? C565(0x80, 0x70, 0x30) : C565(0xff, 0xc0, 0x20)); }   // daisy / cornflower
+      }
+    }
+  }
+
+  if (!night) {  // seed fluff and pollen carried along on the wind
+    for (int i = 0; i < 10; i++) {
+      int x = (i * 53 + (int)(now / 14) + (int)(sinf(now / 600.0f + i) * 6.0f)) % 520 - 30;
+      int y = 190 + (i * 11) % 90 + (int)(sinf(now / 450.0f + i * 1.7f) * 5.0f);
+      gfx->fillRect(x, y, 2, 2, C565(0xff, 0xf6, 0xd0));
+      gfx->fillRect(x + 2, y - 1, 1, 1, C565(0xff, 0xff, 0xff));
+    }
+  } else {       // fireflies: bob about, each pulsing on its own beat
+    uint16_t glow = C565(0xd8, 0xff, 0x70);
+    for (int i = 0; i < 10; i++) {
+      float pulse = (sinf(now / 350.0f + i * 2.0f) + 1.0f) * 0.5f;
+      if (pulse < 0.25f) continue;
+      int x = 40 + (i * 97) % 400 + (int)(sinf(now / 700.0f + i) * 14);
+      int y = 200 + (i * 53) % 100 + (int)(cosf(now / 900.0f + i * 1.3f) * 10);
+      gfx->fillRect(x - 1, y, 5, 3, lerp565(soil, glow, (int)(pulse * 4), 16));
+      gfx->fillRect(x, y - 1, 3, 5, lerp565(soil, glow, (int)(pulse * 4), 16));
+      gfx->fillRect(x, y, 3, 3, lerp565(soil, glow, (int)(pulse * 16), 16));
+    }
+  }
+}
+
+// Mountain biome: high alpine country. Back to front: a hazy range, a mid range,
+// one big near peak on the left (all faceted fans with snow caps and ragged snow
+// hems, lit from the right), drifting fog banks, a rocky cliff on the right with
+// a waterfall into a misty pool, one small pine, boulders and scree. Day: a
+// FEAROW soaring and a GEODUDE trundling behind the pet; night: a GOLBAT and a
+// CUBONE. The peaks stay below the sun and moon; the lower left is bare (poops
+// land there, see drawPoops).
+
+// A peak: a fan of eight facets around a centre point, dark on the left to bright
+// on the lit right, then a snow cap (shaded left, lit right) with a ragged hem.
+// 'haze' (0..10) fades it toward the sky for the far ones; snowPct is how far down
+// the cap reaches.
+static void mtnPeak(int cx, int baseY, int w, int H, int seed, int haze, uint16_t sky, int snowPct, bool night) {
+  static const int8_t V[8][2] = { { -100, 0 }, { -52, 46 }, { -26, 70 }, { 0, 100 }, { 24, 72 }, { 50, 44 }, { 100, 0 }, { 12, 0 } };
+  uint16_t tone[4], sW, sS;
+  if (night) { tone[0] = C565(0x14, 0x18, 0x2c); tone[1] = C565(0x1e, 0x24, 0x40); tone[2] = C565(0x2c, 0x34, 0x54); tone[3] = C565(0x40, 0x4a, 0x70); sW = C565(0xa0, 0xb0, 0xd8); sS = C565(0x5c, 0x6c, 0x9c); }
+  else       { tone[0] = C565(0x4a, 0x4e, 0x6a); tone[1] = C565(0x6a, 0x6e, 0x86); tone[2] = C565(0x8a, 0x8e, 0xa4); tone[3] = C565(0xb4, 0xb6, 0xc8); sW = C565(0xf8, 0xfc, 0xff); sS = C565(0xc0, 0xd0, 0xea); }
+  for (int i = 0; i < 4; i++) tone[i] = lerp565(tone[i], sky, haze, 10);
+  sW = lerp565(sW, sky, haze, 12); sS = lerp565(sS, sky, haze, 12);
+  int px[8], py[8];
+  for (int i = 0; i < 8; i++) {
+    int jx = volNoise(i, seed) % 9 - 4, jy = (i == 0 || i == 6 || i == 7) ? 0 : volNoise(i + 9, seed) % 7 - 3;
+    px[i] = cx + (V[i][0] + jx) * w / 100;
+    py[i] = baseY - (V[i][1] + jy) * H / 100;
+  }
+  int ccx = cx, ccy = baseY - 34 * H / 100;
+  static const uint8_t TN[8] = { 0, 1, 2, 3, 2, 1, 0, 0 };         // tone of the facet starting at vertex i
+  for (int i = 0; i < 8; i++) {
+    int j = (i + 1) & 7;
+    gfx->fillTriangle(ccx, ccy, px[i], py[i], px[j], py[j], tone[TN[i]]);
+  }
+  // snow cap, a fraction of the way down each ridge from the summit
+  auto lx = [&](int a, int b) { return px[3] + (px[a] - px[3]) * snowPct / 100; };
+  auto ly = [&](int a, int b) { return py[3] + (py[a] - py[3]) * snowPct / 100; };
+  int sx[5] = { lx(1, 0), lx(2, 0), px[3], lx(4, 0), lx(5, 0) };    // lower edge of the cap, left to right
+  int sy[5] = { ly(1, 0), ly(2, 0), py[3] + (baseY - py[3]) * snowPct / 160, ly(4, 0), ly(5, 0) };
+  gfx->fillTriangle(px[3], py[3], sx[0], sy[0], sx[1], sy[1], sS);
+  gfx->fillTriangle(px[3], py[3], sx[1], sy[1], sx[2], sy[2], sS);
+  gfx->fillTriangle(px[3], py[3], sx[2], sy[2], sx[3], sy[3], sW);
+  gfx->fillTriangle(px[3], py[3], sx[3], sy[3], sx[4], sy[4], sW);
+  for (int k = 0; k < 4; k++)                                        // ragged hem: teeth hanging off the lower edge
+    for (int t = 0; t < 3; t++) {
+      int ax = sx[k] + (sx[k + 1] - sx[k]) * t / 3, ay = sy[k] + (sy[k + 1] - sy[k]) * t / 3;
+      int bx = sx[k] + (sx[k + 1] - sx[k]) * (t + 1) / 3, by = sy[k] + (sy[k + 1] - sy[k]) * (t + 1) / 3;
+      gfx->fillTriangle(ax, ay, bx, by, (ax + bx) / 2, (ay + by) / 2 + 3 + volNoise(k * 3 + t, seed + 3) % 6, k < 2 ? sS : sW);
+    }
+}
+
+// A grey boulder with a lit upper right, shaded lower left, and a tuft on top.
+static void mtnBoulder(int cx, int cy, int r, int seed, bool night) {
+  uint16_t t[4];
+  if (night) { t[0] = C565(0x18, 0x1c, 0x2c); t[1] = C565(0x28, 0x2e, 0x44); t[2] = C565(0x3a, 0x42, 0x5c); t[3] = C565(0x50, 0x5a, 0x78); }
+  else       { t[0] = C565(0x5c, 0x58, 0x5c); t[1] = C565(0x7c, 0x78, 0x78); t[2] = C565(0x9c, 0x96, 0x92); t[3] = C565(0xc0, 0xb8, 0xae); }
+  const int N = 8;
+  int vx[N + 1], vy[N + 1];
+  for (int i = 0; i < N; i++) {
+    float an = i * 6.2832f / N;
+    int rr = r * (80 + volNoise(i, seed) % 26) / 100;
+    vx[i] = cx + (int)(cosf(an) * rr * 1.25f);
+    vy[i] = cy + (int)(sinf(an) * rr * 0.8f);
+  }
+  vx[N] = vx[0]; vy[N] = vy[0];
+  for (int i = 0; i < N; i++) {
+    float an = (i + 0.5f) * 6.2832f / N, lit = cosf(an) * 0.6f - sinf(an) * 0.8f;
+    gfx->fillTriangle(cx, cy - r / 6, vx[i], vy[i], vx[i + 1], vy[i + 1], lit > 0.75f ? t[3] : (lit > 0.2f ? t[2] : (lit > -0.4f ? t[1] : t[0])));
+  }
+  uint16_t g = night ? C565(0x1c, 0x3a, 0x2c) : C565(0x58, 0x9c, 0x4c);                // moss on top
+  gfx->fillRect(cx - r / 3, cy - r * 4 / 5, r * 2 / 3, 2, g);
+  gfx->fillRect(cx - r / 4, cy - r * 4 / 5 - 2, r / 2, 2, g);
+}
+
+static PmdMon gMtnFly, gMtnWalk;
+static int16_t gMtnDay = -1;   // which set is loaded: 1 day, 0 night, -1 none
+
+static void drawMountain(uint32_t now, bool night, int h, uint16_t top, uint16_t bot, uint16_t soil) {
+  auto skyAt = [&](int y) { return lerp565(top, bot, y < 0 ? 0 : y, HORIZON); };
+  const int B = HORIZON + 2;
+  float sway = sinf(now / 1500.0f) * 3.0f;
+  uint16_t sW = night ? C565(0xa0, 0xb0, 0xd8) : C565(0xf8, 0xfc, 0xff);
+
+  // three ranges, back to front: hazy and low, mid, then the big near peak on the left
+  uint16_t hz = skyAt(HORIZON - 50);
+  for (int i = 0; i < 6; i++)
+    mtnPeak(10 + i * 88, B, 56 + volNoise(i, 61) % 30, 46 + volNoise(i, 62) % 34, 61 + i, 7, hz, 42, night);
+  mtnPeak(60, B, 110, 78, 71, 4, hz, 40, night);
+  mtnPeak(300, B, 90, 52, 72, 4, hz, 44, night);                 // below the sun and moon
+  mtnPeak(430, B, 80, 48, 73, 4, hz, 44, night);
+  mtnPeak(172, B, 124, 118, 81, 0, hz, 44, night);                // the big one, lit from the right
+
+  // fog banks drifting across the ranges
+  uint16_t fog = lerp565(skyAt(HORIZON - 20), C565(0xff, 0xff, 0xff), 1, night ? 9 : 4);
+  for (int k = 0; k < 3; k++) {
+    int x = (int)((k * 190 + now / 90) % 640) - 150;
+    snowEll(x, HORIZON - 18 + k * 9, 100 + k * 14, 4, fog);
+    snowEll(x + 30, HORIZON - 21 + k * 9, 60, 3, fog);
+  }
+
+  // the cliff on the right: ragged-edged strata, shaded left edge, lit right side, grass on top
+  uint16_t rc[4];
+  if (night) { rc[0] = C565(0x14, 0x18, 0x28); rc[1] = C565(0x20, 0x26, 0x3c); rc[2] = C565(0x2e, 0x36, 0x50); rc[3] = C565(0x42, 0x4c, 0x6c); }
+  else       { rc[0] = C565(0x4c, 0x44, 0x48); rc[1] = C565(0x6c, 0x62, 0x60); rc[2] = C565(0x88, 0x7c, 0x74); rc[3] = C565(0xa8, 0x98, 0x88); }
+  const int CT = 178, CB = 266;                                     // cliff top and foot
+  for (int y = CT; y < CB; y += 2) {
+    int xl = 376 + volNoise(y / 4, 63) % 9 - (y - CT) / 14;          // ragged, flaring out toward the foot
+    int band = (y / 12 + volNoise(y / 12, 64) % 2) % 3;               // strata
+    gfx->fillRect(xl, y, 12, 2, rc[0]);
+    gfx->fillRect(xl + 12, y, 466 - xl - 12, 2, rc[band == 2 ? 2 : 1]);
+    gfx->fillRect(430, y, 40, 2, rc[band == 0 ? 2 : 3]);             // the lit side
+    if (volNoise(y, 65) < 50) gfx->fillRect(xl + 14 + volNoise(y, 66) % 40, y, 3, 2, rc[0]);   // cracks and pits
+  }
+  uint16_t gTop = night ? C565(0x1c, 0x3c, 0x2a) : C565(0x58, 0xa0, 0x4c);
+  uint16_t gTopL = night ? C565(0x2a, 0x54, 0x38) : C565(0x86, 0xcc, 0x58);
+  gfx->fillRect(372, CT - 5, 100, 6, gTop);
+  gfx->fillRect(420, CT - 5, 50, 3, gTopL);
+  for (int x = 374; x < 466; x += 6)                                 // grass hanging over the edge
+    gfx->fillTriangle(x, CT, x + 6, CT, x + 3, CT + 4 + volNoise(x, 67) % 5, gTop);
+
+  // the waterfall: a pale ribbon from a notch in the lip to a misty pool, with bright
+  // streaks racing down it and spray rising at the foot
+  const int WX = 414;
+  uint16_t wt = night ? C565(0x70, 0x90, 0xc8) : C565(0xb8, 0xdc, 0xf4);
+  gfx->fillRect(WX - 5, CT - 3, 10, 6, lerp565(rc[0], wt, 1, 2));    // the notch
+  for (int y = CT + 2; y < CB + 6; y += 2) {
+    int wob = (int)(sinf(y / 14.0f + now / 500.0f) * 1.0f);
+    gfx->fillRect(WX - 4 + wob, y, 8, 2, wt);
+    gfx->fillRect(WX + 2 + wob, y, 2, 2, lerp565(wt, C565(0x30, 0x58, 0x88), 1, 4));   // shaded edge
+  }
+  int wlen = CB - CT;
+  for (int k = 0; k < 5; k++) {
+    int yy = CT + 4 + (int)((now / 9 + k * 37) % wlen);
+    gfx->fillRect(WX - 3 + (k * 3) % 5, yy, 2, 8, C565(0xff, 0xff, 0xff));
+  }
+  snowEll(WX + 4, 270, 46, 8, night ? C565(0x3a, 0x4a, 0x70) : C565(0x78, 0x9c, 0xc0));            // pool rim
+  snowEll(WX + 4, 270, 42, 6, night ? C565(0x1a, 0x2c, 0x58) : C565(0x4c, 0x80, 0xb4));            // water
+  for (int k = 0; k < 3; k++) {                                                                      // ripples spreading out from the splash
+    int r = (int)((now / 40 + k * 14) % 42);
+    gfx->fillRect(WX + 4 - r, 270, 1, 1, lerp565(C565(0x4c, 0x80, 0xb4), sW, 2, 3));
+    gfx->fillRect(WX + 4 + r, 270, 1, 1, lerp565(C565(0x4c, 0x80, 0xb4), sW, 2, 3));
+  }
+  for (int k = 0; k < 6; k++) {                                                                      // spray: puffs rising and thinning
+    int life = (int)((now / 26 + k * 40) % 120);
+    int px = WX + (int)(sinf(k * 2.1f + now / 400.0f) * (8 + life / 8)), py = 266 - life / 3;
+    gfx->fillCircle(px, py, 3 + life / 24, lerp565(skyAt(py), C565(0xff, 0xff, 0xff), 8 - life / 18, 14));
+  }
+
+  // an alpine pine at the cliff foot, boulders around it; tufts and scree on the ground
+  forestPine(380, 270, 52, 34, sway * 0.6f, night);
+  mtnBoulder(352, 292, 12, 1, night);
+  mtnBoulder(300, 300, 10, 2, night);
+  mtnBoulder(460, 296, 11, 3, night);
+  uint16_t gD = night ? C565(0x14, 0x30, 0x24) : C565(0x4c, 0x86, 0x44);
+  for (int i = 0; i < 16; i++) {
+    int x = 190 + volNoise(i, 68) % 220, y = 250 + volNoise(i, 69) % 50;
+    if (x > 372 && y < 270) continue;
+    int sw = (int)(sinf(now / 600.0f + x / 40.0f) * 1.5f);
+    gfx->drawLine(x, y, x - 3 + sw, y - 6, gD);
+    gfx->drawLine(x + 1, y, x + 1 + sw, y - 8, gD);
+    gfx->drawLine(x + 2, y, x + 5 + sw, y - 5, gD);
+  }
+  for (int i = 0; i < 26; i++) {                                    // scree: scattered pebbles
+    int x = 140 + volNoise(i, 70) % 320, y = 240 + volNoise(i, 71) % 62;
+    if ((x < 200 && y > 262) || (x > 366 && y < 274)) continue;
+    gfx->fillRect(x, y, 2 + i % 2, 2, night ? C565(0x2a, 0x30, 0x48) : (i & 1 ? C565(0x84, 0x7c, 0x78) : C565(0xb8, 0xae, 0xa0)));
+  }
+  static const int16_t EW[5][2] = { { 268, 262 }, { 318, 278 }, { 232, 296 }, { 340, 258 }, { 280, 292 } };   // edelweiss
+  for (int i = 0; i < 5; i++) {
+    int x = EW[i][0], y = EW[i][1];
+    gfx->drawLine(x, y + 2, x, y - 4, gD);
+    gfx->fillRect(x - 2, y - 6, 5, 3, night ? C565(0x90, 0xa0, 0xc0) : C565(0xff, 0xff, 0xf0));
+    gfx->fillRect(x, y - 5, 1, 1, C565(0xe0, 0xc0, 0x40));
+  }
+
+  // residents: FEAROW soars by day / GOLBAT at night, a GEODUDE or CUBONE trundles behind the pet
+  int16_t day = night ? 0 : 1;
+  if (gMtnDay != day) {
+    gMtnFly.unload(); gMtnWalk.unload(); gMtnDay = day;
+    gMtnFly.load(day ? 22 : 42, false);
+    gMtnWalk.load(day ? 74 : 104, false);
+  }
+  if (gMtnFly.loaded) {                                            // a long slow glide, turning at each end, clear of the moon
+    const uint32_t P = 20000;
+    uint32_t u = now % (2 * P);
+    bool right = u < P;
+    uint32_t tri = right ? u : 2 * P - u;
+    int x = 60 + (int)(250ULL * tri / P), y = 168 + (int)(sinf(now / 1400.0f) * 8.0f);
+    uint8_t act = right ? PMD_WALKR : PMD_WALKL;
+    if (!gMtnFly.has(act)) act = PMD_IDLE;
+    drawPmdActZ(gMtnFly, act, x, y, now, true, false, 1, 100, 220);
+  }
+  if (gMtnWalk.loaded) {
+    const uint32_t P = 26000;
+    uint32_t u = now % (2 * P);
+    bool right = u < P;
+    uint32_t tri = right ? u : 2 * P - u;
+    int x = 240 + (int)(80ULL * tri / P);
+    uint8_t act = right ? PMD_WALKR : PMD_WALKL;
+    if (!gMtnWalk.has(act)) act = PMD_IDLE;
+    drawPmdActZ(gMtnWalk, act, x, 262, now, true, false, 2, 70, 220);
+  }
+}
+
+// Graveyard biome for ghost types: always dusky, never cheerful. Back to front:
+// bare gnarled trees on the horizon, a haunted house with flickering windows on a
+// far hill, drifting fog, an iron fence, weathered gravestones (round, cross,
+// obelisk, slab) with moss and carved lines, scattered bones, more fog, and a few
+// will-o'-wisps. A small GASTLY (HAUNTER at night) drifts about; at night two bats
+// cross the sky. The lower left is bare (poops land there, see
+// drawPoops), and the sun and moon stay clear.
+
+// One gravestone, lit cold from the upper right: a stone body per 'kind', a lit
+// right edge, a shadowed left, moss at the foot, a hairline crack, carved lines.
+// kind: 0 rounded, 1 cross, 2 obelisk, 3 slab (leaning by 'lean' px).
+static void graveStone(int cx, int footY, int kind, int w, int h, int lean, int seed, bool night) {
+  uint16_t stL = night ? C565(0x5c, 0x64, 0x88) : C565(0xa8, 0xa2, 0xb8);
+  uint16_t stM = night ? C565(0x40, 0x48, 0x68) : C565(0x84, 0x7e, 0x98);
+  uint16_t stD = night ? C565(0x26, 0x2c, 0x48) : C565(0x5a, 0x56, 0x6c);
+  uint16_t moss = night ? C565(0x1e, 0x3a, 0x34) : C565(0x5c, 0x8c, 0x58);
+  uint16_t earth = night ? C565(0x1c, 0x1a, 0x2a) : C565(0x44, 0x40, 0x52);
+  snowEll(cx, footY + 1, w * 70 / 100, 4, earth);                              // the mound it stands in
+  int x0 = cx - w / 2, top = footY - h;
+  if (kind == 0) {                                                            // rounded headstone
+    gfx->fillRect(x0, top + w / 2, w, h - w / 2, stM);
+    gfx->fillCircle(cx, top + w / 2, w / 2, stM);
+    gfx->fillRect(x0 + w - 3, top + w / 2, 3, h - w / 2, stL);
+    gfx->fillRect(x0, top + w / 2, 3, h - w / 2, stD);
+    gfx->fillRect(cx - 2, top + 4, 4, 5, stD);                                // a small carved cross
+    gfx->fillRect(cx - 1, top + 2, 2, 9, stD);
+  } else if (kind == 1) {                                                     // a cross
+    int bw = w / 3;
+    gfx->fillRect(cx - bw / 2, top, bw, h, stM);
+    gfx->fillRect(x0, top + h / 4, w, bw, stM);
+    gfx->fillRect(cx + bw / 2 - 2, top, 2, h, stL);
+    gfx->fillRect(x0 + w - 2, top + h / 4, 2, bw, stL);
+    gfx->fillRect(cx - bw / 2, top + h / 4 + bw, 2, h - h / 4 - bw, stD);
+  } else if (kind == 2) {                                                     // an obelisk on a plinth
+    int pw = w, ph = h / 5;
+    gfx->fillRect(cx - pw / 2, footY - ph, pw, ph, stM);
+    gfx->fillRect(cx - pw / 2, footY - ph, pw, 2, stL);
+    int bw = w * 60 / 100;
+    gfx->fillRect(cx - bw / 2, top + bw, bw, h - ph - bw, stM);
+    gfx->fillTriangle(cx - bw / 2, top + bw, cx + bw / 2, top + bw, cx, top, stL);
+    gfx->fillRect(cx + bw / 2 - 3, top + bw, 3, h - ph - bw, stL);
+    gfx->fillRect(cx - bw / 2, top + bw, 3, h - ph - bw, stD);
+  } else {                                                                    // a slab, leaning, a corner chipped off
+    for (int y = 0; y < h; y += 2) {
+      int xo = x0 + lean * (h - y) / h;
+      gfx->fillRect(xo, top + y, w, 2, stM);
+      gfx->fillRect(xo + w - 3, top + y, 3, 2, stL);
+      gfx->fillRect(xo, top + y, 3, 2, stD);
+    }
+    gfx->fillTriangle(x0 + w - 5 + lean, top, x0 + w + lean, top, x0 + w + lean, top + 5, earth);
+  }
+  gfx->fillRect(cx - w / 2, footY - 4, w, 4, moss);                           // moss creeping up the foot
+  for (int i = 0; i < 4; i++) gfx->fillRect(cx - w / 2 + volNoise(i, seed) % w, footY - 4 - volNoise(i + 5, seed) % 5, 2, 2, moss);
+  gfx->drawLine(cx - 2, top + h / 2, cx + 3, top + h * 3 / 4, stD);           // a hairline crack
+  if (kind != 1) for (int i = 0; i < 2; i++) gfx->fillRect(cx - w / 4, top + h / 2 + i * 4 - 2, w / 2, 1, stD);   // carved lines
+}
+
+// A will-o'-wisp: a flickering teardrop flame, violet outside, white-hot inside.
+static void graveWisp(int x, int y, uint32_t now, int seed, bool night) {
+  float fl = sinf(now / 90.0f + seed * 2.3f);
+  int r = 3 + (fl > 0.3f);
+  uint16_t out = night ? C565(0x90, 0x70, 0xe8) : C565(0xa8, 0x98, 0xd0);
+  gfx->fillTriangle(x - r, y, x + r, y, x + (int)(fl * 2), y - r * 3, out);
+  gfx->fillCircle(x, y + 1, r, out);
+  gfx->fillTriangle(x - r / 2, y, x + r / 2, y, x + (int)(fl * 1.5f), y - r * 2, C565(0xe4, 0xd8, 0xff));
+  gfx->fillRect(x - 1, y, 2, 2, C565(0xff, 0xff, 0xff));
+}
+
+// Bones for the graveyard floor. Ivory, lit on the upper right, shaded below.
+static void graveBoneCols(bool night, uint16_t c[3]) {
+  if (night) { c[0] = C565(0xb4, 0xbc, 0xd4); c[1] = C565(0x7c, 0x86, 0xa4); c[2] = C565(0x2a, 0x30, 0x4c); }
+  else       { c[0] = C565(0xf0, 0xe8, 0xd0); c[1] = C565(0xbc, 0xb0, 0x94); c[2] = C565(0x60, 0x56, 0x4a); }
+}
+
+// A long bone (femur): a shaded shaft with a lit edge and a knobbed pair at each end.
+static void graveFemur(int x0, int y0, int x1, int y1, bool night) {
+  uint16_t c[3]; graveBoneCols(night, c);
+  gfx->drawLine(x0, y0 + 1, x1, y1 + 1, c[1]);
+  gfx->drawLine(x0, y0, x1, y1, c[0]);
+  int dx = x1 - x0, dy = y1 - y0, len = (int)sqrtf((float)(dx * dx + dy * dy));
+  if (len < 1) return;
+  int px = -dy * 2 / len, py = dx * 2 / len;                                 // perpendicular, 2 px
+  for (int e = 0; e < 2; e++) {
+    int ex = e ? x1 : x0, ey = e ? y1 : y0;
+    gfx->fillCircle(ex + px, ey + py, 2, c[0]);
+    gfx->fillCircle(ex - px, ey - py, 2, c[1]);
+  }
+}
+
+// A skull, optionally sunk into the ground up to the jaw.
+static void graveSkull(int x, int y, int r, bool buried, bool night, uint16_t earth) {
+  uint16_t c[3]; graveBoneCols(night, c);
+  gfx->fillCircle(x, y, r, c[0]);
+  gfx->fillCircle(x - r / 4, y + r / 4, r * 3 / 4, c[1]);                    // shaded lower left
+  gfx->fillCircle(x + r / 5, y - r / 5, r * 3 / 4, c[0]);                    // lit upper right
+  gfx->fillRect(x - r * 2 / 3, y + r / 2, r * 4 / 3, r / 2 + 1, c[1]);       // jaw
+  for (int t = 0; t < 4; t++) gfx->fillRect(x - r / 2 + t * (r / 3 + 1), y + r / 2 + 1, 1, r / 3, c[2]);   // teeth
+  gfx->fillRect(x - r / 2 - 1, y - r / 6, r * 2 / 5 + 2, r / 2 + 1, c[2]);   // eye sockets
+  gfx->fillRect(x + r / 10, y - r / 6, r * 2 / 5 + 2, r / 2 + 1, c[2]);
+  gfx->fillTriangle(x - 1, y + r / 3, x + 2, y + r / 3, x, y + r / 6, c[2]);   // nose
+  if (buried) snowEll(x, y + r, r + 3, r / 2 + 1, earth);
+}
+
+// Half a ribcage: a short spine with curved ribs both sides, shrinking toward the bottom.
+static void graveRibs(int x, int y, bool night) {
+  uint16_t c[3]; graveBoneCols(night, c);
+  gfx->drawLine(x, y, x, y + 20, c[1]);
+  gfx->drawLine(x + 1, y, x + 1, y + 20, c[0]);
+  for (int k = 0; k < 5; k++)
+    for (int side = -1; side <= 1; side += 2) {
+      int ry = y + 2 + k * 4, w = 11 - k;
+      gfx->drawLine(x, ry, x + side * w, ry + 3, side > 0 ? c[0] : c[1]);
+      gfx->drawLine(x + side * w, ry + 3, x + side * (w - 2), ry + 8, side > 0 ? c[0] : c[1]);
+    }
+}
+
+// A row of vertebrae curving across the ground.
+static void graveSpine(int x, int y, bool night) {
+  uint16_t c[3]; graveBoneCols(night, c);
+  for (int i = 0; i < 7; i++) {
+    int vx = x + i * 5, vy = y + (int)(sinf(i * 0.7f) * 3.0f);
+    gfx->fillRect(vx, vy, 4, 3, c[i & 1 ? 1 : 0]);
+    gfx->fillRect(vx + 1, vy - 2, 2, 2, c[1]);                              // the spinous process
+  }
+}
+
+static PmdMon gGhostMon;
+static int16_t gGhostDex = 0;
+
+static void drawGraveyard(uint32_t now, bool night, int h, uint16_t top, uint16_t bot, uint16_t soil) {
+  auto skyAt = [&](int y) { return lerp565(top, bot, y < 0 ? 0 : y, HORIZON); };
+  const int B = HORIZON + 2;
+  uint16_t hz = skyAt(HORIZON - 30);
+  uint16_t dark = night ? C565(0x0c, 0x0a, 0x1c) : C565(0x30, 0x2a, 0x40);
+
+  // bare gnarled trees along the horizon, hazed toward the sky
+  uint16_t farT = lerp565(dark, hz, 1, 3);
+  for (int i = 0; i < 9; i++) {
+    int x = 14 + i * 56 + volNoise(i, 81) % 20, ht = 34 + volNoise(i, 82) % 30;
+    gfx->drawLine(x, B, x + volNoise(i, 83) % 5 - 2, B - ht, farT);
+    gfx->drawLine(x + 1, B, x + 1 + volNoise(i, 83) % 5 - 2, B - ht, farT);
+    for (int b = 0; b < 4; b++) {                                              // crooked branches, alternating sides
+      int by = B - ht * (30 + b * 18) / 100, dir = (b & 1) ? 1 : -1, len = 8 + volNoise(i + b, 84) % 10;
+      gfx->drawLine(x, by, x + dir * len, by - len / 2 - 3, farT);
+      gfx->drawLine(x + dir * len, by - len / 2 - 3, x + dir * (len + 5), by - len - 4, farT);
+    }
+  }
+
+  // the haunted house on a far hill: a main block, a roof with a gable, a tower, lit windows
+  snowEll(280, B, 100, 12, lerp565(dark, hz, 1, 4));
+  uint16_t hs = lerp565(dark, hz, 1, 5);
+  gfx->fillRect(246, B - 40, 70, 40, hs);                                      // main block
+  gfx->fillTriangle(240, B - 40, 322, B - 40, 281, B - 62, hs);               // roof
+  gfx->fillRect(252, B - 66, 16, 26, hs);                                      // tower
+  gfx->fillTriangle(249, B - 66, 271, B - 66, 260, B - 88, hs);               // its spire
+  gfx->fillRect(300, B - 58, 6, 14, hs);                                       // chimney
+  uint16_t win = night ? C565(0xff, 0xd0, 0x70) : C565(0xd8, 0xc0, 0x80);
+  static const int16_t WN[5][2] = { { 256, 56 }, { 262, 28 }, { 274, 24 }, { 290, 24 }, { 303, 24 } };   // x, height above the base
+  for (int i = 0; i < 5; i++) {
+    int flick = volNoise((int)(now / 160) + i * 7, 85);                         // some windows flicker out for a beat
+    if (flick < (night ? 26 : 90)) continue;
+    gfx->fillRect(WN[i][0], B - WN[i][1], 5, 7, i == 1 ? C565(0xa8, 0x80, 0xff) : win);
+  }
+
+  // low fog behind the fence
+  uint16_t fog = lerp565(soil, C565(0xd0, 0xc8, 0xf0), 1, night ? 7 : 4);
+  for (int k = 0; k < 3; k++) {
+    int x = (int)((k * 220 + now / (60 + k * 17)) % 700) - 170;
+    snowEll(x, B + 6 + k * 6, 110 + k * 10, 5, fog);
+  }
+
+  // iron fence along the back: pointed bars between two rails, with taller posts
+  uint16_t fc = night ? C565(0x10, 0x10, 0x20) : C565(0x2e, 0x2a, 0x3c);
+  uint16_t fl = night ? C565(0x34, 0x3c, 0x60) : C565(0x6c, 0x66, 0x80);
+  gfx->fillRect(0, B + 6, 466, 2, fc);
+  gfx->fillRect(0, B + 16, 466, 2, fc);
+  for (int x = 4; x < 466; x += 9) {
+    gfx->fillRect(x, B, 2, 22, fc);
+    gfx->fillTriangle(x - 1, B, x + 3, B, x + 1, B - 5, fc);
+    gfx->fillRect(x + 1, B + 1, 1, 18, fl);                                    // lit edge
+  }
+  for (int x = 40; x < 466; x += 117) {                                          // taller posts with ball tops
+    gfx->fillRect(x, B - 8, 5, 30, fc);
+    gfx->fillCircle(x + 2, B - 10, 4, fc);
+    gfx->fillRect(x + 3, B - 6, 2, 26, fl);
+  }
+
+  // gravestones: three rows back to front, nothing in the poop corner
+  graveStone(196, B + 20, 0, 22, 28, 0, 1, night);
+  graveStone(262, B + 18, 1, 26, 34, 0, 2, night);
+  graveStone(330, B + 20, 2, 22, 40, 0, 3, night);
+  graveStone(404, B + 22, 3, 24, 28, 4, 4, night);
+  graveStone(300, B + 40, 3, 26, 28, -5, 5, night);
+  graveStone(372, B + 46, 0, 30, 36, 0, 6, night);
+  graveStone(442, B + 40, 1, 26, 32, 0, 7, night);
+
+  // bones scattered about the ground, clear of the poop corner
+  {
+    uint16_t earth = night ? C565(0x1c, 0x1a, 0x2a) : C565(0x44, 0x40, 0x52);
+    graveSpine(178, 274, night);
+    graveFemur(288, 268, 312, 261, night);
+    graveSkull(356, 262, 6, true, night, earth);
+    graveSkull(330, 284, 8, false, night, earth);
+    graveFemur(380, 288, 406, 280, night);
+    graveFemur(388, 280, 402, 292, night);                                  // the two cross in the middle
+    graveRibs(422, 262, night);
+  }
+
+  // fog drifting in front of the stones
+  for (int k = 0; k < 3; k++) {
+    int x = (int)((k * 240 + 200 + now / (45 + k * 13)) % 720) - 180;
+    snowEll(x, 286 + k * 8, 130 + k * 12, 6, lerp565(soil, C565(0xd0, 0xc8, 0xf0), 1, night ? 6 : 4));
+  }
+
+  // wisps drifting among the graves, more of them at night
+  for (int i = 0; i < (night ? 5 : 2); i++) {
+    int x = 190 + (int)(sinf(now / 2100.0f + i * 1.9f) * 80.0f) + i * 36;
+    int y = 262 - (int)((sinf(now / 1300.0f + i * 2.4f) + 1.0f) * 12.0f) - i * 4;
+    if (x < 170 && y > 250) continue;
+    graveWisp(x, y, now, i, night);
+  }
+
+  // the small ghost: GASTLY by day, HAUNTER at night, drifting about the upper air
+  int16_t want = night ? 93 : 92;
+  if (gGhostDex != want) { gGhostMon.unload(); gGhostDex = want; gGhostMon.load(want, false); }
+  if (gGhostMon.loaded) {
+    float ph = now / 7400.0f;
+    int x = 180 + (int)(110.0f * sinf(ph)), y = 176 + (int)(12.0f * sinf(now / 1900.0f));
+    uint8_t act = cosf(ph) > 0 ? PMD_WALKR : PMD_WALKL;
+    if (!gGhostMon.has(act)) act = PMD_IDLE;
+    drawPmdActZ(gGhostMon, act, x, y, now, true, false, 1, night ? 80 : 100, 220);
+  }
+
+  // two bats crossing the night sky
+  if (night)
+    for (int g = 0; g < 2; g++) {
+      int x = 520 - (int)(now / 22 + g * 300) % 640, y = 96 + g * 30 + (int)(sinf(now / 500.0f + g * 2.0f) * 8.0f);
+      int up = ((now / 110 + g) & 1) ? -5 : 3;
+      uint16_t bc = C565(0x0a, 0x08, 0x14);
+      gfx->fillRect(x - 1, y - 1, 3, 3, bc);
+      gfx->drawLine(x - 8, y + up, x - 1, y, bc);
+      gfx->drawLine(x + 1, y, x + 8, y + up, bc);
+      gfx->drawLine(x - 8, y + up, x - 5, y + up + 3, bc);
+      gfx->drawLine(x + 8, y + up, x + 5, y + up + 3, bc);
+    }
+}
+
 void drawScene(uint8_t biome, uint32_t now, bool night) {
-  const uint8_t ph = sceneSkyLit();
+  const int h = sceneSkyHour();   // ANDROID FORK: sceneHour() on the board
   uint16_t top, bot;
-  if (night)                     { top = C565(0x0c, 0x12, 0x24); bot = C565(0x1e, 0x26, 0x46); }
-  else if (ph == FORK_SKY_DAWN)  { top = C565(0xd1, 0x6a, 0x86); bot = C565(0xf3, 0xb8, 0x7c); }  // amanecer
-  else if (ph == FORK_SKY_DAY)   { top = C565(0x8f, 0xc8, 0xea); bot = C565(0xdc, 0xee, 0xe6); }  // dia
-  else                           { top = C565(0xc7, 0x5a, 0x4a); bot = C565(0xf0, 0xae, 0x64); }  // atardecer
+  if (night)            { top = C565(0x0c, 0x12, 0x24); bot = C565(0x1e, 0x26, 0x46); }
+  else if (h < 8)       { top = C565(0xd1, 0x6a, 0x86); bot = C565(0xf3, 0xb8, 0x7c); }
+  else if (h < 18)      { top = C565(0x8f, 0xc8, 0xea); bot = C565(0xdc, 0xee, 0xe6); }
+  else                  { top = C565(0xc7, 0x5a, 0x4a); bot = C565(0xf0, 0xae, 0x64); }
   forkWeatherSky(&top, &bot, night, now);   // ANDROID FORK: cloud and storm; unchanged on the board
 
   // cielo en bandas
   // On the board the canvas is exactly the square and sky0 is 0. A taller
   // canvas extends the sky upward to its own top edge (uiCanvasTop() < 0), and
-  // the sun, moon and clouds rise with it so the upper sky is not left empty.
+  // the sun and moon rise with it so the upper sky is not left empty.
   const int sky0 = uiCanvasTop();
   const int lift = sky0 < 0 ? -sky0 / 2 : 0;
   for (int y = sky0; y < HORIZON; y += 8)
     gfx->fillRect(0, y, 466, 8, lerp565(top, bot, y - sky0, HORIZON - sky0));
 
-  // sol o luna
-  // ANDROID FORK: behind cloud there is neither (fork.h section 12); never on the board.
+  // ANDROID FORK: behind cloud there is neither sun nor moon (fork.h section
+  // 12), and on a taller canvas they rise with the sky (`lift`). Both are no-ops
+  // on the board, which draws upstream's sky exactly.
   if (forkWeatherHidesSky()) {
   } else if (night) {
-    // ANDROID FORK: tonight's moon (fork.h section 11); the board's crescent otherwise.
-    if (!forkDrawMoon(360, 78 - lift, 24, lerp565(top, bot, 78 - lift - sky0, HORIZON - sky0))) {
-      gfx->fillCircle(360, 78 - lift, 24, C565(0xe8, 0xee, 0xf5));
-      gfx->fillCircle(370, 72 - lift, 22, lerp565(top, bot, 78 - lift - sky0, HORIZON - sky0));  // creciente
-    }
-    for (auto &st : STARS) gfx->fillRect(st[0], st[1], 4, 4, UI_WHITE);
-    // the extended sky gets the same field again, shifted so it never repeats
-    for (int k = 1; k * HORIZON < HORIZON - sky0; k++)
-      for (auto &st : STARS) {
-        int sy = st[1] - k * HORIZON;
-        if (sy >= sky0) gfx->fillRect((st[0] + k * 137) % 466, sy, 4, 4, UI_WHITE);
-      }
-  } else if (ph != FORK_SKY_DUSK) {
-    gfx->fillCircle(360, 84 - lift, 26, ph == FORK_SKY_DAWN ? C565(0xff, 0xd9, 0x8a) : C565(0xff, 0xe7, 0x9f));
-    drawClouds(now, C565(0xff, 0xff, 0xff), lift);
+    const int moonY = 122 - lift;
+    drawStars(now, top, bot, HORIZON - 10);
+    // ANDROID FORK: tonight's moon (fork.h section 11); upstream's otherwise.
+    if (!forkDrawMoon(360, moonY, 24, lerp565(top, bot, moonY - sky0, HORIZON - sky0)))
+      drawMoon(360, moonY, lerp565(top, bot, moonY - sky0, HORIZON - sky0));
+  } else if (h < 18) {
+    drawSun(360, 84 - lift, 24, h < 8 ? C565(0xff, 0xc8, 0x6a) : C565(0xff, 0xd9, 0x5c),
+            lerp565(top, bot, 84 - lift - sky0, HORIZON - sky0), now);
+    drawClouds(now, biome == BIOME_VOLCANO ? C565(0xc8, 0x9c, 0x90) : C565(0xff, 0xff, 0xff),
+               lerp565(top, bot, 150, HORIZON));
   } else {
-    gfx->fillCircle(233, HORIZON - 6, 34, C565(0xff, 0xf1, 0xc8));  // sol poniente
+    drawSun(233, biome == BIOME_BEACH ? SEA_TOP : HORIZON - 6, 32, C565(0xff, 0xe6, 0xa0),
+            lerp565(top, bot, biome == BIOME_BEACH ? SEA_TOP : HORIZON - 6, HORIZON), now);
   }
 
-  // mar de la playa: una franja de agua sobre la arena
-  uint16_t soil = BIOME_SOIL[biome < 6 ? biome : 0];
+  uint16_t soil = BIOME_SOIL[biome < BIOME_COUNT ? biome : 0];
   soil = forkSeasonSoil(soil, biome);   // ANDROID FORK: autumn and winter; unchanged on the board
   if (night) soil = lerp565(soil, C565(0x16, 0x1c, 0x30), 9, 16);
-  if (biome == 1) {
-    uint16_t sea = night ? C565(0x1c, 0x34, 0x52) : C565(0x4f, 0x96, 0xc4);
-    gfx->fillRect(0, HORIZON - 26, 466, 26, sea);
-    for (int i = 0; i < 3; i++) {
-      int wy = HORIZON - 22 + i * 7;
-      uint16_t fc = night ? C565(0x3a, 0x58, 0x78) : C565(0xbf, 0xe6, 0xf5);
-      gfx->fillRect(60 + ((now / 60 + i * 30) % 60), wy, 26, 2, fc);
-      gfx->fillRect(300 - ((now / 60 + i * 20) % 60), wy, 26, 2, fc);
-    }
+  if (biome != BIOME_BEACH && (gBeachMon.loaded || gBeachTried || gBeachBird.loaded || gBeachBirdTried)) {
+    gBeachMon.unload(); gBeachTried = false;
+    gBeachBird.unload(); gBeachBirdTried = false;
+  }
+  if (biome != BIOME_GRAVEYARD && (gGhostMon.loaded || gGhostDex)) { gGhostMon.unload(); gGhostDex = 0; }
+  if (biome != BIOME_MOUNTAIN && (gMtnFly.loaded || gMtnWalk.loaded || gMtnDay != -1)) {
+    gMtnFly.unload(); gMtnWalk.unload(); gMtnDay = -1;
+  }
+  if (biome != BIOME_MEADOW && (gMeadowFly.loaded || gMeadowWalk.loaded || gMeadowFlyDex || gMeadowWalkTried)) {
+    gMeadowFly.unload(); gMeadowWalk.unload(); gMeadowFlyDex = 0; gMeadowWalkTried = false;
+  }
+  if (biome != BIOME_SNOW && (gSnowMon.loaded || gSnowMonDex)) { gSnowMon.unload(); gSnowMonDex = 0; }
+  if (biome != BIOME_VOLCANO && (gVolcanoMon.loaded || gVolcanoTried)) { gVolcanoMon.unload(); gVolcanoTried = false; }
+  if (biome != BIOME_FOREST && (gForestBee.loaded || gForestBug.loaded || gForestBat.loaded || gForestTried || gForestBatTried)) {
+    gForestBee.unload(); gForestBug.unload(); gForestBat.unload();
+    gForestTried = gForestBatTried = false;
+  }
+  if (biome == BIOME_BEACH) {
+    drawBeach(now, night, h, top, bot, soil);
+    return;
   }
 
-  // suelo
-  gfx->fillRect(0, HORIZON, 466, uiCanvasBot() - HORIZON, soil);
+  gfx->fillRect(0, HORIZON, 466, uiCanvasBot() - HORIZON, soil);   // a taller canvas runs the ground to its foot
   uint16_t hill = lerp565(soil, night ? C565(0x0c, 0x12, 0x24) : C565(0xff, 0xff, 0xff), 3, 16);
   gfx->fillRoundRect(-60, HORIZON - 14, 586, 60, 30, hill);
 
-  // detalles del bioma
   uint16_t dk = lerp565(soil, C565(0x10, 0x18, 0x20), night ? 11 : 7, 16);
-  if (biome == 2) {  // bosque: coniferas en silueta
-    for (int tx : { 60, 150, 360, 416 }) {
-      gfx->fillTriangle(tx, HORIZON - 46, tx - 16, HORIZON, tx + 16, HORIZON, dk);
-      gfx->fillTriangle(tx, HORIZON - 60, tx - 12, HORIZON - 28, tx + 12, HORIZON - 28, dk);
-    }
-  } else if (biome == 3) {  // volcan: rocas y brasas
-    gfx->fillTriangle(70, HORIZON, 40, HORIZON + 30, 100, HORIZON + 30, dk);
-    gfx->fillTriangle(400, HORIZON + 4, 372, HORIZON + 30, 430, HORIZON + 30, dk);
-    if (!night)
-      for (int e = 0; e < 4; e++)
-        gfx->fillRect(120 + e * 70, HORIZON + 8 + (e % 2) * 6, 4, 4, C565(0xff, 0x9b, 0x3a));
-  } else if (biome == 4) {  // montana: cumbres al fondo
-    gfx->fillTriangle(140, HORIZON - 50, 60, HORIZON, 220, HORIZON, dk);
-    gfx->fillTriangle(330, HORIZON - 38, 250, HORIZON, 410, HORIZON, dk);
-  } else if (biome == 5 && !night) {  // nieve: copos cayendo
-    for (int f = 0; f < 10; f++) {
-      int fx = (f * 53 + now / 40) % 466;
-      int fy = sky0 + (int)((f * 90 + now / 18) % (HORIZON - sky0));
-      gfx->fillRect(fx, fy, 3, 3, UI_WHITE);
-    }
-  } else if (biome == 0) {  // pradera: matas de hierba
-    for (int gx : { 80, 175, 300, 395 })
-      for (int b = -1; b <= 1; b++)
-        gfx->fillRect(gx + b * 5, HORIZON + 6, 2, 8 + (b == 0 ? 4 : 0), dk);
+  (void)dk;
+  if (biome == BIOME_FOREST) {
+    drawForest(now, night, h, top, bot, soil);
+  } else if (biome == BIOME_VOLCANO) {
+    drawVolcano(now, night, top, bot);
+  } else if (biome == BIOME_MOUNTAIN) {
+    drawMountain(now, night, h, top, bot, soil);
+  } else if (biome == BIOME_SNOW) {
+    drawSnow(now, night, h, top, bot, soil);
+  } else if (biome == BIOME_GRAVEYARD) {
+    drawGraveyard(now, night, h, top, bot, soil);
+  } else if (biome == BIOME_MEADOW) {
+    drawMeadow(now, night, h, top, bot, soil);
   }
   // ANDROID FORK: the season and the day's holiday over the scene (fork.h
   // section 11), then the weather over both (section 12). Nothing on the board.
@@ -4554,6 +6441,15 @@ void renderStarterSelect() {
     gfx->setCursor(L.nameX, ny + 8 * ns + 12);
     gfx->print(ty);
   }
+  {
+    const char *rl = T(S_STARTER_RANDOM);
+    gfx->fillRoundRect(STARTER_RAND_X, STARTER_RAND_Y, STARTER_RAND_W, STARTER_RAND_H, 14, UI_WHITE);
+    gfx->drawRoundRect(STARTER_RAND_X, STARTER_RAND_Y, STARTER_RAND_W, STARTER_RAND_H, 14, UI_INK);
+    gfx->setTextColor(UI_INK);
+    gfx->setTextSize(2);
+    gfx->setCursor(CX - (int)strlen(rl) * 6, STARTER_RAND_Y + STARTER_RAND_H / 2 - 8);
+    gfx->print(rl);
+  }
   gfx->flush();
 }
 
@@ -4597,6 +6493,7 @@ uint8_t uiCurrentScreen() {
   if (pet.hasLearnOffer()) return SCR_LEARN;
   if (gameOpen || sackOpen || spdOpen || memoOpen) return SCR_GAME;
   if (trainOpen) return SCR_TRAIN;
+  if (jukeOpen) return SCR_JUKEBOX;
   if (menuOpen) return SCR_MENU;
   return SCR_MAIN;
 }
@@ -4718,6 +6615,7 @@ static uint8_t *uiRimTarget(uint8_t *pages) {
     // same table, so the second page advertises itself with no new control.
     case SCR_CLOCK:   p = &clockPage;   n = CLOCK_PAGES; break;
     case SCR_HELP:    p = &helpPage;    n = FORK_HELP_PAGES; break;   // ANDROID FORK
+    case SCR_JUKEBOX: p = &jukePage;    n = JUKE_PAGES;  break;
     case SCR_MOVEPICK: {
       uint8_t all[MOVE_COUNT];
       uint8_t k = learnableList(all, sizeof(all));
@@ -5250,11 +7148,19 @@ void uiDrawTileDots() {
     char left[28], right[24];
     snprintf(left, sizeof(left), "< %s", T(S_PARTY));
     snprintf(right, sizeof(right), "%s >", T(S_EXPLORE));
+    const size_t lLen = strlen(left), rLen = strlen(right);
+    const int lMono = (int)lLen * 12, rMono = (int)rLen * 12;
+    const int lW = UiCanvas::measureUi(UIF_SMALL, (const uint8_t *)left, lLen);
+    const int rW = UiCanvas::measureUi(UIF_SMALL, (const uint8_t *)right, rLen);
+    const int gap = 16;
+    const int xLeft = CX - (lW + gap + rW) / 2;
+    const int xRight = xLeft + lW + gap;
     gfx->setTextColor(ink);
     gfx->setTextSize(2);
-    gfx->setCursor(tall ? 18 : CX - 8 - (int)strlen(left) * 12, navY);
+    // full height: the names out at the edges, where the swipe that reaches them starts
+    gfx->setCursor((tall ? 18 : xLeft) - (lMono - lW) / 2, navY);
     gfx->print(left);
-    gfx->setCursor(tall ? 466 - 18 - (int)strlen(right) * 12 : CX + 8, navY);
+    gfx->setCursor((tall ? 466 - 18 - rW : xRight) - (rMono - rW) / 2, navY);
     gfx->print(right);
   }
   for (int i = 0; i < TILE_COUNT; i++) {
@@ -5351,7 +7257,7 @@ void renderExplore() {
   const ExploreLayout L = exploreLayout();
   gNight = pet.sleeping || sceneNight();
   if (L.groundY >= 0) uiOrigin(L.groundY - HORIZON);   // full height: the world fills it
-  drawScene(pet.isEgg() ? 0 : DEX_TBL[pet.speciesId].biome, millis(), gNight);
+  drawScene(sceneBiome(), millis(), gNight);
   if (L.groundY >= 0) uiOrigin(0);
 
   gfx->fillRoundRect(L.titleX, L.titleY, L.titleW, L.titleH, 14, UI_BG_DAY);
@@ -8293,7 +10199,7 @@ void renderMainTall() {
 
   // the world, reaching both edges of the canvas
   uiOrigin(L.sceneOy);
-  drawScene(pet.isEgg() ? 0 : DEX_TBL[pet.speciesId].biome, millis(), gNight);
+  drawScene(sceneBiome(), millis(), gNight);
   drawForkVisitor();   // ANDROID FORK: behind everything but the world (fork.h section 13)
 
   // the lower panel: a sheet with rounded shoulders over the ground
@@ -8319,7 +10225,8 @@ void renderMainTall() {
       gfx->print(rar);
     }
     char reg[24];
-    snprintf(reg, sizeof(reg), T(S_POKEDEX_FMT), pet.registeredCount(), DEX_COUNT);
+    snprintf(reg, sizeof(reg), T(S_POKEDEX_FMT),
+             pet.dexCountIn(DEXV_COMPLETE, false, 1, DEX_COUNT), DEX_COUNT);
     gfx->setTextColor(inkColor());
     gfx->setTextSize(2);
     gfx->setCursor(CX - strlen(reg) * 6, 344);
@@ -8555,6 +10462,10 @@ void renderScreen() {
     renderTrain();
     return;
   }
+  if (jukeOpen) {
+    renderJukebox();
+    return;
+  }
   if (kbOpen) {
     renderKeyboard();
     return;
@@ -8608,7 +10519,7 @@ void renderScreen() {
   }
   // drawScene cubre los 466x466 completos: sin fillScreen(NEGRO) previo para
   // que un flush DMA solapado nunca capture negro a medias (anti-parpadeo)
-  drawScene(pet.isEgg() ? 0 : DEX_TBL[pet.speciesId].biome, millis(), gNight);
+  drawScene(sceneBiome(), millis(), gNight);
   drawForkVisitor();   // ANDROID FORK: fork.h section 13; nothing on the board
 
   if (pet.ceremony) {
@@ -8638,7 +10549,8 @@ void renderScreen() {
       gfx->print(rar);
     }
     char reg[24];
-    snprintf(reg, sizeof(reg), T(S_POKEDEX_FMT), pet.registeredCount(), DEX_COUNT);
+    snprintf(reg, sizeof(reg), T(S_POKEDEX_FMT),
+             pet.dexCountIn(DEXV_COMPLETE, false, 1, DEX_COUNT), DEX_COUNT);
     gfx->fillRect(0, 312, 466, 154, gNight ? UI_BG_NIGHT : UI_BG_DAY);
     gfx->setTextColor(inkColor());
     gfx->setTextSize(2);
@@ -8657,8 +10569,10 @@ void renderScreen() {
     snprintf(name, sizeof(name), T(S_NAME_FMT), pet.shiny ? "*" : "", base, pet.level());
     drawHeader(name, gNight ? UI_INK_NIGHT : d.accent, statusMsg());
     drawStreakBadge();
-    drawStepCount();
+    drawStepCount();   // ANDROID FORK: the phone's own step counter; nothing on the board
+    if (!forkFeatures()) drawStepPill();   // upstream's IMU counter: the board's
     drawPet();
+    drawEatFood();
     drawBath();
     drawForkScrub();   // ANDROID FORK: nothing on the board
     drawPoops();
@@ -9006,9 +10920,9 @@ void drawGameScene() {
     for (int y = 0; y < h; y += 8)
       gfx->fillRect(0, y, 466, 8, lerp565(top, bot, y, h));
     if (night)
-      for (auto &st : STARS) gfx->fillRect(st[0], gameY(st[1]), 4, 4, UI_WHITE);
-    uint8_t bio = pet.isEgg() ? 0 : DEX_TBL[pet.speciesId].biome;
-    uint16_t soil = BIOME_SOIL[bio < 6 ? bio : 0];
+      drawStars(millis(), top, bot, 225);   // the board's twinkling field, at the top
+    uint8_t bio = sceneBiome();
+    uint16_t soil = BIOME_SOIL[bio < BIOME_COUNT ? bio : 0];
     if (night) soil = lerp565(soil, C565(0x16, 0x1c, 0x30), 9, 16);
     gfx->fillRect(0, h, 466, gPanelH - h, soil);
     return;
@@ -9016,9 +10930,9 @@ void drawGameScene() {
   for (int y = 0; y < hor; y += 8)
     gfx->fillRect(0, y, 466, 8, lerp565(top, bot, y, hor));
   if (night)
-    for (auto &st : STARS) gfx->fillRect(st[0], st[1], 4, 4, UI_WHITE);
-  uint8_t bio = pet.isEgg() ? 0 : DEX_TBL[pet.speciesId].biome;
-  uint16_t soil = BIOME_SOIL[bio < 6 ? bio : 0];
+    drawStars(millis(), top, bot, 225);
+  uint8_t bio = sceneBiome();
+  uint16_t soil = BIOME_SOIL[bio < BIOME_COUNT ? bio : 0];
   if (night) soil = lerp565(soil, C565(0x16, 0x1c, 0x30), 9, 16);
   gfx->fillRect(0, hor, 466, 466 - hor, soil);
 }
@@ -9077,12 +10991,11 @@ void renderGame() {
     uint16_t fi = (millis() / fm) % mon.frames;
     const uint8_t *fr = mon.data + (uint32_t)fi * mon.w * mon.h;
     int px = (int)gamePetDrawX() - w / 2, py = gameY(394) - h;
-    for (int r = 0; r < mon.h; r++)
-      for (int c = 0; c < mon.w; c++) {
-        uint8_t idx = fr[r * mon.w + c];
-        if (idx == 0xFF) continue;
-        gfx->fillRect(px + c * s, py + r * s, s, s, mon.pal[idx]);
-      }
+    for (int r = 0; r < mon.h; r++) {
+      const uint8_t *row = fr + r * mon.w;
+      forRuns(mon.w, [&](int c) { return indexedKey(row[c], false); },
+              [&](int c0, int len, int k) { gfx->fillRect(px + c0 * s, py + r * s, len * s, s, mon.pal[k]); });
+    }
   }
 
   // anillo de impacto que se expande y desvanece (feedback suave del golpe)
@@ -9193,6 +11106,10 @@ void drawClockBtn(int x, int y, const char *l) {
 // The -/+ pair on a stepper row sits at its two ends, so the label and the bar
 // own the middle.
 #define SET_STEP_W 54
+#define SET_NAV_Y 372
+#define SET_NAV_H UI_TAP_MIN
+#define SET_NAV_BTN_W 54
+#define SET_NAV_GAP 8
 
 // One answer for where a settings row is, asked by the draw path, the tap path
 // and hit_test. Three copies of this arithmetic is how a control ends up
@@ -9205,8 +11122,25 @@ void setRowRect(int i, int *x, int *y, int *w, int *h) {
   if (w) *w = half * 2;
   if (h) *h = SET_ROW_H;
 }
+void setNavRect(int which, int *x, int *y, int *w, int *h) {
+  int half = uiSafeHalfWidthFor(SET_NAV_Y, SET_NAV_Y + SET_NAV_H) - 20;
+  if (which < 0) {
+    if (x) *x = CX - half;
+    if (w) *w = SET_NAV_BTN_W;
+  } else if (which > 0) {
+    if (x) *x = CX + half - SET_NAV_BTN_W;
+    if (w) *w = SET_NAV_BTN_W;
+  } else {
+    if (x) *x = CX - half + SET_NAV_BTN_W + SET_NAV_GAP;
+    if (w) *w = half * 2 - 2 * (SET_NAV_BTN_W + SET_NAV_GAP);
+  }
+  if (y) *y = SET_NAV_Y;
+  if (h) *h = SET_NAV_H;
+}
 int uiSettingsRowCenterY(int i) { return SET_ROW_Y(i) + SET_ROW_H / 2; }
 int uiSettingsRows() { return SET_ROWS; }
+int uiBrightMax() { return BRIGHT_LEVELS; }
+int uiBrightDefault() { return BRIGHT_DEFAULT; }
 
 // The training menu and quiz geometry, published for hit_test
 // so it holds them to the finger floor and the round bezel without keeping its own
@@ -9223,43 +11157,35 @@ int uiQuizOptH() { return QUIZ_OPT_H; }
 
 static const char *const LANG_CODES[LANG_COUNT] = { "ES", "EN", "FR", "DE", "IT", "PT", "NL" };
 
-// Page 0: the clock. Unchanged, minus the controls that moved to page 1.
+// Page 1: the clock.
 static void renderClockTime() {
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(3);
-  gfx->setCursor(CX - strlen(T(S_SET_TIME)) * 9, 44);
+  gfx->setCursor(CX - strlen(T(S_SET_TIME)) * 9, 30);
   gfx->print(T(S_SET_TIME));
 
   char t[8];
   snprintf(t, sizeof(t), "%02d:%02d", clockH, clockM);
   gfx->setTextSize(7);
-  gfx->setCursor(CX - 105, 108);
+  gfx->setCursor(CX - 105, 100);
   gfx->print(t);
 
-  drawClockBtn(104, 190, "-");  // hora -
-  drawClockBtn(170, 190, "+");  // hora +
-  drawClockBtn(252, 190, "-");  // min -
-  drawClockBtn(318, 190, "+");  // min +
+  drawClockBtn(104, 184, "-");  // hora -
+  drawClockBtn(170, 184, "+");  // hora +
+  drawClockBtn(252, 184, "-");  // min -
+  drawClockBtn(318, 184, "+");  // min +
   gfx->setTextSize(2);
   gfx->setTextColor(UI_INK_SOFT);
-  gfx->setCursor(120, 256);
+  gfx->setCursor(120, 250);
   gfx->print(T(S_HOUR));
-  gfx->setCursor(276, 256);
+  gfx->setCursor(276, 250);
   gfx->print(T(S_MIN));
 
-  gfx->fillRoundRect(133, 340, 200, 48, 14, UI_BAR_OK);
+  gfx->fillRoundRect(133, 310, 200, 48, 14, UI_BAR_OK);
   gfx->setTextColor(UI_BG_DAY);
   gfx->setTextSize(3);
-  gfx->setCursor(CX - 18, 352);
+  gfx->setCursor(CX - 18, 322);
   gfx->print("OK");
-
-  // The board's way out is a swipe; the phone has its back arrow.
-  if (gPanelRound) {
-    gfx->setTextColor(UI_INK_SOFT);
-    gfx->setTextSize(2);
-    gfx->setCursor(CX - strlen(T(S_CLOCK_CANCEL)) * 6, 410);
-    gfx->print(T(S_CLOCK_CANCEL));
-  }
 }
 
 // A stepper row: label, a level bar, and -/+ at the two ends. Volume and
@@ -9298,11 +11224,11 @@ static void drawStepperRow(int i, const char *fmt, uint8_t v, uint8_t vmax,
   if (v) gfx->fillRoundRect(mid + 12, ry + rh - 14, barW * v / vmax, 8, 3, barCol);
 }
 
-// Page 1: everything that takes effect the moment it is touched.
+// Page 0: everything that takes effect the moment it is touched (opens first).
 static void renderClockOptions() {
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(3);
-  gfx->setCursor(CX - strlen(T(S_SETTINGS)) * 9, 44);
+  gfx->setCursor(CX - strlen(T(S_SETTINGS)) * 9, 30);
   gfx->print(T(S_SETTINGS));
 
   int rx, ry, rw, rh;
@@ -9361,29 +11287,179 @@ static void renderClockOptions() {
       gfx->print(wl);
     }
   }
-  // reset: drawn as the destructive thing it is, and it only ever OPENS the
-  // confirm -- see clockTap()
+  // steps: a full-width switch alongside Sound and Brightness
   {
-    setRowRect(SET_RESET, &rx, &ry, &rw, &rh);
-    gfx->fillRoundRect(rx, ry, rw, rh, 10, UI_TRACK);
-    gfx->drawRoundRect(rx, ry, rw, rh, 10, UI_BAR_BAD);
+    setRowRect(SET_STEPS, &rx, &ry, &rw, &rh);
+    const char *sl = T(gStepCounterEnabled ? S_STEP_ON : S_STEP_OFF);
+    gfx->fillRoundRect(rx, ry, rw, rh, 10, gStepCounterEnabled ? UI_BAR_OK : UI_WHITE);
+    gfx->drawRoundRect(rx, ry, rw, rh, 10, UI_INK);
+    gfx->setTextColor(gStepCounterEnabled ? UI_BG_DAY : UI_INK);
+    gfx->setTextSize(2);
+    gfx->setCursor(CX - (int)strlen(sl) * 6, ry + rh / 2 - 8);
+    gfx->print(sl);
+  }
+}
+
+// ---------- page 3: GAME ----------------------------------------------------
+// The settings that change how a life runs: real minutes per level (1..60),
+// farewell level (50..100), whether eggs prefer unfinished lines, and RESET GAME
+// (tucked onto page 3 so the destructive wipe is two page turns away). Each
+// numeric value sits between four buttons (-10, -1, +1, +10) that stop at the
+// ends rather than wrapping, with a "ONE LIFE" duration readout underneath.
+#define GAME_ROW_H 44
+#define GAME_BTN_W 48
+#define GAME_BTN_GAP 4
+#define GAME_HALF 170          // the row spans CX - 170 .. CX + 170
+#define GAME_LBL_Y(r) (80 + (r) * 74)
+#define GAME_ROW_Y(r) (GAME_LBL_Y(r) + 20)
+#define GAME_LIFE_Y 226
+#define GAME_EGG_Y 252
+#define GAME_EGG_H UI_TAP_MIN
+#define GAME_RESET_Y 308
+#define GAME_RESET_H UI_TAP_MIN
+
+void setStepCounter(bool on) {
+  stepCounterSet(on);
+  imuSetEnabled(on);
+}
+
+static void gameToggleRect(int y, int h, int *rx, int *rw) {
+  int half = uiSafeHalfWidthFor(y, y + h) - 18;
+  *rx = CX - half;
+  *rw = half * 2;
+}
+
+int gameStepAt(int r, int16_t x, int16_t y) {
+  if (y < GAME_ROW_Y(r) || y > GAME_ROW_Y(r) + GAME_ROW_H) return 0;
+  const int l0 = CX - GAME_HALF, l1 = l0 + GAME_BTN_W + GAME_BTN_GAP;
+  const int r1 = CX + GAME_HALF - GAME_BTN_W, r0 = r1 - GAME_BTN_W - GAME_BTN_GAP;
+  if (x >= l0 && x < l0 + GAME_BTN_W) return -10;
+  if (x >= l1 && x < l1 + GAME_BTN_W) return -1;
+  if (x >= r0 && x < r0 + GAME_BTN_W) return 1;
+  if (x >= r1 && x < r1 + GAME_BTN_W) return 10;
+  return 0;
+}
+int uiGameRowY(int r) { return GAME_ROW_Y(r) + GAME_ROW_H / 2; }
+int uiGameEggY() { return GAME_EGG_Y + GAME_EGG_H / 2; }
+int uiGameResetY() { return GAME_RESET_Y + GAME_RESET_H / 2; }
+bool gameEggAt(int16_t x, int16_t y) {
+  int rx, rw;
+  gameToggleRect(GAME_EGG_Y, GAME_EGG_H, &rx, &rw);
+  return y >= GAME_EGG_Y && y <= GAME_EGG_Y + GAME_EGG_H && x >= rx && x <= rx + rw;
+}
+bool gameResetAt(int16_t x, int16_t y) {
+  int rx, rw;
+  gameToggleRect(GAME_RESET_Y, GAME_RESET_H, &rx, &rw);
+  return y >= GAME_RESET_Y && y <= GAME_RESET_Y + GAME_RESET_H && x >= rx && x <= rx + rw;
+}
+int uiGameBtnX(int step) {
+  const int l0 = CX - GAME_HALF, l1 = l0 + GAME_BTN_W + GAME_BTN_GAP;
+  const int r1 = CX + GAME_HALF - GAME_BTN_W, r0 = r1 - GAME_BTN_W - GAME_BTN_GAP;
+  const int x = step == -10 ? l0 : step == -1 ? l1 : step == 1 ? r0 : r1;
+  return x + GAME_BTN_W / 2;
+}
+
+static void drawGameRow(int r, const char *label, int v, int lo, int hi) {
+  gfx->setTextColor(UI_INK);
+  gfx->setTextSize(2);
+  gfx->setCursor(CX - (int)strlen(label) * 6, GAME_LBL_Y(r));
+  gfx->print(label);
+  const int y = GAME_ROW_Y(r);
+  static const int steps[4] = { -10, -1, 1, 10 };
+  static const char *const glyph[4] = { "<<", "<", ">", ">>" };
+  for (int k = 0; k < 4; k++) {
+    const int bx = uiGameBtnX(steps[k]) - GAME_BTN_W / 2;
+    const bool live = steps[k] < 0 ? v > lo : v < hi;
+    gfx->fillRoundRect(bx, y, GAME_BTN_W, GAME_ROW_H, 10, live ? UI_WHITE : UI_TRACK);
+    gfx->drawRoundRect(bx, y, GAME_BTN_W, GAME_ROW_H, 10, UI_INK);
+    gfx->setTextColor(live ? UI_INK : 0x8410);
+    gfx->setTextSize(2);
+    gfx->setCursor(bx + GAME_BTN_W / 2 - (int)strlen(glyph[k]) * 6, y + GAME_ROW_H / 2 - 8);
+    gfx->print(glyph[k]);
+  }
+  char val[8];
+  snprintf(val, sizeof(val), "%d", v);
+  gfx->setTextColor(UI_INK);
+  gfx->setTextSize(3);
+  gfx->setCursor(CX - (int)strlen(val) * 9, y + GAME_ROW_H / 2 - 11);
+  gfx->print(val);
+}
+
+// "2 d 11 h", "5 h 40 min", "49 min": a life from hatching to the farewell.
+void lifeSpanText(char *out, size_t cap) {
+  const uint32_t mins = (uint32_t)(gFarewellLevel - 1) * gLevelMins;
+  const uint32_t d = mins / 1440, h = (mins % 1440) / 60, m = mins % 60;
+  if (d) snprintf(out, cap, "%lu d %lu h", (unsigned long)d, (unsigned long)h);
+  else if (h) snprintf(out, cap, "%lu h %lu min", (unsigned long)h, (unsigned long)m);
+  else snprintf(out, cap, "%lu min", (unsigned long)m);
+}
+
+void renderGameOptions() {
+  gfx->setTextColor(UI_INK);
+  gfx->setTextSize(3);
+  gfx->setCursor(CX - (int)strlen(T(S_GAME_TITLE)) * 9, 30);
+  gfx->print(T(S_GAME_TITLE));
+  drawGameRow(0, T(S_LEVEL_SPEED_FMT), gLevelMins, LEVEL_SPEED_MIN, LEVEL_SPEED_MAX);
+  drawGameRow(1, T(S_FAREWELL_LVL), gFarewellLevel, FAREWELL_LVL_MIN, FAREWELL_LVL_MAX);
+  char span[24], life[40];
+  lifeSpanText(span, sizeof(span));
+  snprintf(life, sizeof(life), T(S_LIFE_FMT), span);
+  gfx->setTextColor(UI_INK_SOFT);
+  gfx->setTextSize(2);
+  gfx->setCursor(CX - (int)strlen(life) * 6, GAME_LIFE_Y);
+  gfx->print(life);
+
+  // Eggs toggle pill
+  {
+    int rx, rw;
+    gameToggleRect(GAME_EGG_Y, GAME_EGG_H, &rx, &rw);
+    const char *lbl = T(S_EGG_NEW);
+    const char *yn = T(gEggPreferNew ? S_YES : S_NO);
+    gfx->fillRoundRect(rx, GAME_EGG_Y, rw, GAME_EGG_H, 10, gEggPreferNew ? UI_BAR_OK : UI_WHITE);
+    gfx->drawRoundRect(rx, GAME_EGG_Y, rw, GAME_EGG_H, 10, UI_INK);
+    gfx->setTextColor(gEggPreferNew ? UI_BG_DAY : UI_INK);
+    gfx->setTextSize(2);
+    const int ty = GAME_EGG_Y + GAME_EGG_H / 2 - 8;
+    const int lw = (int)strlen(lbl) * 12, yw = (int)strlen(yn) * 12;
+    if (lw + yw + 36 <= rw) {
+      gfx->setCursor(rx + 14, ty);
+      gfx->print(lbl);
+      gfx->setCursor(rx + rw - 14 - yw, ty);
+      gfx->print(yn);
+    } else {
+      char comb[48];
+      snprintf(comb, sizeof(comb), "%s %s", lbl, yn);
+      gfx->setCursor(CX - (int)strlen(comb) * 6, ty);
+      gfx->print(comb);
+    }
+  }
+
+  // Reset game: drawn as the destructive thing it is, and it only ever OPENS
+  // the confirm -- see gameOptionsTap() / clockTap()
+  {
+    int rx, rw;
+    gameToggleRect(GAME_RESET_Y, GAME_RESET_H, &rx, &rw);
+    gfx->fillRoundRect(rx, GAME_RESET_Y, rw, GAME_RESET_H, 10, UI_TRACK);
+    gfx->drawRoundRect(rx, GAME_RESET_Y, rw, GAME_RESET_H, 10, UI_BAR_BAD);
     gfx->setTextColor(UI_BAR_BAD);
     gfx->setTextSize(2);
-    gfx->setCursor(CX - (int)strlen(T(S_RESET)) * 6, ry + rh / 2 - 8);
+    gfx->setCursor(CX - (int)strlen(T(S_RESET)) * 6, GAME_RESET_Y + GAME_RESET_H / 2 - 8);
     gfx->print(T(S_RESET));
   }
 }
 
-// Settings at full height: BOTH pages, the clock above the options, drawn by
-// their own board code at two origins -- so there is nothing to page, and each
-// page's tap rule runs unchanged on coordinates shifted back into its square.
-// A tap at or below the split belongs to the options.
-#define CLOCK_TALL_GAP 420   // the options page's origin, below the clock's
+// Settings at full height: upstream's three pages (options, clock, game) laid
+// one under another in the stacked column (uiStackColumn()), each drawn and
+// tapped by its own board code in its own square -- so there is nothing to
+// page. The phone's own controls are a fourth item under them (PHONE_ITEM).
+#define SET_PHONE_ITEM CLOCK_PAGES
+// The origins the clock and options pages are drawn at right now, for the
+// tests: what a page's own coordinate needs added to aim at it. `split` is
+// the game page's.
 void uiClockTallOy(int *oyTime, int *oyOpts, int *split) {
-  const int oyT = gInsetTop - 24;   // the clock's title (y 44) lands below the cutout
-  if (oyTime) *oyTime = oyT;
-  if (oyOpts) *oyOpts = oyT + CLOCK_TALL_GAP;
-  if (split) *split = oyT + CLOCK_TALL_GAP + 30;   // between the cancel hint and the options title
+  if (oyTime) *oyTime = uiStackPageOy(1);
+  if (oyOpts) *oyOpts = uiStackPageOy(0);
+  if (split) *split = uiStackPageOy(2);
 }
 
 // ---------------------------------------------------------------------------
@@ -9397,27 +11473,45 @@ void (*gHostSaveBackup)() = nullptr;
 void (*gHostSaveRestore)() = nullptr;
 
 #define SAVE_BTN_GAP 20
+// Whether the column has the phone's item at all: only with a host.
+static bool setPhoneItem() { return gHostSaveBackup && gHostSaveRestore && uiTallFor(SCR_CLOCK); }
 
-// ANDROID FORK: the charging row under RESET GAME at full height, with the
-// backup buttons moving down below it: the self-care switch (fork.h section 10)
-// on its left half, the standby clock's (section 11) on its right. False with
-// the switch off, on a square screen, or when it would squeeze the backup
-// buttons under the finger floor -- the backup matters more. The one answer for
-// the drawing, clockTap() and the tests; uiChargeRowRect() is the whole row.
-static bool uiChargeRowRect(int *x, int *y, int *w, int *h) {
-  if (!forkFeatures() || !gHostSaveBackup || !uiTallFor(SCR_CLOCK)) return false;
-  int oyO;
-  uiClockTallOy(nullptr, &oyO, nullptr);
-  int rx, ry, rw, rh;
-  setRowRect(SET_RESET, &rx, &ry, &rw, &rh);
-  const int top = oyO + ry + rh + SAVE_BTN_GAP;
-  const int bot = gPanelH - gInsetBot - 40 - SAVE_BTN_GAP;
-  if (bot - (top + rh + SAVE_BTN_GAP) < UI_TAP_MIN) return false;
-  if (x) *x = rx;
-  if (y) *y = top;
-  if (w) *w = rw;
-  if (h) *h = rh;
+// The phone's item, in its OWN coordinates (as a page's are): the charging row
+// (ANDROID FORK: the self-care switch, fork.h section 10, on its left half and
+// the standby clock's, section 11, on its right), then BACK UP and RESTORE a
+// finger tall, then the version line. The public rects below add the item's
+// origin; the drawing works in these.
+#define SET_PHONE_X 24
+#define SET_PHONE_W (466 - 2 * SET_PHONE_X - RIM_EDGE_W)
+#define SET_PHONE_TOP 24
+static bool chargeRowLocal(int *x, int *y, int *w, int *h) {
+  if (!forkFeatures() || !setPhoneItem()) return false;
+  *x = SET_PHONE_X; *y = SET_PHONE_TOP; *w = SET_PHONE_W; *h = SET_ROW_H;
   return true;
+}
+static bool saveBtnLocal(int i, int *x, int *y, int *w, int *h) {
+  if (!setPhoneItem()) return false;
+  int top = SET_PHONE_TOP;
+  int cx, cy, cw, ch;
+  if (chargeRowLocal(&cx, &cy, &cw, &ch)) top = cy + ch + SAVE_BTN_GAP;
+  const int bw = (SET_PHONE_W - SAVE_BTN_GAP) / 2;
+  *x = i ? SET_PHONE_X + SET_PHONE_W - bw : SET_PHONE_X;
+  *y = top; *w = bw; *h = UI_TAP_FINGER;
+  return true;
+}
+// A local rect moved to where the column draws the item now.
+static bool phoneRectOut(bool ok, int lx, int ly, int lw, int lh, int *x, int *y, int *w, int *h) {
+  if (!ok) return false;
+  if (x) *x = lx;
+  if (y) *y = ly + uiStackPageOy(SET_PHONE_ITEM);
+  if (w) *w = lw;
+  if (h) *h = lh;
+  return true;
+}
+static bool uiChargeRowRect(int *x, int *y, int *w, int *h) {
+  int lx, ly, lw, lh;
+  const bool ok = chargeRowLocal(&lx, &ly, &lw, &lh);
+  return phoneRectOut(ok, lx, ly, lw, lh, x, y, w, h);
 }
 bool uiSelfCareRect(int *x, int *y, int *w, int *h) {
   int rx, ry, rw, rh;
@@ -9438,36 +11532,19 @@ bool uiStandbyRect(int *x, int *y, int *w, int *h) {
   if (h) *h = rh;
   return true;
 }
-
-// BACK UP (0) and RESTORE (1), side by side under RESET GAME at full height,
-// as tall as a finger wants and never under the floor. False when there is no
-// host, the screen is square, or the canvas is too short to fit them. The one
-// answer for the drawing, clockTap() and tall_test.
+// BACK UP (0) and RESTORE (1), side by side, a finger tall. False when there
+// is no host or the screen is square. The one answer for the drawing,
+// clockTap() and tall_test.
 bool uiSaveBtnRect(int i, int *x, int *y, int *w, int *h) {
-  if (!gHostSaveBackup || !gHostSaveRestore || !uiTallFor(SCR_CLOCK)) return false;
-  int oyO;
-  uiClockTallOy(nullptr, &oyO, nullptr);
-  int rx, ry, rw, rh;
-  setRowRect(SET_RESET, &rx, &ry, &rw, &rh);
-  int top = oyO + ry + rh + SAVE_BTN_GAP;
-  int sy, sh;   // ANDROID FORK: below the charging row, when it is there
-  if (uiChargeRowRect(nullptr, &sy, nullptr, &sh)) top = sy + sh + SAVE_BTN_GAP;
-  const int bot = gPanelH - gInsetBot - 40 - SAVE_BTN_GAP;   // the version line
-  int bh = bot - top;
-  if (bh > UI_TAP_FINGER) bh = UI_TAP_FINGER;
-  if (bh < UI_TAP_MIN) return false;
-  const int bw = (rw - SAVE_BTN_GAP) / 2;
-  if (x) *x = i ? rx + rw - bw : rx;
-  if (y) *y = top;
-  if (w) *w = bw;
-  if (h) *h = bh;
-  return true;
+  int lx, ly, lw, lh;
+  const bool ok = saveBtnLocal(i, &lx, &ly, &lw, &lh);
+  return phoneRectOut(ok, lx, ly, lw, lh, x, y, w, h);
 }
 
 static void drawSaveButtons() {
   for (int i = 0; i < 2; i++) {
     int x, y, w, h;
-    if (!uiSaveBtnRect(i, &x, &y, &w, &h)) return;
+    if (!saveBtnLocal(i, &x, &y, &w, &h)) return;
     gfx->fillRoundRect(x, y, w, h, 12, UI_WHITE);
     gfx->drawRoundRect(x, y, w, h, 12, UI_INK);
     const char *l = T(i ? S_SAVE_RESTORE : S_SAVE_BACKUP);
@@ -9491,39 +11568,104 @@ static void drawChargeSwitch(int x, int y, int w, int h, bool on, const char *l)
 }
 static void drawSelfCareSwitch() {
   int x, y, w, h;
-  if (!uiChargeRowRect(&x, &y, &w, &h)) return;
+  if (!chargeRowLocal(&x, &y, &w, &h)) return;
   // what both halves are about, in the gap above them
   const char *cap = FT(FS_ON_CHARGE);
   gfx->setTextColor(UI_INK_SOFT);
   gfx->setTextSize(1);
   gfx->setCursor(CX - (int)strlen(cap) * 3, y - 13);
   gfx->print(cap);
-  uiSelfCareRect(&x, &y, &w, &h);
+  const int half = (w - UI_SPLIT_GAP) / 2;
   const bool care = forkSelfCareOn();
-  drawChargeSwitch(x, y, w, h, care, FT(care ? FS_SELFCARE_SHORT_ON : FS_SELFCARE_SHORT_OFF));
-  uiStandbyRect(&x, &y, &w, &h);
+  drawChargeSwitch(x, y, half, h, care, FT(care ? FS_SELFCARE_SHORT_ON : FS_SELFCARE_SHORT_OFF));
   const bool clock = forkStandbyOn();
-  drawChargeSwitch(x, y, w, h, clock, FT(clock ? FS_STANDBY_ON : FS_STANDBY_OFF));
+  drawChargeSwitch(x + w - half, y, half, h, clock, FT(clock ? FS_STANDBY_ON : FS_STANDBY_OFF));
+}
+// The phone's item in the settings column: its own coordinates, like a page.
+void renderSetPhoneItem() {
+  drawSelfCareSwitch();   // ANDROID FORK: nothing without the switch
+  drawSaveButtons();
+  int x, y, w, h;
+  if (!saveBtnLocal(0, &x, &y, &w, &h)) return;
+  char ver[20];   // the firmware version, discreet, last
+  snprintf(ver, sizeof(ver), "TamaPoke v%s", FW_VERSION);
+  gfx->setTextColor(UI_INK_SOFT);
+  gfx->setTextSize(1);
+  gfx->setCursor(CX - (int)strlen(ver) * 3, y + h + 30);
+  gfx->print(ver);
+}
+
+void gameOptionsTap(int16_t x, int16_t y) {
+  if (gameEggAt(x, y)) {
+    eggPreferNewSet(!gEggPreferNew);
+    sfxPlay(SFX_TAP);
+    return;
+  }
+  if (gameResetAt(x, y)) {                       // ASKS. Always.
+    resetConfirm = true;
+    sfxPlay(SFX_DENY);
+    return;
+  }
+  for (int r = 0; r < 2; r++) {
+    const int step = gameStepAt(r, x, y);
+    if (!step) continue;
+    if (r == 0) {
+      const uint8_t before = gLevelMins;
+      levelSpeedSet((int)gLevelMins + step);
+      sfxPlay(gLevelMins != before ? SFX_TAP : SFX_DENY);
+    } else {
+      const uint8_t before = gFarewellLevel;
+      farewellLevelSet((int)gFarewellLevel + step);
+      sfxPlay(gFarewellLevel != before ? SFX_TAP : SFX_DENY);
+    }
+    return;
+  }
 }
 
 void renderClock() {
-  uiPanelBg();
-  const bool tall = uiTallFor(SCR_CLOCK);
-  if (tall) {
-    int oyT, oyO, split;
-    uiClockTallOy(&oyT, &oyO, &split);
-    uiOrigin(oyT);
-    renderClockTime();
-    uiOrigin(oyO);
-    renderClockOptions();
-    uiOrigin(0);
-    gfx->drawFastHLine(40, split - 8, 466 - 80, UI_TRACK);
-    drawSaveButtons();
-    drawSelfCareSwitch();   // ANDROID FORK: nothing on the board
-  } else if (clockPage == 0) {
-    renderClockTime();
-  } else {
-    renderClockOptions();
+  // ANDROID FORK: at full height the three pages, and the phone's own block
+  // under them, are one scrolling column (stackItemDraw()).
+  if (uiStackColumn()) { renderStackColumn(); return; }
+  gfx->fillScreen(RGB565_BLACK);
+  gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+  if (clockPage == 0) renderClockOptions();
+  else if (clockPage == 1) renderClockTime();
+  else renderGameOptions();
+
+  // page indicator (and battery readout on Audio & Display) under the title
+  {
+    char sub[28];
+    int pc = (clockPage == 0) ? batPercent() : -1;
+    if (clockPage == 0 && pc >= 0)
+      snprintf(sub, sizeof(sub), "%u/%u  %s %d%%", (unsigned)(clockPage + 1),
+               (unsigned)CLOCK_PAGES, batCharging() ? "CHG" : "BAT", pc);
+    else
+      snprintf(sub, sizeof(sub), "%u/%u", (unsigned)(clockPage + 1),
+               (unsigned)CLOCK_PAGES);
+    gfx->setTextColor(UI_INK_SOFT);
+    gfx->setTextSize(2);
+    gfx->setCursor(CX - (int)strlen(sub) * 6, 60);
+    gfx->print(sub);
+  }
+
+  // shared footer navigation bar: <  CLOSE  >
+  for (int which = -1; which <= 1; which++) {
+    int nx, ny, nw, nh;
+    setNavRect(which, &nx, &ny, &nw, &nh);
+    const bool live = (which == 0) || (which < 0 ? clockPage > 0 : clockPage + 1 < CLOCK_PAGES);
+    gfx->fillRoundRect(nx, ny, nw, nh, 10, live ? UI_WHITE : UI_TRACK);
+    gfx->drawRoundRect(nx, ny, nw, nh, 10, UI_INK);
+    gfx->setTextColor(live ? UI_INK : 0x8410);
+    if (which == 0) {
+      const char *bl = T(S_CLOSE);
+      gfx->setTextSize(2);
+      gfx->setCursor(nx + (nw - (int)strlen(bl) * 12) / 2, ny + nh / 2 - 8);
+      gfx->print(bl);
+    } else {
+      gfx->setTextSize(3);
+      gfx->setCursor(nx + nw / 2 - 9, ny + nh / 2 - 11);
+      gfx->print(which < 0 ? "<" : ">");
+    }
   }
 
   // version del firmware (discreta, abajo del todo)
@@ -9531,21 +11673,16 @@ void renderClock() {
   snprintf(ver, sizeof(ver), "TamaPoke v%s", FW_VERSION);
   gfx->setTextColor(UI_INK_SOFT);
   gfx->setTextSize(1);
-  gfx->setCursor(CX - (int)strlen(ver) * 3, tall ? gPanelH - gInsetBot - 40 : 436);
+  gfx->setCursor(CX - (int)strlen(ver) * 3, 436);
   gfx->print(ver);
-  // the arc scrollbar and the tile dots, so the second page advertises itself
+  // the arc scrollbar and the tile dots, so the other pages advertise themselves
   uiChrome();
   // Drawn LAST and over everything, because it is modal: while it is up nothing
   // else on the screen responds (clockTap checks it first). At full height it
   // sits in the middle, as the board's square would.
-  if (resetConfirm) {
-    if (tall) {
-      drawResetTall();
-    } else {
-      drawConfirmPanel(T(S_RESET_Q), T(S_RESET_COST), nullptr, UI_BAR_BAD,
-                       T(S_RESET), UI_BAR_BAD, UI_WHITE, T(S_NO), UI_BAR_OK, UI_WHITE);
-    }
-  }
+  if (resetConfirm)
+    drawConfirmPanel(T(S_RESET_Q), T(S_RESET_COST), nullptr, UI_BAR_BAD,
+                     T(S_RESET), UI_BAR_BAD, UI_WHITE, T(S_NO), UI_BAR_OK, UI_WHITE);
   gfx->flush();
 }
 
@@ -9580,12 +11717,12 @@ void clockTap(int16_t x, int16_t y) {
   // Which page answers: the one on the panel, or at full height the one under
   // the finger, with y moved back into that page's own square.
   uint8_t page = clockPage;
-  if (uiTallFor(SCR_CLOCK)) {
-    int oyT, oyO, split;
-    uiClockTallOy(&oyT, &oyO, &split);
-    if (resetConfirm) {}   // the phone's dialog answers in canvas coordinates
-    else if (y >= split) { page = 1; y -= oyO; }
-    else { page = 0; y -= oyT; }
+  if (uiStackColumn() && !resetConfirm) {   // the phone's dialog answers in canvas coordinates
+    int ly;
+    const int hit = uiStackLocate(y, &ly);
+    if (hit < 0 || hit >= CLOCK_PAGES) return;   // a gap, or the phone's item (handled above)
+    page = (uint8_t)hit;
+    y = ly;
   }
   // MODAL FIRST. The confirm covers the rows underneath it, and its NO button
   // sits over the reset row -- so with the rows tested first, declining the wipe
@@ -9629,7 +11766,27 @@ void clockTap(int16_t x, int16_t y) {
     return;      // anything else while it is up does nothing at all
   }
 
-  if (page != 0) {
+  // the board's footer, <  CLOSE  >; the phone's column has no pages to step
+  for (int which = -1; which <= 1 && !uiStackColumn(); which++) {
+    int nx, ny, nw, nh;
+    setNavRect(which, &nx, &ny, &nw, &nh);
+    if (x >= nx && x <= nx + nw && y >= ny && y <= ny + nh) {
+      if (which < 0) {
+        if (clockPage > 0) { clockPage--; sfxPlay(SFX_TAP); }
+        else sfxPlay(SFX_DENY);
+      } else if (which > 0) {
+        if (clockPage + 1 < CLOCK_PAGES) { clockPage++; sfxPlay(SFX_TAP); }
+        else sfxPlay(SFX_DENY);
+      } else {
+        clockOpen = false;
+        sfxPlay(SFX_TAP);
+      }
+      return;
+    }
+  }
+
+  if (page == 2) { gameOptionsTap(x, y); return; }
+  if (page == 0) {
     for (int i = 0; i < SET_ROWS; i++) {
       int rx, ry, rw, rh;
       setRowRect(i, &rx, &ry, &rw, &rh);
@@ -9649,7 +11806,25 @@ void clockTap(int16_t x, int16_t y) {
       if (i == SET_VOL || i == SET_BRIGHT) {
         const bool minus = (x < rx + SET_STEP_W);
         const bool plus = (x > rx + rw - SET_STEP_W);
-        if (!minus && !plus) return;             // the middle is a readout
+        if (!minus && !plus) {
+          const int barX0 = rx + SET_STEP_W + 12;
+          const int barW = rw - SET_STEP_W * 2 - 24;
+          int rel = x - barX0;
+          if (rel < 0) rel = 0;
+          if (rel > barW) rel = barW;
+          if (i == SET_VOL) {
+            uint8_t v = (uint8_t)((rel * 10 + barW / 2) / barW);
+            if (v > 10) v = 10;
+            audioSetVolume(v);
+            sfxPlay(SFX_TAP);
+          } else {
+            uint8_t lv = (uint8_t)(1 + (rel * (BRIGHT_LEVELS - 1) + barW / 2) / barW);
+            if (lv > BRIGHT_LEVELS) lv = BRIGHT_LEVELS;
+            brightSetLevel(lv);
+            sfxPlay(SFX_TAP);
+          }
+          return;
+        }
         if (i == SET_VOL) {
           uint8_t v = audioVolume();
           if (plus && v < 10) audioSetVolume(v + 1);
@@ -9675,23 +11850,23 @@ void clockTap(int16_t x, int16_t y) {
         sfxPlay(SFX_TAP);
         return;
       }
-      if (i == SET_RESET) {                      // ASKS. Always.
-        resetConfirm = true;
-        sfxPlay(SFX_DENY);
+      if (i == SET_STEPS) {
+        setStepCounter(!gStepCounterEnabled);
+        sfxPlay(SFX_TAP);
         return;
       }
     }
     return;
   }
 
-  if (y >= 190 && y <= 248) {  // fila de botones +/-
+  if (y >= 184 && y <= 242) {  // fila de botones +/-
     if (x >= 104 && x < 162) clockH = (clockH + 23) % 24;
     else if (x >= 170 && x < 228) clockH = (clockH + 1) % 24;
     else if (x >= 252 && x < 310) clockM = (clockM + 59) % 60;
     else if (x >= 318 && x < 376) clockM = (clockM + 1) % 60;
     return;
   }
-  if (y >= 340 && y <= 388 && x >= 133 && x <= 333) { applyClock(); return; }
+  if (y >= 310 && y <= 358 && x >= 133 && x <= 333) { applyClock(); return; }
 }
 
 // llama + numero de racha arriba a la izquierda
@@ -9726,6 +11901,42 @@ void drawStreakBadge() {
   gfx->print(s);
 }
 
+// Compact daily step counter pill centered below statusMsg(). Hidden whenever
+// the player turns the step counter off in Settings -> GAME.
+void drawStepPill() {
+  if (!gStepCounterEnabled) return;
+  const int w = 132, h = 24;
+  const int x = CX - w / 2, y = 114;
+  const uint32_t steps = pet.stepsToday();
+  const uint16_t ink = inkColor();
+  gfx->fillRoundRect(x, y, w, h, 10, gNight ? C565(0x1c, 0x26, 0x44) : UI_WHITE);
+  gfx->drawRoundRect(x, y, w, h, 10, ink);
+
+  // Two small staggered footprints on the left of the pill
+  for (int f = 0; f < 2; f++) {
+    int fx = x + 10 + f * 6;
+    int fy = y + (f ? 7 : 4);
+    gfx->fillRoundRect(fx, fy, 4, 6, 1, ink);
+    gfx->fillRect(fx + 1, fy + 7, 2, 2, ink);
+  }
+
+  char buf[8];
+  snprintf(buf, sizeof(buf), "%lu", (unsigned long)steps);
+  const int tw = (int)strlen(buf) * 12;
+  const int areaX = x + 28, areaW = w - 36;
+  gfx->setTextColor(ink);
+  gfx->setTextSize(2);
+  gfx->setCursor(areaX + (areaW - tw) / 2, y + 3);
+  gfx->print(buf);
+
+  const int barX = x + 10, barY = y + h - 5, barW = w - 20;
+  gfx->fillRoundRect(barX, barY, barW, 3, 1, UI_TRACK);
+  const uint32_t capped = steps > STEP_GOAL ? STEP_GOAL : steps;
+  int fillW = (int)(capped * (uint32_t)barW / STEP_GOAL);
+  if (fillW > 0)
+    gfx->fillRoundRect(barX, barY, fillW, 3, 1, steps >= STEP_GOAL ? UI_BAR_WARN : UI_BAR_OK);
+}
+
 // banner temporal: medalla nueva o hito de racha
 void drawCelebration() {
   const char *l1 = nullptr, *l2 = nullptr;
@@ -9741,7 +11952,7 @@ void drawCelebration() {
   } else {
     forkBanner(&l1, &l2);   // ANDROID FORK: a step milestone or rank; never on the board
   }
-  if (!l1) return;
+  if (!l1 || !l2) return;
   gfx->fillRoundRect(73, 150, 320, 96, 16, UI_BAR_WARN);
   gfx->drawRoundRect(73, 150, 320, 96, 16, UI_INK);
   gfx->setTextColor(UI_INK);
@@ -9811,7 +12022,7 @@ void renderCardProfile() {
                                           : T(S_BERRY_GREEN);
   char info[40];
   snprintf(info, sizeof(info), T(S_INFO_FMT), berry,
-           (unsigned long)(pet.ageMinutes / 1440));
+           (unsigned long)(pet.realAgeMin / 1440));   // REAL days, at any speed
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(2);
   gfx->setCursor(CX - strlen(info) * 6, 296);
@@ -10039,27 +12250,21 @@ void renderMovePick() {
     drawMoveRowAt(rx, ry, rw, rh, all[idx], all[idx] == pickTargetMoves()[movePickSlot],
                   pickTargetDex(), tall);
   }
-  if (tall) {
-    // a page NUMBER, as the bag and the Pokedex use on a tall canvas
-    if (pages > 1) {
-      char pg[12];
-      snprintf(pg, sizeof(pg), "%u/%u", movePickPage + 1, pages);
-      gfx->setTextColor(UI_INK);
-      gfx->setTextSize(2);
-      gfx->setCursor(CX - (int)strlen(pg) * 6, TL.pageY);
-      gfx->print(pg);
-    }
-  } else {
-    for (uint8_t i = 0; i < pages && pages > 1; i++) {
-      if (i == movePickPage) gfx->fillCircle(CX - (pages - 1) * 13 + i * 26, 380, 5, UI_INK);
-      else gfx->drawCircle(CX - (pages - 1) * 13 + i * 26, 380, 4, UI_INK);
-    }
+  if (tall && pages > 1) {
+    // a page NUMBER, as the bag and the Pokedex use on a tall canvas; the
+    // board's pages show on its rim scrollbar (uiChrome())
+    char pg[12];
+    snprintf(pg, sizeof(pg), "%u/%u", movePickPage + 1, pages);
+    gfx->setTextColor(UI_INK);
+    gfx->setTextSize(2);
+    gfx->setCursor(CX - (int)strlen(pg) * 6, TL.pageY);
+    gfx->print(pg);
   }
   gfx->setTextColor(UI_INK_SOFT);
   gfx->setTextSize(2);
   gfx->setCursor(CX - strlen(T(S_BACK)) * 6, tall ? TL.backY : 402);
   if (gPanelRound) gfx->print(T(S_BACK));   // the phone has its back arrow
-  if (tall) uiChrome();   // the straight scrollbar by the edge strip
+  uiChrome();   // the rim scrollbar; at full height the straight one by the edge strip
   gfx->flush();
 }
 
@@ -10092,11 +12297,6 @@ void renderEvoPick() {
     gfx->setCursor(CX - (int)strlen(entry.name) * 6, y + (h - 16) / 2);
     gfx->print(entry.name);
     if (!pet.isRegistered(options[index])) gfx->fillCircle(x + 22, y + h / 2, 6, text);
-  }
-  for (uint8_t i = 0; i < pages && pages > 1; i++) {
-    const int x = CX - (pages - 1) * 13 + i * 26;
-    if (i == evoPickPage) gfx->fillCircle(x, 382, 5, UI_INK);
-    else gfx->drawCircle(x, 382, 4, UI_INK);
   }
   gfx->setTextColor(UI_INK_SOFT);
   gfx->setTextSize(2);
@@ -10186,8 +12386,8 @@ static void drawBack(const BackScene &b, int y0, int SC, int dx = 0) {
 static void drawBattleBack() {
   int16_t dex = btlFoe.dex;
   if (dex < 1 || dex > DEX_COUNT) { gfx->fillCircle(CX, CY, 231, UI_BG_DAY); return; }
-  uint8_t bi = DEX_TBL[dex].biome;
-  if (bi >= BACK_BIOMES) bi = 0;
+  uint8_t bi = speciesBiome(dex);
+  if (bi >= BACK_BIOMES) bi = (bi == BIOME_GRAVEYARD) ? BIOME_FOREST : BIOME_MEADOW;
   bool night = sceneNight();
   const BackScene &b = BACKS[bi][night ? 1 : 0];
   if (!uiBattleTall()) { drawBack(b, 30, 2); return; }
@@ -10569,6 +12769,7 @@ void startLinkBattle() {
   btlWon = false;
   btlMenu = 0;
   btlWinUntil = 0;
+  btlWinItem = ITEM_NONE;
   btlSwapWho = -1;
   btlFaintUntil[0] = btlFaintUntil[1] = 0;
   btlEnterUntil[0] = btlEnterUntil[1] = 0;
@@ -10604,6 +12805,7 @@ void startTrainerBattle(uint8_t idx, bool hard) {
   btlWon = false;
   btlMenu = 0;
   btlWinUntil = 0;
+  btlWinItem = ITEM_NONE;
   btlSwapWho = -1;
   btlFaintUntil[0] = btlFaintUntil[1] = 0;
   btlEnterUntil[0] = btlEnterUntil[1] = 0;
@@ -10613,6 +12815,7 @@ void startTrainerBattle(uint8_t idx, bool hard) {
   btlSyncSprite(1, btlFoe);
   audioMusic(MUS_BATTLE);
   btlPlayStart();   // ANDROID FORK: both step in; nothing on the board
+  audioCry(btlFoe.dex);
   btlLungeUntil[0] = btlLungeUntil[1] = 0;
   btlHitUntil[0] = btlHitUntil[1] = 0;
   battleOpen = true;
@@ -10643,6 +12846,7 @@ void startBattle(int16_t dex, uint8_t lvl) {
   btlWon = false;
   btlMenu = 0;
   btlWinUntil = 0;
+  btlWinItem = ITEM_NONE;
   btlSwapWho = -1;
   btlFaintUntil[0] = btlFaintUntil[1] = 0;
   btlEnterUntil[0] = btlEnterUntil[1] = 0;
@@ -10652,6 +12856,7 @@ void startBattle(int16_t dex, uint8_t lvl) {
   btlSyncSprite(1, btlFoe);
   audioMusic(MUS_BATTLE);
   btlPlayStart();   // ANDROID FORK: both step in; nothing on the board
+  audioCry(btlFoe.dex);
   btlLungeUntil[0] = btlLungeUntil[1] = 0;
   btlHitUntil[0] = btlHitUntil[1] = 0;
   battleOpen = true;
@@ -10769,11 +12974,8 @@ static void wildGrantDrops() {
   wildDropN = 0;
   uint8_t n = wildDropCount(btlHard, (uint8_t)random(100));
   for (uint8_t i = 0; i < n && i < 4; i++) {
-    uint32_t total = bag.weightTotal(wildDrops, wildDropN);
-    if (!total) break;
-    ItemKey k = bag.weightedDrop((uint32_t)random(total), wildDrops, wildDropN);
+    ItemKey k = bag.grantWeightedDrop((uint32_t)random(0x7fffffff), wildDrops, wildDropN);
     if (!k) break;
-    bag.add(k);
     wildDrops[wildDropN++] = k;
     btlSay(T(S_FOUND_ITEM), itemEntry(k).name);
   }
@@ -10788,25 +12990,28 @@ static bool wildStoreCaught() { return storeCaughtMon(wildToPartyMon()); }
 // ANDROID FORK: split out so the adventures' keep (fork_adv.h) banks its
 // creature exactly as a wild capture is banked -- one rule, one function.
 bool storeCaughtMon(const PartyMon &m) {
-  // NOT registered in the Pokedex here. Registration means "you raised this",
-  // and switchTo() does it when the creature actually becomes the one you are
-  // raising -- so catching one and leaving it in the box does not fill the dex.
+  // NOT registered as raised here: switchTo() does that when the creature
+  // actually becomes active. Once durable storage succeeds, noteCaught() records
+  // it in the CAUGHT Pokedex (and CAUGHT SHINY if shiny).
   if (!party.writable()) return false;
-  if (party.firstFree() >= 0) return party.add(m);
-  if (party.boxFirstFree() >= 0) return party.boxAdd(m);
-  // Both full: hand it to the chooser the endings already own. endedKind is
-  // only ever tested against CER_NONE by that flow, so this is the intended
-  // handover and not a borrowed meaning. Through setEnded() so it is written to
-  // the pet checkpoint as well -- a creature you just caught and have not yet
-  // found a slot for must not evaporate on a power cut either.
-  if (pet.endedKind != CER_NONE) return false;
-  const uint32_t gen = pet.petGeneration();
-  pet.setEnded(m, CER_RELEASE);
-  if (pet.petGeneration() == gen) {
-    pet.endedMon = PartyMon();
-    pet.endedKind = CER_NONE;
-    return false;
+  bool stored = false;
+  if (party.firstFree() >= 0) stored = party.add(m);
+  else if (party.boxFirstFree() >= 0) stored = party.boxAdd(m);
+  else {
+    // Both full: hand it to the chooser the endings already own.
+    if (pet.endedKind != CER_NONE) return false;
+    const uint32_t gen = pet.petGeneration();
+    pet.setEnded(m, CER_RELEASE);
+    if (pet.petGeneration() == gen) {
+      pet.endedMon = PartyMon();
+      pet.endedKind = CER_NONE;
+      return false;
+    }
+    stored = true;
   }
+  if (!stored) return false;
+  pet.noteCaught(m.dex, m.shiny != 0);
+  pet.saveNow();
   return true;
 }
 
@@ -10984,6 +13189,7 @@ static void btlResolve(uint8_t yourMove) {
     btlWon = btlFoe.fainted();
     btlNewBadge = false;
     btlTrainGain = 0;
+    btlWinItem = ITEM_NONE;
     if (btlWon && btlTrainer >= 0 && !pet.hasBadge(btlRegion, btlTrainer, btlHard)) {
       pet.winBadge(btlRegion, btlTrainer, btlHard);
       btlNewBadge = true;
@@ -10999,6 +13205,8 @@ static void btlResolve(uint8_t yourMove) {
       uint8_t amt = (btlHard ? 6 + random(5) : 3 + random(3)) + btlTrainer / 3;
       btlTrainGain = pet.rewardTraining(amt, btlTrainWhich);
     }
+    if (btlWon && !btlLink && btlTrainer >= 0)
+      btlWinItem = bag.grantWeightedDrop((uint32_t)random(0x7fffffff));
     if (!btlEvDeferEnd()) {   // ANDROID FORK: the phone plays these once the turn has played
       audioMusic(btlWon ? MUS_VICTORY : MUS_NONE);
       if (btlWon) sfxPlay(SFX_VICTORY);
@@ -11458,15 +13666,15 @@ static void btlEaseBars() {
 // a hit area.
 struct WinLayout {
   int titleY, titleS, beatY, beatS, badgeY, badgeS, haloR0, haloR1, medalR;
-  int newY, countY, trainY, maxedY, textS, maxedS, backY;
+  int newY, countY, trainY, maxedY, itemY, textS, maxedS, backY;
 };
 static WinLayout winLayout() {
   WinLayout L;
   if (!uiTallFor(SCR_WIN)) {
     L.titleY = 54; L.titleS = 3; L.beatY = 96; L.beatS = 2;
     L.badgeY = 190; L.badgeS = 3; L.haloR0 = 56; L.haloR1 = 62; L.medalR = 26;
-    L.newY = 286; L.countY = 316; L.trainY = 344; L.maxedY = 348;
-    L.textS = 2; L.maxedS = 1; L.backY = 380;
+    L.newY = 266; L.countY = 294; L.trainY = 322; L.maxedY = 326; L.itemY = 350;
+    L.textS = 2; L.maxedS = 1; L.backY = 386;
     return L;
   }
   L.titleS = 5; L.beatS = 3; L.badgeS = 6; L.textS = 3; L.maxedS = 2;
@@ -11475,7 +13683,7 @@ static WinLayout winLayout() {
   // the block's offsets from its own top, then the block centred
   const int beat = 40 + 30, badge = beat + 24 + 30 + L.haloR1;
   const int nw = badge + L.haloR1 + 36, count = nw + 50, train = count + 48;
-  const int blockH = train + 24;
+  const int item = train + 48, blockH = item + 24;
   const int top = gInsetTop, room = L.backY - 24 - top;
   const int y0 = top + (room > blockH ? (room - blockH) / 2 : 0);
   L.titleY = y0;
@@ -11485,6 +13693,7 @@ static WinLayout winLayout() {
   L.countY = y0 + count;
   L.trainY = y0 + train;
   L.maxedY = y0 + train + 4;
+  L.itemY = y0 + item;
   return L;
 }
 
@@ -11560,7 +13769,12 @@ void renderWin() {
   // ANDROID FORK: the coins it paid, halfway to BACK. Never on the board.
   if (btlCoinGain) {
     snprintf(l, sizeof(l), FT(FS_GOT_COINS), (unsigned long)btlCoinGain);
-    winText(l, (max(L.trainY, L.maxedY) + L.backY) / 2, L.textS, UI_BAR_WARN);
+    const int above = btlWinItem != ITEM_NONE ? L.itemY : max(L.trainY, L.maxedY);
+    winText(l, (above + L.backY) / 2, L.textS, UI_BAR_WARN);
+  }
+  if (btlWinItem != ITEM_NONE) {
+    snprintf(l, sizeof(l), T(S_FOUND_ITEM), itemEntry(btlWinItem).name);
+    winText(l, L.itemY, L.textS, UI_TEXT_WARN);
   }
 
   winText(T(S_BACK), L.backY, 2, UI_INK_SOFT);
@@ -12178,7 +14392,8 @@ static void renderPlayerOverviewTall() {
   snprintf(l, sizeof(l), T(S_STREAK_FMT), pet.streak, pet.bestStreak);
   gfx->setCursor(L.nameX, L.statsY);
   gfx->print(l);
-  snprintf(l, sizeof(l), T(S_POKEDEX_FMT), pet.registeredCount(), DEX_COUNT);
+  snprintf(l, sizeof(l), T(S_POKEDEX_FMT),
+           pet.dexCountIn(DEXV_COMPLETE, false, 1, DEX_COUNT), DEX_COUNT);
   gfx->setCursor(L.nameX, L.statsY + 24);
   gfx->print(l);
   snprintf(l, sizeof(l), T(S_PARTY_FMT), party.count());
@@ -12260,7 +14475,8 @@ static void renderPlayerBadges() {
   snprintf(l, sizeof(l), T(S_STREAK_FMT), pet.streak, pet.bestStreak);
   gfx->setCursor(CX - (int)strlen(l) * 6, 286);
   gfx->print(l);
-  snprintf(l, sizeof(l), T(S_POKEDEX_FMT), pet.registeredCount(), DEX_COUNT);
+  snprintf(l, sizeof(l), T(S_POKEDEX_FMT),
+           pet.dexCountIn(DEXV_COMPLETE, false, 1, DEX_COUNT), DEX_COUNT);
   gfx->setCursor(CX - (int)strlen(l) * 6, 312);
   gfx->print(l);
   snprintf(l, sizeof(l), T(S_PARTY_FMT), party.count());
@@ -13114,15 +15330,6 @@ void renderPick() {
     else drawPickCell(n, cx0, cy0, top);
     drawn++;
   }
-  uint8_t pages = (pickCandidates() + per - 1) / per;
-  if (!pages) pages = 1;
-  const int dotY = tall ? TL.dotY : 332;
-  // ANDROID FORK: the phone's list has its scrollbar instead (polish Tier 2)
-  for (uint8_t i = 0; i < pages && pages > 1 && !tall; i++) {
-    int dx = CX - (pages - 1) * 13 + i * 26;
-    if (i == pickPage) gfx->fillCircle(dx, dotY, 5, UI_INK);
-    else gfx->drawCircle(dx, dotY, 4, UI_INK);
-  }
 
   bool ok = pickChosen() > 0 && pickChosen() <= cap;
   const int bs = tall ? 3 : 2;   // button label size
@@ -13144,6 +15351,7 @@ void renderPick() {
   gfx->setCursor(bx + (bw - (int)strlen(T(S_FIGHT)) * 6 * bs) / 2,
                  tall ? by + (bh - 8 * bs) / 2 : by + 14);
   gfx->print(T(S_FIGHT));
+  uiChrome();
   gfx->flush();
 }
 
@@ -13802,7 +16010,8 @@ static void renderRegionPick(uint8_t mode) {
   char ttl[40];
   if (mode == RPICK_FOR_START) snprintf(ttl, sizeof(ttl), "%s", T(S_CHOOSE_REGION));
   else if (forGyms) snprintf(ttl, sizeof(ttl), "%s", T(S_GYMS));
-  else snprintf(ttl, sizeof(ttl), T(S_POKEDEX_FMT), pet.registeredCount(), DEX_COUNT);
+  else snprintf(ttl, sizeof(ttl), T(S_POKEDEX_FMT),
+                pet.dexCountIn(DEXV_COMPLETE, false, 1, DEX_COUNT), DEX_COUNT);
   gfx->setTextColor(UI_INK);
   const int tts = (tall && strlen(ttl) * 18 <= 400) ? 3 : 2;
   gfx->setTextSize(tts);
@@ -13847,7 +16056,7 @@ static void renderRegionPick(uint8_t mode) {
       snprintf(sub, sizeof(sub), T(S_BADGES_FMT), pet.badgeCountIn(i, gymHard));
     else if (mode == RPICK_FOR_DEX)
       snprintf(sub, sizeof(sub), "%u/%u",
-               pet.registeredCountIn(REGIONS[i].lo, REGIONS[i].hi),
+               pet.dexCountIn(DEXV_COMPLETE, false, REGIONS[i].lo, REGIONS[i].hi),
                (unsigned)(REGIONS[i].hi - REGIONS[i].lo + 1));
     if (sub[0]) {
       gfx->setTextColor(UI_INK_SOFT);
@@ -13865,6 +16074,15 @@ static void renderRegionPick(uint8_t mode) {
         if (th) drawThumbCentred(th, rx + rw - 10 - cell * (n - k) + cell / 2, y + rh / 2, sc);
       }
     }
+  }
+  if (mode == RPICK_FOR_START) {          // the random starter from any region
+    const char *rl = T(S_STARTER_RANDOM);
+    gfx->fillRoundRect(LANBTN_X, LANBTN_Y, LANBTN_W, LANBTN_H, 11, UI_WHITE);
+    gfx->drawRoundRect(LANBTN_X, LANBTN_Y, LANBTN_W, LANBTN_H, 11, UI_INK);
+    gfx->setTextColor(UI_INK);
+    gfx->setTextSize(2);
+    gfx->setCursor(CX - (int)strlen(rl) * 6, LANBTN_Y + 14);
+    gfx->print(rl);
   }
   if (forGyms) {
     int lx, ly, lw, lh;
@@ -14047,14 +16265,16 @@ void renderCardProgress() {
   gfx->setCursor(CX - strlen(lv) * 15, 86);
   gfx->print(lv);
 
-  // barra de progreso al siguiente nivel (1 nivel = 60 min de juego)
+  // barra de progreso al siguiente nivel (1 nivel = 60 min de juego; the
+  // speed setting decides how many real minutes that is)
   uint8_t into = pet.ageMinutes % MINUTES_PER_LEVEL;
   int bx = 93, bw = 280, by = 158, bh = 22;
   gfx->fillRoundRect(bx, by, bw, bh, 6, UI_TRACK);
   int fw = (bw - 4) * into / MINUTES_PER_LEVEL;
   if (fw > 0) gfx->fillRoundRect(bx + 2, by + 2, fw, bh - 4, 5, UI_BAR_OK);
   char nx[26];
-  snprintf(nx, sizeof(nx), T(S_NEXT_LVL_FMT), MINUTES_PER_LEVEL - into, pet.level() + 1);
+  snprintf(nx, sizeof(nx), T(S_NEXT_LVL_FMT),
+           (unsigned)pet.realMinutesToNextLevel(), pet.level() + 1);
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(2);
   gfx->setCursor(CX - strlen(nx) * 6, by + 32);
@@ -14493,7 +16713,7 @@ void uiStackForget() { if (!uiStackColumn()) gStack.scr = 0xFF; }
 bool uiStackColumn() {
   if (gPanelRound || !uiTall()) return false;
   const uint8_t s = uiCurrentScreen();
-  return s == SCR_CARD || s == SCR_MEDALS || s == SCR_PLAYER;
+  return s == SCR_CARD || s == SCR_MEDALS || s == SCR_PLAYER || s == SCR_CLOCK;
 }
 
 static uint8_t stackItems(uint8_t scr) {
@@ -14502,6 +16722,7 @@ static uint8_t stackItems(uint8_t scr) {
     case SCR_CARD:   n = cardPageCount(); break;
     case SCR_MEDALS: n = medalsPageCount(); break;
     case SCR_PLAYER: n = 3; break;   // the overview (every region's badges), medals, goals
+    case SCR_CLOCK:  n = CLOCK_PAGES + (setPhoneItem() ? 1 : 0); break;   // + the phone's block
   }
   return n > STACK_MAX ? STACK_MAX : n;
 }
@@ -14527,6 +16748,12 @@ static void stackItemDraw(uint8_t scr, int i) {
       if (i == 0) renderPlayerOverviewTall();
       else if (i == 1) renderPlayerMedals();
       else renderPlayerGoals();
+      break;
+    case SCR_CLOCK:   // upstream's page order: options, clock, game
+      if (i == 0) renderClockOptions();
+      else if (i == 1) renderClockTime();
+      else if (i == 2) renderGameOptions();
+      else renderSetPhoneItem();
       break;
   }
 }
@@ -14730,6 +16957,8 @@ void renderStackColumn() {
   gfx->fillRect(0, 0, LCD_WIDTH, top, UI_BG_DAY);
   gfx->fillRect(0, bot, LCD_WIDTH, gPanelH - bot, UI_BG_DAY);
   uiChrome();
+  // settings' wipe confirm is modal, over everything (clockTap() checks it first)
+  if (scr == SCR_CLOCK && resetConfirm) drawResetTall();
   gfx->flush();
 }
 
@@ -14738,12 +16967,6 @@ void renderCard() {
   uiPanelBg();
   renderCardPage(cardPage);
 
-  // indicador de paginas + ayuda
-  for (int i = 0; i < cardPageCount(); i++) {
-    int dx = CX - (cardPageCount() - 1) * 13 + i * 26;
-    if (i == cardPage) gfx->fillCircle(dx, 374, 5, UI_INK);
-    else gfx->drawCircle(dx, 374, 4, UI_INK);
-  }
   gfx->setTextColor(UI_INK_SOFT);
   gfx->setTextSize(2);
   gfx->setCursor(CX - strlen(T(S_BACK)) * 6, 398);
@@ -14757,12 +16980,14 @@ void renderCard() {
 // Row labels are built fresh each frame because two of them carry live counts.
 static void menuRowLabel(int i, char *out, size_t n) {
   switch (i) {
-    case 0: snprintf(out, n, "%s", T(S_STATS)); break;
-    case 1: snprintf(out, n, "%s", T(S_BAG)); break;
-    case 2: snprintf(out, n, T(S_POKEDEX_FMT), pet.registeredCount(), DEX_COUNT); break;
-    case 3: snprintf(out, n, "%s", T(S_SETTINGS)); break;
-    case 4: snprintf(out, n, "%s", T(S_RETIRE)); break;
-    default: snprintf(out, n, "%s", T(S_CLOSE)); break;
+    case MENU_STATS: snprintf(out, n, "%s", T(S_STATS)); break;
+    case MENU_BAG:   snprintf(out, n, "%s", T(S_BAG)); break;
+    case MENU_DEX:   snprintf(out, n, T(S_POKEDEX_FMT),
+                              pet.dexCountIn(DEXV_COMPLETE, false, 1, DEX_COUNT), DEX_COUNT); break;
+    case MENU_JUKE:     snprintf(out, n, "%s", T(S_JUKEBOX)); break;
+    case MENU_SETTINGS: snprintf(out, n, "%s", T(S_SETTINGS)); break;
+    case MENU_RETIRE:   snprintf(out, n, "%s", T(S_RETIRE)); break;
+    default:            snprintf(out, n, "%s", T(S_CLOSE)); break;
   }
 }
 
@@ -14803,30 +17028,43 @@ static void menuBagIcon(int cx, int cy) {
   gfx->fillRect(cx - 4, cy - 2, 8, 7, UI_BAR_WARN);
   gfx->drawRect(cx - 4, cy - 2, 8, 7, UI_INK);
 }
+// The jukebox's tile: a pair of beamed quavers.
+static void menuNoteIcon(int cx, int cy) {
+  const uint16_t c = UI_INK;
+  gfx->fillCircle(cx - 11, cy + 12, 7, c);
+  gfx->fillCircle(cx + 13, cy + 8, 7, c);
+  gfx->fillRect(cx - 6, cy - 16, 4, 28, c);
+  gfx->fillRect(cx + 18, cy - 20, 4, 28, c);
+  for (int k = 0; k < 6; k++) gfx->drawLine(cx - 6, cy - 16 + k, cx + 21, cy - 20 + k, c);
+}
 static void menuTileIcon(int i, int cx, int cy) {
   switch (i) {
-    case 0: {   // STATS: the creature itself
+    case MENU_STATS: {   // the creature itself
       const uint8_t *th = petThumb();
       if (th) drawThumbFit(th, cx, cy, 44);
       break;
     }
-    case 1: menuBagIcon(cx, cy); break;
-    case 2: tabIcon(TILE_COUNT - 1, cx, cy); break;   // the Pokedex tab's book
+    case MENU_BAG: menuBagIcon(cx, cy); break;
+    case MENU_DEX: tabIcon(TILE_COUNT - 1, cx, cy); break;   // the Pokedex tab's book
+    case MENU_JUKE: menuNoteIcon(cx, cy); break;
     default: menuGear(cx, cy, UI_INK_SOFT); break;
   }
 }
 static void menuTileSub(int i, char *out, size_t n) {
   out[0] = 0;
   switch (i) {
-    case 0: snprintf(out, n, "Lv.%u", (unsigned)pet.level()); break;
-    case 1: {
+    case MENU_STATS: snprintf(out, n, "Lv.%u", (unsigned)pet.level()); break;
+    case MENU_BAG: {
       unsigned total = 0;
       for (uint8_t k = 0; k < bag.distinctCount(); k++) total += bag.count(bag.keyAt(k));
       snprintf(out, n, "x%u", total);
       break;
     }
-    case 2: snprintf(out, n, "%u/%u", (unsigned)pet.registeredCount(), (unsigned)DEX_COUNT); break;
-    case 3: {
+    case MENU_DEX:
+      snprintf(out, n, "%u/%u", (unsigned)pet.dexCountIn(DEXV_COMPLETE, false, 1, DEX_COUNT),
+               (unsigned)DEX_COUNT);
+      break;
+    case MENU_SETTINGS: {
       const uint32_t e = rtcEpoch();
       snprintf(out, n, "%02u:%02u", (unsigned)((e / 3600) % 24), (unsigned)((e / 60) % 60));
       break;
@@ -14870,7 +17108,7 @@ void drawMenuShade(int dy, int dim) {
   uiDimRows(bot, bot + 3, 70);
   uiDimRows(bot + 3, bot + 7, 35);
   gfx->fillRoundRect(0, -40, 466, bot + 40, 24, UI_BG_DAY);
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < MENU_RETIRE; i++) {   // the tiles: every row above RETIRE
     int x, y, w, h;
     uiMenuRowRect(i, &x, &y, &w, &h);
     y += dy;
@@ -14878,7 +17116,8 @@ void drawMenuShade(int dy, int dim) {
     gfx->fillRoundRect(x, y, w, h, 16, UI_WHITE);
     gfx->drawRoundRect(x, y, w, h, 16, UI_INK);
     menuTileIcon(i, x + w / 2, y + 32);
-    const char *lbl = i == 0 ? T(S_STATS) : i == 1 ? T(S_BAG) : i == 2 ? T(S_TAB_DEX) : T(S_SETTINGS);
+    const char *lbl = i == MENU_STATS ? T(S_STATS) : i == MENU_BAG ? T(S_BAG)
+                    : i == MENU_DEX ? T(S_TAB_DEX) : i == MENU_JUKE ? T(S_JUKEBOX) : T(S_SETTINGS);
     menuCentred(lbl, x + w / 2, y + 62, 3, w - 16, UI_INK);
     char sub[16];
     menuTileSub(i, sub, sizeof(sub));
@@ -14886,7 +17125,7 @@ void drawMenuShade(int dy, int dim) {
   }
   {   // RETIRE, across the width; greyed for an egg or a companion
     int x, y, w, h;
-    uiMenuRowRect(4, &x, &y, &w, &h);
+    uiMenuRowRect(MENU_RETIRE, &x, &y, &w, &h);
     y += dy;
     const bool dead = !pet.canRetireNow();
     gfx->fillRoundRect(x, y, w, h, 16, dead ? UI_TRACK : UI_WHITE);
@@ -14899,7 +17138,9 @@ void drawMenuShade(int dy, int dim) {
     y += dy;
     gfx->fillRoundRect(x, y, w, h, 16, UI_WHITE);
     gfx->drawRoundRect(x, y, w, h, 16, UI_INK);
-    menuCentred(FT(FS_HELP), x + w / 2, y + h / 2 - 12, 3, w - 24, UI_INK);
+    gfx->fillCircle(x + w / 2, y + 32, 20, UI_BAR_OK);   // a tile like the others: its icon,
+    menuCentred("?", x + w / 2, y + 32 - 12, 3, w, UI_WHITE);   // then its name
+    menuCentred(FT(FS_HELP), x + w / 2, y + 62, 3, w - 16, UI_INK);
   }
   // the handle: what to grab to put it away, and the CLOSE row's place
   gfx->fillRoundRect(CX - 32, L.hdlY + dy + L.hdlH / 2 - 3, 64, 7, 3, UI_INK_SOFT);
@@ -14918,17 +17159,18 @@ void drawMenu() {
 
   for (int i = 0; i < MENU_ROWS; i++) {
     int y = L.row0 + i * L.pitch;
-    bool close = (i == MENU_ROWS - 1);
-    bool dead = (i == 4 && !pet.canRetireNow());   // an egg or a companion
+    bool close = (i == MENU_CLOSE);
+    bool dead = (i == MENU_RETIRE && !pet.canRetireNow());   // an egg or a companion
+    bool retire = (i == MENU_RETIRE && !dead);
     gfx->fillRoundRect(L.rowX, y, L.rowW, L.rowH, 12,
-                       close || dead ? UI_TRACK : UI_BG_DAY);
+                       retire ? UI_BAR_BAD : close || dead ? UI_TRACK : UI_BG_DAY);
     gfx->drawRoundRect(L.rowX, y, L.rowW, L.rowH, 12, UI_INK);
     char lbl[28];
     menuRowLabel(i, lbl, sizeof(lbl));
     // a label wider than the row drops back a size rather than overrunning it
     int ts = L.textSize;
     while (ts > 2 && (int)strlen(lbl) * 6 * ts > L.rowW - 24) ts--;
-    gfx->setTextColor(UI_INK);
+    gfx->setTextColor(retire ? UI_WHITE : UI_INK);
     gfx->setTextSize(ts);
     gfx->setCursor(CX - (int)strlen(lbl) * 3 * ts, y + L.rowH / 2 - 4 * ts);
     gfx->print(lbl);
@@ -15019,6 +17261,180 @@ void uiMenuPullStep() {
 bool uiMenuPullAnimating() { return menuPullOn || menuPullSettling; }
 bool uiMenuPullBusy() { return menuPullOn || menuPullSettling || menuPullPx > 0; }
 int uiMenuPullPx() { return menuPullPx; }
+
+// ---------- jukebox ----------
+
+static const uint8_t JUKE_ORDER[] = {
+  TUNE_TITLE, TUNE_PALLET, TUNE_ROUTE1, TUNE_CENTER, TUNE_LAVENDER,
+  TUNE_WILD, TUNE_TRN, TUNE_GYM, TUNE_WIN,
+};
+static_assert(sizeof(JUKE_ORDER) == TUNE_COUNT, "every song needs a place in JUKE_ORDER");
+static_assert(S_TUNE_ROUTE1 - S_TUNE_GYM + 1 == TUNE_COUNT,
+              "S_TUNE_* names must run in TUNE_* order");
+
+const char *tuneName(uint8_t t) { return T((StrId)(S_TUNE_GYM + (t < TUNE_COUNT ? t : 0))); }
+
+static void jukeHint(uint8_t t, char *out, size_t n) {
+  const TuneRule &r = tuneRule(t);
+  switch (r.kind) {
+    case TRULE_BADGES:
+      if (r.n == 1) snprintf(out, n, "%s", T(S_TRULE_BADGE));
+      else snprintf(out, n, T(S_TRULE_BADGES_FMT), r.n);
+      break;
+    case TRULE_HATCH:   snprintf(out, n, "%s", T(S_TRULE_HATCH)); break;
+    case TRULE_GOODBYE: snprintf(out, n, "%s", T(S_TRULE_GOODBYE)); break;
+    case TRULE_STREAK:  snprintf(out, n, T(S_TRULE_STREAK_FMT), r.n); break;
+    case TRULE_CAUGHT:  snprintf(out, n, "%s", T(S_TRULE_CAUGHT)); break;
+    default:            snprintf(out, n, "?"); break;
+  }
+}
+
+void jukeRowRect(int i, int *x, int *y, int *w, int *h) {
+  int ry = JUKE_ROW_Y(i);
+  int half = uiSafeHalfWidthFor(ry, ry + JUKE_ROW_H) - 18;
+  if (x) *x = CX - half;
+  if (y) *y = ry;
+  if (w) *w = half * 2;
+  if (h) *h = JUKE_ROW_H;
+}
+
+void jukeNavRect(int which, int *x, int *y, int *w, int *h) {
+  int half = uiSafeHalfWidthFor(JUKE_NAV_Y, JUKE_NAV_Y + JUKE_NAV_H) - 20;
+  if (which < 0) {
+    if (x) *x = CX - half;
+    if (w) *w = 54;
+  } else if (which > 0) {
+    if (x) *x = CX + half - 54;
+    if (w) *w = 54;
+  } else {
+    if (x) *x = CX - half + 54 + 8;
+    if (w) *w = half * 2 - 2 * (54 + 8);
+  }
+  if (y) *y = JUKE_NAV_Y;
+  if (h) *h = JUKE_NAV_H;
+}
+
+void openJukebox() {
+  pet.checkTunes(false);
+  jukeOpen = true;
+  jukePage = 0;
+}
+
+bool jukeAudible() {
+  return audioCurrentTrack() != 0xFF && audioEnabled() && audioVolume() > 0;
+}
+
+void jukeSwipe(int dir) {
+  if (dir < 0 && jukePage + 1 < JUKE_PAGES) { jukePage++; sfxPlay(SFX_TAP); }
+  else if (dir > 0 && jukePage > 0) { jukePage--; sfxPlay(SFX_TAP); }
+  else sfxPlay(SFX_DENY);
+}
+
+void jukeTap(int16_t x, int16_t y) {
+  for (int which = -1; which <= 1; which++) {
+    int nx, ny, nw, nh;
+    jukeNavRect(which, &nx, &ny, &nw, &nh);
+    if (x >= nx && x <= nx + nw && y >= ny && y <= ny + nh) {
+      if (which < 0) { if (jukePage > 0) { jukePage--; sfxPlay(SFX_TAP); } else sfxPlay(SFX_DENY); }
+      else if (which > 0) { if (jukePage + 1 < JUKE_PAGES) { jukePage++; sfxPlay(SFX_TAP); } else sfxPlay(SFX_DENY); }
+      else { jukeOpen = false; sfxPlay(SFX_TAP); }
+      return;
+    }
+  }
+  for (uint8_t i = 0; i < JUKE_PER_PAGE; i++) {
+    uint8_t idx = jukePage * JUKE_PER_PAGE + i;
+    if (idx >= TUNE_COUNT) break;
+    int rx, ry, rw, rh;
+    jukeRowRect(i, &rx, &ry, &rw, &rh);
+    if (x < rx || x > rx + rw || y < ry || y > ry + rh) continue;
+    uint8_t t = JUKE_ORDER[idx];
+    if (!pet.tuneUnlocked(t)) { sfxPlay(SFX_DENY); return; }
+    if (audioCurrentTrack() == t) {
+      audioMusic(MUS_NONE);
+      sfxPlay(SFX_TAP);
+    } else {
+      audioPlayTrack(t);
+    }
+    return;
+  }
+}
+
+static void jukeIcon(int cx, int cy, bool playing, uint16_t col) {
+  if (playing) gfx->fillRect(cx - 7, cy - 7, 14, 14, col);
+  else gfx->fillTriangle(cx - 6, cy - 9, cx - 6, cy + 9, cx + 9, cy, col);
+}
+
+void renderJukebox() {
+  gfx->fillScreen(RGB565_BLACK);
+  gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+  gfx->setTextColor(UI_INK);
+  gfx->setTextSize(3);
+  gfx->setCursor(CX - (int)strlen(T(S_JUKEBOX)) * 9, 30);
+  gfx->print(T(S_JUKEBOX));
+
+  const bool muted = !audioEnabled() || audioVolume() == 0;
+  char sub[36];
+  if (muted) snprintf(sub, sizeof(sub), "%s", T(S_JUKE_SOUND_OFF));
+  else snprintf(sub, sizeof(sub), "%u/%u", (unsigned)(jukePage + 1), (unsigned)JUKE_PAGES);
+  gfx->setTextColor(muted ? UI_BAR_BAD : UI_INK_SOFT);
+  gfx->setTextSize(2);
+  gfx->setCursor(CX - (int)strlen(sub) * 6, 60);
+  gfx->print(sub);
+
+  uint8_t on = audioCurrentTrack();
+  for (uint8_t i = 0; i < JUKE_PER_PAGE; i++) {
+    uint8_t idx = jukePage * JUKE_PER_PAGE + i;
+    if (idx >= TUNE_COUNT) break;
+    uint8_t t = JUKE_ORDER[idx];
+    int rx, ry, rw, rh;
+    jukeRowRect(i, &rx, &ry, &rw, &rh);
+    bool open_ = pet.tuneUnlocked(t);
+    bool playing = (on == t);
+    gfx->fillRoundRect(rx, ry, rw, rh, 12,
+                       playing ? UI_BAR_OK : open_ ? UI_WHITE : UI_TRACK);
+    gfx->drawRoundRect(rx, ry, rw, rh, 12, UI_INK);
+    if (open_) {
+      uint16_t ink = playing ? UI_WHITE : UI_INK;
+      jukeIcon(rx + 24, ry + rh / 2, playing, ink);
+      const char *nm = tuneName(t);
+      gfx->setTextColor(ink);
+      gfx->setTextSize(2);
+      gfx->setCursor(rx + 46, ry + rh / 2 - 8);
+      gfx->print(nm);
+    } else {
+      char hint[48];
+      jukeHint(t, hint, sizeof(hint));
+      gfx->setTextColor(UI_INK_SOFT);
+      gfx->setTextSize(1);
+      gfx->setCursor(rx + 18, ry + 10);
+      gfx->print("???");
+      gfx->setTextColor(UI_INK);
+      gfx->setCursor(rx + 18, ry + 28);
+      gfx->print(hint);
+    }
+  }
+
+  for (int which = -1; which <= 1; which++) {
+    int nx, ny, nw, nh;
+    jukeNavRect(which, &nx, &ny, &nw, &nh);
+    const bool live = (which == 0) || (which < 0 ? jukePage > 0 : jukePage + 1 < JUKE_PAGES);
+    gfx->fillRoundRect(nx, ny, nw, nh, 10, live ? UI_WHITE : UI_TRACK);
+    gfx->drawRoundRect(nx, ny, nw, nh, 10, UI_INK);
+    gfx->setTextColor(live ? UI_INK : 0x8410);
+    if (which == 0) {
+      const char *bl = T(S_CLOSE);
+      gfx->setTextSize(2);
+      gfx->setCursor(nx + (nw - (int)strlen(bl) * 12) / 2, ny + nh / 2 - 8);
+      gfx->print(bl);
+    } else {
+      gfx->setTextSize(3);
+      gfx->setCursor(nx + nw / 2 - 9, ny + nh / 2 - 11);
+      gfx->print(which < 0 ? "<" : ">");
+    }
+  }
+  uiChrome();
+  gfx->flush();
+}
 
 // ---------- who you are raising ----------
 
@@ -15351,7 +17767,7 @@ void bagTap(int16_t x, int16_t y) {
     bagSay(T(S_ITEM_USED), itemEntry(k).name);
     return;
   }
-  bagOpen = false;   // anywhere else closes, like every other list screen
+  if (y > 380) bagOpen = false;   // only the bottom BACK band, not a missed row (#24)
 }
 
 // ---------- wild encounters ----------
@@ -15417,6 +17833,7 @@ bool startWildBattle(uint8_t region, bool hard) {
   btlMenu = 0;
   btlBagPage = 0;
   btlWinUntil = 0;
+  btlWinItem = ITEM_NONE;
   btlSwapWho = -1;
   btlFaintUntil[0] = btlFaintUntil[1] = 0;
   btlEnterUntil[0] = btlEnterUntil[1] = 0;
@@ -15426,6 +17843,7 @@ bool startWildBattle(uint8_t region, bool hard) {
   btlSyncSprite(1, btlFoe);
   audioMusic(MUS_BATTLE);
   btlPlayStart();   // ANDROID FORK: both step in; nothing on the board
+  audioCry(btlFoe.dex);
   btlLungeUntil[0] = btlLungeUntil[1] = 0;
   btlHitUntil[0] = btlHitUntil[1] = 0;
   battleOpen = true;
@@ -15452,14 +17870,14 @@ PartyMon caughtPartyMon(int16_t dex, uint8_t lvl, const uint8_t iv[4], bool shin
   // A caught creature has real care state from the start rather than being a
   // v0 record, so switching to it does not reset a creature that was never
   // banked in the first place. Its age IS its level: nothing raised it.
-  m.stateVersion = 1;
+  m.stateVersion = PARTYMON_STATE_VERSION;
   m.ageMinutes = (uint32_t)(wildLvl ? wildLvl - 1 : 0) * MINUTES_PER_LEVEL;
+  m.realAgeMin = 0;            // its real age is counted from the capture
   m.lastLearnLevel = wildLvl;   // do not replay gates it already passed
-  // Caught already past the farewell age: nobody raised it there, so its
-  // farewell -- and the blessed egg that comes with it -- is not on offer.
-  // Otherwise a high-level capture made active could say goodbye at once.
-  // It still lives on as your active creature as long as you like.
-  if (m.ageMinutes >= FAREWELL_AGE_MIN) m.berryKnown |= PM_FAREWELL;
+  // Caught already at/past the active farewell level: nobody raised it there,
+  // so its farewell -- and the blessed egg that comes with it -- is not on offer.
+  if (wildLvl >= gFarewellLevel) m.berryKnown |= PM_FAREWELL;
+  m.setOrigin(ORIGIN_WILD);     // a capture, and so is everything it evolves into
   return m;
 }
 
@@ -15709,9 +18127,11 @@ void boxTap(int16_t x, int16_t y) {
       sfxPlay(SFX_TAP);
       return;
     }
-    boxDetail = 0;                          // anywhere else backs out
-    releaseConfirm = false;
-    sfxPlay(SFX_TAP);
+    if (y > 380) {                          // only the bottom BACK band (#24)
+      boxDetail = 0;
+      releaseConfirm = false;
+      sfxPlay(SFX_TAP);
+    }
     return;
   }
   // The hub cycles the order. Checked BEFORE the slots: the hub sits in the
@@ -15754,10 +18174,14 @@ void boxTap(int16_t x, int16_t y) {
     sfxPlay(SFX_TAP);
     return;
   }
-  boxOpen = false;               // anywhere else backs out
-  boxSwapFrom = 0;
-  boxDetail = 0;
-  releaseConfirm = false;
+  // Only the bottom BACK band closes: a slightly missed circle used to close
+  // the box and lose your page (issue #24). Swipe down also goes back.
+  if (y > 380) {
+    boxOpen = false;
+    boxSwapFrom = 0;
+    boxDetail = 0;
+    releaseConfirm = false;
+  }
 }
 
 // ---------- party ----------
@@ -16002,14 +18426,14 @@ void keyboardTap(int16_t x, int16_t y) {
 // 1010-tall canvas, so Kanto is six views instead of ten. Draw, tap and
 // galleryPages() all read this; nothing types 16 or 4 any more.
 struct GalLayout {
-  int titleY, filtTop, filtBot;   // a tap above filtTop exits; inside cycles
+  int titleY, filtTop, filtBot;   // the view buttons' band
   int x, y, cell, cols, rows;
   int pgY;                        // the page number
 };
 static GalLayout galLayout() {
   GalLayout L;
   if (!uiTallFor(SCR_GALLERY)) {
-    L.titleY = 36; L.filtTop = 58; L.filtBot = 80;
+    L.titleY = 36; L.filtTop = GAL_VBTN_Y; L.filtBot = GAL_VBTN_Y + GAL_VBTN_H;
     L.x = GAL_X; L.y = GAL_Y; L.cell = GAL_CELL; L.cols = 4; L.rows = 4;
     L.pgY = 410;
     return L;
@@ -16028,7 +18452,8 @@ static GalLayout galLayout() {
   if (L.rows < 1) L.rows = 1;
   return L;
 }
-// Cell i of the current view and the filter's band, for tall_test.
+// Cell i of the current view, and the view buttons' band (both shapes): what
+// the drawing, galleryViewAt() and tall_test read.
 void uiGalleryCellRect(int i, int *x, int *y, int *w, int *h) {
   const GalLayout L = galLayout();
   *x = L.x + (i % L.cols) * L.cell; *y = L.y + (i / L.cols) * L.cell;
@@ -16106,12 +18531,12 @@ void drawThumb(const uint8_t *b, int x, int y, int s, bool sil) {
   int oy = y + (GAL_CELL - h * s) / 2;
   if (drawThumbHdAt(b, ox, oy, s, false, sil ? INK_K : -1)) return;   // ANDROID FORK
   for (int r = 0; r < h; r++) {
-    for (int c = 0; c < w; c++) {
-      uint8_t idx = d[r * w + c];
-      if (idx == 0xFF) continue;
-      uint16_t col = sil ? INK_K : (uint16_t)(pal[idx * 2] | (pal[idx * 2 + 1] << 8));
-      gfx->fillRect(ox + c * s, oy + r * s, s, s, col);
-    }
+    const uint8_t *row = d + r * w;
+    forRuns(w, [&](int c) { return indexedKey(row[c], sil); },
+            [&](int c0, int len, int k) {
+              uint16_t col = sil ? INK_K : (uint16_t)(pal[k * 2] | (pal[k * 2 + 1] << 8));
+              gfx->fillRect(ox + c0 * s, oy + r * s, len * s, s, col);
+            });
   }
 }
 
@@ -16505,24 +18930,13 @@ static void renderBoxTall() {
 // longer contiguous, so the cell arithmetic that used to be repeated in both
 // places would put a tap on a different creature than the one drawn.
 
-// Is this species in the player's hands RIGHT NOW -- the live creature, a party
-// slot, or a box slot?
-static bool dexHeldNow(int16_t dex) {
-  if (!pet.isEgg() && pet.speciesId == dex) return true;
-  for (int i = 0; i < PARTY_SLOTS; i++)
-    if (party.slots[i].dex == dex) return true;
-  for (const PartyMon &m : party.box)
-    if (m.dex == dex) return true;
-  return false;
-}
-
+// ALL, HATCHED and CAUGHT draw the whole region classic-style (members in colour,
+// missing entries as silhouettes) so gaps in the hatched/caught dex are visible.
+// SHINY stays compact so shinies don't hide across 65 pages of silhouettes.
 bool galleryPass(int16_t dex) {
-  switch (galleryFilter) {
-    case GFILT_RAISED: return pet.isRegistered(dex);
-    case GFILT_CAUGHT: return dexHeldNow(dex);
-    case GFILT_SHINY:  return pet.isShinyRegistered(dex);
-    default: return true;
-  }
+  if (galleryFilter == GFILT_SHINY) return pet.inDex(DEXV_COMPLETE, true, dex);
+  (void)dex;
+  return true;
 }
 
 uint16_t galleryCount() {
@@ -16552,13 +18966,65 @@ uint8_t galleryPages() {
   return p ? p : 1;
 }
 
+static const StrId GAL_VIEW_LABEL[GAL_VIEWS] = {
+  S_FILT_ALL, S_FILT_HATCHED, S_FILT_CAUGHT, S_FILT_SHINY
+};
+
 const char *galleryFilterName() {
-  switch (galleryFilter) {
-    case GFILT_RAISED: return T(S_FILT_RAISED);
-    case GFILT_CAUGHT: return T(S_FILT_CAUGHT);
-    case GFILT_SHINY:  return T(S_FILT_SHINY);
-    default: return T(S_FILT_ALL);
+  return T(GAL_VIEW_LABEL[galleryFilter % GAL_VIEWS]);
+}
+
+static int galleryViewW(uint8_t i) {
+  const int w = (int)strlen(T(GAL_VIEW_LABEL[i % GAL_VIEWS])) * 6 + 10;
+  return w < 56 ? 56 : w;
+}
+
+// ANDROID FORK: the phone's view labels are text size 2 (the proportional
+// font) when the four fit across the list with GAL_TALL_PAD to spare each, and
+// the board's size 1 when they do not (AUFGEZOGEN, UITGEKOMEN). The width is
+// what is drawn at that size; galleryViewRect() and tall_test read it.
+#define GAL_TALL_GAP 8
+#define GAL_TALL_PAD 16
+static int galleryViewTextW(uint8_t i, int size) {
+  const char *l = T(GAL_VIEW_LABEL[i % GAL_VIEWS]);
+  if (size <= 1) return (int)strlen(l) * 6;
+  return UiCanvas::measureUi(UIF_SMALL, (const uint8_t *)l, strlen(l));
+}
+int uiGalleryViewTextSize() {
+  int sum = 0;
+  for (uint8_t k = 0; k < GAL_VIEWS; k++) sum += galleryViewTextW(k, 2) + GAL_TALL_PAD;
+  return sum + (GAL_VIEWS - 1) * GAL_TALL_GAP <= TL_W ? 2 : 1;
+}
+int uiGalleryViewLabelW(uint8_t i) { return galleryViewTextW(i, uiGalleryViewTextSize()); }
+void galleryViewRect(uint8_t i, int *x, int *w) {
+  if (uiTallFor(SCR_GALLERY)) {
+    // ANDROID FORK: across the list's width, each as wide as its label plus an
+    // equal share of what is left -- HATCHED is twice ALL, so equal buttons
+    // squeezed it to the edges. uiGalleryViewLabelW() is the measure.
+    int sum = 0;
+    for (uint8_t k = 0; k < GAL_VIEWS; k++) sum += uiGalleryViewLabelW(k);
+    const int extra = (TL_W - (GAL_VIEWS - 1) * GAL_TALL_GAP - sum) / GAL_VIEWS;
+    int at = TL_X;
+    for (uint8_t k = 0; k < i; k++) at += uiGalleryViewLabelW(k) + extra + GAL_TALL_GAP;
+    *x = at; *w = uiGalleryViewLabelW(i) + extra;
+    return;
   }
+  int total = (GAL_VIEWS - 1) * GAL_VBTN_GAP;
+  for (uint8_t k = 0; k < GAL_VIEWS; k++) total += galleryViewW(k);
+  int at = CX - total / 2;
+  for (uint8_t k = 0; k < i; k++) at += galleryViewW(k) + GAL_VBTN_GAP;
+  *x = at; *w = galleryViewW(i);
+}
+
+int8_t galleryViewAt(int16_t x, int16_t y) {
+  int vt, vb;
+  uiGalleryFilterBand(&vt, &vb);
+  if (y < vt - 2 || y > vb + 1) return -1;
+  for (uint8_t i = 0; i < GAL_VIEWS; i++) {
+    int bx, bw; galleryViewRect(i, &bx, &bw);
+    if (x >= bx - 2 && x < bx + bw + 2) return (int8_t)i;
+  }
+  return -1;
 }
 
 // Cycling the filter can leave the page past the end of a shorter result, and a
@@ -16574,10 +19040,11 @@ void renderGallery() {
     const DexEntryLayout L = dexEntryLayout();
     uiPanelBg();
     const DexEntry &d = DEX_TBL[galleryDetail];
-    bool reg = pet.isRegistered(galleryDetail);
+    bool reg = galleryMember(galleryDetail);
+    bool sh = reg && pet.inDex(gvWhich(), true, galleryDetail);
     char head[24];
     snprintf(head, sizeof(head), "N.%03d %s%s", galleryDetail,
-             pet.isShinyRegistered(galleryDetail) ? "*" : "", reg ? d.name : "???");
+             sh ? "*" : "", reg ? d.name : "???");
     gfx->setTextColor(reg ? d.accent : UI_INK);
     int glen = strlen(head);
     int gts = (glen <= 13) ? 3 : 2;  // auto-encoge nombres largos (no caben a t3)
@@ -16649,37 +19116,33 @@ void renderGallery() {
   const GalLayout GL = galLayout();
   const bool tall = uiTallFor(SCR_GALLERY);
   uiPanelBg();
-  // the region's own name and its own tally: "how much of Johto have I seen"
-  // is the question you are actually asking here
+  // the region's own name and its own tally for the active Pokedex view
   char head[32];
   const RegionInfo &grg = REGIONS[galleryRegion % GAL_REGIONS];
   snprintf(head, sizeof(head), "%s %u/%u", grg.name,
-           pet.registeredCountIn(grg.lo, grg.hi), (unsigned)GAL_SPAN);
+           pet.dexCountIn(gvWhich(), gvShiny(), grg.lo, grg.hi), (unsigned)GAL_SPAN);
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(3);
   gfx->setCursor(CX - strlen(head) * 9, GL.titleY);
   gfx->print(head);
-  // The filter, under the tally and tappable -- it has to be VISIBLE, or a filter
-  // left on reads as a Pokedex that lost half its entries. Says what it is
-  // showing and how many, since "ALL 151" and "SHINY 3" answer different
-  // questions and the count is the interesting half.
+  // Four view buttons under the tally: ALL / HATCHED / CAUGHT / SHINY.
+  // The chosen one is filled so a view left on is unmistakable. At full height
+  // they share the width and are a finger tall (uiGalleryFilterBand()).
   {
-    char fl[32];
-    snprintf(fl, sizeof(fl), "%s %u", galleryFilterName(), (unsigned)galleryCount());
-    if (tall) {   // a pill a finger can find, rather than a strip of small print
-      int fw = (int)strlen(fl) * 12 + 48;
-      if (fw < 220) fw = 220;
-      gfx->fillRoundRect(CX - fw / 2, GL.filtTop, fw, GL.filtBot - GL.filtTop, 12,
-                         galleryFilter == GFILT_ALL ? UI_TRACK : UI_BAR_WARN);
-      gfx->setTextColor(galleryFilter == GFILT_ALL ? UI_INK : UI_BG_DAY);
-      gfx->setTextSize(2);
-      gfx->setCursor(CX - (int)strlen(fl) * 6, (GL.filtTop + GL.filtBot) / 2 - 8);
-    } else {
-      gfx->setTextColor(galleryFilter == GFILT_ALL ? UI_INK_SOFT : UI_BAR_WARN);
-      gfx->setTextSize(1);
-      gfx->setCursor(CX - (int)strlen(fl) * 3, 66);
+    int vt, vb;
+    uiGalleryFilterBand(&vt, &vb);
+    const int ts = tall ? uiGalleryViewTextSize() : 1;
+    for (uint8_t i = 0; i < GAL_VIEWS; i++) {
+      int bx, bw; galleryViewRect(i, &bx, &bw);
+      const bool on = galleryFilter == i;
+      gfx->fillRoundRect(bx, vt, bw, vb - vt, tall ? 12 : 6, on ? UI_INK : UI_WHITE);
+      gfx->drawRoundRect(bx, vt, bw, vb - vt, tall ? 12 : 6, UI_INK);
+      const char *l = T(GAL_VIEW_LABEL[i]);
+      gfx->setTextColor(on ? UI_WHITE : UI_INK);
+      gfx->setTextSize(ts);
+      gfx->setCursor(bx + bw / 2 - (int)strlen(l) * 3 * ts, (vt + vb) / 2 - 4 * ts);
+      gfx->print(l);
     }
-    gfx->print(fl);
   }
 
   if (galleryCount() == 0) {
@@ -16701,8 +19164,9 @@ void renderGallery() {
       int x = GL.x + c * GL.cell + pad, y = GL.y + r * GL.cell + pad;
       const uint8_t *t = thumbs.get(dex);
       if (t) {
-        drawThumb(t, x, y, 2, !pet.isRegistered(dex));
-        if (pet.isShinyRegistered(dex)) {
+        const bool member = galleryMember(dex);
+        drawThumb(t, x, y, 2, !member);
+        if (member && pet.inDex(gvWhich(), true, dex)) {
           gfx->setTextColor(UI_BAR_WARN);
           gfx->setTextSize(2);
           gfx->setCursor(x + 62, y + 4);
@@ -16739,22 +19203,19 @@ void galleryTap(int16_t x, int16_t y) {
     galleryDirty = true;
     return;
   }
-  // The filter strip, BEFORE the exit band. It sits at y 66 inside what used to
-  // be "tap the header to leave", so the two are split by height: the title band
-  // still exits, the strip under it cycles.
+  // The view buttons, BEFORE the exit band: the title above them still exits.
   const GalLayout GL = galLayout();
-  if (y >= GL.filtTop && y < GL.filtBot) {
-    galleryFilter = (uint8_t)((galleryFilter + 1) % GFILT_COUNT);
+  const int8_t v = galleryViewAt(x, y);
+  if (v >= 0) {
+    galleryFilter = (uint8_t)v;
     galleryClampPage();
     galleryDirty = true;
     sfxPlay(SFX_TAP);
     return;
   }
-  if (y < GL.filtTop) {  // tocar la cabecera = salir
-    galleryOpen = false;
-    galleryPmd.unload();
-    return;
-  }
+  // Dead space does nothing. The title used to exit on tap, which a thumb aiming
+  // for the view buttons below it hit by accident (issue #24). Swipe down goes back.
+  if (y < GL.y) return;
   int c = (x - GL.x) / GL.cell, r = (y - GL.y) / GL.cell;
   if (c < 0 || c >= GL.cols || r < 0 || r >= GL.rows) return;
   // The SAME function the grid was drawn from, so a tap cannot land on a
@@ -16766,10 +19227,11 @@ void galleryTap(int16_t x, int16_t y) {
 // Opens one entry's detail; also the emulator's `--shot dexentry`.
 void galleryOpenEntry(int16_t dex) {
   galleryDetail = dex;
-  galleryPmd.load(dex, pet.isShinyRegistered(dex));
+  const bool member = galleryMember(dex);
+  galleryPmd.load(dex, member && pet.inDex(gvWhich(), true, dex));
   // Only for an entry the player has actually filled in. Playing the cry of a
   // silhouette would hand over the one thing the "???" is withholding.
-  if (pet.isRegistered(dex)) audioCry(dex);
+  if (member) audioCry(dex);
 }
 
 void drawBattery() {
@@ -18220,16 +20682,43 @@ void drawPmdActFit(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bo
   } else {
   for (int r = 0; r < a.h; r++) {
     const uint8_t *row = fr + r * a.w;
-    for (int c = 0; c < a.w; c++) {
-      uint8_t idx = row[c];
-      if (idx == 0xFF) continue;
-      gfx->fillRect(x0 + c * s, y0 + r * s, s, s, sil ? (gPmdSilCol >= 0 ? (uint16_t)gPmdSilCol : INK_K) : m.pal[idx]);
-    }
+    forRuns(a.w, [&](int c) { return indexedKey(row[c], sil); },
+            [&](int c0, int len, int k) {
+              gfx->fillRect(x0 + c0 * s, y0 + r * s, len * s, s,
+                            sil ? (gPmdSilCol >= 0 ? (uint16_t)gPmdSilCol : INK_K) : m.pal[k]);
+            });
   }
   }
   // ANDROID FORK: where this frame's head is, for an accessory (fork.h
   // section 14). Draws nothing; skipped on the board.
   if (forkFeatures()) forkHeadNote(fr, a.w, a.h, x0, y0, s);
+}
+// Upstream's scenery creatures (the biomes' birds, bugs and walkers): a fixed
+// fit like the board's, then zoomed. Separate from drawPmdActFit() on purpose --
+// they are background, so the fork's sizing and outline rules do not apply.
+void drawPmdActZ(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bool loop, bool sil,
+                 uint8_t maxS, uint16_t zoom100, uint16_t maxPx) {
+  const PmdAct &a = m.acts[actId];
+  if (!a.frames) return;
+  uint8_t sBase = m.acts[PMD_IDLE].h ? 170 / m.acts[PMD_IDLE].h : 5;
+  if (sBase < 2) sBase = 2;
+  if (sBase > maxS) sBase = maxS;
+  uint8_t s = sBase;
+  while (s > 2 && a.h * s > 250) s--;  // acciones con frame grande (ataque)
+  uint32_t sc = (uint32_t)s * zoom100;
+  if (zoom100 > 100 && a.h * sc > (uint32_t)maxPx * 100) sc = (uint32_t)maxPx * 100 / a.h;
+  uint8_t fi = pmdFrameAt(a, t, loop);
+  const uint8_t *fr = a.data + (uint32_t)fi * a.w * a.h;
+  int x0 = cx - (int)(a.w * sc / 200), y0 = groundY - (int)((a.base ? a.base : a.h) * sc / 100);
+  for (int r = 0; r < a.h; r++) {
+    const uint8_t *row = fr + r * a.w;
+    int ya = y0 + (int)(r * sc / 100), yb = y0 + (int)((r + 1) * sc / 100);
+    forRuns(a.w, [&](int c) { return indexedKey(row[c], sil); },
+            [&](int c0, int len, int k) {
+              int xa = x0 + (int)(c0 * sc / 100), xb = x0 + (int)((c0 + len) * sc / 100);
+              gfx->fillRect(xa, ya, xb - xa, yb - ya, sil ? INK_K : m.pal[k]);
+            });
+  }
 }
 void drawPmdAct(uint8_t actId, int cx, int groundY, uint32_t t, bool loop, bool sil, uint8_t maxS) {
   drawPmdActM(pmd, actId, cx, groundY, t, loop, sil, maxS);
@@ -18312,6 +20801,14 @@ void drawPetPMD() {
     beh.t0 = 0;
   } else if (m == MOOD_SAD && pmd.has(PMD_HURT)) {
     act = PMD_HURT;
+  } else if (pet.musicOn) {
+    // dancing to the jukebox: hops in place on the beat
+    act = pmd.has(PMD_HOP) ? PMD_HOP : pmd.has(PMD_NOD) ? PMD_NOD : PMD_IDLE;
+    int bob = (int)(fabsf(sinf(now * 3.14159f / JUKE_BEAT_MS)) * 10);
+    drawPmdAct(act, (int)beh.x, PET_GROUND - bob, now, true, false, 5);
+    drawMusicNotes(now);
+    if (pet.showHeart()) drawMap(SPR_HEART, 32, (int)beh.x + 50, PET_GROUND - 190, 2, false);
+    return;
   } else {
     // contento: el planificador decide (idle / paseo / gesto)
     // ANDROID FORK: it stands still while it is scrubbed (fork.h section 17)
@@ -18460,6 +20957,22 @@ void drawForkReact(int cx, int topY, uint32_t now) {
   }
 }
 
+static void drawQuaver(int x, int y, uint16_t col) {
+  gfx->fillCircle(x, y, 5, col);
+  gfx->fillRect(x + 3, y - 18, 3, 18, col);
+  gfx->fillTriangle(x + 6, y - 18, x + 6, y - 9, x + 13, y - 11, col);
+}
+void drawMusicNotes(uint32_t now) {
+  for (int k = 0; k < 3; k++) {
+    float p = ((now + k * 600) % 1800) / 1800.0f;
+    if (p > 0.9f) continue;
+    int side = (k & 1) ? -1 : 1;
+    int x = (int)beh.x + side * (46 + (int)(p * 24)) + (int)(sinf(p * 9.0f) * 5);
+    int y = PET_GROUND - 115 - (int)(p * 75);
+    drawQuaver(x, y, inkColor());
+  }
+}
+
 // sprite animado desde la SD: zoom entero por pixel, frames a su ritmo
 void drawPetSD() {
   int s = mon.scale;
@@ -18479,11 +20992,8 @@ void drawPetSD() {
   const uint8_t *fr = mon.data + (uint32_t)fi * mon.w * mon.h;
   for (int r = 0; r < mon.h; r++) {
     const uint8_t *row = fr + r * mon.w;
-    for (int c = 0; c < mon.w; c++) {
-      uint8_t idx = row[c];
-      if (idx == 0xFF) continue;
-      gfx->fillRect(x + c * s, y + r * s, s, s, sil ? INK_K : mon.pal[idx]);
-    }
+    forRuns(mon.w, [&](int c) { return indexedKey(row[c], sil); },
+            [&](int c0, int len, int k) { gfx->fillRect(x + c0 * s, y + r * s, len * s, s, sil ? INK_K : mon.pal[k]); });
   }
 
   // emotes en vez de expresiones (los sprites importados no tienen anclas)
@@ -18569,13 +21079,27 @@ int uiHeaderNameBottom() { return HEADER_NAME_Y + HEADER_NAME_H; }
 static void drawCareArc(int i, const char *label, uint8_t val) {
   int a0 = CARE_ARC[i][0], a1 = CARE_ARC[i][1];
   uiArc(CX, CY, CARE_R, a0, a1, CARE_W, UI_TRACK);
-  if (val) uiArc(CX, CY, CARE_R, a0, a0 + (a1 - a0) * val / 100, CARE_W, CARE_COL[i]);
+  if (val) {
+    int span = (a1 - a0) * (int)val / 100;
+    int fa0 = (i < 2) ? a0 : (a1 - span);
+    int fa1 = (i < 2) ? (a0 + span) : a1;
+    uiArc(CX, CY, CARE_R, fa0, fa1, CARE_W, CARE_COL[i]);
+  }
   float mid = ((float)(a0 + a1) / 2.0f - 90.0f) * 0.01745329f;
-  int lx = CX + (int)(cosf(mid) * CARE_LBL_R);
   int ly = CY + (int)(sinf(mid) * CARE_LBL_R);
+  const int innerR = CARE_R - CARE_W / 2;
+  int dy0 = abs((ly - 9) - CY), dy1 = abs((ly + 9) - CY);
+  int maxDy = dy0 > dy1 ? dy0 : dy1;
+  int dxIn = (maxDy < innerR) ? (int)sqrtf((float)(innerR * innerR - maxDy * maxDy)) : 0;
+  size_t len = strlen(label);
+  int monoW = (int)len * 12;
+  int propW = UiCanvas::measureUi(UIF_SMALL, (const uint8_t *)label, len);
+  int pad = (monoW - propW) / 2;
+  const int gap = 12;
+  int visualLeft = (i < 2) ? (CX - dxIn + gap) : (CX + dxIn - gap - propW);
   gfx->setTextColor(val < CARE_LOW ? UI_BAR_BAD : inkColor());
   gfx->setTextSize(2);
-  gfx->setCursor(lx - (int)strlen(label) * 6, ly - 8);
+  gfx->setCursor(visualLeft - pad, ly - 8);
   gfx->print(label);
 }
 
@@ -18587,18 +21111,30 @@ void drawBars() {
 }
 
 void drawButtons() {
+  // Soft pastel tile per icon (indexed by BTN_*), a darker ring of the same hue
+  // and a drop shadow, so the row reads as raised buttons (from crenberries428/TamaPoke, MIT).
+  const uint16_t tint[BTN_COUNT]   = { C565(255, 230, 224), C565(255, 244, 204),
+                                       C565(220, 238, 255), C565(226, 232, 248) };
+  const uint16_t accent[BTN_COUNT] = { C565(232, 110, 96), C565(232, 180, 60),
+                                       C565(90, 160, 220), C565(110, 128, 190) };
   for (int i = 0; i < BTN_COUNT; i++) {
     bool off = uiButtonDisabled(i);   // durmiendo solo funciona LUZ
     int cx, cy, half;
     uiButtonAt(i, &cx, &cy, &half);
-    const int is = half > BTN_HALF ? 3 : 2;   // the icon grows with the button
+    const int is = 3;
     int bx = cx - half, by = cy - half;
     // ANDROID FORK: out on an expedition the icons stay, greyed, so the row does
     // not read as broken (asleep, upstream's empty outlines say "night").
     const bool away = forkAway(pet);
     if (uiPetTall()) { drawButtonPhone(i, off, away, cx, cy, half, is); continue; }   // ANDROID FORK
-    if (!pet.sleeping) gfx->fillRoundRect(bx, by, 2 * half, 2 * half, 16, away ? UI_TRACK : UI_WHITE);
-    gfx->drawRoundRect(bx, by, 2 * half, 2 * half, 16, inkColor());
+    const int bs = 2 * half;
+    if (!pet.sleeping) {
+      gfx->fillRoundRect(bx + 1, by + 4, bs, bs, 16, gNight ? C565(8, 10, 20) : C565(150, 144, 128));
+      gfx->fillRoundRect(bx, by, bs, bs, 16, away ? UI_TRACK : tint[i]);
+      gfx->fillRoundRect(bx + 4, by + 3, bs - 8, bs / 2 - 4, 12, UI_WHITE);   // gloss
+      gfx->drawRoundRect(bx + 1, by + 1, bs - 2, bs - 2, 15, accent[i]);
+    }
+    gfx->drawRoundRect(bx, by, bs, bs, 16, inkColor());
     if (!off) drawMap(buttons[i].icon, 16, cx - 8 * is, cy - 8 * is, is, false);
     else if (away) drawMap(buttons[i].icon, 16, cx - 8 * is, cy - 8 * is, is, true);
   }
@@ -18669,6 +21205,60 @@ void drawBarsTall(int top) {
   }
 }
 
+// The food, held in front of the creature and eaten in EAT_BITES bites. Each
+// bite takes a round chunk out of the icon, the food jolts and a few crumbs
+// fly; the last bite takes what is left. Progress comes from the pet's own
+// eat timer, so the animation can never outlive or undershoot the eating mood.
+// (From crenberries428/TamaPoke, MIT.)
+#define EAT_BITES 4
+void drawEatFood() {
+  if (!pet.eating()) return;
+  static const char *const *const ICONS[4] = { SPR_ICON_FOOD, SPR_ICON_BERRY_B,
+                                               SPR_ICON_BERRY_G, SPR_ICON_CANDY };
+  const char *const *ic = ICONS[eatItem < 4 ? eatItem : 0];
+  uint32_t el = EAT_ANIM_MS - pet.eatLeftMs();
+  // bite k lands at BITE_AT[k] ms and the food jolts for 160 ms after it
+  static const uint16_t BITE_AT[EAT_BITES] = { 350, 900, 1450, 2000 };
+  // chunk taken by each bite: centre and radius, in icon pixels
+  static const int8_t BITE_X[EAT_BITES] = { 13, 3, 12, 8 };
+  static const int8_t BITE_Y[EAT_BITES] = { 5, 7, 12, 8 };
+  static const uint8_t BITE_R[EAT_BITES] = { 5, 5, 6, 10 };
+  uint8_t bites = 0;
+  int jolt = 0;
+  for (uint8_t k = 0; k < EAT_BITES; k++) {
+    if (el >= BITE_AT[k]) {
+      bites = k + 1;
+      uint32_t since = el - BITE_AT[k];
+      if (since < 160) jolt = (since < 80) ? 3 : 1;
+    }
+  }
+  if (bites >= EAT_BITES) return;   // the last bite finished it
+  int cx = pmd.loaded ? (int)beh.x : CX;
+  const int S = 4, x0 = cx - 8 * S, y0 = PET_GROUND - 88 + jolt;
+  for (int r = 0; r < 16; r++)
+    for (int c = 0; c < 16; c++) {
+      char ch = ic[r][c];
+      if (ch == '.') continue;
+      bool gone = false;
+      for (uint8_t k = 0; k < bites && !gone; k++) {
+        int dx = c - BITE_X[k], dy = r - BITE_Y[k];
+        gone = dx * dx + dy * dy <= BITE_R[k] * BITE_R[k];
+      }
+      if (!gone) gfx->fillRect(x0 + c * S, y0 + r * S, S, S, spriteColor(ch));
+    }
+  // crumbs: a short spray from the bite that just landed
+  for (uint8_t k = 0; k < bites; k++) {
+    uint32_t since = el - BITE_AT[k];
+    if (since >= 380) continue;
+    int bx = x0 + BITE_X[k] * S, by = y0 + BITE_Y[k] * S;
+    for (int i = 0; i < 3; i++) {
+      int dx = (i - 1) * (6 + (int)(since / 14)) + (BITE_X[k] > 8 ? 6 : -6);
+      int dy = -4 + (int)(since * since / 3600) - i * 3;
+      gfx->fillRect(bx + dx, by + dy, 3, 3, spriteColor(ic[8][8] == '.' ? 'w' : ic[8][8]));
+    }
+  }
+}
+
 const char *eggMsg() {
   switch (pet.eggCracks()) {
     case 0: return T(S_EGG_TOUCH);
@@ -18685,6 +21275,19 @@ const char *statusMsg() {
   if (bathUntil) return "Splish splash!";  // onomatopeya universal
   if (pet.sleeping) return "Zzz...";
   if (pet.eating()) return T(S_EATING);
+  if (pet.tuneToast()) {
+    static char tuneBuf[40];
+    snprintf(tuneBuf, sizeof(tuneBuf), T(S_NEW_TUNE_FMT), tuneName(pet.tuneToastId));
+    return tuneBuf;
+  }
+  if (gStepCounterEnabled && pet.stepToast()) {
+    static char stepBuf[40];
+    if (pet.stepToastItem != ITEM_NONE && pet.stepToastUntil - millis() <= 3000)
+      snprintf(stepBuf, sizeof(stepBuf), T(S_FOUND_ITEM), itemEntry(pet.stepToastItem).name);
+    else
+      snprintf(stepBuf, sizeof(stepBuf), T(S_STEP_GOAL_FMT), pet.stepToastSteps);
+    return stepBuf;
+  }
   if (pet.showHeart()) return T(S_LIKES);
   if (forkSick(pet)) return FT(FS_FEELS_SICK);   // ANDROID FORK: false on the board
   if (pet.fullness < 25) return T(S_HUNGRY);
@@ -18692,7 +21295,7 @@ const char *statusMsg() {
   if (pet.energy < 25) return T(S_EXHAUSTED);
   if (pet.joy < 25) return T(S_SAD);
   if (pet.weight > 60) return T(S_CHUBBY);
-  if (pet.shiny && pet.ageMinutes < 15) return T(S_IS_SHINY);
+  if (pet.shiny && pet.realAgeMin < 15) return T(S_IS_SHINY);   // its first 15 real minutes
   return T(S_HAPPY);
 }
 
@@ -18700,21 +21303,18 @@ const char *statusMsg() {
 // An 8bpp indexed avatar, same shape as the badge art: 0xFF is transparent.
 void drawAvatar(uint8_t which, int x, int y, int s) {
   const AvatarArt &a = AVATARS[which % AVATAR_COUNT];
-  for (int r = 0; r < AVATAR_PX; r++)
-    for (int c = 0; c < AVATAR_PX; c++) {
-      uint8_t v = a.idx[r * AVATAR_PX + c];
-      if (v == 0xFF) continue;
-      gfx->fillRect(x + c * s, y + r * s, s, s, a.pal[v]);
-    }
+  for (int r = 0; r < AVATAR_PX; r++) {
+    const uint8_t *row = a.idx + r * AVATAR_PX;
+    forRuns(AVATAR_PX, [&](int c) { return indexedKey(row[c], false); },
+            [&](int c0, int len, int k) { gfx->fillRect(x + c0 * s, y + r * s, len * s, s, a.pal[k]); });
+  }
 }
 
 void drawMap(const char *const *map, int n, int x, int y, int s, bool silhouette) {
   for (int r = 0; r < n; r++) {
-    for (int c = 0; c < n; c++) {
-      char ch = map[r][c];
-      if (ch == '.') continue;
-      gfx->fillRect(x + c * s, y + r * s, s, s, silhouette ? INK_K : spriteColor(ch));
-    }
+    const char *row = map[r];
+    forRuns(n, [&](int c) { return charKey(row[c], silhouette); },
+            [&](int c0, int len, int k) { gfx->fillRect(x + c0 * s, y + r * s, len * s, s, silhouette ? INK_K : spriteColor((char)k)); });
   }
 }
 

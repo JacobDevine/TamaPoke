@@ -12,6 +12,9 @@
 #include "fork_adv.h"
 #include "link_radio.h"
 #include "phone_net.h"   // android/app/src/main/cpp: the app's own UDP transport
+#include "audio.h"
+void openJukebox();
+extern uint8_t jukePage;
 #include <chrono>
 #include <string>
 #include <deque>
@@ -426,12 +429,20 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   // It started firing for every shot once dex_moves.py gained the cheap early
   // attacks, because a creature now genuinely has moves waiting.
   while (pet.hasLearnOffer()) pet.declineLearn();
+  pet.lastSeenEpoch = 1767225600 + 13 * 3600;   // 13:00 daylight for screenshots
   // "region" is step one of the first boot and "starter" is step two, so the
   // second one gets there the way a player does: by tapping a region.
   // Aimed through the chooser's own layout, so it lands at either shape.
   if (!strcmp(screen, "starter")) onTap(uiRegionRowX(), uiRegionRowCenterY(0));   // KANTO
   if (!strcmp(screen, "starterj")) onTap(uiRegionRowX(), uiRegionRowCenterY(1));  // JOHTO
   for (int i = 0; i < 2; i++) loop();          // pick up the sprite for the new species
+  if (!strcmp(screen, "main") || !strncmp(screen, "eat", 3) || !strcmp(screen, "dance") ||
+      !strcmp(screen, "steps") || !strcmp(screen, "stepsoff")) {   // let the hatch/level medal toast expire
+    emuSetTimeScale(5000);
+    uint32_t t0 = millis();
+    while (millis() - t0 < 4500) {}
+    emuSetTimeScale(1);
+  }
   cardOpen = galleryOpen = clockOpen = kbOpen = false;
   menuOpen = partyOpen = partyPick = trainOpen = movePickOpen = false;
   if (!strcmp(screen, "battle"))      { cardOpen = true; cardPage = 1; }
@@ -454,29 +465,65 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
     galleryRegion = 1;
     for (int d = 1; d <= 200; d++) pet.dbgHatchAs(d, false);
   }
+  else if (!strcmp(screen, "settings")) {
+    extern uint8_t clockPage;
+    clockOpen = true; clockPage = 0;
+  }
+  else if (!strcmp(screen, "clock")) {
+    extern uint8_t clockPage;
+    clockOpen = true; clockPage = 1;
+  }
+  else if (!strcmp(screen, "game")) {
+    extern uint8_t clockPage;
+    clockOpen = true; clockPage = 2; levelSpeedSet(20); farewellLevelSet(60);
+  }
+  else if (!strcmp(screen, "menu"))    menuOpen = true;
+  else if (!strcmp(screen, "jukebox")) {
+    pet.tunes = (uint16_t)((1u << TUNE_COUNT) - 1) & ~(1u << TUNE_ROUTE1) & ~(1u << TUNE_WILD);
+    openJukebox();
+    audioPlayTrack(TUNE_PALLET);
+  }
+  else if (!strcmp(screen, "jukebox2")) {
+    pet.tunes = (uint16_t)((1u << TUNE_COUNT) - 1) & ~(1u << TUNE_WILD);
+    openJukebox();
+    jukePage = 1;
+  }
+  else if (!strcmp(screen, "dance")) {
+    audioPlayTrack(TUNE_PALLET);
+    pet.musicOn = true;
+  }
+  else if (!strcmp(screen, "steps")) {
+    stepCounterSet(true);
+    pet.setStepsToday(4321);
+  }
+  else if (!strcmp(screen, "stepsoff")) {
+    stepCounterSet(false);
+    pet.setStepsToday(4321);
+  }
   // one Pokedex entry, registered; TAMA_SHOT_DEX picks another species
   else if (!strcmp(screen, "dexentry")) {
     galleryOpen = true;
     for (int d = 1; d <= 200; d++) pet.dbgHatchAs(d, false);
     galleryOpenEntry(getenv("TAMA_SHOT_DEX") ? atoi(getenv("TAMA_SHOT_DEX")) : 25);
   }
-  else if (!strcmp(screen, "clock"))   clockOpen = true;
-  else if (!strcmp(screen, "settings")) { clockOpen = true; clockPage = 1; }
   else if (!strcmp(screen, "keyboard")) { openKeyboardFor(0); }   // naming the pet
   else if (!strcmp(screen, "bag")) {      // a mixed bag, some of it not usable here
     for (ItemKey k = IT_POKEBALL; k < ITEM_COUNT; k++) bag.add(k, (uint8_t)(k * 3 % 7 + 1));
     bagOpen = true;
   }
-  else if (!strcmp(screen, "menu"))    menuOpen = true;
   // The choice dialog over the pet screen: RETIRE (with its price, since the
   // shot's creature retires early) and EVOLVE.
   else if (!strcmp(screen, "retire"))  { choiceKind = 3; choiceUntil = millis() + 60000; }
   else if (!strcmp(screen, "evolveq")) { choiceKind = 1; choiceUntil = millis() + 60000; }
   else if (!strcmp(screen, "releaseq")) confirmUntil = millis() + 60000;   // the long press on the pet
-  else if (!strcmp(screen, "resetq"))  { clockOpen = true; clockPage = 1; resetConfirm = true; }
+  else if (!strcmp(screen, "resetq"))  { clockOpen = true; clockPage = 0; resetConfirm = true; }
   else if (!strcmp(screen, "train"))   trainOpen = true;
   else if (!strcmp(screen, "moves"))   { cardOpen = true; cardPage = 2; }
-  else if (!strcmp(screen, "movepick")) { movePickOpen = true; }
+  else if (!strcmp(screen, "movepick")) {
+    if (lvl <= 1) pet.ageMinutes = 49UL * MINUTES_PER_LEVEL;
+    while (pet.hasLearnOffer()) pet.declineLearn();
+    movePickOpen = true;
+  }
   else if (!strcmp(screen, "evopick")) {
     pet.dbgHatchAs(133, false);
     pet.ageMinutes = 40UL * MINUTES_PER_LEVEL;
@@ -493,6 +540,11 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
     btlFoe.hp = btlFoe.maxHp / 3;      // bar mid-drain
     btlLungeUntil[0] = millis() + 130; // you mid-lunge
     btlHitUntil[1] = millis() + 300;   // foe flinching
+  }
+  else if (!strncmp(screen, "eat", 3) && screen[3] >= '0' && screen[3] <= '3') {   // eatN_MS: item N, MS in
+    onTap(92, 352);                               // open the picker...
+    onTap(101 + (screen[3] - '0') * 66 + 30, 268); // ...and pick the item (FEED_MENU_Y=236..300)
+    usleep((screen[4] == '_' ? atoi(screen + 5) : 0) * 1000);
   }
   else if (!strcmp(screen, "explore")) exploreOpen = true;
   // ANDROID FORK (fork.h section 8), meaningful only with --fork: the
@@ -601,9 +653,10 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
     partyOpen=true; boxOpen=true; boxSwapFrom=1;
   }
   else if (!strcmp(screen, "win")) {
+    extern ItemKey btlWinItem;
     startTrainerBattle(2, true);
     btlNewBadge = true; btlWinUntil = 60000; pet.badgesHard = 0x07;
-    btlTrainGain = 8; btlTrainWhich = 2;
+    btlTrainGain = 8; btlTrainWhich = 2; btlWinItem = IT_ULTRABALL;
   }
   else if (!strcmp(screen, "pmon")) {
     Pet t; t.dbgHatchAs(131,false); t.ivAtk=t.ivDef=t.ivSpe=t.ivHp=27;
@@ -711,6 +764,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "--lvl") && i + 1 < argc) shotLvl = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--iv") && i + 1 < argc) shotIv = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--dex") && i + 1 < argc) shotDex = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--biome") && i + 1 < argc) { extern int8_t gBiomeOverride; gBiomeOverride = (int8_t)atoi(argv[++i]); }
     else if (!strcmp(argv[i], "--sprites") && i + 1 < argc) emuSetSpriteDir(argv[++i]);
     else if (!strcmp(argv[i], "--wipe")) { remove(save); }
     else if (!strcmp(argv[i], "--tall") && i + 1 < argc) tallH = atoi(argv[++i]);

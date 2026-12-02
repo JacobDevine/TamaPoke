@@ -94,8 +94,10 @@ struct Collection {
   std::array<uint8_t, ITEM_COUNT> items;
   char trainer[sizeof(pet.trainerName)] = {};
   uint8_t avatar = 0, region = 0;
-  uint16_t medals = 0, streak = 0, bestStreak = 0;
-  bool sound = true;
+  uint16_t medals = 0, streak = 0, bestStreak = 0, tunes = 0;
+  uint32_t stepCount = 0, stepDay = 0;
+  uint8_t stepClaim = 0;
+  bool sound = true, stepEnabled = true;
   uint8_t volume = 7;
 };
 
@@ -115,6 +117,11 @@ static Collection collection() {
   result.medals = pet.totalMedals; result.streak = pet.streak; result.bestStreak = pet.bestStreak;
   for (ItemKey key = 1; key < ITEM_COUNT; key++) result.items[key] = bag.count(key);
   result.sound = audioEnabled(); result.volume = audioVolume();
+  result.tunes = pet.tunes;
+  result.stepCount = pet.stepCount;
+  result.stepDay = pet.stepDay;
+  result.stepClaim = pet.stepClaim;
+  result.stepEnabled = gStepCounterEnabled;
   return result;
 }
 
@@ -123,12 +130,12 @@ static bool sameMon(const PartyMon &left, const PartyMon &right) {
                   left.ivHp, left.trAtk, left.trDef, left.trSpe, left.shiny, left.stateVersion,
                   left.fullness, left.joy, left.energy, left.hygiene, left.poops, left.weight,
                   left.bond, left.berryKnown, left.careMistakes, left.evoDeclinedLv,
-                  left.lastLearnLevel, left.ageMinutes) ==
+                  left.lastLearnLevel, left.origin, left.originChk, left.ageMinutes, left.realAgeMin) ==
          std::tie(right.dex, right.level, right.medals, right.ivAtk, right.ivDef, right.ivSpe,
                   right.ivHp, right.trAtk, right.trDef, right.trSpe, right.shiny, right.stateVersion,
                   right.fullness, right.joy, right.energy, right.hygiene, right.poops, right.weight,
                   right.bond, right.berryKnown, right.careMistakes, right.evoDeclinedLv,
-                  right.lastLearnLevel, right.ageMinutes) &&
+                  right.lastLearnLevel, right.origin, right.originChk, right.ageMinutes, right.realAgeMin) &&
          !memcmp(left.nick, right.nick, sizeof(left.nick)) &&
          !memcmp(left.moves, right.moves, sizeof(left.moves));
 }
@@ -144,6 +151,9 @@ static void compareCollection(const Collection &expected, bool live) {
   require(actual.dex == expected.dex && actual.shiny == expected.shiny, "existing Pokedex differs");
   require(actual.items == expected.items, "inventory rewards or spent ball differ after battle/reboot");
   require(actual.sound == expected.sound && actual.volume == expected.volume, "audio settings differ after reboot");
+  require(actual.tunes == expected.tunes && actual.stepCount == expected.stepCount &&
+          actual.stepDay == expected.stepDay && actual.stepClaim == expected.stepClaim &&
+          actual.stepEnabled == expected.stepEnabled, "jukebox or step state differs after reboot");
   require(!memcmp(actual.trainer, expected.trainer, sizeof(actual.trainer)) &&
           actual.avatar == expected.avatar && actual.region == expected.region &&
           actual.medals == expected.medals && actual.streak == expected.streak &&
@@ -198,6 +208,13 @@ static void fixture(const Case &test) {
   }
   require(party.savePair(), "could not seed disposable box");
   if (test.ending == Ending::Capture) require(bag.add(IT_MASTERBALL, 2) == 2, "cannot seed capture balls");
+  pet.tunes = (uint16_t)((1u << TUNE_PALLET) | (1u << TUNE_CENTER) | (1u << TUNE_ROUTE1));
+  pet.checkTunes(false);
+  pet.setClock(1767225600UL + 13 * 3600);
+  pet.stepDay = 1767225600UL / 86400;
+  pet.stepCount = 400;
+  pet.stepClaim = 0;
+  stepCounterSet(!test.hard);
   pet.saveNow();
   advance();
   require(pet.saveHealthy() && !pet.savePending(), "fixture saving is not healthy");
@@ -290,7 +307,10 @@ static void battleWorkflow(const Case &test, Collection &preserved, const char *
       require(!btlWon && btlYou.fainted(), "missing milestone: real battle loss rather than foe fleeing");
   }
   if (test.gym && test.ending == Ending::Victory) {
+    extern ItemKey btlWinItem;
     require(pet.hasBadge(0, 0, test.hard) && btlTrainGain > 0, "gym badge or training was not awarded");
+    require(btlWinItem != ITEM_NONE, "gym victory did not award an item drop");
+    preserved.items[btlWinItem]++;
     (test.hard ? preserved.hard : preserved.easy)[0] |= 1;
   }
   if (!test.gym && btlWon) {

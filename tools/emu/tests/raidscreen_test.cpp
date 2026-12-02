@@ -288,8 +288,12 @@ int main() {
   ck(flushes(), "the waiting fight flushes");
   tapRect(R_MOVE, 1);
   ck(gAdv.battle.seat[0].pick == 1, "a tap while waiting does not change the pick");
+  // A frame just drawn, so the next is not due while the turn resolves: whether
+  // a render lands in the same step otherwise depends on the cadence's phase
+  // (upstream's first-frame flush moved it), not on what is being tested.
+  { extern uint32_t lastRender; lastRender = millis(); }
   as([] { O.net.act(0, false); });
-  ck(stepUntil([&] { return gAdv.battle.turn != turn; }, 100), "the guest's move resolves the turn");
+  ck(stepUntil([&] { return gAdv.battle.turn != turn; }, 1), "the guest's move resolves the turn");
   ck(gRaid.turnNew, "the turn waits to be told");
   render();
   ck(!gRaid.turnNew, "and the screen tells it");

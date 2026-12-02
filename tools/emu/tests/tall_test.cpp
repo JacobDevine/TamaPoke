@@ -99,6 +99,7 @@ int uiMoveRowY(int i);
 int uiGymRegions();
 extern uint8_t btlMenu, btlMsgCount;
 int uiTapFinger();
+int uiGameResetY();
 extern Party party;
 extern bool partyOpen, boxOpen;
 extern bool medalsOpen;
@@ -123,6 +124,8 @@ uint8_t rpickPageCount(uint8_t mode);
 uint8_t rpickModeNow();
 void uiGalleryCellRect(int i, int *x, int *y, int *w, int *h);
 void uiGalleryFilterBand(int *top, int *bot);
+void galleryViewRect(uint8_t i, int *x, int *w);
+int uiGalleryViewLabelW(uint8_t i);
 void uiStarterRowRect(int i, int *x, int *y, int *w, int *h);
 void uiDexEntryLayout(int *headY, int *groundY, int *statY, int *backY);
 uint16_t galleryPerPage();
@@ -166,6 +169,7 @@ void uiSheetReleaseRect(bool fromBox, int i, int *x, int *y, int *w, int *h);
 void uiResetRect(int i, int *x, int *y, int *w, int *h);
 uint8_t audioVolume();
 void uiMenuRowRect(int i, int *x, int *y, int *w, int *h);
+int uiMenuRowNamed(const char *n);
 void uiMenuPanelRect(int *x, int *y, int *w, int *h);
 uint8_t pickPerPage();
 void uiPickCellRect(int i, int *x, int *y, int *w, int *h);
@@ -281,6 +285,8 @@ int uiSceneOy();
 bool inPetZone(int16_t x, int16_t y);
 extern const char *const SCREEN_NAME[];
 static bool onMain() { return !strcmp(SCREEN_NAME[uiCurrentScreen()], "main"); }
+// By name, never by number: upstream inserts screens (JUKEBOX moved every one after it).
+static bool onScreen(const char *n) { return !strcmp(SCREEN_NAME[uiCurrentScreen()], n); }
 // Waits for the pull-down shade to finish settling.
 static void settle2() {
   for (int i = 0; i < 100 && uiMenuPullAnimating(); i++) pump(1);
@@ -301,9 +307,9 @@ int main() {
   // ---- first boot: the region chooser, then the starter cards ----
   CHECK(pet.awaitingStarter(), "a fresh save starts at the first-boot choice");
   if (pet.awaitingStarter()) {
-    CHECK(uiCurrentScreen() == 1 && uiTall(), "the first-boot region chooser is full height");
+    CHECK(onScreen("region") && uiTall(), "the first-boot region chooser is full height");
     click(uiRegionRowX(), uiRegionRowCenterY(0));   // KANTO
-    CHECK(uiCurrentScreen() == 0 && uiTall() && gfx->frameReady && gFrameSquareY == -1,
+    CHECK(onScreen("starter") && uiTall() && gfx->frameReady && gFrameSquareY == -1,
           "the starter choice is full height (square y %d)", gFrameSquareY);
     int x0, y0, w0, h0, x1, y1, w1, h1, x2, y2, w2, h2;
     uiStarterRowRect(0, &x0, &y0, &w0, &h0);
@@ -325,7 +331,7 @@ int main() {
   pet.fullness = 10;
   pump(3);
 
-  CHECK(uiCurrentScreen() != 0 && uiTall(), "the pet screen is full height");
+  CHECK(!onScreen("starter") && uiTall(), "the pet screen is full height");
   gfx->frameReady = false;
   pump(2);
   CHECK(gfx->frameReady, "the full-height pet screen flushes");
@@ -362,10 +368,10 @@ int main() {
     CHECK(py == 0 && pw == 466 && ph < H * 2 / 3, "the shade hangs from the top edge, across the width (y %d, %dx%d)", py, pw, ph);
     uiMenuRowRect(0, &rx, &ry, &rw, &rh);
     CHECK(ry > gInsetTop, "its first tile is below the cutout (%d > %d)", ry, gInsetTop);
-    uiMenuRowRect(5, &rx, &ry, &rw, &rh);
+    uiMenuRowRect(uiMenuRowNamed("close"), &rx, &ry, &rw, &rh);
     CHECK(ry + rh == py + ph && rw == 466, "CLOSE is the handle strip along the shade's bottom edge (%d)", ry + rh);
     bool finger = true;
-    for (int i = 0; i < 5; i++) { uiMenuRowRect(i, &rx, &ry, &rw, &rh); finger = finger && rh >= uiTapFinger(); }
+    for (int i = 0; i < uiMenuRowNamed("close"); i++) { uiMenuRowRect(i, &rx, &ry, &rw, &rh); finger = finger && rh >= uiTapFinger(); }
     CHECK(finger, "every tile and RETIRE is finger-sized");
     // the gaps between tiles are inside the shade: nothing happens
     int r1x, r2y;
@@ -383,13 +389,13 @@ int main() {
     bagOpen = false; pump(2);
     // SETTINGS at its bottom-right corner
     menuOpen = true; pump(2);
-    uiMenuRowRect(3, &rx, &ry, &rw, &rh);
+    uiMenuRowRect(uiMenuRowNamed("settings"), &rx, &ry, &rw, &rh);
     click(rx + rw - 3, ry + rh - 3);
     CHECK(!menuOpen && clockOpen, "SETTINGS answers at its bottom-right corner");
     clockOpen = false; pump(2);
     // the handle at its lower edge shuts the menu and opens nothing
     menuOpen = true; pump(2);
-    uiMenuRowRect(5, &rx, &ry, &rw, &rh);
+    uiMenuRowRect(uiMenuRowNamed("close"), &rx, &ry, &rw, &rh);
     click(40, ry + rh - 3);
     CHECK(!menuOpen && !cardOpen && !bagOpen && !clockOpen && !galleryOpen && !trainOpen,
           "the handle answers at its lower edge and returns to the pet");
@@ -428,7 +434,7 @@ int main() {
     // RETIRE, then NO: the shade must still pull afterwards. The choice
     // dialog's timer was never cleared on NO, and the pull's gate read it.
     menuOpen = true; pump(2);
-    uiMenuRowRect(4, &rx, &ry, &rw, &rh);
+    uiMenuRowRect(uiMenuRowNamed("retire"), &rx, &ry, &rw, &rh);
     click(rx + rw / 2, ry + rh / 2);
     CHECK(choiceKind == 3, "RETIRE asks first");
     {
@@ -491,7 +497,7 @@ int main() {
     }
     // ---- pushed back up by the handle ----
     menuOpen = true; pump(2);
-    uiMenuRowRect(5, &rx, &ry, &rw, &rh);
+    uiMenuRowRect(uiMenuRowNamed("close"), &rx, &ry, &rw, &rh);
     const int hy = ry + rh / 2;
     g_touchX = 233; g_touchY = hy; g_touchDown = true; emuFireInterrupt();
     pump(2);
@@ -602,15 +608,15 @@ int main() {
   cardOpen = true;
   cardPage = 2;
   pump(3);
-  // ...and the same spot on the progress page, under it, has no buttons: like
-  // any dead spot on a card, it closes it.
+  // ...and the same spot on the progress page, under it, has no buttons: a
+  // dead spot on the card does nothing (upstream #24; BACK is the arrow).
   {
     const int y = uiStackPageOy(3) + uiMoveRowY(0) + 25;
     int bt, bb;
     uiScrollBandRect(&bt, &bb);
     CHECK(y > bt && y < bb, "the progress page is on screen under the moves (%d)", y);
     click(233, y);
-    CHECK(!cardOpen && !movePickOpen, "the progress section's matching spot is not a move row");
+    CHECK(cardOpen && !movePickOpen, "the progress section's matching spot is not a move row");
   }
 
   // Back is a downward drag, in canvas coordinates (android_main.cpp's).
@@ -983,11 +989,35 @@ int main() {
     pump(2);
     int ft, fb;
     uiGalleryFilterBand(&ft, &fb);
-    click(233, fb - 3);
-    CHECK(galleryFilter == 1 && galleryOpen, "the filter pill answers where it is drawn");
+    {
+      int vx, vw;   // HATCHED, the second of upstream's four view buttons
+      galleryViewRect(1, &vx, &vw);
+      CHECK(vw >= uiTapFinger() - 10 && fb - ft >= 44, "the view buttons are finger-sized (%dx%d)", vw, fb - ft);
+      // every label fits its button, in every language (they are sized to it)
+      int worst = 1000;
+      for (uint8_t l = 0; l < LANG_COUNT; l++) {
+        setLang((Lang)l);
+        int prev = 0;
+        for (uint8_t i = 0; i < 4; i++) {
+          int bx, bw;
+          galleryViewRect(i, &bx, &bw);
+          const int spare = bw - uiGalleryViewLabelW(i);
+          if (spare < worst) worst = spare;
+          if (i && bx < prev) worst = -1000;   // overlapping its neighbour
+          prev = bx + bw;
+        }
+        if (prev > 466 - 20) worst = -1000;    // off the canvas or into the strip
+      }
+      setLang(LANG_EN);
+      CHECK(worst >= 16, "each view label fits its button in all languages (worst spare %d px)", worst);
+      click(vx + vw - 3, fb - 3);
+      CHECK(galleryFilter == 1 && galleryOpen, "a view button answers at its lower-right corner");
+    }
     galleryFilter = 0;
     click(233, ft - 6);
-    CHECK(!galleryOpen, "a tap above the pill is the header, which leaves");
+    // the header above them no longer leaves (upstream #24); the arrow does
+    CHECK(galleryOpen && galleryFilter == 0, "a tap above the buttons does nothing");
+    galleryOpen = false;
     galleryDirty = true;
   }
 
@@ -1044,27 +1074,39 @@ int main() {
     CHECK(!bagOpen, "a tap off the rows closes the bag");
   }
   {
-    clockOpen = true; clockPage = 0;
+    // Settings at full height is ONE scrolling column: upstream's three pages
+    // (options, clock, game) and the phone's own block under them, each page
+    // answering in its own square. Opening on a page scrolls to it.
+    clockOpen = true; clockPage = 1; resetConfirm = false;
     pump(3);
-    CHECK(uiTall() && uiRimPages() == 1, "settings is full height on one view (%u)", uiRimPages());
-    int oyT, oyO, split;
-    uiClockTallOy(&oyT, &oyO, &split);
-    // the clock section: HOUR + (board x 170..228, y 190..248)
+    int bt, bb;
+    CHECK(uiTall() && uiScrollBandRect(&bt, &bb), "settings is full height and scrolls");
+    int oyT, oyO, oyG;
+    uiClockTallOy(&oyT, &oyO, &oyG);
+    CHECK(oyO < oyT && oyT < oyG, "options, then the clock, then the game page (%d %d %d)", oyO, oyT, oyG);
+    // the clock section: HOUR + (board x 170..228, y 184..242; upstream moved it up 6)
     const int h0 = clockH;
-    click(199, oyT + 248 - 3);
-    CHECK(clockH == (h0 + 1) % 24, "the clock's HOUR + answers in the top section (%d -> %d)", h0, clockH);
+    CHECK(oyT + 242 > bt && oyT + 242 < bb, "opened on the clock, its buttons are on screen (%d)", oyT + 242);
+    click(199, oyT + 242 - 3);
+    CHECK(clockH == (h0 + 1) % 24, "the clock's HOUR + answers in its section (%d -> %d)", h0, clockH);
     // the options section: VOL + at the row's right end
+    clockOpen = false; pump(2);
+    clockOpen = true; clockPage = 0; pump(3);
+    uiClockTallOy(&oyT, &oyO, &oyG);
     audioSetVolume(5);
     int rx, ry, rw, rh;
     setRowRect(1, &rx, &ry, &rw, &rh);
     click(rx + rw - 10, oyO + ry + rh - 3);
-    CHECK(audioVolume() == 6, "VOL + answers in the lower section (%u)", audioVolume());
-    // RESET opens the confirm; NO closes it, where the centred dialog draws it
-    setRowRect(4, &rx, &ry, &rw, &rh);
-    click(233, oyO + ry + rh / 2);
+    CHECK(audioVolume() == 6, "VOL + answers in the options section (%u)", audioVolume());
+    // RESET is on the game page: it opens the confirm; NO closes it, where the
+    // centred dialog draws it
+    clockOpen = false; pump(2);
+    clockOpen = true; clockPage = 2; pump(3);
+    uiClockTallOy(&oyT, &oyO, &oyG);
+    const int resetY = oyG + uiGameResetY();
+    CHECK(resetY > bt && resetY < bb, "opened on the game page, RESET GAME is on screen (%d)", resetY);
+    click(233, resetY);
     CHECK(resetConfirm, "RESET asks first");
-    int c1t, c1b, c2t, c2b;   // the board's, still used below for nothing but the declaration
-    (void)c1t; (void)c1b; (void)c2t; (void)c2b;
     {
       int ax, ay, aw, ah, nx, ny, nw, nh;
       uiResetRect(0, &ax, &ay, &aw, &ah);
@@ -1076,16 +1118,17 @@ int main() {
 
     // The phone's BACK UP / RESTORE: nothing without a host to answer them...
     CHECK(!uiSaveBtnRect(0, nullptr, nullptr, nullptr, nullptr), "no host, no backup buttons");
-    // ...and with one, under RESET GAME, finger-sized, above the version line
+    // ...and with one, in the phone's block under the game page, finger-sized
     gHostSaveBackup = countBackup;
     gHostSaveRestore = countRestore;
-    pump(2);
+    clockOpen = false; pump(2);
+    clockOpen = true; clockPage = 3; pump(3);   // the phone's block: the column's last item
+    uiClockTallOy(&oyT, &oyO, &oyG);
     int bx[2], by[2], bw[2], bh[2];
     const bool have = uiSaveBtnRect(0, &bx[0], &by[0], &bw[0], &bh[0]) &&
                       uiSaveBtnRect(1, &bx[1], &by[1], &bw[1], &bh[1]);
-    setRowRect(4, &rx, &ry, &rw, &rh);
-    CHECK(have && by[0] > oyO + ry + rh && by[0] + bh[0] < H - 40 && bh[0] >= uiTapFinger(),
-          "BACK UP and RESTORE sit under RESET GAME at a finger's height (y %d, h %d)", by[0], bh[0]);
+    CHECK(have && by[0] > oyG + uiGameResetY() && by[0] > bt && by[0] + bh[0] < bb && bh[0] >= uiTapFinger(),
+          "BACK UP and RESTORE sit under the game page, on screen, a finger tall (y %d, h %d)", by[0], bh[0]);
     if (have) {
       click(bx[0] + 2, by[0] + 2);
       CHECK(gBackups == 1 && gRestores == 0, "BACK UP answers at its top-left corner");
@@ -1093,11 +1136,8 @@ int main() {
       CHECK(gBackups == 1 && gRestores == 1, "RESTORE answers at its bottom-right corner");
       click((bx[0] + bw[0] + bx[1]) / 2, by[0] + bh[0] / 2);
       CHECK(gBackups == 1 && gRestores == 1 && clockOpen, "the gap between them does nothing");
-      click(233, by[0] - 8);
-      CHECK(gBackups == 1 && gRestores == 1 && !resetConfirm, "just above them is not RESET");
       // the reset confirm is modal: RESTORE under it does nothing
-      click(233, oyO + ry + rh / 2);
-      CHECK(resetConfirm, "RESET asks");
+      resetConfirm = true; pump(2);
       click(bx[1] + bw[1] / 2, by[1] + bh[1] / 2);
       CHECK(resetConfirm && gRestores == 1, "RESTORE does not answer under the reset confirm");
       {
@@ -1377,7 +1417,7 @@ int main() {
     lanOpen = true;
     gfx->frameReady = false;
     pump(5);
-    CHECK(uiCurrentScreen() == 14 && uiTall() && gfx->frameReady && gFrameSquareY == -1,
+    CHECK(onScreen("lan") && uiTall() && gfx->frameReady && gFrameSquareY == -1,
           "the LAN screen is full height (screen %u, square y %d)", uiCurrentScreen(), gFrameSquareY);
     int hx, hy, hw, hh, jx, jy, jw, jh;
     uiLanButtonRect(0, &hx, &hy, &hw, &hh);
@@ -1450,7 +1490,7 @@ int main() {
     gfx->frameReady = false;
     emuAdvanceMs(1100);      // still inside the 3 s idle window
     pump(1);
-    CHECK(uiCurrentScreen() == 24 && uiTall() && gfx->frameReady && gFrameSquareY == -1,
+    CHECK(onScreen("transfer") && uiTall() && gfx->frameReady && gFrameSquareY == -1,
           "the transfer screen is full height (screen %u, square y %d)", uiCurrentScreen(), gFrameSquareY);
     int ty, cy, hy, cs;
     uiTransferLines(&ty, &cy, &hy, &cs);
@@ -1458,7 +1498,7 @@ int main() {
           "its lines are in order and centred on the canvas (%d, %d, %d)", ty, cy, hy);
     sdTransferAt = 0;
     pump(1);
-    CHECK(uiCurrentScreen() != 24, "and it ends when the transfer does");
+    CHECK(!onScreen("transfer"), "and it ends when the transfer does");
   }
 
   // The splice on the screens that redraw differently from the lists: the
@@ -1717,31 +1757,19 @@ int main() {
     shut();
   }
 
-  // ---- settings has no swipe hint on the phone ----
-  // The board's "swipe up: cancel" sits under OK; at full height the back
-  // arrow is the way out, so that band holds nothing but the page colour.
+  // ---- the back arrow cancels an edited time ----
+  // Upstream's settings close with CLOSE in their footer; on the phone the
+  // arrow is the way out, and like the board's swipe it does not apply the time.
   {
-    clockOpen = true; clockPage = 0; resetConfirm = false; pump(3);
+    clockOpen = true; clockPage = 1; resetConfirm = false; pump(3);
     int oyT, oyO, split;
-    uiClockTallOy(&oyT, &oyO, &split);
-    const uint16_t bg = gfx->buffer()[(size_t)(oyT + 418) * 466 + 20];
-    int ink = 0;
-    for (int y = oyT + 400; y < oyT + 430; y++)
-      for (int x = 40; x < 466 - 40; x++)
-        if (gfx->buffer()[(size_t)y * 466 + x] != bg) ink++;
-    CHECK(ink == 0, "settings draws no swipe hint under OK on the phone (%d px of ink)", ink);
-    // ...and the probe can see ink: the HOUR label, the same ink and size, a
-    // band higher up, does not read as page colour.
-    int label = 0;
-    for (int y = oyT + 256; y < oyT + 272; y++)
-      for (int x = 100; x < 200; x++)
-        if (gfx->buffer()[(size_t)y * 466 + x] != bg) label++;
-    CHECK(label > 0, "the same probe sees the HOUR label (%d px of ink)", label);
     // The arrow is the cancel the hint promised: an edited hour is not applied.
     openClock();
-    pump(2);
+    clockPage = 1;   // openClock() opens on the options; scroll to the clock
+    pump(3);
+    uiClockTallOy(&oyT, &oyO, &split);
     const int before = clockH;
-    click(199, oyT + 248 - 3);   // HOUR +
+    click(199, oyT + 242 - 3);   // HOUR +
     const int edited = clockH;
     int ax, ay, aw, ah;
     uiBackArrowRect(&ax, &ay, &aw, &ah);
@@ -1766,7 +1794,7 @@ int main() {
     feedMenuUntil = 0;
     startGame();
     pump(2);
-    CHECK(gameOpen && uiCurrentScreen() == 22 && uiTall() && gFrameSquareY == -1,
+    CHECK(gameOpen && onScreen("minigame") && uiTall() && gFrameSquareY == -1,
           "the ball game is open, full height (screen %d, square y %d)", uiCurrentScreen(), gFrameSquareY);
     CHECK(gameY(0) == gInsetTop && gameY(466) == H - gInsetBot && gameR(74) > 74,
           "the board's rows span the canvas (0 -> %d, 466 -> %d) and things grow (%d)",
@@ -1880,7 +1908,7 @@ int main() {
         }
         g_touchDown = false; emuFireInterrupt(); pump(2);
       }
-      CHECK(spdOpen && spdHits == 1 && uiCurrentScreen() == 22,
+      CHECK(spdOpen && spdHits == 1 && onScreen("minigame"),
             "four fast swipes (left, right, down, up) leave the reaction test open (%d)", (int)spdOpen);
     }
     uiBackKey();
@@ -1939,7 +1967,7 @@ int main() {
     if (pet.canRetireNow()) {
       menuOpen = true; pump(2);
       int rx, ry, rw, rh, ax, ay, aw, ah;
-      uiMenuRowRect(4, &rx, &ry, &rw, &rh);
+      uiMenuRowRect(uiMenuRowNamed("retire"), &rx, &ry, &rw, &rh);
       click(rx + rw / 2, ry + rh / 2);
       CHECK(choiceKind == 3, "RETIRE asks, for the last time");
       uiChoiceRect(0, &ax, &ay, &aw, &ah);

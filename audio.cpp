@@ -2,6 +2,9 @@
 #include "gbsynth.h"
 #include "music.h"
 #include "cry.h"   // per-species chirps, synthesised rather than sampled
+#include "adpcm.h" // sampled microSD cry decoder (TCRY 16 kHz IMA-ADPCM)
+#include "cry_gb.h" // Gen 1-2 authentic Game Boy cries (cries.h)
+#include "sdmon.h"
 #include "pin_config.h"
 #include <Arduino.h>
 #include <Wire.h>
@@ -40,6 +43,8 @@ struct AudioReq {
   uint8_t kind;
   uint8_t sfx;
   int16_t dex;
+  uint8_t *pcm;
+  uint32_t pcmLen;
 };
 
 // ---- I2C del códec ----
@@ -158,6 +163,8 @@ static uint8_t musicVol(uint8_t v) {
   const uint16_t s = (uint16_t)((v * TAMA_MUSIC_PCT + 50) / 100);
   return s ? (uint8_t)s : 1;   // a quiet note stays a note
 }
+// gMusic values from here up are MUSIC_TBL[gMusic - MUS_TRACK0]
+static const uint8_t MUS_TRACK0 = 16;
 static volatile uint8_t gVol = 7;
 
 static int16_t buf[256 * 2];  // estéreo intercalado (L=R)
@@ -219,46 +226,91 @@ static void audioTask(void *) {
   uint32_t at1 = 0, at2 = 0, clock = 0;
   uint8_t playing = MUS_NONE;
   bool ampOn = false;
+  // GPIO-only PA gating on Core 0 (never touch Wire/I2C from audioTask): keep the
+  // amp off at master volume 0 even while pumping silent timing samples.
+  auto syncAmp = [&](bool active) {
+    bool want = active && gOn && gReady && gVol > 0;
+    if (want && !ampOn) { digitalWrite(PA, HIGH); delay(6); ampOn = true; }
+    else if (!want && ampOn) { digitalWrite(PA, LOW); ampOn = false; }
+  };
 
   for (;;) {
     uint8_t m = gMusic;
     bool wantAudio = (m != MUS_NONE) || gSyn.busy();
     if (!gOn || !gReady) { gSyn.allOff(); m = MUS_NONE; wantAudio = false; }
+    if (!wantAudio) syncAmp(false);
 
     // An effect always wins the melody voice. With three voices a cue that
     // mixed politely underneath would just be mud; cutting through is both
     // simpler and the right priority.
     if (xQueueReceive(gQ, &req, wantAudio ? 0 : pdMS_TO_TICKS(40)) == pdTRUE) {
       if (gOn && gReady && req.kind == AUD_CRY) {
-        // A species chirp, built on the spot from DEX_TBL. Nothing is stored and
-        // nothing is looked up: see cry.h.
-        CryNote cn[CRY_NOTES];
-        const uint8_t n = crySynth(req.dex, cn);
-        if (n) {
-          if (!ampOn) { digitalWrite(PA, HIGH); delay(6); ampOn = true; }
-          for (uint8_t i = 0; i < n; i++) {
-            if (cn[i].noise)
-              gSyn.noise(cn[i].vol, cn[i].envDir, cn[i].envPeriod, cn[i].ms,
-                         cn[i].noisePeriod);
-            else
-              gSyn.note(0, cn[i].gbFreq, cn[i].duty, cn[i].vol, cn[i].envDir,
-                        cn[i].envPeriod, cn[i].ms);
-            pump(cn[i].ms);
+        if (req.pcm && req.pcmLen >= CRY_ADPCM_HDR) {
+          AdpcmDec dec;
+          if (dec.init(req.pcm, req.pcmLen)) {
+            syncAmp(true);
+            while (gOn && !dec.done()) {
+              size_t n = dec.decode(mono, 256, gVol);
+              if (!n) break;
+              for (size_t i = 0; i < n; i++) { buf[i * 2] = mono[i]; buf[i * 2 + 1] = mono[i]; }
+              i2s.write((uint8_t *)buf, n * 4);
+            }
+          }
+          free(req.pcm);
+        } else {
+          if (req.pcm) free(req.pcm);
+          if (gbCryHas(req.dex)) {
+            gSyn.allOff();
+            GbCryPlayer gb;
+            if (gb.begin(req.dex)) {
+              syncAmp(true);
+              uint32_t ms;
+              while (gOn && (ms = gb.step(gSyn)) != 0) {
+                while (gOn && ms) {
+                  uint32_t chunk = ms > 60 ? 60 : ms;
+                  syncAmp(true);
+                  pump(chunk);
+                  ms -= chunk;
+                }
+              }
+            }
+            gSyn.allOff();
+          } else {
+            // Procedural chirp fallback from DEX_TBL (see cry.h).
+            CryNote cn[CRY_NOTES];
+            const uint8_t n = crySynth(req.dex, cn);
+            if (n) {
+              syncAmp(true);
+              for (uint8_t i = 0; i < n; i++) {
+                syncAmp(true);
+                if (cn[i].noise)
+                  gSyn.noise(cn[i].vol, cn[i].envDir, cn[i].envPeriod, cn[i].ms,
+                             cn[i].noisePeriod);
+                else
+                  gSyn.note(0, cn[i].gbFreq, cn[i].duty, cn[i].vol, cn[i].envDir,
+                            cn[i].envPeriod, cn[i].ms);
+                pump(cn[i].ms);
+              }
+            }
           }
         }
-      } else if (gOn && gReady && req.kind == AUD_SFX && req.sfx < SFX_COUNT) {
-        if (!ampOn) { digitalWrite(PA, HIGH); delay(6); ampOn = true; }
-        const SfxDef &d = SFX[req.sfx];
-        for (uint8_t i = 0; i < d.len; i++) {
-          uint16_t f = hzToGb(d.n[i].f);
-          // percussion for the impact cues, a pulse for everything else
-          if (req.sfx == SFX_HIT || req.sfx == SFX_FAINT)
-            gSyn.noise(13, -1, 2, d.n[i].ms, (uint16_t)(4 + i * 4));
-          else if (f)
-            gSyn.note(0, f, 1, 14, -1, 4, d.n[i].ms);
-          else
-            gSyn.silence(0);
-          pump(d.n[i].ms);
+      } else {
+        if (req.pcm) free(req.pcm);
+        if (gOn && gReady && req.kind == AUD_SFX && req.sfx < SFX_COUNT) {
+          syncAmp(true);
+          const SfxDef &d = SFX[req.sfx];
+          for (uint8_t i = 0; i < d.len; i++) {
+            syncAmp(true);
+            uint16_t f = hzToGb(d.n[i].f);
+            // percussion for the impact cues, a pulse for everything else
+            if (req.sfx == SFX_HIT || req.sfx == SFX_FAINT)
+              gSyn.noise(13, -1, 2, d.n[i].ms, (uint16_t)(4 + i * 4));
+            else if (f)
+              gSyn.note(0, f, 1, 14, -1, 4, d.n[i].ms);
+            else
+              gSyn.silence(0);
+            pump(d.n[i].ms);
+          }
         }
       }
       continue;
@@ -272,17 +324,17 @@ static void audioTask(void *) {
     }
 
     if (m != playing) { playing = m; mi1 = mi2 = 0; at1 = at2 = clock = 0; }
-    if (!ampOn) { digitalWrite(PA, HIGH); delay(6); ampOn = true; }
+    syncAmp(true);
 
-    // 0 = the gym leader battle, 3 = the victory fanfare. Winning used to play
-    // index 2, which is the WILD BATTLE theme -- so a win sounded like the fight
-    // had started again.
-    const MusicTrack &t = MUSIC_TBL[(m == MUS_VICTORY) ? 3 : 0];
-    // start whichever channel is due
+    // 0 = the gym leader battle, 3 = the victory fanfare. Anything from
+    // MUS_TRACK0 up is a jukebox track.
+    const MusicTrack &t = MUSIC_TBL[(m >= MUS_TRACK0) ? (m - MUS_TRACK0)
+                                    : (m == MUS_VICTORY) ? 3 : 0];
+    // start whichever channel is due; each loops back past its own intro
     if (clock >= at1) {
       if (mi1 >= t.n1) {                       // loop, or stop a one-shot
         if (m == MUS_VICTORY) { gMusic = MUS_NONE; continue; }
-        mi1 = 0; at1 = clock;
+        mi1 = t.loop1; at1 = clock;
       }
       const MusicNote &n = t.ch1[mi1++];
       if (n.freq) gSyn.note(0, n.freq, n.duty, musicVol(n.vol), n.envDir, n.envPeriod, n.ms);
@@ -290,7 +342,7 @@ static void audioTask(void *) {
       at1 = clock + n.ms;
     }
     if (clock >= at2) {
-      if (mi2 >= t.n2) { mi2 = 0; at2 = clock; }
+      if (mi2 >= t.n2) { mi2 = t.loop2; at2 = clock; }
       const MusicNote &n = t.ch2[mi2++];
       if (n.freq) gSyn.note(1, n.freq, n.duty, musicVol(n.vol), n.envDir, n.envPeriod, n.ms);
       else gSyn.silence(1);
@@ -306,6 +358,18 @@ static void audioTask(void *) {
 }
 
 void audioMusic(uint8_t id) { gMusic = (id < 3) ? id : MUS_NONE; }
+
+void audioPlayTrack(uint8_t track) {
+  gMusic = (track < MUSIC_TRACKS) ? (uint8_t)(MUS_TRACK0 + track) : MUS_NONE;
+}
+uint8_t audioTrackCount() { return MUSIC_TRACKS; }
+uint8_t audioCurrentTrack() {
+  uint8_t m = gMusic;
+  return (m >= MUS_TRACK0 && m < MUS_TRACK0 + MUSIC_TRACKS) ? (uint8_t)(m - MUS_TRACK0) : 0xFF;
+}
+const char *audioTrackName(uint8_t track) {
+  return (track < MUSIC_TRACKS) ? MUSIC_TBL[track].name : "";
+}
 
 void audioSetVolume(uint8_t v) {
   gVol = v > 10 ? 10 : v;
@@ -344,15 +408,19 @@ void audioBegin() {
 
 void sfxPlay(uint8_t id) {
   if (!gReady || !gOn || !gQ) return;
-  AudioReq r = { AUD_SFX, id, 0 };
+  AudioReq r = { AUD_SFX, id, 0, nullptr, 0 };
   xQueueSend(gQ, &r, 0);  // descarta si la cola esta llena
 }
 
 void audioCry(int16_t dex) {
   if (!gReady || !gOn || !gQ) return;
   if (dex < 1 || dex > DEX_COUNT) return;   // never queue a cry nothing can build
-  AudioReq r = { AUD_CRY, 0, dex };
-  xQueueSend(gQ, &r, 0);
+  uint8_t *pcm = nullptr;
+  uint32_t pcmLen = 0;
+  if (!sdTransferAt || millis() - sdTransferAt >= SD_TRANSFER_IDLE_MS)
+    sdLoadCry(dex, &pcm, &pcmLen);
+  AudioReq r = { AUD_CRY, 0, dex, pcm, pcmLen };
+  if (xQueueSend(gQ, &r, 0) != pdTRUE && pcm) free(pcm);
 }
 
 void audioSetEnabled(bool on) {

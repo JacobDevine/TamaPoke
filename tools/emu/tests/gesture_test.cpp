@@ -46,8 +46,10 @@ extern bool screenOff, menuOpen, cardOpen;
 extern uint8_t dimStage;
 extern uint32_t confirmUntil, lastInteract;
 extern uint8_t choiceKind;
+extern bool holdFired;
 void uiHeaderBand(int *top, int *bot);
 void uiMenuRowRect(int i, int *x, int *y, int *w, int *h);
+int uiMenuRowNamed(const char *n);
 void uiConfirmRects(int *b1Top, int *b1Bot, int *b2Top, int *b2Bot);
 int uiSceneOy();
 
@@ -149,7 +151,9 @@ int main() {
     for (int i = 0; i < 4; i++) runTo(x, i % 2 ? 233 : 251, PY, 6);
     ck(!forkStrokeBusy(), "off: a wiggle is never 'busy'");
     for (int i = 0; i < 140; i++) poll();   // 3.5 s, still inside 30 px
-    ck(confirmUntil != 0, "off: a wiggling hold on the creature still offers release, as upstream's");
+    // Upstream's hold on the creature cuddles it (issue #24 took the release
+    // hold away); a wiggle inside its 30 px is still that hold.
+    ck(holdFired && confirmUntil == 0, "off: a wiggling hold on the creature is upstream's cuddle, never a release");
     g_touchDown = false; emuFireInterrupt(); poll();
     confirmUntil = 0;
   }
@@ -233,7 +237,7 @@ int main() {
     tap(233, (ht + hb) / 2);
     ck(menuOpen, "declined: the header opens the menu");
     int rx, ry, rw, rh;
-    uiMenuRowRect(4, &rx, &ry, &rw, &rh);
+    uiMenuRowRect(uiMenuRowNamed("retire"), &rx, &ry, &rw, &rh);
     tap(rx + rw / 2, ry + rh / 2);
     ck(choiceKind == 3, "declined: RETIRE asks first");
     int b1t, b1b, b2t, b2b;
@@ -283,12 +287,12 @@ int main() {
     int x = 233;
     down(x, PY);
     for (int i = 0; i < 70; i++) runTo(x, i % 2 ? 233 : 251, PY, 6);   // ~3.5 s of wiggling
-    ck(forkStrokeBusy() && confirmUntil == 0, "hold: a long tickle never offers to release the creature");
+    ck(forkStrokeBusy() && !holdFired && confirmUntil == 0, "hold: a long tickle is not upstream's hold");
     up();
     confirmUntil = 0;
     down(233, PY);
     for (int i = 0; i < 140; i++) poll();
-    ck(confirmUntil != 0, "hold: holding still still does");
+    ck(holdFired && confirmUntil == 0, "hold: holding still is (a cuddle, not a release)");
     g_touchDown = false; emuFireInterrupt(); poll();
     confirmUntil = 0;
   }

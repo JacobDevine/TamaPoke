@@ -54,6 +54,7 @@ void uiButtonAt(int i, int *cx, int *cy, int *half);
 bool uiScrubSpotAt(uint8_t i, int *x, int *y);
 void uiStarterRowRect(int i, int *x, int *y, int *w, int *h);
 void uiMenuRowRect(int i, int *x, int *y, int *w, int *h);
+int uiMenuRowNamed(const char *n);
 int uiMenuRowCount();
 int uiTileNamed(const char *n);
 int uiTileCount();
@@ -305,12 +306,13 @@ int main() {
   {
     menuOpen = true;
     step(2);
-    CHECK(uiMenuRowCount() == 7, "the phone's shade answers one more tile, HELP (%d)", uiMenuRowCount());
+    CHECK(uiMenuRowCount() == uiMenuRowNamed("help") + 1, "the phone's shade answers one more tile, HELP (%d)",
+          uiMenuRowCount());
     int rx, ry, rw, rh, hx, hy, hw, hh;
-    uiMenuRowRect(4, &rx, &ry, &rw, &rh);
-    uiMenuRowRect(uiMenuRowCount() - 1, &hx, &hy, &hw, &hh);
+    uiMenuRowRect(uiMenuRowNamed("settings"), &rx, &ry, &rw, &rh);
+    uiMenuRowRect(uiMenuRowNamed("help"), &hx, &hy, &hw, &hh);
     CHECK(hy == ry && hh == rh && hx > rx + rw && hh >= uiTapFinger(),
-          "HELP sits beside RETIRE, apart from it, finger-sized (%dx%d)", hw, hh);
+          "HELP is the tile beside SETTINGS, apart from it, finger-sized (%dx%d)", hw, hh);
     tap(hx + hw / 2, hy + hh / 2);
     CHECK(helpOpen && !menuOpen && helpPage == uiHelpPageForTile(uiTileNamed("pet")),
           "tapping it opens the help on the pet's page (%u)", helpPage);
@@ -323,9 +325,9 @@ int main() {
     CHECK(!helpOpen && !strcmp(scr(), "main"), "a swipe down on the first page closes it (%s)", scr());
     menuOpen = true;
     step(2);
-    uiMenuRowRect(4, &rx, &ry, &rw, &rh);
+    uiMenuRowRect(uiMenuRowNamed("retire"), &rx, &ry, &rw, &rh);
     tap(rx + rw / 2, ry + rh / 2);
-    CHECK(!helpOpen && choiceKind == 3, "RETIRE's half is still RETIRE: it asks to confirm, and is not HELP");
+    CHECK(!helpOpen && choiceKind == 3, "RETIRE is still RETIRE: it asks to confirm, and is not HELP");
     choiceKind = 0;   // put back what was borrowed: the dialog would take the next tap
     choiceUntil = 0;
     menuOpen = false;
