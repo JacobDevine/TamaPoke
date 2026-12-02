@@ -43,14 +43,15 @@ import java.util.regex.Pattern;
 // dash is the versionCode inside the APK, and the script refuses a tag that
 // does not match the APK it is uploading.
 //
-// THE CHECK. At most once a day, when the app comes to the front, one GET of
+// THE CHECK. Every time the app comes to the front, at most once an hour
+// (well inside GitHub's 60 unauthenticated calls an hour), one GET of
 //
 //   https://api.github.com/repos/JacobDevine/TamaPoke/releases?per_page=20
 //
 // with no identifier, no key and no account: GitHub sees an IP and this app's
 // generic user agent, nothing about the player or the save. The highest
 // android-N above the installed versionCode wins. Drafts and prereleases are
-// skipped. A failure is silent and waits for the next day.
+// skipped. A failure is silent and waits for the next hour.
 //
 // THE UPDATE. Asked first, with the size, because the APK carries every
 // region's sprites (~300 MB). "Not now" skips that version until a newer one
@@ -68,7 +69,7 @@ final class Updater {
     private static final String PREFS = "update";
     private static final String API = "https://api.github.com/repos/JacobDevine/TamaPoke/releases?per_page=20";
     private static final Pattern TAG_RE = Pattern.compile("^android-(\\d+)$");
-    private static final long CHECK_EVERY_MS = 24L * 60 * 60 * 1000;
+    private static final long CHECK_EVERY_MS = 60L * 60 * 1000;   // every open, at most hourly
     private static final long MAX_APK_BYTES = 1024L * 1024 * 1024;   // sanity, not policy
     static final String ACTION_STATUS = "org.tamapoke.app.INSTALL_STATUS";
 
