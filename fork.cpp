@@ -399,7 +399,7 @@ void Pet::forkNatureCare(uint8_t need) {
   if (!forkFeatures() || isEgg() || ceremony != CER_NONE) return;
   if (need == NEED_NONE || natureNeed(nature()) != need) return;
   addBond(NATURE_CARE_BOND);   // inside addBond()'s daily cap, so not farmable
-  heartUntil = millis() + HEART_MS;
+  heartUntil = deadlineIn(HEART_MS);
 }
 
 // --- evolution rules -------------------------------------------------------------
@@ -1133,7 +1133,7 @@ void Pet::forkTouchCare(int8_t joyDelta, uint8_t bondAmt) {
   if (!forkFeatures()) return;
   const int j = (int)joy + joyDelta;
   joy = (uint8_t)(j < 0 ? 0 : j > 100 ? 100 : j);
-  if (joyDelta > 0 || bondAmt) heartUntil = millis() + HEART_MS;
+  if (joyDelta > 0 || bondAmt) heartUntil = deadlineIn(HEART_MS);
   if (!bondAmt) return;
   const uint8_t oldBond = bond, oldCount = bondToday;
   const uint32_t oldDay = bondDay;

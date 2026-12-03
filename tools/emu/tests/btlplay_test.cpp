@@ -48,7 +48,7 @@ extern uint16_t gRegionArt;
 extern uint8_t gymRegion, btlMsgCount, btlFoeAt, btlSquadN;
 extern char btlMsg[12][40];
 extern int8_t btlSwapWho;
-extern uint32_t btlWinUntil;
+extern uint64_t btlWinUntil;
 extern Combatant btlYou, btlFoe;
 extern int g_emuSfxCount;
 

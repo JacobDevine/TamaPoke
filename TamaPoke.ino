@@ -19,6 +19,7 @@
 #include "types.h"
 #include "moves.h"
 #include "battle.h"
+#include "deadline.h"
 #include "trainers.h"
 #include "link.h"
 #include "linknow.h"
@@ -158,11 +159,11 @@ uint8_t monFormFor = 0;   // ANDROID FORK (12f): the kept form pmd holds, 0 = th
 uint32_t monKey(const PartyMon &m);   // beside creatureThumb(), below; the FORM console command
 
 // comportamiento del bicho en pantalla
-struct {
+struct PetBeh {
   uint8_t mode = 0;     // 0 idle, 1 paseo, 2 gesto one-shot
   uint8_t act = PMD_IDLE;
   uint32_t t0 = 0;      // inicio de la animacion en curso
-  uint32_t until = 0;   // fin del estado actual
+  uint64_t until = 0;   // fin del estado actual
   float x = 233, targetX = 233;
 } beh;
 #define PET_GROUND 304  // linea de suelo de la mascota
@@ -315,7 +316,7 @@ bool boxJumpOpen = false;
 // already say which.
 bool releaseConfirm = false;
 #define BOX_PER_PAGE 6
-uint32_t partyBannerUntil = 0;   // "<name> joined the party!"
+uint64_t partyBannerUntil = 0;   // "<name> joined the party!"
 char partyBannerName[14] = "";
 // The party and box moved from a 2x3 grid to a RING; see partySlotPos(). A grid
 // on a circle spends its corners on glass that is not there -- the old 150x70
@@ -347,21 +348,21 @@ uint8_t clockPage = 0;
 bool resetConfirm = false;
 
 // escena de bano: espuma sobre el bicho y limpieza al reventar
-uint32_t bathUntil = 0;
+uint64_t bathUntil = 0;
 bool gScrubPass = false;   // ANDROID FORK: run upstream's bath once a scrub is won (fork.h section 17)
 bool bathPending = false;
 struct { int16_t x, y; uint8_t r, ph; } bubbles[14];
-uint32_t feedMenuUntil = 0;   // selector de comida abierto hasta este millis
+uint64_t feedMenuUntil = 0;   // selector de comida abierto hasta este millis
 
 // minijuego "toques": mantener la pokeball en el aire
 bool gameOpen = false;
-uint32_t gameOverUntil = 0;
+uint64_t gameOverUntil = 0;
 // The ball game used to run until you missed three times or walked away, so a
 // session had no length and the reward no shape. The bag is 10 s and the
 // reaction test 15 s; this sits between them, and whichever comes first --
 // the clock or three misses -- ends it.
 #define GAME_MS 20000UL
-uint32_t gameUntil = 0;
+uint64_t gameUntil = 0;
 float ballX, ballY, ballVX, ballVY, gamePetX;
 // On a phone the ball game draws every 16 ms while its physics still steps every
 // GAME_TICK_MS, the board's frame period, which the gravity, bounce and chase
@@ -383,7 +384,7 @@ bool memoOpen = false;
 
 // saco de entrenamiento (entrena la fuerza)
 bool sackOpen = false;
-uint32_t sackUntil = 0, sackOverUntil = 0;
+uint64_t sackUntil = 0, sackOverUntil = 0;
 uint16_t sackHits = 0;
 float sackShake = 0;
 uint8_t sackGain = 0;
@@ -989,7 +990,7 @@ Combatant btlYou, btlFoe;
 bool btlOver = false;
 bool btlWon = false;
 bool btlNewBadge = false;
-uint32_t btlWinUntil = 0;   // the win screen is up
+uint64_t btlWinUntil = 0;   // the win screen is up
 // A trainer fight is a run of 1v1s: both sides queue their squad and the next
 // one steps up when the current one faints. This is the whole difficulty curve
 // -- no gating, just attrition, so one strong creature sweeps Brock and dies
@@ -1001,7 +1002,8 @@ uint32_t btlWinUntil = 0;   // the win screen is up
 // dead end rather than a challenge.
 // reaction test (trains SPEED)
 bool spdOpen = false;
-uint32_t spdUntil = 0, spdOverUntil = 0, spdBorn = 0;
+uint64_t spdUntil = 0, spdOverUntil = 0;
+uint32_t spdBorn = 0;
 int16_t spdX = 0, spdY = 0;
 uint16_t spdHits = 0, spdMisses = 0;
 uint8_t spdGain = 0;
@@ -1534,8 +1536,8 @@ uint32_t btlCoinGain = 0;   // ANDROID FORK: what the last win paid, for the win
 // rather than on PmdMon: three PmdMon blobs are live already, and the battle
 // has to stay graceful on a board with no SD at all (S_NO_SPRITES). Index 0 is
 // you, 1 is the foe.
-uint32_t btlLungeUntil[2] = { 0, 0 };   // acted: leans toward the opponent
-uint32_t btlHitUntil[2] = { 0, 0 };     // was hit: jitters and flashes
+uint64_t btlLungeUntil[2] = { 0, 0 };   // acted: leans toward the opponent
+uint64_t btlHitUntil[2] = { 0, 0 };     // was hit: jitters and flashes
 uint16_t btlHpShown[2] = { 0, 0 };      // bars ease toward the real value
 // Two streamed sprites, so the creatures can actually swing and flinch. They
 // cost ~135 KB of PSRAM each on average and are freed when the fight ends. The
@@ -1547,8 +1549,8 @@ int16_t btlPmdDex[2] = { 0, 0 };
 // that resolved the turn -- which is why it felt like a jump cut. The swap is
 // now deferred: the fainted one drops out of frame, and the replacement slides
 // in only once the player dismisses that message.
-uint32_t btlFaintUntil[2] = { 0, 0 };
-uint32_t btlEnterUntil[2] = { 0, 0 };
+uint64_t btlFaintUntil[2] = { 0, 0 };
+uint64_t btlEnterUntil[2] = { 0, 0 };
 int8_t btlSwapWho = -1;        // 0 = your side, 1 = the foe's, -1 = nothing due
 #define BTL_FAINT_MS 700
 #define BTL_ENTER_MS 420
@@ -2334,9 +2336,9 @@ void brightSetLevel(uint8_t level) {
 }
 bool swallowGesture = false; // el toque que despierta no acciona nada
 uint32_t holdStart = 0;     // pulsacion larga sobre el bicho
-uint32_t confirmUntil = 0;  // dialogo "soltar?" activo hasta este millis
+uint64_t confirmUntil = 0;  // dialogo "soltar?" activo hasta este millis
 uint8_t choiceKind = 0;     // dialogo de decision: 0 ninguno, 1 evolucion, 2 despedida
-uint32_t choiceUntil = 0;   // se cierra solo a este millis
+uint64_t choiceUntil = 0;   // se cierra solo a este millis
 int16_t tX0, tY0, tXl, tYl; // gesto en curso (inicio y ultima posicion)
 uint32_t tStart = 0;
 bool holdFired = false;
@@ -2604,7 +2606,7 @@ void loop() {
       if (clearHandover()) {
         snprintf(partyBannerName, sizeof(partyBannerName), "%s",
                  ended.nick[0] ? ended.nick : DEX_TBL[ended.dex].name);
-        partyBannerUntil = now + 3500;
+        partyBannerUntil = deadlineIn(3500);
         sfxPlay(SFX_MEDAL);
       }
     } else if (party.saveHealthy() && party.writable() &&
@@ -3292,7 +3294,7 @@ bool mainPetHold(int16_t x, int16_t y) {
     beh.mode = 2;
     beh.act = flair;
     beh.t0 = now;
-    beh.until = now + pmdActTotalMs(pmd.acts[flair]) * 2;
+    beh.until = deadlineIn(pmdActTotalMs(pmd.acts[flair]) * 2);
   }
   return true;
 }
@@ -4193,7 +4195,7 @@ void partyTap(int16_t x, int16_t y) {
     if (!clearHandover()) { sfxPlay(SFX_DENY); return; }
     snprintf(partyBannerName, sizeof(partyBannerName), "%s",
              ended.nick[0] ? ended.nick : DEX_TBL[ended.dex].name);
-    partyBannerUntil = millis() + 3500;
+    partyBannerUntil = deadlineIn(3500);
     partyPick = false;
     partyOpen = false;
     sfxPlay(SFX_MEDAL);
@@ -4533,7 +4535,7 @@ void onTap(int16_t x, int16_t y) {
       else if (i == MENU_HELP) { openForkHelp(); }   // ANDROID FORK: the shade's HELP tile
       else if (i == MENU_RETIRE) {
         if (!pet.canRetireNow()) { sfxPlay(SFX_DENY); return; }
-        choiceKind = 3; choiceUntil = millis() + 12000;
+        choiceKind = 3; choiceUntil = deadlineIn(12000);
       }
       return;                                     // MENU_CLOSE: just shut
     }
@@ -4704,7 +4706,7 @@ void onTap(int16_t x, int16_t y) {
     if (uiChoiceTall()) uiReleasePetRect(0, &rx, &ry, &rw, &rh);
     const bool yes = uiChoiceTall() ? (x >= rx && x <= rx + rw && y >= ry && y <= ry + rh)
                                     : (x >= 118 && x <= 218 && sy >= 252 && sy <= 304);
-    if (millis() < confirmUntil && yes) {
+    if (deadlinePending(confirmUntil) && yes) {
       uiHaptic(HAPTIC_CONFIRM);
       pet.release();
     }
@@ -4713,7 +4715,7 @@ void onTap(int16_t x, int16_t y) {
   }
   if (feedMenuUntil) {       // selector de comida
     const int fmY = uiFeedMenuY();
-    if (millis() < feedMenuUntil && y >= fmY && y <= fmY + FEED_MENU_H &&
+    if (deadlinePending(feedMenuUntil) && y >= fmY && y <= fmY + FEED_MENU_H &&
         x >= FEED_MENU_X && x <= FEED_MENU_X + FEED_MENU_W) {
       int item = (x - FEED_MENU_X) / (FEED_MENU_W / 4);
       if (item > 3) item = 3;
@@ -4751,7 +4753,7 @@ void onTap(int16_t x, int16_t y) {
   // boton de evolucion: abre el dialogo evolucionar/mantener
   const uint8_t cta = uiCtaAt(x, sy);
   if (cta == UI_CTA_EVOLVE) {
-    choiceKind = 1; choiceUntil = millis() + 12000;
+    choiceKind = 1; choiceUntil = deadlineIn(12000);
     return;
   }
   // botones de final (mismo recuadro): escapada directa; despedida abre dialogo.
@@ -4762,7 +4764,7 @@ void onTap(int16_t x, int16_t y) {
   // all -- fixed where it belongs, in the drain, by having the creature put
   // itself to bed (Pet::tick, autoSleep).
   if (cta == UI_CTA_RUNAWAY) { pet.startRunaway(); return; }
-  if (cta == UI_CTA_FAREWELL) { choiceKind = 2; choiceUntil = millis() + 12000; return; }
+  if (cta == UI_CTA_FAREWELL) { choiceKind = 2; choiceUntil = deadlineIn(12000); return; }
   for (int i = 0; i < BTN_COUNT; i++) {
     int bcx, bcy;
     uiButtonAt(i, &bcx, &bcy, nullptr);
@@ -4772,7 +4774,7 @@ void onTap(int16_t x, int16_t y) {
       if (uiButtonDisabled(i)) { sfxPlay(SFX_DENY); uiButtonDenied(i); return; }
       sfxPlay(SFX_TAP);
       uiHaptic(HAPTIC_TICK);
-      if (i == BTN_FOOD) feedMenuUntil = millis() + 6000;
+      if (i == BTN_FOOD) feedMenuUntil = deadlineIn(6000);
       else if (i == BTN_LIGHT) pet.toggleLight();
       else if (i == BTN_BATH) startBath();
       else trainOpen = true;
@@ -7532,15 +7534,15 @@ void drawForkAway() {
 
 uint8_t forkAdvDiff = RAID_EASY;          // the idle tab's choice, not saved
 static bool advMega = false;              // the fight's TRANSFORM toggle
-static uint32_t advSureUntil = 0;         // GIVE UP asked once; a second tap within this
+static uint64_t advSureUntil = 0;         // GIVE UP asked once; a second tap within this
 // A screen that replaces another under the same finger must not take the taps
 // meant for the one before. Found on the S24: tapping a move fast carried into
 // the catch screen and pressed SWAP; and the idle tab's START sits where the
 // keep's DONE was, so a double tap on DONE started (and paid for) a second run.
 // So every adventure tap waits this long after a fight or a run ends. A run that
 // costs coins asks twice anyway, as GIVE UP does.
-static uint32_t advQuietUntil = 0;
-static uint32_t advPayUntil = 0;
+static uint64_t advQuietUntil = 0;
+static uint64_t advPayUntil = 0;
 // Defined further down; declared here for arduino-cli, which does not always
 // auto-prototype (the emulator's proto.h would hide a missing one).
 int drawTypeChip(int x, int y, uint8_t type);
@@ -7851,7 +7853,7 @@ static int advDrawHeader(bool bossShown, uint8_t hearts, uint8_t stage) {
 static void advDrawGiveUp() {
   int x, y, w, h;
   advGiveUpRect(&x, &y, &w, &h);
-  const bool sure = advSureUntil && millis() < advSureUntil;
+  const bool sure = deadlinePending(advSureUntil);
   gfx->fillRoundRect(x, y, w, h, 12, sure ? UI_BAR_BAD : UI_TRACK);
   gfx->drawRoundRect(x, y, w, h, 12, UI_INK);
   gfx->setTextColor(sure ? UI_WHITE : UI_INK);
@@ -7958,7 +7960,7 @@ static void renderAdvIdle() {
   gfx->fillRoundRect(E.btnX, E.btnY, E.btnW, E.btnH, 16, live ? UI_BAR_OK : UI_TRACK);
   gfx->drawRoundRect(E.btnX, E.btnY, E.btnW, E.btnH, 16, live ? UI_INK : UI_INK_SOFT);
   gfx->setTextColor(live ? UI_WHITE : UI_INK_SOFT);
-  const bool asking = cost && advPayUntil && millis() < advPayUntil;
+  const bool asking = cost && deadlinePending(advPayUntil);
   forkExpLine(!live ? FT(FS_NO_COINS) : (asking && advPayFor == 0 ? FT(FS_ADV_SURE) : FT(FS_ADV_START)),
               E.btnY + (E.btnH - 24) / 2, 3, E.btnW - 24);
   if (forkRaidOn()) {
@@ -8025,8 +8027,8 @@ static bool advIdleTap(int16_t x, int16_t y) {
   if (which < 0) return true;
   const uint32_t today = advToday(), cost = advStartCost(today);
   if (forkData.st.coins < cost) { sfxPlay(SFX_DENY); return true; }
-  if (cost && !(advPayUntil && millis() < advPayUntil && advPayFor == (uint8_t)which)) {
-    advPayUntil = millis() + 3000;   // the first tap only asks
+  if (cost && !(deadlinePending(advPayUntil) && advPayFor == (uint8_t)which)) {
+    advPayUntil = deadlineIn(3000);   // the first tap only asks
     advPayFor = (uint8_t)which;
     sfxPlay(SFX_TAP);
     return true;
@@ -8354,7 +8356,7 @@ static void advPlayFinish() {
   advFormFree();
   advLineN = 0;
   // The screen after a fight sits under the same finger (advQuietUntil).
-  if (gAdv.phase != ADV_FIGHT) advQuietUntil = millis() + 800;
+  if (gAdv.phase != ADV_FIGHT) advQuietUntil = deadlineIn(800);
 }
 
 // Puts event `i` on screen from `from`. An event with nothing to say and
@@ -8413,7 +8415,7 @@ static void advPlayBegin(const RaidTurn &t) {
   if (!t.n || !same) {
     advPlayOn = false;
     advLineN = 0;
-    if (ended) advQuietUntil = millis() + 800;
+    if (ended) advQuietUntil = deadlineIn(800);
     return;
   }
   advShowS = advPre;
@@ -9723,7 +9725,7 @@ static void advKeepConfirm() {
   if (rw.item) bag.add(rw.item, rw.itemN);
   advFinish();
   advKeepPick = -1;
-  advQuietUntil = millis() + 800;
+  advQuietUntil = deadlineIn(800);
   sfxPlay(SFX_VICTORY);
 }
 
@@ -9952,7 +9954,7 @@ static bool advTapIn(int16_t x, int16_t y, int bx, int by, int bw, int bh) {
 
 bool forkAdvTap(int16_t x, int16_t y) {
   advPlayTick();
-  if (advQuietUntil && millis() < advQuietUntil) return true;
+  if (deadlinePending(advQuietUntil)) return true;
   const uint8_t view = forkRaidView();
   if (view == RAIDV_BROWSE || view == RAIDV_JOINING || view == RAIDV_FAILED)
     return advBrowseTap(view, x, y);
@@ -9986,12 +9988,12 @@ bool forkAdvTap(int16_t x, int16_t y) {
     int gx, gy, gw, gh;
     advGiveUpRect(&gx, &gy, &gw, &gh);
     if (advTapIn(x, y, gx, gy, gw, gh)) {
-      if (advSureUntil && millis() < advSureUntil) {
+      if (deadlinePending(advSureUntil)) {
         advSureUntil = 0;
         advForfeit();
         sfxPlay(SFX_DENY);
       } else {
-        advSureUntil = millis() + 3000;
+        advSureUntil = deadlineIn(3000);
         sfxPlay(SFX_TAP);
       }
       return true;
@@ -10352,7 +10354,7 @@ void drawSleepZz() {
 void drawFeedMenu() {
   const int fmY = uiFeedMenuY();
   if (feedMenuUntil) {
-    if (millis() > feedMenuUntil) {
+    if (!deadlinePending(feedMenuUntil)) {
       feedMenuUntil = 0;
     } else {
       gfx->fillRoundRect(FEED_MENU_X, fmY, FEED_MENU_W, FEED_MENU_H, 14, UI_WHITE);
@@ -10368,7 +10370,7 @@ void drawFeedMenu() {
 void drawMainDialogs() {
   // dialogo "soltar?" (pulsacion larga sobre el bicho)
   if (confirmUntil) {
-    if (millis() > confirmUntil) {
+    if (!deadlinePending(confirmUntil)) {
       confirmUntil = 0;
     } else if (uiChoiceTall()) {
       // the phone's: drawReleasePetTall(), over the chrome (renderMainTall)
@@ -10393,7 +10395,7 @@ void drawMainDialogs() {
 
   // dialogo de decision (evolucionar/mantener, despedirse/quedaros)
   if (choiceKind) {
-    if (millis() > choiceUntil) {
+    if (!deadlinePending(choiceUntil)) {
       // ANDROID FORK: a farewell offer left to time out is declined too (see onTap()).
       if (choiceKind == 2) pet.declineFarewell();
       choiceKind = 0;
@@ -10403,7 +10405,7 @@ void drawMainDialogs() {
 
   // "<name> joined the party!" after a farewell or release
   if (partyBannerUntil) {
-    if (millis() > partyBannerUntil) {
+    if (!deadlinePending(partyBannerUntil)) {
       partyBannerUntil = 0;
     } else {
       char b[40];
@@ -10626,7 +10628,7 @@ void startGame() {
   if (pet.isEgg() || pet.sleeping || pet.ceremony) return;
   gameOpen = true;
   gameOverUntil = 0;
-  gameUntil = millis() + GAME_MS;
+  gameUntil = deadlineIn(GAME_MS);
   gameScore = 0;
   gameMisses = 0;
   gameNewHi = false;
@@ -10765,11 +10767,11 @@ void stepGame() {
     ballY = CY + ny * 205;
   }
   // the clock, or three misses, whichever lands first
-  if (gameUntil && millis() >= gameUntil && !gameOverUntil) {
+  if (gameUntil && !deadlinePending(gameUntil) && !gameOverUntil) {
     gameNewHi = (gameScore > pet.gameHi);
     pet.playResult(gameScore);
     sfxPlay(gameNewHi && gameScore > 0 ? SFX_MEDAL : SFX_LEVEL);
-    gameOverUntil = millis() + 4000;
+    gameOverUntil = deadlineIn(4000);
     return;
   }
   if (ballY > 384) {  // al suelo
@@ -10777,7 +10779,7 @@ void stepGame() {
       gameNewHi = (gameScore > pet.gameHi);
       pet.playResult(gameScore);  // actualiza el record y da felicidad
       sfxPlay(gameNewHi && gameScore > 0 ? SFX_MEDAL : SFX_LEVEL);
-      gameOverUntil = millis() + 4000;
+      gameOverUntil = deadlineIn(4000);
     } else {
       respawnBall();
     }
@@ -10823,7 +10825,7 @@ void drawGameHud(uint16_t score, uint16_t best, int8_t lives, uint32_t left, uin
 void startSack() {
   if (pet.isEgg() || pet.sleeping || pet.ceremony) return;
   sackOpen = true;
-  sackUntil = millis() + 10000;
+  sackUntil = deadlineIn(10000);
   sackOverUntil = 0;
   sackHits = 0;
   sackShake = 0;
@@ -10831,7 +10833,7 @@ void startSack() {
 }
 
 bool sackTap() {
-  if (millis() >= sackUntil) return false;  // ya termino el tiempo
+  if (!deadlinePending(sackUntil)) return false;  // ya termino el tiempo
   gameBuzz(0);
   sackHits++;
   sackShake = 16;  // sacude el saco
@@ -10848,7 +10850,7 @@ void renderSack() {
 
   // pantalla de resultado
   if (sackOverUntil) {
-    if (now > sackOverUntil) { sackOpen = false; return; }
+    if (!deadlinePending(sackOverUntil)) { sackOpen = false; return; }
     char b[20];
     snprintf(b, sizeof(b), T(S_HITS_FMT), sackHits);
     gfx->setTextColor(ink);
@@ -10871,11 +10873,11 @@ void renderSack() {
   }
 
   // se acabaron los 10 s: aplicar entrenamiento
-  if (now >= sackUntil) {
+  if (!deadlinePending(sackUntil)) {
     sackNewHi = (sackHits > pet.strHi);
     sackGain = pet.trainStrength(sackHits);
     sfxPlay(sackNewHi ? SFX_MEDAL : SFX_PLAY);
-    sackOverUntil = now + 3500;
+    sackOverUntil = deadlineIn(3500);
     gfx->flush();
     return;
   }
@@ -10907,7 +10909,7 @@ void renderSack() {
   gfx->fillRect(sx - bw / 2, top + gameR(70), bw, gameR(4), C565(0x7e, 0x28, 0x28));        // costura
 
   if (hud) {
-    drawGameHud(sackHits, pet.strHi, -1, sackUntil - now, 10000);
+    drawGameHud(sackHits, pet.strHi, -1, deadlineLeft(sackUntil), 10000);
     gfx->setTextColor(ink);
     gameTextC(T(S_HIT_FAST), 322, 2);
     gfx->flush();
@@ -10921,7 +10923,7 @@ void renderSack() {
   gameTextC(T(S_HIT_FAST), 322, 2);
 
   // barra de tiempo
-  uint32_t left = sackUntil - now;
+  uint32_t left = deadlineLeft(sackUntil);
   int tw = gameR(280), fw = (int)((uint32_t)tw * left / 10000);
   gfx->fillRoundRect(CX - tw / 2, gameY(350), tw, gameR(16), gameR(5), UI_TRACK);
   if (fw > 2) gfx->fillRoundRect(CX - tw / 2, gameY(350), fw, gameR(16), gameR(5), UI_BAR_OK);
@@ -10970,7 +10972,7 @@ void renderGame() {
 
   if (gameOverUntil) {
     drawGameScene();
-    if (millis() > gameOverUntil) {
+    if (!deadlinePending(gameOverUntil)) {
       gameOpen = false;
       return;
     }
@@ -10999,9 +11001,8 @@ void renderGame() {
 
   // marcador, record, vidas y reloj
   if (!gameOverUntil) {
-    const uint32_t now2 = millis();
     drawGameHud(gameScore, pet.gameHi, (int8_t)(3 - gameMisses),
-                gameUntil > now2 ? gameUntil - now2 : 0, GAME_MS);
+                deadlineLeft(gameUntil), GAME_MS);
   }
 
   if (pmd.loaded) {
@@ -12607,7 +12608,7 @@ static void btlPlayDrained(uint32_t now) {
     audioMusic(btlWon ? MUS_VICTORY : MUS_NONE);
     if (btlWon) sfxPlay(SFX_VICTORY);
   }
-  if (btlWinDue) { btlWinDue = false; btlWinUntil = now + 60000; }
+  if (btlWinDue) { btlWinDue = false; btlWinUntil = deadlineIn(60000); }
 }
 
 void btlPlayTick() {
@@ -12660,9 +12661,8 @@ static void btlPlayStart() {
   btlKoAt[0] = btlKoAt[1] = 0;
   btlShowHp[0] = btlYou.hp; btlShowHp[1] = btlFoe.hp;
   btlShowAil[0] = btlYou.ailment; btlShowAil[1] = btlFoe.ailment;
-  const uint32_t now = millis();
-  btlEnterUntil[1] = now + BTL_ENTER_MS * 8 / 5;   // the foe first, then you
-  btlEnterUntil[0] = now + BTL_ENTER_MS * 12 / 5;
+  btlEnterUntil[1] = deadlineIn(BTL_ENTER_MS * 8 / 5);   // the foe first, then you
+  btlEnterUntil[0] = deadlineIn(BTL_ENTER_MS * 12 / 5);
 }
 
 // The HP the bars ease toward (uiBtlEaseSmooth).
@@ -12902,14 +12902,13 @@ static void btlApplyResult() {
 
   // The wire says "host"/"guest"; here we are always the guest, so their fields
   // are the foe's and ours are ours.
-  uint32_t now = millis();
   if (r.guestIdx < btlSquadN && r.guestIdx != btlSquadAt) {
     btlSquad[btlSquadAt] = btlYou;
     btlSquadAt = r.guestIdx;
     btlYou = btlSquad[btlSquadAt];
     btlSyncSprite(0, btlYou);
     btlLungeUntil[0] = btlHitUntil[0] = btlFaintUntil[0] = 0;
-    btlEnterUntil[0] = now + BTL_ENTER_MS;
+    btlEnterUntil[0] = deadlineIn(BTL_ENTER_MS);
   }
   if (r.hostIdx != btlFoeAt && r.hostIdx < lan.theirsN) {
     btlFoeAt = r.hostIdx;
@@ -12917,7 +12916,7 @@ static void btlApplyResult() {
     btlHpShown[1] = btlFoe.maxHp;
     btlSyncSprite(1, btlFoe);
     btlLungeUntil[1] = btlHitUntil[1] = btlFaintUntil[1] = 0;
-    btlEnterUntil[1] = now + BTL_ENTER_MS;
+    btlEnterUntil[1] = deadlineIn(BTL_ENTER_MS);
   }
   btlYou.hp = r.guestHp > btlYou.maxHp ? btlYou.maxHp : r.guestHp;
   btlFoe.hp = r.hostHp > btlFoe.maxHp ? btlFoe.maxHp : r.hostHp;
@@ -12927,14 +12926,14 @@ static void btlApplyResult() {
   btlMsgCount = 0;
   if (r.hostMove) btlSay(T(S_BTL_USED), btlFoe.name, moveName(r.hostMove));
   if (r.guestMove) btlSay(T(S_BTL_USED), btlYou.name, moveName(r.guestMove));
-  if (r.guestDmg) { btlHitUntil[0] = now + BTL_HIT_MS; sfxPlay(SFX_HIT); }
-  if (r.hostDmg) { btlHitUntil[1] = now + BTL_HIT_MS; sfxPlay(SFX_HIT); }
+  if (r.guestDmg) { btlHitUntil[0] = deadlineIn(BTL_HIT_MS); sfxPlay(SFX_HIT); }
+  if (r.hostDmg) { btlHitUntil[1] = deadlineIn(BTL_HIT_MS); sfxPlay(SFX_HIT); }
   if (btlYou.fainted()) {
-    btlFaintUntil[0] = now + BTL_FAINT_MS;
+    btlFaintUntil[0] = deadlineIn(BTL_FAINT_MS);
     btlSay(T(S_BTL_FAINT), btlYou.name);
   }
   if (btlFoe.fainted()) {
-    btlFaintUntil[1] = now + BTL_FAINT_MS;
+    btlFaintUntil[1] = deadlineIn(BTL_FAINT_MS);
     btlSay(T(S_BTL_FAINT), btlFoe.name);
   }
 }
@@ -13131,7 +13130,6 @@ static void btlResolve(uint8_t yourMove) {
   // the AI -- and the host is the only side that runs this at all.
   uint8_t foeMove;
   bool foeSwitched = false;
-  uint32_t now = millis();
   if (btlLink) {
     // Off the wire, never from the AI. A switch is carried in the same message
     // as a move, and like our own switch it costs the turn: they change, we act.
@@ -13145,7 +13143,7 @@ static void btlResolve(uint8_t yourMove) {
         btlHpShown[1] = btlFoe.hp;
         btlSyncSprite(1, btlFoe);
         btlLungeUntil[1] = btlHitUntil[1] = btlFaintUntil[1] = 0;
-        btlEnterUntil[1] = now + BTL_ENTER_MS;
+        btlEnterUntil[1] = deadlineIn(BTL_ENTER_MS);
         btlSay(T(S_BTL_SENDS), lan.peerName, btlFoe.name);
         foeSwitched = true;
       }
@@ -13178,16 +13176,16 @@ static void btlResolve(uint8_t yourMove) {
   uint16_t hp0You = btlYou.hp, hp0Foe = btlFoe.hp;
   battleAct(*a, *b, ma, lg);
   btlNarrate(*a, *b, lg);
-  if (lg.damage && !lg.hurtSelf) btlLungeUntil[a == &btlYou ? 0 : 1] = now + BTL_LUNGE_MS;
+  if (lg.damage && !lg.hurtSelf) btlLungeUntil[a == &btlYou ? 0 : 1] = deadlineIn(BTL_LUNGE_MS);
   if (!b->fainted()) {
     battleAct(*b, *a, mb, lg);
     btlNarrate(*b, *a, lg);
     if (lg.damage && !lg.hurtSelf)
-      btlLungeUntil[b == &btlYou ? 0 : 1] = now + BTL_LUNGE_MS + BTL_LUNGE_MS;
+      btlLungeUntil[b == &btlYou ? 0 : 1] = deadlineIn(BTL_LUNGE_MS + BTL_LUNGE_MS);
   }
   // whoever actually lost health flinches, whichever side dealt it
-  if (btlYou.hp < hp0You) btlHitUntil[0] = now + BTL_HIT_MS;
-  if (btlFoe.hp < hp0Foe) btlHitUntil[1] = now + BTL_HIT_MS;
+  if (btlYou.hp < hp0You) btlHitUntil[0] = deadlineIn(BTL_HIT_MS);
+  if (btlFoe.hp < hp0Foe) btlHitUntil[1] = deadlineIn(BTL_HIT_MS);
   if (btlLink && btlLinkHost) btlShipResult(yourMove, foeMove, hp0You, hp0Foe);
   if (!btlYou.fainted() && !btlFoe.fainted()) {
     battleEndTurn(btlYou, lg);
@@ -13199,17 +13197,17 @@ static void btlResolve(uint8_t yourMove) {
   // change instant and read as a jump cut. Flag it, let the sprite drop out of
   // frame, and swap when the player dismisses the message.
   if (btlFoe.fainted() && btlLink && btlFoeAt + 1 < btlFoeSquadN) {
-    btlFaintUntil[1] = millis() + BTL_FAINT_MS;
+    btlFaintUntil[1] = deadlineIn(BTL_FAINT_MS);
     btlSwapWho = 1;
     return;
   }
   if (btlFoe.fainted() && btlTrainer >= 0 && btlFoeAt + 1 < BTL_TRAINERS[btlTrainer].count) {
-    btlFaintUntil[1] = millis() + BTL_FAINT_MS;
+    btlFaintUntil[1] = deadlineIn(BTL_FAINT_MS);
     btlSwapWho = 1;
     return;
   }
   if (btlYou.fainted() && btlSquadAt + 1 < btlSquadN) {
-    btlFaintUntil[0] = millis() + BTL_FAINT_MS;
+    btlFaintUntil[0] = deadlineIn(BTL_FAINT_MS);
     btlSwapWho = 0;
     return;
   }
@@ -13261,7 +13259,7 @@ static void btlResolve(uint8_t yourMove) {
     if (btlWon && btlTrainer >= 0) {
       // ANDROID FORK: on the phone the winning turn plays first (btlPlayTick).
       if (btlEvDeferWin()) return;
-      btlWinUntil = millis() + 60000;
+      btlWinUntil = deadlineIn(60000);
       return;
     }
     btlSay("%s", T(S_BTL_LOSE));
@@ -13322,24 +13320,24 @@ static void btlSide(int tx, int ty, int sx, int sy, const Combatant &c, uint8_t 
   uint32_t now = millis();
   int ox = 0, oy = 0;
   bool flash = false;
-  if (now < btlFaintUntil[who]) {          // sinks out of frame as it faints
-    uint32_t left = btlFaintUntil[who] - now;
+  if (deadlinePending(btlFaintUntil[who])) {  // sinks out of frame as it faints
+    uint32_t left = deadlineLeft(btlFaintUntil[who]);
     oy += (int)((BTL_FAINT_MS - left) * 70 / BTL_FAINT_MS);
   } else if (c.fainted() && btlSwapWho == (int8_t)who) {
     return;                                // gone, waiting to be replaced
   }
-  if (now < btlEnterUntil[who]) {          // and the next one rises into place
-    uint32_t left = btlEnterUntil[who] - now;
+  if (deadlinePending(btlEnterUntil[who])) {  // and the next one rises into place
+    uint32_t left = deadlineLeft(btlEnterUntil[who]);
     oy += (int)(left * 70 / BTL_ENTER_MS);
   }
-  if (now < btlLungeUntil[who]) {          // lean in, then back out
-    uint32_t left = btlLungeUntil[who] - now;
+  if (deadlinePending(btlLungeUntil[who])) {  // lean in, then back out
+    uint32_t left = deadlineLeft(btlLungeUntil[who]);
     int amt = (int)(left > BTL_LUNGE_MS / 2 ? BTL_LUNGE_MS - left : left) * 22 / (BTL_LUNGE_MS / 2);
     ox = who == 0 ? amt : -amt;            // you lunge right, the foe lunges left
     oy = who == 0 ? -amt / 2 : amt / 2;
   }
-  if (now < btlHitUntil[who]) {
-    uint32_t left = btlHitUntil[who] - now;
+  if (deadlinePending(btlHitUntil[who])) {
+    uint32_t left = deadlineLeft(btlHitUntil[who]);
     ox += ((left / 50) % 2) ? 5 : -5;      // jitter
   }
 
@@ -13351,10 +13349,10 @@ static void btlSide(int tx, int ty, int sx, int sy, const Combatant &c, uint8_t 
     uint8_t act = PMD_IDLE;
     bool loop = true;
     uint32_t t = now;
-    if (now < btlHitUntil[who] && btlPmd[who].has(PMD_HURT)) {
-      act = PMD_HURT; loop = false; t = now - (btlHitUntil[who] - BTL_HIT_MS);
-    } else if (now < btlLungeUntil[who] && btlPmd[who].has(PMD_ATTACK)) {
-      act = PMD_ATTACK; loop = false; t = now - (btlLungeUntil[who] - BTL_LUNGE_MS);
+    if (deadlinePending(btlHitUntil[who]) && btlPmd[who].has(PMD_HURT)) {
+      act = PMD_HURT; loop = false; t = BTL_HIT_MS - deadlineLeft(btlHitUntil[who]);
+    } else if (deadlinePending(btlLungeUntil[who]) && btlPmd[who].has(PMD_ATTACK)) {
+      act = PMD_ATTACK; loop = false; t = BTL_LUNGE_MS - deadlineLeft(btlLungeUntil[who]);
     }
     gPetBoost = tall;   // the phone has room for bigger creatures
     drawPmdActM(btlPmd[who], act, sx + 24 + ox, sy + 78 + oy, t, loop, false, 4);
@@ -13363,7 +13361,7 @@ static void btlSide(int tx, int ty, int sx, int sy, const Combatant &c, uint8_t 
   }
   const uint8_t *th = thumbs.get(c.dex);
   if (!th) return;
-  if (now < btlHitUntil[who]) flash = ((btlHitUntil[who] - now) / 60) % 2 == 0;
+  if (deadlinePending(btlHitUntil[who])) flash = (deadlineLeft(btlHitUntil[who]) / 60) % 2 == 0;
   drawThumb(th, sx + ox, sy + oy, tall ? 4 : 3, flash);
 }
 
@@ -13411,12 +13409,12 @@ static void btlPhoneMon(uint8_t who, int cx, int feet, int fitH, uint32_t now) {
   uint32_t t = now;
   bool flash = false, dark = false;
   // steps in from its own side: the foe from the right, you from the left
-  if (now < btlEnterUntil[who]) {
-    const uint32_t left = btlEnterUntil[who] - now;
+  if (deadlinePending(btlEnterUntil[who])) {
+    const uint32_t left = deadlineLeft(btlEnterUntil[who]);
     const int p = left > BTL_ENTER_MS ? 100 : (int)(left * 100 / BTL_ENTER_MS);
     dx += (who ? 1 : -1) * 330 * p * p / 10000;
   }
-  if (btlKoAt[who] && now >= btlKoAt[who]) {   // goes dark, and sinks away
+  if (btlKoAt[who] && (int32_t)(now - btlKoAt[who]) >= 0) {   // goes dark, and sinks away
     const uint32_t k = now - btlKoAt[who];
     if (k >= BTL_FAINT_MS) return;   // gone, until its replacement steps in
     dy += (int)(k * 90 / BTL_FAINT_MS);
@@ -14009,7 +14007,6 @@ void renderBattle() {
 
 // Brings on the flagged replacement and starts its entrance.
 static void btlDoSwap() {
-  uint32_t now = millis();
   if (btlSwapWho == 1 && btlLink) {
     btlFoeSquad[btlFoeAt] = btlFoe;
     // the next one still standing, not simply the next index
@@ -14021,7 +14018,7 @@ static void btlDoSwap() {
     btlHpShown[1] = btlFoe.hp;
     btlSyncSprite(1, btlFoe);
     btlLungeUntil[1] = btlHitUntil[1] = btlFaintUntil[1] = 0;
-    btlEnterUntil[1] = now + BTL_ENTER_MS;
+    btlEnterUntil[1] = deadlineIn(BTL_ENTER_MS);
     btlSay(T(S_BTL_SENDS), lan.peerName, btlFoe.name);
   } else if (btlSwapWho == 1) {
     const Trainer &t = BTL_TRAINERS[btlTrainer];
@@ -14031,7 +14028,7 @@ static void btlDoSwap() {
     btlHpShown[1] = btlFoe.maxHp;
     btlSyncSprite(1, btlFoe);
     btlLungeUntil[1] = btlHitUntil[1] = btlFaintUntil[1] = 0;
-    btlEnterUntil[1] = now + BTL_ENTER_MS;
+    btlEnterUntil[1] = deadlineIn(BTL_ENTER_MS);
     btlSay(T(S_BTL_SENDS), t.name, btlFoe.name);
   } else if (btlSwapWho == 0) {
     btlSquad[btlSquadAt] = btlYou;     // remember how battered it was
@@ -14040,7 +14037,7 @@ static void btlDoSwap() {
     btlHpShown[0] = btlYou.hp;
     btlSyncSprite(0, btlYou);
     btlLungeUntil[0] = btlHitUntil[0] = btlFaintUntil[0] = 0;
-    btlEnterUntil[0] = now + BTL_ENTER_MS;
+    btlEnterUntil[0] = deadlineIn(BTL_ENTER_MS);
     btlSay(T(S_BTL_GO), btlYou.name);
   }
   btlSwapWho = -1;
@@ -14056,7 +14053,7 @@ static void btlSwitchTo(uint8_t i) {
   btlHpShown[0] = btlYou.hp;
   btlSyncSprite(0, btlYou);
   btlLungeUntil[0] = btlHitUntil[0] = btlFaintUntil[0] = 0;
-  btlEnterUntil[0] = millis() + BTL_ENTER_MS;
+  btlEnterUntil[0] = deadlineIn(BTL_ENTER_MS);
   btlMenu = 0;
   btlSay(T(S_BTL_GO), btlYou.name);
   audioCry(btlYou.dex);      // it announces itself as it steps in
@@ -14868,7 +14865,7 @@ void spdSpawn() {
 void startSpeedGame() {
   if (pet.isEgg() || pet.sleeping || pet.ceremony) return;
   spdOpen = true;
-  spdUntil = millis() + SPD_MS;
+  spdUntil = deadlineIn(SPD_MS);
   spdOverUntil = 0;
   spdHits = 0;
   spdMisses = 0;
@@ -14904,7 +14901,7 @@ void renderSpeed() {
   uint16_t ink = night ? UI_INK_NIGHT : UI_INK;
 
   if (spdOverUntil) {
-    if (now > spdOverUntil) { spdOpen = false; return; }
+    if (!deadlinePending(spdOverUntil)) { spdOpen = false; return; }
     char b[24];
     snprintf(b, sizeof(b), T(S_SCORE_FMT), spdHits);
     gfx->setTextColor(ink);
@@ -14927,11 +14924,11 @@ void renderSpeed() {
   }
 
   // session over?
-  if (now >= spdUntil) {
+  if (!deadlinePending(spdUntil)) {
     spdNewHi = (spdHits > pet.spdHi);
     spdGain = pet.trainSpeed(spdHits);
     sfxPlay(spdNewHi ? SFX_MEDAL : SFX_PLAY);
-    spdOverUntil = now + 3500;
+    spdOverUntil = deadlineIn(3500);
     gfx->flush();
     return;
   }
@@ -14953,7 +14950,7 @@ void renderSpeed() {
   gfx->fillCircle(spdX, ty, r / 3, UI_BAR_BAD);
 
   if (gameTall()) {   // ANDROID FORK: the training games' one HUD
-    drawGameHud(spdHits, pet.spdHi, -1, spdUntil > now ? spdUntil - now : 0, SPD_MS);
+    drawGameHud(spdHits, pet.spdHi, -1, deadlineLeft(spdUntil), SPD_MS);
     gfx->flush();
     return;
   }
@@ -14962,7 +14959,7 @@ void renderSpeed() {
   gfx->setTextColor(ink);
   gameTextC(b, 30, 4);
   // seconds left
-  uint32_t left = (spdUntil > now) ? (spdUntil - now + 999) / 1000 : 0;
+  uint32_t left = (deadlineLeft(spdUntil) + 999) / 1000;
   snprintf(b, sizeof(b), "%us", (unsigned)left);
   gameTextC(b, 76, 2);
   gfx->flush();
@@ -17626,11 +17623,11 @@ uint8_t btlBagPages() {
 // is not a decision, and a confirmation for every tap would make training worse
 // than the punching bag it competes with.
 static char bagMsg[40] = "";
-static uint32_t bagMsgUntil = 0;
+static uint64_t bagMsgUntil = 0;
 
 static void bagSay(const char *fmt, const char *arg) {
   snprintf(bagMsg, sizeof(bagMsg), fmt, arg);
-  bagMsgUntil = millis() + 2200;
+  bagMsgUntil = deadlineIn(2200);
 }
 
 // Applies a field item to the live pet. Returns false when the item was valid
@@ -17759,7 +17756,7 @@ void renderBag() {
     gfx->setCursor(CX - (int)strlen(pg) * 6, tall ? TL.pageY : 386);
     gfx->print(pg);
   }
-  if (bagMsgUntil && millis() < bagMsgUntil) {
+  if (bagMsgUntil && deadlinePending(bagMsgUntil)) {
     gfx->fillRoundRect(66, midY - 26, 334, 52, 12, UI_WHITE);
     gfx->drawRoundRect(66, midY - 26, 334, 52, 12, UI_INK);
     gfx->setTextColor(UI_INK);
@@ -19839,7 +19836,7 @@ void startBath() {
     if (forkScrubBegin(pet, dx, dy, n, millis())) return;
   }
   gScrubPass = false;
-  bathUntil = millis() + 3000;
+  bathUntil = deadlineIn(3000);
   bathPending = true;
   int cx = (int)beh.x;
   for (auto &b : bubbles) {
@@ -20511,7 +20508,7 @@ void drawForkRitual(uint32_t now) {
 
 void drawBath() {
   uint32_t now = millis();
-  if (now > bathUntil) {
+  if (!deadlinePending(bathUntil)) {
     bathUntil = 0;
     if (bathPending) {
       bathPending = false;
@@ -20521,12 +20518,12 @@ void drawBath() {
         beh.mode = 2;
         beh.act = PMD_POSE;
         beh.t0 = now;
-        beh.until = now + pmdActTotalMs(pmd.acts[PMD_POSE]) * 2;
+        beh.until = deadlineIn(pmdActTotalMs(pmd.acts[PMD_POSE]) * 2);
       }
     }
     return;
   }
-  uint32_t left = bathUntil - now;
+  uint32_t left = deadlineLeft(bathUntil);
   if (left > 800) {
     // espuma: pompas meciendose y subiendo poco a poco
     float t = now / 220.0f;
@@ -20788,7 +20785,7 @@ void behNext() {
   if (r < 35 && (pmd.has(PMD_WALKL) || pmd.has(PMD_WALKR))) {
     beh.mode = 1;  // paseo
     beh.targetX = 150 + random(176);
-    beh.until = now + 15000;
+    beh.until = deadlineIn(15000);
   } else if (r < 60) {
     // gesto aleatorio entre los disponibles
     // (Hop fuera: salta demasiado alto; Sit fuera: mira hacia atras)
@@ -20799,14 +20796,14 @@ void behNext() {
     if (n) {
       beh.mode = 2;
       beh.act = pick[random(n)];
-      beh.until = now + pmdActTotalMs(pmd.acts[beh.act]);
+      beh.until = deadlineIn(pmdActTotalMs(pmd.acts[beh.act]));
       return;
     }
     beh.mode = 0;
-    beh.until = now + 2000 + random(3000);
+    beh.until = deadlineIn(2000 + random(3000));
   } else {
     beh.mode = 0;  // mirar al frente
-    beh.until = now + 2000 + random(3000);
+    beh.until = deadlineIn(2000 + random(3000));
   }
 }
 
@@ -20841,8 +20838,8 @@ void drawPetPMD() {
   } else {
     // contento: el planificador decide (idle / paseo / gesto)
     // ANDROID FORK: it stands still while it is scrubbed (fork.h section 17)
-    if (forkScrubActive() || forkRitualActive()) { beh.mode = 0; beh.until = now + 500; }
-    if (now > beh.until) behNext();
+    if (forkScrubActive() || forkRitualActive()) { beh.mode = 0; beh.until = deadlineIn(500); }
+    if (!deadlinePending(beh.until)) behNext();
     if (beh.mode == 1) {
       float d = beh.targetX - beh.x;
       if (fabsf(d) < 4) {
@@ -21311,7 +21308,7 @@ const char *statusMsg() {
   }
   if (gStepCounterEnabled && pet.stepToast()) {
     static char stepBuf[40];
-    if (pet.stepToastItem != ITEM_NONE && pet.stepToastUntil - millis() <= 3000)
+    if (pet.stepToastItem != ITEM_NONE && deadlineLeft(pet.stepToastUntil) <= 3000)
       snprintf(stepBuf, sizeof(stepBuf), T(S_FOUND_ITEM), itemEntry(pet.stepToastItem).name);
     else
       snprintf(stepBuf, sizeof(stepBuf), T(S_STEP_GOAL_FMT), pet.stepToastSteps);

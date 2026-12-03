@@ -35,7 +35,7 @@ extern Pet pet;
 extern Arduino_Canvas *gfx;
 extern int16_t gPanelH, gInsetTop, gInsetBot, gGfxOriginY, gFrameSquareY;
 extern bool gPanelRound, clockOpen, playerOpen;
-extern uint32_t feedMenuUntil, lastInteract;
+extern uint64_t feedMenuUntil; extern uint32_t lastInteract;
 extern void (*gHostSaveBackup)();
 extern void (*gHostSaveRestore)();
 uint8_t uiCurrentScreen();

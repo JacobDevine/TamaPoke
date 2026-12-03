@@ -40,7 +40,7 @@ extern int16_t gPanelH, gInsetTop, gInsetBot, gGfxOriginY, gFrameSquareY;
 extern bool gPanelRound;
 extern bool menuOpen, cardOpen, gymOpen, gymPick;
 extern uint8_t cardPage, gymPage;
-extern uint32_t feedMenuUntil;
+extern uint64_t feedMenuUntil;
 uint8_t uiCurrentScreen();
 bool uiTall();
 int uiSquareOy();
@@ -188,7 +188,7 @@ void uiLearnRowRect(int i, int *x, int *y, int *w, int *h);
 void uiLearnSkipRect(int *x, int *y, int *w, int *h);
 uint8_t learnableList(uint8_t *out, uint8_t max);
 extern uint8_t movePickParty, movePickPage;
-extern uint32_t btlWinUntil;
+extern uint64_t btlWinUntil;
 void audioSetVolume(uint8_t v);
 #include "link.h"
 extern Link lan;
@@ -209,7 +209,7 @@ int uiTabBarTop();
 void uiTabLabelSpan(int i, int *l, int *r);
 void uiTabCellRect(int i, int *x, int *y, int *w, int *h);
 int uiTileIndex();
-extern uint32_t confirmUntil;
+extern uint64_t confirmUntil;
 extern uint8_t choiceKind;
 void uiChoiceRect(int i, int *x, int *y, int *w, int *h);
 
@@ -1421,7 +1421,7 @@ int main() {
 
     // ...and that fight's win screen, at full height like the battle it
     // follows, not a square dropped into the middle of it.
-    btlWinUntil = millis() + 60000;
+    btlWinUntil = deadlineIn(60000);
     gfx->frameReady = false;
     pump(5);
     CHECK(battleOpen && uiTall() && gfx->frameReady && gFrameSquareY == -1,
@@ -1722,7 +1722,7 @@ int main() {
     CHECK(clear, "every list and the care buttons end above the bar");
 
     // Held while something waits for an answer: a confirm stays where it is.
-    confirmUntil = millis() + 10000;
+    confirmUntil = deadlineIn(10000);
     uiTabCellRect(T_EXPLORE, &bx, &by, &bw, &bh);
     click(bx + bw / 2, by + bh / 2);
     CHECK(uiTileIndex() == T_PET, "a tap on the bar is refused under a confirm (%d)", uiTileIndex());
@@ -1993,14 +1993,14 @@ int main() {
     uiTileGo(uiTileNamed("pet")); pump(3);
     if (pet.isEgg()) pet.dbgHatchAs(4, false);
     pet.ceremony = 0; pet.sleeping = false;
-    confirmUntil = millis() + 10000; pump(2);
+    confirmUntil = deadlineIn(10000); pump(2);
     int ax, ay, aw, ah, nx, ny, nw, nh;
     uiReleasePetRect(0, &ax, &ay, &aw, &ah);
     uiReleasePetRect(1, &nx, &ny, &nw, &nh);
     CHECK(ah >= 80 && ny > ay + ah, "the release dialog's YES and NO are finger-sized and stacked (%d)", ah);
     click(nx + nw - 3, ny + nh - 3);
     CHECK(!confirmUntil && !pet.isEgg() && !pet.ceremony, "NO keeps the creature");
-    confirmUntil = millis() + 10000; pump(2);
+    confirmUntil = deadlineIn(10000); pump(2);
     click(ax + 3, ay + 3);
     CHECK(!confirmUntil && (pet.ceremony != 0 || pet.isEgg()), "YES at its corner lets it go (ceremony %d)", pet.ceremony);
     for (int i = 0; i < 400 && pet.ceremony; i++) pump(1);

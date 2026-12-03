@@ -44,7 +44,7 @@ int uiSwipeAxis(int dx, int dy);
 extern Pet pet;
 extern bool screenOff, menuOpen, cardOpen;
 extern uint8_t dimStage;
-extern uint32_t confirmUntil, lastInteract;
+extern uint64_t confirmUntil; extern uint32_t lastInteract;
 extern uint8_t choiceKind;
 extern bool holdFired;
 void uiHeaderBand(int *top, int *bot);
