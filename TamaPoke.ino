@@ -389,6 +389,7 @@ uint16_t sackHits = 0;
 float sackShake = 0;
 uint8_t sackGain = 0;
 bool sackNewHi = false;
+uint8_t sackTier = 0;   // ANDROID FORK: the bag's tier (forkTrainTier()), 0 on the board
 
 // training submenu (the 5th icon): routes to the trainer for each stat.
 // DEF has no minigame -- it rises on its own from good wellbeing -- so its row
@@ -931,6 +932,7 @@ bool gamePress(int16_t x, int16_t y);
 bool gameHit(int16_t x, int16_t y);
 bool spdTap(int16_t x, int16_t y);
 bool sackTap();
+bool sackTapAt(int16_t x, int16_t y);
 void quizOptRect(int i, int *x, int *y, int *w, int *h);
 int quizOptAt(int16_t x, int16_t y);
 uint16_t boxSlotFor(uint16_t visual);
@@ -1007,6 +1009,7 @@ uint32_t spdBorn = 0;
 int16_t spdX = 0, spdY = 0;
 uint16_t spdHits = 0, spdMisses = 0;
 uint8_t spdGain = 0;
+uint8_t spdTier = 0;    // ANDROID FORK: the reaction test's tier (forkTrainTier()), 0 on the board
 bool spdNewHi = false;
 
 bool gymOpen = false;
@@ -3421,7 +3424,7 @@ void handleTouch() {
     if (pressed && !wasPressed) {
       lastInteract = millis();
       if (y < 72) leaveSack();       // tocar arriba = salir, conservando lo ganado
-      else sackTap();
+      else sackTapAt(x, y);
     }
     wasPressed = pressed;
     return;
@@ -10740,7 +10743,7 @@ bool gamePress(int16_t x, int16_t y) {
     uiBackArrowRect(&ax, &ay, &aw, &ah);
     if (x >= ax && x < ax + aw && y >= ay && y < ay + ah) return false;
   }
-  if (sackOpen) return sackTap();
+  if (sackOpen) return sackTapAt(x, y);
   if (spdOpen) return spdTap(x, y);
   if (memoOpen) return memoTap(x, y);
   if (gameOpen) return !gameOverUntil && gameHit(x, y);
@@ -10817,6 +10820,16 @@ void drawGameHud(uint16_t score, uint16_t best, int8_t lives, uint32_t left, uin
     gfx->fillRoundRect(CX - bw / 2, gameY(124), fw, gameR(10), gameR(4),
                        left * 4 < total ? UI_BAR_WARN : UI_BAR_OK);
 }
+// ANDROID FORK: the pay of a hardened training game, "x1.25", in the HUD's
+// lives row (the trainers have no lives). Nothing at tier 0.
+void drawTrainPay(uint8_t tier) {
+  if (!tier) return;
+  const uint16_t pct = forkTrainPayPct(tier);
+  char b[10];
+  snprintf(b, sizeof(b), "x%u.%02u", (unsigned)(pct / 100), (unsigned)(pct % 100));
+  gfx->setTextColor(UI_BAR_WARN);
+  gameTextC(b, 104, 2);
+}
 // The highest board row the game itself may use on a phone: below the HUD.
 #define GAME_HUD_BOTTOM 140
 
@@ -10830,6 +10843,7 @@ void startSack() {
   sackHits = 0;
   sackShake = 0;
   sackNewHi = false;
+  sackTier = forkTrainTier(pet.level());
 }
 
 bool sackTap() {
@@ -10838,6 +10852,32 @@ bool sackTap() {
   sackHits++;
   sackShake = 16;  // sacude el saco
   return true;
+}
+
+// ANDROID FORK: where the bag is, for the draw and the tap alike. From tier 1
+// it swings (forkSackSwayX()); `off` is the shake, board pixels.
+struct SackRect { int sx, top, hook, bw, bh, br; };
+static SackRect sackRect(int off) {
+  const bool hud = gameTall();
+  const uint32_t elapsed = 10000 - deadlineLeft(sackUntil);
+  SackRect r;
+  r.sx = CX + gameR(off + forkSackSwayX(sackTier, elapsed));
+  r.top = gameY(hud ? GAME_HUD_BOTTOM + 30 : 86);
+  r.hook = gameY(hud ? GAME_HUD_BOTTOM : 56);
+  r.bw = gameR(84); r.bh = gameR(150); r.br = gameR(26);
+  return r;
+}
+
+// A tap at (x, y). At tier 0 anywhere hits, as on the board; from tier 1 only
+// a tap on the swinging bag (chain to bottom, with a finger's margin) does.
+bool sackTapAt(int16_t x, int16_t y) {
+  if (sackTier) {
+    const SackRect r = sackRect(0);
+    const int m = gameR(16);
+    if (x < r.sx - r.bw / 2 - m || x > r.sx + r.bw / 2 + m ||
+        y < r.top - gameR(30) - m || y > r.top + r.bh + m) return false;
+  }
+  return sackTap();
 }
 
 void drawGameScene();  // prototipo (definida mas abajo)
@@ -10898,10 +10938,15 @@ void renderSack() {
   // hung lower on a phone
   // ANDROID FORK: on a phone the HUD takes the top, so the bag hangs below it.
   const bool hud = gameTall();
-  int sx = CX + gameR(off), top = gameY(hud ? GAME_HUD_BOTTOM + 30 : 86),
-      hook = gameY(hud ? GAME_HUD_BOTTOM : 56);
-  const int bw = gameR(84), bh = gameR(150), br = gameR(26);
-  gfx->fillRect(CX - gameR(3), hook, gameR(6), top - hook, ink);          // gancho/cuerda
+  const SackRect R = sackRect(off);
+  const int sx = R.sx, top = R.top, hook = R.hook, bw = R.bw, bh = R.bh, br = R.br;
+  if (sackTier) {   // ANDROID FORK: a swinging bag runs along a rail, its rope straight down
+    const int rail = gameR(150);   // past the widest swing (100) plus the shake
+    gfx->fillRoundRect(CX - rail, hook - gameR(3), rail * 2, gameR(6), gameR(3), ink);
+    gfx->fillRect(sx - gameR(3), hook, gameR(6), top - hook, ink);
+  } else {
+    gfx->fillRect(CX - gameR(3), hook, gameR(6), top - hook, ink);          // gancho/cuerda
+  }
   gfx->fillRect(sx - gameR(4), top - gameR(30), gameR(8), gameR(34), ink);  // cadena
   gfx->fillRoundRect(sx - bw / 2, top, bw, bh, br, C565(0xb5, 0x3a, 0x3a));  // saco
   gfx->fillRoundRect(sx - bw / 2, top, bw, gameR(22), gameR(18), C565(0x7e, 0x28, 0x28));   // tapa
@@ -10910,6 +10955,7 @@ void renderSack() {
 
   if (hud) {
     drawGameHud(sackHits, pet.strHi, -1, deadlineLeft(sackUntil), 10000);
+    drawTrainPay(sackTier);
     gfx->setTextColor(ink);
     gameTextC(T(S_HIT_FAST), 322, 2);
     gfx->flush();
@@ -14871,18 +14917,27 @@ void startSpeedGame() {
   spdMisses = 0;
   spdGain = 0;
   spdNewHi = false;
+  spdTier = forkTrainTier(pet.level());
   spdSpawn();
 }
 
-static uint16_t spdLife() {
-  int life = SPD_LIFE0 - spdHits * 32;
-  return life < SPD_LIFE_MIN ? SPD_LIFE_MIN : life;
+// ANDROID FORK: by tier (forkSpdLife()); tier 0 is the board's exact rule.
+static uint16_t spdLife() { return forkSpdLife(spdTier, spdHits, SPD_LIFE0, SPD_LIFE_MIN); }
+static int spdR() { return forkSpdRadius(spdTier, SPD_R); }
+
+// For trainlevel_test: the window and radius the game is using right now, and
+// where the bag hangs, in canvas pixels -- never numbers a test re-types.
+int uiSpdLife() { return spdLife(); }
+int uiSpdHitR() { return gameR(spdR() + 14); }
+void uiSackBagRect(int *x, int *y, int *w, int *h) {
+  const SackRect r = sackRect(0);
+  *x = r.sx - r.bw / 2; *y = r.top; *w = r.bw; *h = r.bh;
 }
 
 bool spdTap(int16_t x, int16_t y) {
   if (spdOverUntil) return false;
   // where it is drawn, as big as it is drawn (gameY, gameR)
-  const int hr = gameR(SPD_R + 14);
+  const int hr = gameR(spdR() + 14);
   int dx = x - spdX, dy = y - gameY(spdY);
   if (dx * dx + dy * dy <= hr * hr) {
     gameBuzz(0);
@@ -14941,7 +14996,7 @@ void renderSpeed() {
   // the target, shrinking as its window runs out so the urgency is visible
   uint32_t age = now - spdBorn;
   int life = spdLife();
-  int r = SPD_R - (int)((uint32_t)SPD_R * age / (life ? life : 1) / 2);
+  int r = spdR() - (int)((uint32_t)spdR() * age / (life ? life : 1) / 2);
   if (r < 8) r = 8;
   r = gameR(r);
   const int ty = gameY(spdY);
@@ -14951,6 +15006,7 @@ void renderSpeed() {
 
   if (gameTall()) {   // ANDROID FORK: the training games' one HUD
     drawGameHud(spdHits, pet.spdHi, -1, deadlineLeft(spdUntil), SPD_MS);
+    drawTrainPay(spdTier);
     gfx->flush();
     return;
   }
