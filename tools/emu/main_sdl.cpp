@@ -266,8 +266,8 @@ String FakeSerial::readStringUntil(char) {
 void emuSetSpriteDir(const char *);
 void startBattle(int16_t dex, uint8_t lvl);
 extern Combatant btlYou, btlFoe;
-extern uint32_t btlLungeUntil[2], btlHitUntil[2];
-extern uint32_t btlEnterUntil[2];   // ANDROID FORK: see the shot below
+extern uint64_t btlLungeUntil[2], btlHitUntil[2];
+extern uint64_t btlEnterUntil[2];   // ANDROID FORK: see the shot below
 extern uint8_t btlMenu;
 void startTrainerBattle(uint8_t idx, bool hard);
 uint8_t currentExploreRegion();
@@ -278,8 +278,8 @@ extern bool forkExpMode; extern uint8_t forkExpSite;   // ANDROID FORK: the expe
 extern bool forkAdvMode;   // ANDROID FORK: the adventure shots
 #include "inventory.h"
 extern bool bagOpen;
-extern uint8_t choiceKind; extern uint32_t choiceUntil;   // the choice dialog shots
-extern bool resetConfirm, releaseConfirm; extern uint8_t partyDetail; extern uint32_t confirmUntil;   // the other confirm shots
+extern uint8_t choiceKind; extern uint64_t choiceUntil;   // the choice dialog shots
+extern bool resetConfirm, releaseConfirm; extern uint8_t partyDetail; extern uint64_t confirmUntil;   // the other confirm shots
 extern uint8_t clockPage;
 void openKeyboardFor(uint8_t target);
 extern bool galleryDirty;
@@ -311,7 +311,7 @@ extern uint8_t playerPage, medalsPage;
 extern bool gymHard, pickOpen;
 extern uint8_t partyDetail;
 extern bool boxOpen; extern uint8_t boxSwapFrom;
-extern bool btlNewBadge; extern uint32_t btlWinUntil;
+extern bool btlNewBadge; extern uint64_t btlWinUntil;
 extern uint8_t pickTrainer, pickPage;
 void pickDefault(uint8_t cap);
 extern bool pickHard;
@@ -319,7 +319,7 @@ void startSpeedGame();
 void startGame();
 void startSack();
 void startMemoGame();
-extern uint32_t gameOverUntil, sackOverUntil, spdOverUntil, memoOverAt;
+extern uint64_t gameOverUntil, sackOverUntil, spdOverUntil; extern uint32_t memoOverAt;
 extern bool memoOver;
 extern uint8_t gameScore, sackGain, spdGain, memoBest, memoGain;
 extern uint16_t sackHits, spdHits;
@@ -513,9 +513,9 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   }
   // The choice dialog over the pet screen: RETIRE (with its price, since the
   // shot's creature retires early) and EVOLVE.
-  else if (!strcmp(screen, "retire"))  { choiceKind = 3; choiceUntil = millis() + 60000; }
-  else if (!strcmp(screen, "evolveq")) { choiceKind = 1; choiceUntil = millis() + 60000; }
-  else if (!strcmp(screen, "releaseq")) confirmUntil = millis() + 60000;   // the long press on the pet
+  else if (!strcmp(screen, "retire"))  { choiceKind = 3; choiceUntil = deadlineIn(60000); }
+  else if (!strcmp(screen, "evolveq")) { choiceKind = 1; choiceUntil = deadlineIn(60000); }
+  else if (!strcmp(screen, "releaseq")) confirmUntil = deadlineIn(60000);   // the long press on the pet
   else if (!strcmp(screen, "resetq"))  { clockOpen = true; clockPage = 0; resetConfirm = true; }
   else if (!strcmp(screen, "train"))   trainOpen = true;
   else if (!strcmp(screen, "moves"))   { cardOpen = true; cardPage = 2; }
@@ -538,8 +538,8 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   else if (!strcmp(screen, "battleanim")) {
     startBattle(9, 50);
     btlFoe.hp = btlFoe.maxHp / 3;      // bar mid-drain
-    btlLungeUntil[0] = millis() + 130; // you mid-lunge
-    btlHitUntil[1] = millis() + 300;   // foe flinching
+    btlLungeUntil[0] = deadlineIn(130); // you mid-lunge
+    btlHitUntil[1] = deadlineIn(300);  // foe flinching
   }
   else if (!strncmp(screen, "eat", 3) && screen[3] >= '0' && screen[3] <= '3') {   // eatN_MS: item N, MS in
     onTap(92, 352);                               // open the picker...
@@ -655,7 +655,7 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   else if (!strcmp(screen, "win")) {
     extern ItemKey btlWinItem;
     startTrainerBattle(2, true);
-    btlNewBadge = true; btlWinUntil = 60000; pet.badgesHard = 0x07;
+    btlNewBadge = true; btlWinUntil = deadlineIn(60000); pet.badgesHard = 0x07;
     btlTrainGain = 8; btlTrainWhich = 2; btlWinItem = IT_ULTRABALL;
   }
   else if (!strcmp(screen, "pmon")) {
@@ -682,9 +682,9 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   else if (!strcmp(screen, "sack"))  { startSack(); }       // the punching bag
   else if (!strcmp(screen, "memo"))  { startMemoGame(); }   // the type quiz (it took the memory game's place)
   // and their results screens
-  else if (!strcmp(screen, "gameover"))  { startGame(); gameScore = 12; gameOverUntil = millis() + 4000; }
-  else if (!strcmp(screen, "sackover"))  { startSack(); sackHits = 34; sackGain = 3; sackOverUntil = millis() + 3500; }
-  else if (!strcmp(screen, "speedover")) { startSpeedGame(); spdHits = 21; spdGain = 2; spdOverUntil = millis() + 3500; }
+  else if (!strcmp(screen, "gameover"))  { startGame(); gameScore = 12; gameOverUntil = deadlineIn(4000); }
+  else if (!strcmp(screen, "sackover"))  { startSack(); sackHits = 34; sackGain = 3; sackOverUntil = deadlineIn(3500); }
+  else if (!strcmp(screen, "speedover")) { startSpeedGame(); spdHits = 21; spdGain = 2; spdOverUntil = deadlineIn(3500); }
   else if (!strcmp(screen, "memoover"))  { startMemoGame(); memoBest = 7; memoGain = 5; memoOver = true; memoOverAt = millis(); }
   else if (!strcmp(screen, "quiz")) { startMemoGame(); }
   else if (!strcmp(screen, "avatars")) {

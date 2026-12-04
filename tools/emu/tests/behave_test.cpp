@@ -47,7 +47,7 @@ extern int16_t gPanelH, gInsetTop, gInsetBot, gGfxOriginY, gFrameSquareY;
 extern bool gPanelRound;
 extern bool screenOff, menuOpen, clockOpen, resetConfirm;
 extern uint8_t clockPage;
-extern uint32_t confirmUntil, lastInteract;
+extern uint64_t confirmUntil; extern uint32_t lastInteract;
 extern void (*gHostSaveBackup)();
 extern void (*gHostSaveRestore)();
 

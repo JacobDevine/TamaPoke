@@ -396,6 +396,13 @@ of the app open on screen to wrap: the bug is real on the board and close to
 impossible here. It touches about 38 comparisons in upstream's code, and this
 fork sends no upstream PRs.
 
+**Then it landed anyway, upstream** (2026-12-03). The fix went to upstream as
+eperdeme/TamaPoke#45 (64-bit deadlines, `deadline.h`) and was merged there,
+so it arrived here by merge rather than as fork work. The same merge moved
+the fork's own `*Until` timers onto `deadline.h`, and `forkwrap_test` drives
+the phone paths across the wrap. The scrub, the ritual and the raid retry
+keep signed differences: each is polled inside a window of seconds.
+
 These ideas come from three other forks, compared against v4.1.1:
 
 - **ShadowEnemyx** (`tamapoke-expanded-update`): evolution rules, steps,
@@ -1791,7 +1798,7 @@ Still open, planned:
 - [x] 0.2 `frkA`/`frkB` save record, in `SAVE_FIELDS`
 - [x] 0.3 fork string table, with its test
 - [x] 0.4 phone bridge interface with stubs (`gForkHost`)
-- [-] 0.5 `millis()` wraparound fix -- won't do (see Status)
+- [x] 0.5 `millis()` wraparound fix -- landed upstream (#45), merged; fork timers converted
 - [x] 1 natures
 - [x] 2 evolution rules: the rule table, how-to-evolve on the card,
       silhouettes for undiscovered forms, the bond hint

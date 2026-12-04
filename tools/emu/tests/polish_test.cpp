@@ -32,7 +32,7 @@ extern Pet pet;
 extern Arduino_Canvas *gfx;
 extern int16_t gPanelH, gInsetTop, gInsetBot, gGfxOriginY, gFrameSquareY;
 extern bool gPanelRound, battleOpen, clockOpen, menuOpen;
-extern uint32_t feedMenuUntil, lastInteract;
+extern uint64_t feedMenuUntil; extern uint32_t lastInteract;
 extern Combatant btlYou, btlFoe;
 extern uint16_t btlHpShown[2];
 extern void (*gHostHaptic)(uint8_t kind);
@@ -169,7 +169,7 @@ int main() {
     CHECK(feedMenuUntil == 0, "and letting go there does not feed");
     const int before = buzzes[2];
     tap(cx, cy);
-    CHECK(feedMenuUntil > millis() && buzzes[2] == before + 1, "a tap opens the food menu and ticks once");
+    CHECK(deadlinePending(feedMenuUntil) && buzzes[2] == before + 1, "a tap opens the food menu and ticks once");
     feedMenuUntil = 0;
     step(3);
   }

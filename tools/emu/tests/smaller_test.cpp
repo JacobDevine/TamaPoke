@@ -37,7 +37,7 @@ extern bool cardOpen;
 extern uint8_t dimStage;
 bool forkRitualActive();
 extern uint8_t playerPage, helpPage;
-extern uint32_t bathUntil, choiceUntil;
+extern uint64_t bathUntil, choiceUntil;
 extern uint8_t choiceKind;
 extern void (*gHostSaveBackup)();
 extern void (*gHostSaveRestore)();

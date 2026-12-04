@@ -46,6 +46,7 @@
     "dim_test": "Synthetic touch I2C latency, boot darkness and panel brightness state in the real sketch",
     "explore_test": "Real Explore UI with synthetic touch, sprites and framebuffer",
     "evopick_test": "Branching evolution picker and exact selected-form behavior",
+    "forkwrap_test": "The Android fork's own timers across millis() wrapping: the farewell offer's timeout and a fork touch's heart, each set just before the 32-bit counter wraps, through the real sketch",
     "farewelldlg_test": "The Android fork's once-only farewell: every way its dialog closes but GOODBYE records the decline, through the real sketch's taps and timer",
     "flush_test": "Host frameReady and synthetic renderer/loop controls",
     "focus_test": "Real focus UI plus injected NVS failures and synthetic touch",
@@ -75,6 +76,7 @@
     "touch_test": "Synthetic touch IRQ, framebuffer and NVS handle-failure regression",
     "transfer_test": "Host transfer-mode, sprites and deterministic loop clock controls",
     "view_test": "Synthetic real-screen rendering, touch and framebuffer inspection",
+    "wrap_test": "Drives the test's own millis() across the 32-bit wrap",
     "workflow_test": "Integrated real sketch/audio with host task scheduling, gestures and fork/exec reboot"
   }
 }

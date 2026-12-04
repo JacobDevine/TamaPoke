@@ -42,7 +42,7 @@ extern Arduino_Canvas *gfx;
 extern int16_t gPanelH, gInsetTop, gInsetBot, gGfxOriginY, gFrameSquareY;
 extern bool gPanelRound, cardOpen;
 extern uint8_t cardPage;
-extern uint32_t feedMenuUntil;
+extern uint64_t feedMenuUntil;
 extern void (*gHostSaveBackup)();
 extern void (*gHostSaveRestore)();
 uint8_t uiCurrentScreen();
