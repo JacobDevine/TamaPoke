@@ -198,5 +198,79 @@ The mockup's screens are all done. Still open from it, never planned as a
 step: the Pokedex header as a red band with a progress bar and region pills
 (the region is still chosen on the chooser).
 
+### Part 9: draw at the phone's own resolution
+
+**Why.** On the S24 the redesign looks blocky next to the mockups. The
+mockups were HTML, so the browser drew every corner, curve and glyph at the
+phone's 1440 px with smooth edges. The app draws into a 466 px wide canvas
+(`gfx->resize(PANEL, canvasH)` in `android_main.cpp`), and `layout()` scales
+that ~3.09x (nearest to x4, then linear down). Each canvas pixel becomes about
+a 3x3 block, so every rounded box, disc and bar end is a staircase, and the
+Fredoka glyphs (antialiased, but baked by `tools/gen_font.py` at canvas sizes)
+are stretched with everything else. The scaling is already as clean as it can
+be; what is missing is pixels.
+
+**The idea.** On the phone, `gfx` draws at the screen's own size with a
+scale factor `s = outW / 466`, while every caller keeps its 466-wide
+coordinates. Layouts, hit tests, `uiSafeHalfWidth`, taps and every test stay
+as they are. Only the canvas changes how it fills pixels.
+
+What it must keep:
+- **The board is untouched.** At `s == 1` the canvas takes today's code path,
+  byte for byte. The 466x466 `--shot` compare must still come out identical,
+  and the emulator keeps scale 1.
+- **Pixel art stays pixel art.** PMD sprites, thumbnails, avatars, badges,
+  biome backgrounds and icons scale nearest (snapped so each source pixel
+  is a whole number of screen pixels where possible), never smoothed.
+- Taps still arrive in canvas coordinates (`physical / s`).
+
+Steps, each one landing on its own:
+
+- **9a. The direct framebuffer writers, first.** It has to come first: once
+  the framebuffer is full size, anything still writing it at 466 breaks. Eight places in `TamaPoke.ino` write
+  `getFramebuffer()` themselves at 466 coordinates (sprite and thumbnail
+  blits with coverage, the scene backgrounds, the glyph loop). Each becomes a
+  canvas call (`blitNearest`, `blitCoverage`, ...) that the scaled canvas
+  carries out at `s` and the board's canvas carries out exactly as today.
+  Grep for `getFramebuffer` and `buffer()` again before starting; a writer
+  missed here draws a postage stamp in the corner, which at least is loud.
+  At scale 1 nothing changes on screen, so this lands and is checked (board
+  compare, phone shots identical) before anything is scaled.
+  The disc-corner fill in `android_main.cpp` (`discColour`, `offDisc`) reads
+  the buffer as 466x466 and moves to canvas coordinates too.
+- **9b. A scaled canvas, shapes at full size.** `UiCanvas` gains a scale. Its
+  `fillRect`, `fillRoundRect`, `drawRoundRect`, `fillCircle`, `drawCircle`,
+  `drawLine` and `fillTriangle` draw in screen pixels, antialiased by
+  coverage at the edges (rounded corners and circles first: those are the
+  staircases you notice). The framebuffer becomes `outW x outH`.
+  `android_main.cpp` uploads it 1:1, so the x4-then-linear step and its
+  `up`/`upPrev` sizes go. Transitions keep compositing two textures, at the
+  new size.
+- **9c. Text.** `tools/gen_font.py` bakes the five `UIF_*` sizes again at
+  x3 and x4 (`uifont_hi.h`, phone build only), or the phone rasterises the
+  same OFL Fredoka TTF at runtime with stb_truetype; choose by APK size
+  against effort. Measuring (`measureUi`, `uiTextW`, `uiTinyW`) stays in
+  canvas units so every layout keeps its widths; only the drawing uses the
+  big glyphs. Size-1 text (the 5x7 font) gets a smoothed equivalent or steps
+  up to `UIF_TINY`.
+- **9d. Screenshots.** `--shot` on the phone path writes the full-size frame,
+  so `docs/screens/phone/` show what the S24 shows; check the README's
+  `<img>` widths still read well. The board's shots stay 466x466.
+- **9e. Speed and memory.** 1440x3120 is ~9.6x the pixels of the canvas: about
+  9 MB at 16 bits and 18 MB for the ARGB upload. Measure frame time on the S24
+  for the heaviest screens (the scene, battle, Pokedex) before and after. If a
+  full redraw cannot hold 10 fps, draw the scene background at 466 and scale
+  it as one layer, keeping only UI and text at full size.
+
+**Tests.** A canvas test: at `s == 1` every primitive gives the same pixels
+as the old one, and at `s == 3` a rounded box's corner has intermediate
+(blended) pixels while a sprite blit has none. A coverage test: no
+`getFramebuffer()` user left outside the canvas, so a new direct writer fails
+a test instead of drawing a stamp. Negative-check both.
+
+**A cheaper fallback**, if 9c turns out too large: 9a and 9b alone. Shapes are
+smooth at full size; text keeps today's glyphs, drawn scaled. That fixes the
+boxes and discs and leaves the text as it is now.
+
 Each step: build, phone shots, board compare, host tests, then install on the
 S24 and look at it there.

@@ -5034,8 +5034,9 @@ void uiBoxDrawL(int x, int y, int w, int h, int r, uint16_t fill, uint16_t line)
   gfx->fillRoundRect(x, y, w, h, r, fill);
   gfx->drawRoundRect(x, y, w, h, r, line);
 }
-// A bar with the same outline: track, fill, and a dark edge where the fill stops.
-void uiChunkyBar(int x, int y, int w, int h, float pct, uint16_t fill) {
+// A bar with the same outline: track, fill, and (unless `edge` is false) a dark
+// edge where the fill stops. The level bars go without it.
+void uiChunkyBar(int x, int y, int w, int h, float pct, uint16_t fill, bool edge) {
   const int r = h / 2;
   gfx->fillRoundRect(x, y, w, h, r, UI_INK);
   const int ix = x + 2, iy = y + 2, iw = w - 4, ih = h - 4;
@@ -5045,7 +5046,7 @@ void uiChunkyBar(int x, int y, int w, int h, float pct, uint16_t fill) {
   const int fw = (int)(iw * pct / 100.0f + 0.5f);
   if (fw <= 0) return;
   gfx->fillRoundRect(ix, iy, fw < ih ? ih : fw, ih, ih / 2, fill);
-  if (fw < iw - 2) gfx->fillRect(ix + (fw < ih ? ih : fw) - 1, iy, 2, ih, UI_INK);
+  if (edge && fw < iw - 2) gfx->fillRect(ix + (fw < ih ? ih : fw) - 1, iy, 2, ih, UI_INK);
 }
 
 void drawPmdActZ(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bool loop, bool sil,
@@ -17732,7 +17733,7 @@ static void cardFactTile(int x, int y, int w, int h, const char *label, const ch
   gfx->setTextColor(UI_INK);
   btlTextAt(x + 22, y + 42, 3, value);
   if (barPct >= 0) {
-    uiChunkyBar(x + 22, y + h - 32, w - 44, 16, (float)barPct, barCol);
+    uiChunkyBar(x + 22, y + h - 32, w - 44, 16, (float)barPct, barCol, true);
   } else if (sub && *sub) {
     gfx->setTextColor(UI_INK_SOFT);
     btlTextAt(x + 22, y + h - 30, 2, sub);
@@ -17833,7 +17834,7 @@ static void renderCardGrowthPhone() {
   gfx->setTextColor(UI_INK);
   btlTextAt(CARD_PX + CARD_PW - 22 - uiTextW(3, lv), 20, 3, lv);
   const uint8_t into = pet.ageMinutes % MINUTES_PER_LEVEL;
-  uiChunkyBar(CARD_PX + 20, 62, CARD_PW - 40, 30, 100.0f * into / MINUTES_PER_LEVEL, UI_BAR_OK);
+  uiChunkyBar(CARD_PX + 20, 62, CARD_PW - 40, 30, 100.0f * into / MINUTES_PER_LEVEL, UI_BAR_OK, false);
   char nx[26];
   snprintf(nx, sizeof(nx), T(S_NEXT_LVL_FMT), (unsigned)pet.realMinutesToNextLevel(), pet.level() + 1);
   gfx->setTextColor(UI_INK);
@@ -20846,7 +20847,7 @@ void drawPetPlate() {
   const float pct = still ? 100.0f : 100.0f * (pet.ageMinutes % MINUTES_PER_LEVEL) / MINUTES_PER_LEVEL;
   int bx, by, bw, bh;
   uiPlateBarRect(&bx, &by, &bw, &bh);
-  uiChunkyBar(bx, by - petTall().hdrOy, bw, bh, pct, UI_BAR_OK);
+  uiChunkyBar(bx, by - petTall().hdrOy, bw, bh, pct, UI_BAR_OK, false);
   if (!still) {
     char nx[28];
     snprintf(nx, sizeof(nx), T(S_NEXT_LVL_FMT), (unsigned)pet.realMinutesToNextLevel(), pet.level() + 1);
