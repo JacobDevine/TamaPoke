@@ -961,6 +961,18 @@ int main(int argc, char **argv) {
   SDL_GetRendererOutputSize(ren, &outW, &outH);
   const int canvasH = outH > outW ? (outH * PANEL + outW / 2) / outW : PANEL;
   gfx->resize(PANEL, canvasH);
+  // ...and DRAWN at the screen's own width (android/REDESIGN_PLAN.md, part 9).
+  // The sketch keeps its 466-wide coordinates; the canvas fills a grid of
+  // outW pixels across, so curves and text get the screen's pixels instead
+  // of being stretched x3 afterwards. GW x GH is what gets uploaded.
+  gfx->setScale(outW);
+  {
+    extern bool (*gHiText)(int, const uint8_t *, size_t, int, int, uint16_t);
+    extern bool hiTextDraw(int, const uint8_t *, size_t, int, int, uint16_t);
+    gHiText = hiTextDraw;   // text from glyphs baked at this size (tools/emu/hitext.cpp)
+  }
+  const int GW = gfx->pw, GH = gfx->ph;
+  printf("android: drawing at %dx%d (x%.3f)\n", GW, GH, gfx->S());
   gPanelH = canvasH;
   gPanelRound = false;
   gGfxOriginY = gFrameSquareY = (canvasH - PANEL) / 2;
@@ -978,7 +990,7 @@ int main(int argc, char **argv) {
   applyInsets();
 
   SDL_Texture *tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888,
-                                       SDL_TEXTUREACCESS_STREAMING, PANEL, canvasH);
+                                       SDL_TEXTUREACCESS_STREAMING, GW, GH);
   SDL_SetTextureScaleMode(tex, SDL_ScaleModeNearest);
 
   gHostSaveBackup = hostSaveBackup;
@@ -1027,37 +1039,39 @@ int main(int argc, char **argv) {
   // black wedges. A frame of that shape is recognised and its corners given the
   // disc's own colour. Only black pixels outside the disc change, so anything
   // the firmware draws out there (the rim scrollbar, the axis dots) survives.
-  std::vector<uint32_t> px(PANEL * canvasH);
-  std::vector<uint8_t> offDisc(PANEL * PANEL);
-  for (int y = 0; y < PANEL; y++)
-    for (int x = 0; x < PANEL; x++) {
-      int dx = x - 233, dy = y - 233;
-      offDisc[y * PANEL + x] = dx * dx + dy * dy > 231 * 231;
-    }
+  std::vector<uint32_t> px((size_t)GW * GH);
+  // Grid pixel -> canvas pixel (part 9): canvas pixel centres on whole numbers.
+  const float invS = (float)PANEL / GW;
+  auto offDisc = [&](int gx, int gy) {   // gy counted from the square's top
+    const float dx = (gx + 0.5f) * invS - 0.5f - 233, dy = (gy + 0.5f) * invS - 0.5f - 233;
+    return dx * dx + dy * dy > 231.0f * 231.0f;
+  };
   // Four points just inside the disc's rim. Chrome can sit on one of them, so
   // the disc colour is whatever at least two agree on.
-  auto discColour = [](const uint16_t *fb, uint16_t *out) -> bool {
-    if (fb[0] != 0 || fb[PANEL * PANEL - 1] != 0) return false;   // corners not black
+  auto discColour = [&](const uint16_t *fb, int rows, uint16_t *out) -> bool {
+    if (fb[0] != 0 || fb[(size_t)GW * rows - 1] != 0) return false;   // corners not black
     const int r = 226;
-    const uint16_t s[4] = { fb[(233 - r) * PANEL + 233], fb[(233 + r) * PANEL + 233],
-                            fb[233 * PANEL + 233 - r],   fb[233 * PANEL + 233 + r] };
+    auto at = [&](int x, int y) { return fb[(size_t)gfx->X(y) * GW + gfx->X(x)]; };
+    const uint16_t s[4] = { at(233, 233 - r), at(233, 233 + r), at(233 - r, 233), at(233 + r, 233) };
     for (int i = 0; i < 4; i++)
       for (int j = i + 1; j < 4; j++)
         if (s[i] == s[j] && s[i] != 0) { *out = s[i]; return true; }
     return false;
   };
-  auto to8888 = [](uint16_t c) -> uint32_t {
+  // RGB565 -> ARGB8888 by table: at the grid's size this runs over millions
+  // of pixels a frame.
+  std::vector<uint32_t> lut565(65536);
+  for (uint32_t c = 0; c < 65536; c++) {
     uint32_t r = ((c >> 11) & 31) * 255 / 31;
     uint32_t g = ((c >> 5) & 63) * 255 / 63;
     uint32_t b = (c & 31) * 255 / 31;
-    return 0xFF000000 | (r << 16) | (g << 8) | b;
-  };
+    lut565[c] = 0xFF000000 | (r << 16) | (g << 8) | b;
+  }
+  auto to8888 = [&](uint16_t c) -> uint32_t { return lut565[c]; };
 
-  // Sharp scaling. 466 -> 1440 is x3.09, and nearest-neighbour at a fractional
-  // ratio makes every third pixel a column wider: lines wobble and text looks
-  // chunky. Linear alone is blurry. So: nearest up to the next WHOLE multiple
-  // (x4, every pixel identical), then linear down the last fraction. Edges stay
-  // crisp and every pixel comes out the same size.
+  // The frame is drawn at the screen's width (part 9), so it is shown 1:1.
+  // `up` is a render-target copy of it -- what a transition composites, and
+  // what is drawn when the window's size no longer matches the grid's.
   SDL_Texture *up = nullptr;
   // The frame before a change of screen, kept at the same size as `up` so a
   // transition moves two textures of one shape (phone_motion.h).
@@ -1068,18 +1082,17 @@ int main(int argc, char **argv) {
     SDL_GetRendererOutputSize(ren, &outW, &outH);
     // the canvas at full width; its height was derived from this shape, so it
     // lands within a pixel of the screen's -- centred, in case of rounding
-    const int h = canvasH * outW / PANEL;
+    const int h = GH * outW / GW;
     dst = { 0, (outH - h) / 2, outW, h };
-    int k = (outW + PANEL - 1) / PANEL;
-    if (k < 1) k = 1;
+    const int k = 1;
     if (!up || upK != k) {
       if (up) SDL_DestroyTexture(up);
       upK = k;
-      up = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, k * PANEL, k * canvasH);
+      up = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, GW, GH);
       if (up) SDL_SetTextureScaleMode(up, SDL_ScaleModeLinear);
-      else printf("android: no render target (%s), scaling nearest\n", SDL_GetError());
+      else printf("android: no render target (%s), no transitions\n", SDL_GetError());
       if (upPrev) SDL_DestroyTexture(upPrev);
-      upPrev = up ? SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, k * PANEL, k * canvasH)
+      upPrev = up ? SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, GW, GH)
                   : nullptr;
       if (upPrev) SDL_SetTextureScaleMode(upPrev, SDL_ScaleModeLinear);
       // A target texture does not blend by default, and an alpha mod on one
@@ -1087,7 +1100,7 @@ int main(int argc, char **argv) {
       if (up) SDL_SetTextureBlendMode(up, SDL_BLENDMODE_BLEND);
       if (upPrev) SDL_SetTextureBlendMode(upPrev, SDL_BLENDMODE_BLEND);
     }
-    printf("android: screen %dx%d, canvas %dx%d, x%d then linear\n", outW, outH, PANEL, canvasH, k);
+    printf("android: screen %dx%d, canvas %dx%d, grid %dx%d\n", outW, outH, PANEL, canvasH, GW, GH);
   };
   layout();
   uint32_t lastInsetPoll = 0;
@@ -1117,13 +1130,13 @@ int main(int argc, char **argv) {
     motionAt = SDL_GetTicks();
   };
   bool fadeIn = true;   // the first frame, and each return from the background
-  // Draws a canvas rectangle of `t` (an upscaled frame) at an offset in canvas
+  // Draws a canvas rectangle of `t` (a grid-sized frame) at an offset in canvas
   // px, with an alpha. Float destinations: a slide moves by fractions of a
   // canvas pixel, which is ~3 of the phone's.
   auto drawPart = [&](SDL_Texture *t, int sx, int sy, int sw, int sh, float dx, float dy, float a) {
     if (sw <= 0 || sh <= 0 || a <= 0.0f) return;
     const float S = (float)dst.w / PANEL;
-    const SDL_Rect sr = { sx * upK, sy * upK, sw * upK, sh * upK };
+    const SDL_Rect sr = { gfx->X(sx), gfx->X(sy), gfx->X(sx + sw) - gfx->X(sx), gfx->X(sy + sh) - gfx->X(sy) };
     const SDL_FRect dr = { dst.x + (sx + dx) * S, dst.y + (sy + dy) * S, sw * S, sh * S };
     SDL_SetTextureAlphaMod(t, (Uint8)(a >= 1.0f ? 255 : a * 255.0f));
     SDL_RenderCopyF(ren, t, &sr, &dr);
@@ -1237,7 +1250,12 @@ int main(int argc, char **argv) {
       SDL_SensorUpdate();
       if (SDL_SensorGetData(accel, a, 3) == 0) forkMotionSample(a[0], a[1], a[2], millis());
     }
+    // Frame cost at the grid's size (REDESIGN_PLAN part 9e): the sketch's
+    // loop (where it draws) and the conversion and upload below, logged as
+    // averages and worsts every 10 s while frames are being drawn.
+    const uint64_t tLoop0 = SDL_GetPerformanceCounter();
     loop();
+    const uint64_t tLoop1 = SDL_GetPerformanceCounter();
     // A change of screen draws its first frame NOW rather than at the next
     // 100 ms render tick, so the transition starts under the finger.
     if (gfx && !gfx->frameReady && haveShown && !motionSameView(motionViewNow(), shown)) render();
@@ -1284,32 +1302,36 @@ int main(int argc, char **argv) {
         // A SQUARE frame, centred. Fill a disc-shaped menu's corners in its
         // own colour, then continue the square's first and last rows into the
         // bands above and below: the sky runs up, the ground runs down.
-        const uint16_t *sfb = fb + (size_t)sq * PANEL;
+        // In grid rows (part 9): the square is rows g0..g1.
+        const int g0 = gfx->X(sq), g1 = gfx->X(sq + PANEL), rows = g1 - g0;
+        const uint16_t *sfb = fb + (size_t)g0 * GW;
         uint16_t disc = 0;
-        const bool fillCorners = discColour(sfb, &disc);
-        for (int i = 0; i < PANEL * PANEL; i++) {
-          uint16_t c = sfb[i];
-          if (fillCorners && c == 0 && offDisc[i]) c = disc;
-          px[(size_t)sq * PANEL + i] = to8888(c);
-        }
+        const bool fillCorners = discColour(sfb, rows, &disc);
+        for (int y = 0; y < rows; y++)
+          for (int x = 0; x < GW; x++) {
+            uint16_t c = sfb[(size_t)y * GW + x];
+            if (fillCorners && c == 0 && offDisc(x, y)) c = disc;
+            px[(size_t)(g0 + y) * GW + x] = to8888(c);
+          }
         // Each band is ONE colour, the commonest in that edge row. Stretching
         // the row itself turned any lone pixel on it -- a star, a cloud's
         // edge -- into a line running the height of the band.
         auto dominant = [&](size_t row) -> uint32_t {
           std::map<uint32_t, int> n;
-          uint32_t best = px[row * PANEL];
+          uint32_t best = px[row * GW];
           int bestN = 0;
-          for (int x = 0; x < PANEL; x++) {
-            int c = ++n[px[row * PANEL + x]];
-            if (c > bestN) { bestN = c; best = px[row * PANEL + x]; }
+          for (int x = 0; x < GW; x++) {
+            int c = ++n[px[row * GW + x]];
+            if (c > bestN) { bestN = c; best = px[row * GW + x]; }
           }
           return best;
         };
-        const uint32_t topC = dominant((size_t)sq), botC = dominant((size_t)(sq + PANEL - 1));
-        std::fill(px.begin(), px.begin() + (size_t)sq * PANEL, topC);
-        std::fill(px.begin() + (size_t)(sq + PANEL) * PANEL, px.end(), botC);
+        const uint32_t topC = dominant((size_t)g0), botC = dominant((size_t)(g1 - 1));
+        std::fill(px.begin(), px.begin() + (size_t)g0 * GW, topC);
+        std::fill(px.begin() + (size_t)g1 * GW, px.end(), botC);
       } else {
-        for (int i = 0; i < PANEL * canvasH; i++) px[i] = to8888(fb[i]);
+        const size_t n = (size_t)GW * GH;
+        for (size_t i = 0; i < n; i++) px[i] = lut565[fb[i]];
       }
       // A new view: keep the old frame for the transition before replacing it.
       const MotionView v = motionViewNow();
@@ -1323,11 +1345,26 @@ int main(int argc, char **argv) {
       }
       shown = v;
       haveShown = true;
-      SDL_UpdateTexture(tex, nullptr, px.data(), PANEL * 4);
+      SDL_UpdateTexture(tex, nullptr, px.data(), GW * 4);
+      static double sumDraw = 0, sumConv = 0, maxDraw = 0, maxConv = 0;
+      static int frames = 0;
+      static uint32_t lastReport = 0;
+      const double f = 1000.0 / (double)SDL_GetPerformanceFrequency();
+      const double draw = (tLoop1 - tLoop0) * f, conv = (SDL_GetPerformanceCounter() - tLoop1) * f;
+      sumDraw += draw; sumConv += conv; frames++;
+      if (draw > maxDraw) maxDraw = draw;
+      if (conv > maxConv) maxConv = conv;
+      if (SDL_GetTicks() - lastReport > 10000) {
+        printf("android: %d frames at %dx%d: draw %.1f ms (worst %.1f), convert+upload %.1f ms (worst %.1f)\n",
+               frames, GW, GH, sumDraw / frames, maxDraw, sumConv / frames, maxConv);
+        sumDraw = sumConv = maxDraw = maxConv = 0;
+        frames = 0;
+        lastReport = SDL_GetTicks();
+      }
     }
     SDL_Texture *src = tex;
     if (up && SDL_SetRenderTarget(ren, up) == 0) {
-      SDL_RenderCopy(ren, tex, nullptr, nullptr);   // nearest, whole multiple
+      SDL_RenderCopy(ren, tex, nullptr, nullptr);   // same size: a copy
       SDL_SetRenderTarget(ren, nullptr);
       src = up;
     }

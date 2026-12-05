@@ -8,7 +8,8 @@
 # of the same headless --shot mode, on the phone's canvas (--tall 1010, a
 # 1440x3120 screen, with its camera inset) and with the fork's features on
 # (--fork), so they are what the app draws -- not mockups. Re-run after changing
-# a phone layout.
+# a phone layout. --grid 1440 draws them at that screen's own resolution, as
+# the app does (android/REDESIGN_PLAN.md, part 9), so they come out 1440 wide.
 set -e
 cd "$(dirname "$0")/.."
 
@@ -34,7 +35,7 @@ bash tools/emu/build.sh >/dev/null
 # medal, and the MEDAL! banner would cover it in the home shots.
 failed=""
 for s in $SHOTS; do
-  args=(--fork --tall 1010 --inset 42 0 --hour 16)
+  args=(--fork --tall 1010 --inset 42 0 --hour 16 --grid 1440)
   case "$s" in
     main|menu) args+=(--dex 25 --lvl 4) ;;
     *)         args+=(--lvl 30) ;;
