@@ -271,16 +271,19 @@ Steps, each landing on its own and measured on the S24:
   log is now one line per screen every 10 s: frames and fps over the time
   spent on that screen, loop passes, draw / convert / upload averages and
   worsts, present on frame passes and on the passes between, the wall time
-  of a frame pass, and the longest gap between frames under a second.
-  Averages in ms:
+  of a frame pass, the longest gap between frames under a second, and a
+  histogram of those gaps (<=20 / <=29 / <=40 / longer ms: one, two and
+  three vsyncs at 120 Hz, then a fall back to the slow period). Read the
+  histogram before the fps: a window that is half idle on the same screen
+  averages its 10 fps into the figure. Averages in ms:
 
   | screen | state | fps | draw | convert | upload | frame pass |
   |---|---|---|---|---|---|---|
   | battle | idle at the prompt | 58-59 | 7.3 | 3.5 | 1.6 | 13.1 |
-  | main | finger held, dragging | 45 | 7.0 | 3.7 | 1.7 | 13.2 |
+  | main | finger held, dragging (whole window) | 57 | 7.0 | 3.9 | 1.6 | 13.2 |
   | main | swipe to the card and back | 58 | 6.7 | 3.8 | 1.6 | 12.9 |
   | main | idle (10 fps by design) | 10 | 11.5 | 4.1 | 2.1 | 18.6 |
-  | card | finger held | 45 | 8.5 | 3.3 | 1.6 | 14.2 |
+  | card | finger held (window part idle) | 45* | 8.5 | 3.3 | 1.6 | 14.2 |
   | gallery (Pokedex grid) | flinging up and down | 32 | **18.1** | 2.3 | 1.9 | 22.6 |
   | pick (team select) | idle | 10 | **17.3** | 3.5 | 1.9 | 23.5 |
 
@@ -288,12 +291,11 @@ Steps, each landing on its own and measured on the S24:
   - **60 fps is already there when the period asks for it**: the battle
     holds 58-59 at a 13 ms frame. Convert + upload is ~5 ms of that, about
     40%; present on a frame pass is only 0.7 ms.
-  - **Home and the card at 45 fps are not a cost problem.** Their frame
-    costs the same 13 ms as the battle's, but their worst gap is ~110 ms
-    with a finger down, so some stretches fell back to the 10 fps period.
-    Find out why `uiPhonePeriod()` lets go during a held drag before making
-    anything faster (adb's `input swipe` may be part of it; check with a
-    real finger).
+  - **Home while dragging is at 57 fps**, gaps 493 / 64 / 15 / 0: the
+    period stays 16 ms for the whole drag (checked with a log of every
+    period change), and about one frame in seven slips to 25-33 ms. A first
+    reading of 45 fps (* above) was a window that also held a second of the
+    idle 10 fps; the gap histogram was added to stop that misleading again.
   - **The Pokedex grid and team select are draw-bound** at 17-18 ms, more
     than a 60 fps frame on drawing alone. 10b cannot help them; 10f can.
     Those two are where profiling should start.

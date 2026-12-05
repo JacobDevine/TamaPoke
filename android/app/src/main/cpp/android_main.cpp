@@ -367,6 +367,7 @@ struct FrameStat {
   double draw = 0, conv = 0, up = 0, pres = 0, presFrame = 0, wallFrame = 0;
   double maxDraw = 0, maxConv = 0, maxUp = 0, maxGap = 0;
   uint64_t lastFrame = 0;   // ms of the previous new frame, for the gap
+  int gaps[4] = {};         // gaps <= 20 / <= 29 / <= 40 / longer (under 1 s)
 };
 static std::map<std::string, FrameStat> gFrameStats;
 static uint32_t gFrameStatsSince = 0;
@@ -381,7 +382,11 @@ static void frameStatsAdd(const char *screen, bool frame, double wall, double dr
   s.wallFrame += wall;
   const uint64_t now = SDL_GetTicks();
   if (s.lastFrame && now - s.lastFrame < 1000)   // longer is idle, not a stall
-    s.maxGap = std::max(s.maxGap, (double)(now - s.lastFrame));
+  {
+    const uint64_t g = now - s.lastFrame;
+    s.maxGap = std::max(s.maxGap, (double)g);
+    s.gaps[g <= 20 ? 0 : g <= 29 ? 1 : g <= 40 ? 2 : 3]++;
+  }
   s.lastFrame = now;
   s.frames++;
   s.draw += draw; s.conv += conv; s.up += up;
@@ -400,11 +405,12 @@ static void frameStatsReport(int gw, int gh) {
     const double secs = s.ms / 1000.0;
     printf("android: frames %s %dx%d: %d in %.1fs (%.1f fps, %d passes) draw %.1f (worst %.1f) "
            "convert %.1f (worst %.1f) upload %.1f (worst %.1f) present %.1f (idle pass %.1f) "
-           "frame pass %.1f ms, worst gap %.0f ms\n",
+           "frame pass %.1f ms, worst gap %.0f ms, gaps %d/%d/%d/%d (<=20/<=29/<=40/more)\n",
            kv.first.c_str(), gw, gh, s.frames, secs, s.frames / secs, s.passes,
            s.draw / s.frames, s.maxDraw, s.conv / s.frames, s.maxConv,
            s.up / s.frames, s.maxUp, s.presFrame / s.frames,
-           s.passes > s.frames ? s.pres / (s.passes - s.frames) : 0.0, s.wallFrame / s.frames, s.maxGap);
+           s.passes > s.frames ? s.pres / (s.passes - s.frames) : 0.0, s.wallFrame / s.frames, s.maxGap,
+           s.gaps[0], s.gaps[1], s.gaps[2], s.gaps[3]);
   }
   gFrameStats.clear();
   gFrameStatsSince = now;
