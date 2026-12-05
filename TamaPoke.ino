@@ -17812,8 +17812,14 @@ bool startWildBattle(uint8_t region, bool hard) {
   uint8_t lo = wildLevelMin(pet.level(), hard);
   uint8_t hi = wildLevelMax(pet.level(), hard);
   const uint8_t lvl = (uint8_t)(lo + random(hi - lo + 1));
+  // ANDROID FORK: a mythical earned by completing a Pokedex takes the encounter
+  // (fork.h section 21); the pools below never hold one. No roll is spent
+  // unless one is due, so the board's sequence is untouched.
+  int16_t myth = forkMythicalDue(pet);
+  if (myth && !forkMythicalMeet(myth, (uint8_t)random(100))) myth = 0;
   uint8_t tier = wildTierForRoll((uint8_t)random(100));
-  int16_t dex = wildPickSpecies(region, tier, (uint32_t)random(65536) * 31u + random(31), lvl);
+  int16_t dex = myth ? myth
+                     : wildPickSpecies(region, tier, (uint32_t)random(65536) * 31u + random(31), lvl);
   // A tier can be empty: only some packs installed, or -- for the evolved tier
   // below a region's first evolution level (7 in Kanto) -- nothing evolved can
   // exist yet. Fall back to a common one rather than refusing the encounter,
@@ -17825,6 +17831,7 @@ bool startWildBattle(uint8_t region, bool hard) {
   wildDex = dex;
   wildLvl = lvl;
   for (int i = 0; i < 4; i++) wildIv[i] = (uint8_t)(8 + random(24));
+  if (myth) forkMythicalIvs(wildIv);   // ANDROID FORK: as a legendary hatches
   // Bonus 0: nothing in this build earns one yet, so every wild shiny is the
   // flat 1/4096. The parameter stays because it is where a farewell reward
   // would land, and wild_test already pins the curve it would follow.
@@ -17874,6 +17881,7 @@ bool startWildBattle(uint8_t region, bool hard) {
   btlHitUntil[0] = btlHitUntil[1] = 0;
   battleOpen = true;
   btlSay(T(S_WILD_MET), DEX_TBL[dex].name);
+  if (myth) btlSay("%s", FT(FS_MYTH_MET));   // ANDROID FORK
   return true;
 }
 
@@ -19095,6 +19103,15 @@ void renderGallery() {
       for (int i = 0; i < 2; i++) {
         gfx->setCursor(CX - (int)strlen(st[i]) * 6, L.statY + i * 28);
         gfx->print(st[i]);
+      }
+    } else if (L.tall) {
+      // ANDROID FORK: an unearned mythical says how to earn it (fork.h section 21)
+      char hint[40];
+      if (forkMythicalHint(pet, galleryDetail, hint, sizeof(hint))) {
+        gfx->setTextColor(UI_INK_SOFT);
+        gfx->setTextSize(2);
+        gfx->setCursor(CX - (int)strlen(hint) * 6, L.typeY);
+        gfx->print(hint);
       }
     }
     if (galleryPmd.loaded) {

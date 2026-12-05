@@ -193,8 +193,8 @@ def main():
     # Mythicals. dex.h's R_LEGENDARIO tier holds both (MEW is tagged legendary),
     # and adventures put mythicals in hard mode only, so they need their own
     # mark. Asked of the legendary tier AND everything it evolves into: dex.h
-    # has PHIONE evolve into MANAPHY at 30, so Manaphy is R_EVO, not legendary,
-    # and asking the tier alone silently left it out.
+    # once had PHIONE evolve into MANAPHY at 30, leaving Manaphy R_EVO, and
+    # asking the tier alone silently left it out. Kept for whatever is next.
     evo = {int(m.group(3)): (m.group(2), int(m.group(1))) for m in
            re.finditer(r'^\s*\{ "[^"]*", (\d+), \d+, (R_\w+),[^\n]*//\s*(\d+)\b', dexh, re.M)}
     legend = [d for d, (r, _) in evo.items() if r == 'R_LEGENDARIO']

@@ -523,7 +523,7 @@ DEX = [
     (486, 'regigigas', 'REGIGIGAS', 'normal', 0, 0),
     (487, 'giratina', 'GIRATINA', 'fantasma', 0, 0),
     (488, 'cresselia', 'CRESSELIA', 'psiquico', 0, 0),
-    (489, 'phione', 'PHIONE', 'agua', 490, 30),
+    (489, 'phione', 'PHIONE', 'agua', 0, 0),   # ANDROID FORK: never evolves; MANAPHY breeds PHIONE, not the reverse
     (490, 'manaphy', 'MANAPHY', 'agua', 0, 0),
     (491, 'darkrai', 'DARKRAI', 'siniestro', 0, 0),
     (492, 'shaymin', 'SHAYMIN', 'planta', 0, 0),

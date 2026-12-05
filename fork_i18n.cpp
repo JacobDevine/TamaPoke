@@ -63,6 +63,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Arriba, mantenlo tibio!", "Revienta las burbujas!", "Frota rapido!", "Riega sobre su cabeza!", "Toca la nieve!", "Golpea el que brilla!",
     "Gira en el caldero!", "Arrastra hacia abajo!", "Desliza a los lados!", "Repite el orden!", "Unelas del 1 al 5!", "Lleva piedras al monton",
     "Busca las llamitas!", "Manten, suelta en verde!", "Donde se esconde?", "Frota en circulitos!", "Pinta el cielo!",
+    // section 21: mythicals
+    "Es una criatura MITICA!", "COMPLETA LA POKEDEX DE %s", "COMPLETA TODA LA POKEDEX", "ANDA POR EXPLORAR", "JEFE DE AVENTURA DIFICIL",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -123,6 +125,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Flick up, keep it warm!", "Pop the bubbles!", "Rub it fast to charge!", "Hold the can over it!", "Tap the snow pile!", "Hit the pad that lights!",
     "Circle the cauldron!", "Drag down on the mound!", "Flick side to side!", "Repeat the glow order!", "Join them 1 to 5!", "Drag stones to the pile!",
     "Find the hidden wisps!", "Hold, let go on green!", "Where is it hiding?", "Rub in little circles!", "Paint the sky!",
+    // section 21: mythicals
+    "It's a MYTHICAL creature!", "COMPLETE THE %s POKEDEX", "COMPLETE THE WHOLE POKEDEX", "IT ROAMS IN EXPLORE", "HARD ADVENTURE BOSS",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -183,6 +187,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Vers le haut, au chaud!", "Eclate les bulles!", "Frotte vite!", "Tiens l'arrosoir dessus!", "Tape le tas de neige!", "Frappe celui qui brille",
     "Tourne dans le chaudron", "Glisse vers le bas!", "Glisse de cote a cote!", "Repete l'ordre!", "Relie-les de 1 a 5!", "Pierres sur le tas!",
     "Trouve les feux follets", "Tiens, lache au vert!", "Ou se cache-t-il?", "Frotte en petits ronds!", "Peins le ciel!",
+    // section 21: mythicals
+    "Une creature FABULEUSE!", "COMPLETE LE POKEDEX %s", "COMPLETE TOUT LE POKEDEX", "IL ERRE DANS EXPLORER", "BOSS D'AVENTURE DIFFICILE",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -243,6 +249,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Nach oben, schoen warm!", "Platz die Blasen!", "Schnell reiben!", "Kanne darueber halten!", "Tippe den Schnee an!", "Triff, was leuchtet!",
     "Kreise im Kessel!", "Nach unten ziehen!", "Seitlich wischen!", "Wiederhole die Folge!", "Verbinde 1 bis 5!", "Steine zum Haufen!",
     "Finde die Irrlichter!", "Halten, bei Gruen los!", "Wo versteckt es sich?", "In kleinen Kreisen!", "Male den Himmel!",
+    // section 21: mythicals
+    "Ein MYSTISCHES Wesen!", "VOLLENDE DEN %s-POKEDEX", "VOLLENDE DEN GANZEN POKEDEX", "STREIFT DURCH ERKUNDEN", "BOSS IM SCHWEREN ABENTEUER",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -303,6 +311,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Su, tienilo caldo!", "Scoppia le bolle!", "Strofina veloce!", "Tieni l'annaffiatoio!", "Tocca la neve!", "Colpisci quello acceso",
     "Gira nel calderone!", "Trascina in basso!", "Scorri di lato!", "Ripeti la sequenza!", "Uniscile da 1 a 5!", "Pietre sul mucchio!",
     "Trova i fuochi fatui!", "Tieni, lascia sul verde", "Dove si nasconde?", "Strofina a cerchietti!", "Dipingi il cielo!",
+    // section 21: mythicals
+    "Una creatura MITICA!", "COMPLETA IL POKEDEX DI %s", "COMPLETA TUTTO IL POKEDEX", "VAGA IN ESPLORA", "BOSS DI AVVENTURA DIFFICILE",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -363,6 +373,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Para cima, aquecido!", "Estoure as bolhas!", "Esfregue rapido!", "Regador sobre ele!", "Toque na neve!", "Acerte o que acende!",
     "Gire no caldeirao!", "Arraste para baixo!", "Deslize para os lados!", "Repita a ordem!", "Ligue de 1 a 5!", "Pedras para a pilha!",
     "Ache as chamas!", "Segure, solte no verde!", "Onde ele se esconde?", "Esfregue em circulos!", "Pinte o ceu!",
+    // section 21: mythicals
+    "Uma criatura SINGULAR!", "COMPLETE A POKEDEX DE %s", "COMPLETE TODA A POKEDEX", "VAGA EM EXPLORAR", "CHEFE DE AVENTURA DIFICIL",
   },
   { // NL
     "MEER BAND NODIG",
@@ -423,6 +435,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Omhoog, houd het warm!", "Prik de bellen!", "Snel wrijven!", "Gieter erboven houden!", "Tik op de sneeuw!", "Raak wat oplicht!",
     "Draai in de ketel!", "Sleep omlaag!", "Veeg heen en weer!", "Herhaal de volgorde!", "Verbind 1 tot 5!", "Stenen naar de stapel!",
     "Vind de dwaallichtjes!", "Houd vast, los op groen", "Waar verstopt het zich?", "Wrijf in rondjes!", "Schilder de lucht!",
+    // section 21: mythicals
+    "Een MYTHISCH wezen!", "VOLTOOI DE %s-POKEDEX", "VOLTOOI DE HELE POKEDEX", "ZWERFT IN VERKEN", "BAAS IN MOEILIJK AVONTUUR",
   },
 };
 

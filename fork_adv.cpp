@@ -42,11 +42,7 @@ bool forkFormIsState(uint8_t kind) {
   return kind == FK_MEGA || kind == FK_PRIMAL || kind == FK_GMAX || kind == FK_ULTRA;
 }
 
-bool forkIsMythical(int16_t dex) {
-  for (uint8_t i = 0; i < MYTHICAL_COUNT; i++)
-    if (MYTHICAL_DEX[i] == dex) return true;
-  return false;
-}
+// forkIsMythical() is in fork.cpp (fork.h section 21), beside the gate it feeds.
 
 // --- 12a. kept forms --------------------------------------------------------
 

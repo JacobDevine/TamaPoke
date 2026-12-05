@@ -31,9 +31,8 @@ uint8_t forkFormsOf(int16_t dex, uint8_t kind, uint8_t *out, uint8_t max);
 // own: kept as permission to transform, never as the creature's form.
 bool forkFormIsState(uint8_t kind);
 
-// Mythical (MEW, MANAPHY...), from MYTHICAL_DEX. dex.h's legendary tier lumps
-// these in with the legendaries; adventures keep them for hard mode.
-bool forkIsMythical(int16_t dex);
+// forkIsMythical() (MEW, MANAPHY...) is declared in fork.h, section 21.
+#include "fork.h"
 
 // --- 12a. kept forms: which creature may transform, or IS a fusion ----------
 //

@@ -10,6 +10,8 @@
 #include "inventory.h"
 #include "wild.h"
 #include "link.h"
+#include "fork_forms.h"   // MYTHICAL_DEX: section 21
+#include "noart.h"
 #include <string.h>
 #include <math.h>
 #include <initializer_list>
@@ -2547,4 +2549,103 @@ const char *forkHelpTitle(uint8_t page) {
 const char *forkHelpLine(uint8_t page, uint8_t line) {
   if (page >= FORK_HELP_PAGES || line >= FORK_HELP_LINES) return "";
   return FT((FStrId)(FS_HELP_0_0 + page * FORK_HELP_LINES + line));
+}
+
+// --- 21. mythicals: earned, never rolled ---------------------------------------
+
+// Which mythical a completed Pokedex brings. One or two a region, so the rest
+// are left for ways of their own; GALAR's only one (ZARUDE) has no art.
+struct ForkDexMyth { int16_t dex; uint8_t region; };
+static const ForkDexMyth FORK_DEX_MYTHS[] = {
+  { 151, 0 },            // MEW, KANTO
+  { 251, 1 },            // CELEBI, JOHTO
+  { 385, 2 },            // JIRACHI, HOENN
+  { 386, 2 },            // DEOXYS, HOENN
+  { 490, 3 },            // MANAPHY, SINNOH
+  { 494, 4 },            // VICTINI, UNOVA
+  { 719, 5 },            // DIANCIE, KALOS
+  { 801, 6 },            // MAGEARNA, ALOLA
+  { 1025, 8 },           // PECHARUNT, PALDEA
+  { 493, REGION_ALL },   // ARCEUS: every other entry in the dex
+};
+#define FORK_DEX_MYTH_COUNT (sizeof(FORK_DEX_MYTHS) / sizeof(FORK_DEX_MYTHS[0]))
+
+bool forkDexMythAt(uint8_t i, int16_t *dex, uint8_t *region) {
+  if (i >= FORK_DEX_MYTH_COUNT) return false;
+  if (dex) *dex = FORK_DEX_MYTHS[i].dex;
+  if (region) *region = FORK_DEX_MYTHS[i].region;
+  return true;
+}
+
+bool forkIsMythical(int16_t dex) {
+  for (uint8_t i = 0; i < MYTHICAL_COUNT; i++)
+    if (MYTHICAL_DEX[i] == dex) return true;
+  return false;
+}
+
+bool forkMythicalBarred(int16_t dex) {
+  return forkFeatures() && forkIsMythical(dex);
+}
+
+bool forkDexComplete(const Pet &p, uint8_t region) {
+  if (region >= REGION_COUNT) return false;
+  uint16_t lo = REGIONS[region].lo, hi = REGIONS[region].hi;
+  if (hi > DEX_COUNT) hi = DEX_COUNT;
+  bool any = false;
+  for (uint16_t d = lo; d <= hi; d++) {
+    if (!speciesHasArt((int16_t)d) || forkIsMythical((int16_t)d)) continue;
+    if (!p.inDex(DEXV_COMPLETE, false, (int16_t)d)) return false;
+    any = true;
+  }
+  return any;
+}
+
+// Earnable at all: it can be drawn, and its own region's pack is installed.
+static bool forkMythFightable(int16_t dex) {
+  return dex >= 1 && dex <= DEX_COUNT && speciesHasArt(dex) &&
+         regionAvailable(regionOfDex(dex));
+}
+
+int16_t forkMythicalDue(const Pet &p) {
+  if (!forkFeatures()) return 0;
+  for (const ForkDexMyth &m : FORK_DEX_MYTHS) {
+    if (p.inDex(DEXV_COMPLETE, false, m.dex) || !forkMythFightable(m.dex)) continue;
+    if (forkDexComplete(p, m.region)) return m.dex;
+  }
+  return 0;
+}
+
+// RAM only: the mythical last met, so its first appearance is certain and the
+// ones after are a chance. A restart makes the next one certain again, which
+// is the harmless direction.
+static int16_t gMythMet = 0;
+
+bool forkMythicalMeet(int16_t dex, uint8_t roll) {
+  if (dex != gMythMet) { gMythMet = dex; return true; }
+  return roll < FORK_MYTH_AGAIN_PCT;
+}
+
+void forkMythicalIvs(uint8_t iv[4]) {
+  uint8_t idx[4] = { 0, 1, 2, 3 };
+  for (int k = 3; k > 0; k--) {   // shuffle to choose which three
+    const int j = (int)random(k + 1);
+    const uint8_t t = idx[k]; idx[k] = idx[j]; idx[j] = t;
+  }
+  for (int k = 0; k < 3; k++) iv[idx[k]] = 31;
+}
+
+bool forkMythicalHint(const Pet &p, int16_t dex, char *buf, size_t n) {
+  if (!forkFeatures() || !buf || !n || !forkIsMythical(dex) || !speciesHasArt(dex)) return false;
+  if (p.inDex(DEXV_COMPLETE, false, dex)) return false;
+  for (const ForkDexMyth &m : FORK_DEX_MYTHS) {
+    if (m.dex != dex) continue;
+    if (forkDexComplete(p, m.region)) snprintf(buf, n, "%s", FT(FS_MYTH_HINT_ROAM));
+    else if (m.region == REGION_ALL) snprintf(buf, n, "%s", FT(FS_MYTH_HINT_ALL));
+    else snprintf(buf, n, FT(FS_MYTH_HINT_REGION), REGIONS[m.region].name);
+    return true;
+  }
+  // Not earned through the dex: a drawable mythical is a Hard adventure boss
+  // (advBossOk(): every mythical is "top", and the art was checked above).
+  snprintf(buf, n, "%s", FT(FS_MYTH_HINT_RAID));
+  return true;
 }

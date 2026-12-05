@@ -151,7 +151,8 @@ int main() {
 
   // --- mythicals ------------------------------------------------------------
   // The rule: every mythical is in dex.h's legendary tier, or is reached by
-  // evolving from it (PHIONE -> MANAPHY). Nothing else can be.
+  // evolving from it. Nothing else can be. (PHIONE once evolved into MANAPHY,
+  // which left MANAPHY R_EVO; the fork's dex_data.py removed that.)
   bool mythInTier = true, mythSorted = true;
   for (uint8_t i = 0; i < MYTHICAL_COUNT; i++) {
     const int16_t d = MYTHICAL_DEX[i];
@@ -167,8 +168,9 @@ int main() {
   ck(MYTHICAL_COUNT > 0 && mythSorted, "the mythical list is non-empty, sorted and has no repeats");
   ck(mythInTier, "every mythical is legendary-tier or evolves from it");
   ck(forkIsMythical(151) && !forkIsMythical(150), "MEW is mythical, MEWTWO is not");
-  // The one a tier-only derivation missed: MANAPHY is R_EVO in dex.h.
-  ck(forkIsMythical(490) && DEX_TBL[490].rarity != R_LEGENDARIO, "MANAPHY is mythical though not legendary-tier");
+  // MANAPHY breeds PHIONE in the games; PHIONE never evolves.
+  ck(forkIsMythical(490) && DEX_TBL[490].rarity == R_LEGENDARIO && DEX_TBL[489].evolvesTo == 0,
+     "PHIONE does not evolve, and MANAPHY is a legendary-tier mythical of its own");
   ck(!forkIsMythical(0) && !forkIsMythical(25), "nothing outside the list is");
 
   printf("%s (%d failed)\n", bad ? "FORMS_TEST FAILED" : "ALL PASS", bad);

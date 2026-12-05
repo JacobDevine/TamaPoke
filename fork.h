@@ -1410,3 +1410,53 @@ const char *forkHelpLine(uint8_t page, uint8_t line);
 // Its own file because it is the size of a few sections together: 18 small
 // rituals, one per type. Its record fields are FORK_OFF_RIT_* above, and its
 // charms are the FORK_ACC_CHARM_* accessories of section 14.
+
+// --- 21. mythicals: earned, never rolled ---------------------------------------
+//
+// Upstream's dex puts the mythicals (MEW, CELEBI... MYTHICAL_DEX in
+// fork_forms.h) in the LEGENDARY tier, so they dropped out of Explore and eggs
+// like any legendary. Here they never come out of a random pool; each is
+// EARNED. This section holds the first way to earn one: complete a region's
+// Pokedex and its mythical appears in Explore (FORK_DEX_MYTHS in fork.cpp,
+// which also gives ARCEUS for the whole dex). The rest stay what they were,
+// Hard adventure bosses (fork_adv.h), until they get a way of their own.
+//
+// THE GATE IS ONE FUNCTION, forkMythicalBarred(), and every random pool asks
+// it: wildPickSpecies(), Pet::pickEggSpecies() and Pet::rollInRegion() (the
+// same twin-paths trap as CLAUDE.md trap 1). The raid boss pool deliberately
+// does not: a Hard boss is a fight chosen on purpose, not a roll.
+//
+// "Complete" means every species in the region that can be drawn, apart from
+// the mythicals themselves, is in the ALL view of the Pokedex (Pet::inDex) --
+// the same test the screen's counts use, so the dex and this never disagree.
+// Every such species can be met in Explore (mythical_test proves it), so the
+// requirement can always be met.
+//
+// NO SAVE FIELD. An earned mythical is offered until it is in the Pokedex, and
+// catching it puts it there; running from it, or it running, loses nothing.
+// The first encounter after one is due is always it (per app session); after
+// that, FORK_MYTH_AGAIN_PCT of encounters are, so Explore stays usable while
+// the player gathers balls. All inert with the switch off.
+#define FORK_MYTH_AGAIN_PCT 25
+// Mythical (MEW, MANAPHY...), from MYTHICAL_DEX in fork_forms.h: a fact about
+// the species, whatever the switch. Adventures keep them for Hard bosses.
+bool forkIsMythical(int16_t dex);
+// Is this species kept out of every random pool? False with the switch off.
+bool forkMythicalBarred(int16_t dex);
+// Is every drawable, non-mythical species in `region` (a REGIONS index, or
+// REGION_ALL for the whole dex) in the Pokedex? False for an empty span.
+bool forkDexComplete(const Pet &p, uint8_t region);
+// The earned mythical not yet in the Pokedex, or 0: the first whose region is
+// complete and whose own region is installed. 0 with the switch off.
+int16_t forkMythicalDue(const Pet &p);
+// Given a due mythical and a 0..99 roll: does it take this encounter? True the
+// first time it is asked about this species, then for rolls under
+// FORK_MYTH_AGAIN_PCT.
+bool forkMythicalMeet(int16_t dex, uint8_t roll);
+// Three of four IVs perfect, as a legendary hatches (Pet::rollIVs()).
+void forkMythicalIvs(uint8_t iv[4]);
+// What the Pokedex says about a mythical not yet had: how to earn it. False
+// (and buf untouched) for anything else, or with the switch off.
+bool forkMythicalHint(const Pet &p, int16_t dex, char *buf, size_t n);
+// The table, for the tests: entry i's species and region; false past the end.
+bool forkDexMythAt(uint8_t i, int16_t *dex, uint8_t *region);

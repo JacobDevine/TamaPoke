@@ -986,6 +986,59 @@ with the ritual, Back, the close button, a tap on the care buttons, one ritual
 played to the end, every ritual drawing its scene, and the charms page.
 Eight guards were broken on purpose (the glow, the streak's reset, once a day, the finger routing, the charm's type, the record's second word, ELECTRIC finishing, Back) and each failed it.
 
+### Mythicals
+
+Upstream's dex puts the 23 mythicals (`MYTHICAL_DEX` in `fork_forms.h`) in the
+legendary tier (and had PHIONE evolve into MANAPHY at 30, the wrong way round:
+in the games MANAPHY breeds PHIONE, which never evolves -- `dex_data.py` drops
+it, so both are plain legendary-tier mythicals), so Explore offered one in roughly every 200-800 encounters and
+a legendary egg could be one. The fork takes them out of **every random pool**:
+the wild picker, the egg roll and the egg's region swap all ask the one
+`forkMythicalBarred()` (`fork.h` section 21). Legendary eggs and wild
+legendaries still come; only the mythicals are gone from them.
+
+Each is earned instead. Completing a region's Pokedex earns its mythical:
+
+| Region | Mythical |
+|---|---|
+| Kanto | MEW |
+| Johto | CELEBI |
+| Hoenn | JIRACHI, then DEOXYS |
+| Sinnoh | MANAPHY |
+| Unova | VICTINI |
+| Kalos | DIANCIE |
+| Alola | MAGEARNA |
+| Paldea | PECHARUNT |
+| the whole dex | ARCEUS |
+
+"Complete" means every species in the region that can be drawn, apart from the
+mythicals themselves, is in the Pokedex's ALL view. So Kanto asks for 150, not
+151. Every one of those can be met in Explore, and `mythical_test` proves it
+against the real wild picker. Galar earns nothing, because ZARUDE has no art.
+The other mythicals stay Hard adventure bosses, which the gate deliberately
+leaves alone: a boss is a fight you choose, not a roll.
+
+An earned mythical takes the **next Explore encounter in any region**, with
+three perfect IVs (as a legendary hatches) and a line saying what it is. If it
+gets away, or you run, nothing is lost: it comes back in 25% of encounters
+(`FORK_MYTH_AGAIN_PCT`) until it is caught, so Explore stays usable while you
+gather balls. Catching it puts it in the Pokedex, and that is the whole record:
+**no save field**. The "certain first time" is RAM only, so a restart makes the
+next one certain again. The catch rate is the legendary tier's as before.
+
+On the phone, a mythical's Pokedex entry that you don't have yet shows how to
+get it: COMPLETE THE KANTO POKEDEX, IT ROAMS IN EXPLORE once earned, or HARD
+ADVENTURE BOSS for the rest.
+
+`mythical_test` covers the gate for all ten regions at every tier, eggs and the
+region swap, each with a companion proving the pool did reach a mythical with
+the switch off; completion with and without the last species, and without the
+region's pack; a whole Pokedex earning each mythical once; the 25%; the hints;
+and the real `startWildBattle()`: CELEBI first, its IVs and its line, about a
+quarter of encounters after that, and never again once caught. The wild gate,
+both egg gates and "the mythical is not asked of itself" were each removed on
+purpose and each failed it.
+
 ### LAN battle, phone to phone
 
 Upstream's LAN BATTLE (the button on the gym chooser) pairs two boards over

@@ -223,6 +223,12 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   FS_RIT_SAY_0, FS_RIT_SAY_1, FS_RIT_SAY_2, FS_RIT_SAY_3, FS_RIT_SAY_4, FS_RIT_SAY_5,
   FS_RIT_SAY_6, FS_RIT_SAY_7, FS_RIT_SAY_8, FS_RIT_SAY_9, FS_RIT_SAY_10, FS_RIT_SAY_11,
   FS_RIT_SAY_12, FS_RIT_SAY_13, FS_RIT_SAY_14, FS_RIT_SAY_15, FS_RIT_SAY_16, FS_RIT_SAY_17,
+  // fork.h section 21: mythicals
+  FS_MYTH_MET,          // battle narration after "a wild X appeared"
+  FS_MYTH_HINT_REGION,  // the Pokedex, an unearned mythical: "%s" is the region
+  FS_MYTH_HINT_ALL,     // ...ARCEUS: the whole dex
+  FS_MYTH_HINT_ROAM,    // ...earned, not yet caught
+  FS_MYTH_HINT_RAID,    // ...one only a Hard adventure boss gives
   FS_COUNT
 };
 

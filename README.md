@@ -126,6 +126,10 @@ Everything in the board game is here. On top of it, only in the app:
   wandering a field. The album remembers every creature whose life ended.
 - **Accessories.** Eight hats and ornaments, found on expeditions and elsewhere.
 - **Card frames** for your trainer card, unlocked by your Pokédex count.
+- **Mythicals are earned, not found.** They never turn up in Explore or hatch
+  from an egg. Complete a region's Pokédex and its mythical appears in
+  Explore (ARCEUS for the whole Pokédex); the rest are hard adventure bosses.
+  A missing mythical's Pokédex entry says how to get it.
 
 **Your save is safe**
 - **Back up and restore** from Settings, as a `.tpsave` file the board's web
