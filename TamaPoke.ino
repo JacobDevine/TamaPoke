@@ -622,6 +622,10 @@ void uiButtonDenied(int i);
 int uiButtonShakeDx(int i);
 void drawAsleepNote(int y);
 void drawButtonPhone(int i, bool off, bool away, int cx, int cy, int half, int is);
+int uiButtonNudge();
+void uiBoxDraw(int x, int y, int w, int h, int r, uint16_t fill);
+void uiPillDraw(int x, int y, int w, int h, int r, uint16_t fill);
+void uiBoxDrawL(int x, int y, int w, int h, int r, uint16_t fill, uint16_t line);
 bool uiBuzzRect(int *x, int *y, int *w, int *h);
 // ANDROID FORK: the world from the clock (fork.h section 11), defined at the end
 // of this file. Each draws nothing, or answers the board's value, with the
@@ -2198,6 +2202,12 @@ uint8_t uiCtaAt(int x, int sy) {
 #define PT_BAR_ROW 40      // label above, bar below
 #define PT_BAR_GAP 12
 #define PT_BAR_H 14
+// ANDROID FORK (2026-12 redesign): the white plate behind the name, in header
+// coordinates. It reaches down round the menu's chevron (uiMenuChevronRect()).
+#define PT_PLATE_X 20
+#define PT_PLATE_Y 40
+#define PT_PLATE_H 100
+bool gHdrPlate = false;   // drawHeader() is drawing onto the plate: ink, not the sky's colour
 struct PetTallLayout {
   int hdrOy;     // translation of the square's header block (below the cutout)
   int sceneOy;   // translation of the square's scene
@@ -2208,6 +2218,9 @@ struct PetTallLayout {
   int dotY;      // the tile dots
 };
 bool uiPetTall() { return gPanelH > LCD_HEIGHT && uiScreenTall(SCR_MAIN); }
+// Whether the creature's name sits on the phone's plate (never the board, nor
+// an egg or a ceremony, whose headers stay on the sky).
+bool uiPetPlate() { return forkFeatures() && uiPetTall() && !pet.isEgg() && !pet.ceremony; }
 // The tile nav's rows on any full-height screen: pinned above the gesture bar.
 void uiBottomNav(int *navY, int *dotY) {
   int bottom = gPanelH - gInsetBot;
@@ -3812,8 +3825,7 @@ void renderMonSheet(const PartyMon &m, bool fromBox) {
   // a label too wide for its button drops a size: 2 or 1 on the board, from 3
   // at full height
   const int maxSize = L.tall ? 3 : 2;
-  gfx->fillRoundRect(L.lX, L.btnY, L.lW, L.btnH, 10, leftOk ? UI_BAR_OK : UI_TRACK);
-  gfx->drawRoundRect(L.lX, L.btnY, L.lW, L.btnH, 10, UI_INK);
+  uiBoxDraw(L.lX, L.btnY, L.lW, L.btnH, 10, leftOk ? UI_BAR_OK : UI_TRACK);
   gfx->setTextColor(leftOk ? UI_BG_DAY : 0x8410);
   int leftSize = maxSize;
   while (leftSize > 1 && (int)strlen(leftLbl) * 6 * leftSize > L.lW - 8) leftSize--;
@@ -3822,8 +3834,7 @@ void renderMonSheet(const PartyMon &m, bool fromBox) {
                  L.btnY + L.btnH / 2 - 4 * leftSize);
   gfx->print(leftLbl);
 
-  gfx->fillRoundRect(L.rX, L.btnY, L.rW, L.btnH, 10, UI_TRACK);
-  gfx->drawRoundRect(L.rX, L.btnY, L.rW, L.btnH, 10, fromBox ? UI_BAR_BAD : UI_INK);
+  uiBoxDrawL(L.rX, L.btnY, L.rW, L.btnH, 10, UI_TRACK, fromBox ? UI_BAR_BAD : UI_INK);
   gfx->setTextColor(UI_INK);
   int rightSize = maxSize;
   while (rightSize > 1 && (int)strlen(rightLbl) * 6 * rightSize > L.rW - 8) rightSize--;
@@ -4823,6 +4834,59 @@ uint16_t lerp565(uint16_t a, uint16_t b, int i, int n) {
   int br = (b >> 11) & 31, bg = (b >> 5) & 63, bb = b & 31;
   return (uint16_t)((((ar + (br - ar) * i / n) << 11)) |
                     (((ag + (bg - ag) * i / n) << 5)) | (ab + (bb - ab) * i / n));
+}
+
+// ANDROID FORK: the phone's "chunky" surfaces (the 2026-12 redesign). A box
+// with a dark outline and a solid shadow under it, so a button reads as raised
+// without a blur the panel cannot draw. Pressed, it drops onto its shadow.
+// Phone layouts only: no board path calls these.
+#define UI_CHUNK_SHADOW 5          // how far the shadow sits under the box
+#define UI_CHUNK_LINE 3            // the outline's thickness
+#define UI_PHONE_RED C565(204, 47, 11)   // the tab bar
+#define UI_PHONE_NAVY C565(27, 34, 56)   // its unselected circles
+void uiChunkyBox(int x, int y, int w, int h, int r, uint16_t fill, bool pressed) {
+  if (pressed) y += UI_CHUNK_SHADOW - 1;
+  else gfx->fillRoundRect(x, y + UI_CHUNK_SHADOW, w, h, r, UI_INK);
+  gfx->fillRoundRect(x, y, w, h, r, UI_INK);
+  gfx->fillRoundRect(x + UI_CHUNK_LINE, y + UI_CHUNK_LINE, w - 2 * UI_CHUNK_LINE,
+                     h - 2 * UI_CHUNK_LINE, r > UI_CHUNK_LINE ? r - UI_CHUNK_LINE : 1, fill);
+}
+// An outlined box: on a phone's full-height screen the chunky one, everywhere
+// else (the board, the square screens) exactly the flat fill-and-outline every
+// caller drew by hand before. Small boxes -- icons drawn as boxes -- stay flat.
+void uiBoxDraw(int x, int y, int w, int h, int r, uint16_t fill) {
+  if (forkFeatures() && gPanelH > LCD_HEIGHT && uiTall() && w >= 56 && h >= 34) {
+    uiChunkyBox(x, y, w, h, r < 14 ? 14 : r, fill, false);
+    return;
+  }
+  gfx->fillRoundRect(x, y, w, h, r, fill);
+  gfx->drawRoundRect(x, y, w, h, r, UI_INK);
+}
+// A filled pill with no outline of its own (a difficulty, a cost): chunky like
+// the buttons round it on a phone's full-height screen, the plain fill elsewhere.
+void uiPillDraw(int x, int y, int w, int h, int r, uint16_t fill) {
+  if (forkFeatures() && gPanelH > LCD_HEIGHT && uiTall()) { uiChunkyBox(x, y, w, h, r < 14 ? 14 : r, fill, false); return; }
+  gfx->fillRoundRect(x, y, w, h, r, fill);
+}
+// The same with the outline's colour given: chunky only when it is the ink one
+// (a softer outline means a control that cannot act, which stays flat).
+void uiBoxDrawL(int x, int y, int w, int h, int r, uint16_t fill, uint16_t line) {
+  if (line == UI_INK) { uiBoxDraw(x, y, w, h, r, fill); return; }
+  gfx->fillRoundRect(x, y, w, h, r, fill);
+  gfx->drawRoundRect(x, y, w, h, r, line);
+}
+// A bar with the same outline: track, fill, and a dark edge where the fill stops.
+void uiChunkyBar(int x, int y, int w, int h, float pct, uint16_t fill) {
+  const int r = h / 2;
+  gfx->fillRoundRect(x, y, w, h, r, UI_INK);
+  const int ix = x + 2, iy = y + 2, iw = w - 4, ih = h - 4;
+  gfx->fillRoundRect(ix, iy, iw, ih, ih / 2, UI_TRACK);
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
+  const int fw = (int)(iw * pct / 100.0f + 0.5f);
+  if (fw <= 0) return;
+  gfx->fillRoundRect(ix, iy, fw < ih ? ih : fw, ih, ih / 2, fill);
+  if (fw < iw - 2) gfx->fillRect(ix + (fw < ih ? ih : fw) - 1, iy, 2, ih, UI_INK);
 }
 
 void drawPmdActZ(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bool loop, bool sil,
@@ -6453,8 +6517,7 @@ void renderStarterSelect() {
   }
   {
     const char *rl = T(S_STARTER_RANDOM);
-    gfx->fillRoundRect(STARTER_RAND_X, STARTER_RAND_Y, STARTER_RAND_W, STARTER_RAND_H, 14, UI_WHITE);
-    gfx->drawRoundRect(STARTER_RAND_X, STARTER_RAND_Y, STARTER_RAND_W, STARTER_RAND_H, 14, UI_INK);
+    uiBoxDraw(STARTER_RAND_X, STARTER_RAND_Y, STARTER_RAND_W, STARTER_RAND_H, 14, UI_WHITE);
     gfx->setTextColor(UI_INK);
     gfx->setTextSize(2);
     gfx->setCursor(CX - (int)strlen(rl) * 6, STARTER_RAND_Y + STARTER_RAND_H / 2 - 8);
@@ -7057,8 +7120,7 @@ static void tabIcon(int i, int cx, int cy) {
       break;
     }
     default:  // POKEDEX: the red book with its blue lens
-      gfx->fillRoundRect(cx - 12, cy - 15, 24, 30, 4, 0xE1C4);
-      gfx->drawRoundRect(cx - 12, cy - 15, 24, 30, 4, UI_INK);
+      uiBoxDraw(cx - 12, cy - 15, 24, 30, 4, 0xE1C4);
       gfx->fillRect(cx - 8, cy - 1, 16, 11, UI_WHITE);
       gfx->drawRect(cx - 8, cy - 1, 16, 11, UI_INK);
       gfx->fillCircle(cx - 4, cy - 8, 4, 0x4C7A);
@@ -7081,7 +7143,50 @@ void uiTabLabelSpan(int i, int *l, int *r) {
   *l = left; *r = left + dw;
 }
 
+// ANDROID FORK (2026-12 redesign): a red bar, each stop on a dark circle and the
+// current one lifted onto a white one. Same cells, same hit areas and the same
+// label span as the cream bar it replaced (uiDrawTabBarCream below), so taps and
+// tall_test see no difference.
+static void uiDrawTabBarCream(int t);
+#define TAB_DISC_R 25
 static void uiDrawTabBar(int t) {
+  if (!forkFeatures()) { uiDrawTabBarCream(t); return; }
+  const int top = uiTabBarTop();
+  gfx->fillRect(0, top, 466, gPanelH - top, UI_PHONE_RED);
+  gfx->fillRect(0, top, 466, 3, UI_INK);
+  int16_t fx = -1, fy = -1;
+  const bool press = uiPressAt(&fx, &fy) && fy >= top;
+  for (int i = 0; i < TILE_COUNT; i++) {
+    if (i == t) continue;
+    int x, y, w, h;
+    uiTabCellRect(i, &x, &y, &w, &h);
+    const int cx = x + w / 2, cy = y + 30;
+    const bool held = press && fx >= x && fx < x + w;
+    gfx->fillCircle(cx, cy, TAB_DISC_R, held ? lerp565(UI_PHONE_NAVY, UI_WHITE, 1, 4) : UI_PHONE_NAVY);
+    tabIcon(i, cx, cy);
+  }
+  // The current stop last, over the others: its lifted disc slides from the
+  // stop you left (uiTabPillX()), carrying the icon; the name waits where it
+  // is going.
+  int x, y, w, h;
+  uiTabCellRect(t, &x, &y, &w, &h);
+  // (kept inside the bar: the screen above it never changes for the bar's sake)
+  const int cy = y + TAB_DISC_R + 3, dx = uiTabPillX(t, x + w / 2);
+  gfx->fillCircle(dx, cy + UI_CHUNK_SHADOW, TAB_DISC_R + 2, UI_INK);
+  gfx->fillCircle(dx, cy, TAB_DISC_R + 2, UI_INK);
+  gfx->fillCircle(dx, cy, TAB_DISC_R - 1, UI_WHITE);
+  tabIcon(t, dx, cy);
+  const char *lab = tabLabel(t);
+  int l, r;
+  uiTabLabelSpan(t, &l, &r);
+  const int lx = l - ((int)strlen(lab) * 12 - (r - l)) / 2;   // the cursor that draws at l
+  gfx->setTextColor(UI_WHITE);
+  gfx->setTextSize(2);
+  gfx->setCursor(lx, y + 56);
+  gfx->print(lab);
+}
+
+static void uiDrawTabBarCream(int t) {
   // Under the pull-down menu the bar is still the pet screen's own: the same
   // night colours, and no cream surface of its own.
   const bool onPet = uiCurrentScreen() == SCR_MAIN || uiTabUnderShade();
@@ -7286,8 +7391,7 @@ void renderExplore() {
   drawScene(sceneBiome(), millis(), gNight);
   if (L.groundY >= 0) uiOrigin(0);
 
-  gfx->fillRoundRect(L.titleX, L.titleY, L.titleW, L.titleH, 14, UI_BG_DAY);
-  gfx->drawRoundRect(L.titleX, L.titleY, L.titleW, L.titleH, 14, UI_INK);
+  uiBoxDraw(L.titleX, L.titleY, L.titleW, L.titleH, 14, UI_BG_DAY);
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(3);
   gfx->setCursor(CX - (int)strlen(T(S_EXPLORE)) * 9, L.titleY + (L.titleH - 22) / 2);
@@ -7296,8 +7400,7 @@ void renderExplore() {
 
   drawMap(SPR_ICON_PLAY, 16, CX - 8 * L.iconScale, L.iconY, L.iconScale, false);
   const char *region = REGIONS[currentExploreRegion()].name;
-  gfx->fillRoundRect(L.regX, L.regY, L.regW, L.regH, 16, UI_BG_DAY);
-  gfx->drawRoundRect(L.regX, L.regY, L.regW, L.regH, 16, UI_INK);
+  uiBoxDraw(L.regX, L.regY, L.regW, L.regH, 16, UI_BG_DAY);
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(3);
   const int arrowY = L.regY + (L.regH - 36) / 2;
@@ -7315,18 +7418,15 @@ void renderExplore() {
   int dw = (int)strlen(dif) * 12 + 48;
   if (dw < 140) dw = 140;
   if (L.groundY >= 0 && dw < 220) dw = 220;
-  gfx->fillRoundRect(CX - dw / 2, L.difY, dw, L.difH, 12,
-                     exploreHard ? UI_BAR_BAD : UI_TRACK);
+  uiPillDraw(CX - dw / 2, L.difY, dw, L.difH, 12, exploreHard ? UI_BAR_BAD : UI_TRACK);
   gfx->setTextColor(exploreHard ? UI_BG_DAY : UI_INK);
   gfx->setTextSize(2);
   gfx->setCursor(CX - (int)strlen(dif) * 6, L.difY + (L.difH - 16) / 2);
   gfx->print(dif);
 
   bool live = !pet.isEgg() && pet.ceremony == CER_NONE;
-  gfx->fillRoundRect(L.btnX, L.btnY, L.btnW, L.btnH,
-                     16, live ? UI_BAR_OK : UI_TRACK);
-  gfx->drawRoundRect(L.btnX, L.btnY, L.btnW, L.btnH,
-                     16, live ? UI_INK : UI_INK_SOFT);
+  uiBoxDrawL(L.btnX, L.btnY, L.btnW, L.btnH,
+                     16, live ? UI_BAR_OK : UI_TRACK, live ? UI_INK : UI_INK_SOFT);
   gfx->setTextColor(live ? UI_WHITE : UI_INK_SOFT);
   gfx->setTextSize(3);
   gfx->setCursor(CX - (int)strlen(T(S_EXPLORE)) * 9, L.btnY + (L.btnH - 24) / 2);
@@ -7435,8 +7535,7 @@ void renderForkExpedition() {
   }
 
   // the site row, explore's region row
-  gfx->fillRoundRect(L.regX, L.regY, L.regW, L.regH, 16, UI_BG_DAY);
-  gfx->drawRoundRect(L.regX, L.regY, L.regW, L.regH, 16, UI_INK);
+  uiBoxDraw(L.regX, L.regY, L.regW, L.regH, 16, UI_BG_DAY);
   gfx->setTextColor(UI_INK);
   const int arrowY = L.regY + (L.regH - 24) / 2;
   if (!away) {
@@ -7457,15 +7556,14 @@ void renderForkExpedition() {
   int dw = (int)strlen(b) * 12 + 48;
   if (L.groundY >= 0 && dw < 220) dw = 220;
   if (dw > L.regW) dw = L.regW;
-  gfx->fillRoundRect(CX - dw / 2, L.difY, dw, L.difH, 12, away ? UI_TRACK : UI_BAR_WARN);
+  uiPillDraw(CX - dw / 2, L.difY, dw, L.difH, 12, away ? UI_TRACK : UI_BAR_WARN);
   gfx->setTextColor(UI_INK);
   forkExpLine(b, L.difY + (L.difH - 16) / 2, 2, dw - 16);
 
   // the button
   const uint8_t why = forkExpCanSend(pet, len, forkExpNow());
   const bool live = why == FORK_EXP_OK;
-  gfx->fillRoundRect(L.btnX, L.btnY, L.btnW, L.btnH, 16, live ? UI_BAR_OK : UI_TRACK);
-  gfx->drawRoundRect(L.btnX, L.btnY, L.btnW, L.btnH, 16, live ? UI_INK : UI_INK_SOFT);
+  uiBoxDrawL(L.btnX, L.btnY, L.btnW, L.btnH, 16, live ? UI_BAR_OK : UI_TRACK, live ? UI_INK : UI_INK_SOFT);
   gfx->setTextColor(live ? UI_WHITE : UI_INK_SOFT);
   const char *lab = live ? FT(FS_EXP_SEND) : forkExpWhyNot(why);
   if (away) { forkExpBackIn(b, sizeof(b)); lab = b; }
@@ -7777,8 +7875,7 @@ static int advDrawHeader(bool bossShown, uint8_t hearts, uint8_t stage) {
   advHeartsBumped = 0;
   advHdrFlash = false;
   advBossBadge = false;
-  gfx->fillRoundRect(L.x, y, L.w, h, 14, UI_BG_DAY);
-  gfx->drawRoundRect(L.x, y, L.w, h, 14, UI_INK);
+  uiBoxDraw(L.x, y, L.w, h, 14, UI_BG_DAY);
   if (moving && sT < 320) {   // the bump: a ring leaving the header
     const int g = (int)sT / 40;
     gfx->drawRoundRect(L.x - 1 - g, y - 1 - g, L.w + 2 + 2 * g, h + 2 + 2 * g, 15 + g, UI_BAR_WARN);
@@ -7829,8 +7926,7 @@ static int advDrawHeader(bool bossShown, uint8_t hearts, uint8_t stage) {
     int right = L.x + L.w - 14;
     if (!advNet()) { int sx, sy, sw, sh; advSpeedRect(&sx, &sy, &sw, &sh); right = sx - 12; }
     const int bx = right - bw, by = y + (h - bh) / 2;
-    gfx->fillRoundRect(bx, by, bw, bh, 10, UI_BAR_BAD);
-    gfx->drawRoundRect(bx, by, bw, bh, 10, UI_INK);
+    uiBoxDraw(bx, by, bw, bh, 10, UI_BAR_BAD);
     // a crown: three points over a band
     const int cx = bx + 18, cy = by + bh / 2 + 5;
     gfx->fillRect(cx - 9, cy - 3, 18, 5, UI_BAR_WARN);
@@ -7858,8 +7954,7 @@ static void advDrawGiveUp() {
   int x, y, w, h;
   advGiveUpRect(&x, &y, &w, &h);
   const bool sure = deadlinePending(advSureUntil);
-  gfx->fillRoundRect(x, y, w, h, 12, sure ? UI_BAR_BAD : UI_TRACK);
-  gfx->drawRoundRect(x, y, w, h, 12, UI_INK);
+  uiBoxDraw(x, y, w, h, 12, sure ? UI_BAR_BAD : UI_TRACK);
   gfx->setTextColor(sure ? UI_WHITE : UI_INK);
   forkExpLine(sure ? FT(FS_ADV_SURE) : FT(FS_ADV_GIVEUP), y + (h - 16) / 2, 2, w - 12);
 }
@@ -7872,8 +7967,7 @@ static void advThumb(int16_t dex, int cx, int cy, int box) {
 
 // One seat or creature as a row: thumbnail, name, form chip, HP bar.
 static void advMonRow(const Combatant &c, uint8_t form, int x, int y, int w, int h, bool mine, bool hpBar) {
-  gfx->fillRoundRect(x, y, w, h, 10, mine ? UI_BG_DAY : UI_TRACK);
-  gfx->drawRoundRect(x, y, w, h, 10, mine ? UI_INK : UI_INK_SOFT);
+  uiBoxDrawL(x, y, w, h, 10, mine ? UI_BG_DAY : UI_TRACK, mine ? UI_INK : UI_INK_SOFT);
   advThumb(c.dex, x + h / 2 + 4, y + h / 2, h - 8);
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(2);
@@ -7928,8 +8022,7 @@ static void renderAdvIdle() {
   const ExploreLayout E = exploreLayout();
   const AdvLayout L = advLayout();
   const uint16_t ink = UI_INK;
-  gfx->fillRoundRect(L.x, L.top + 20, L.w, advNote[0] ? 136 : 100, 14, UI_BG_DAY);
-  gfx->drawRoundRect(L.x, L.top + 20, L.w, advNote[0] ? 136 : 100, 14, UI_INK);
+  uiBoxDraw(L.x, L.top + 20, L.w, advNote[0] ? 136 : 100, 14, UI_BG_DAY);
   gfx->setTextColor(ink);
   forkExpLine(FT(FS_ADV_BLURB1), L.top + 40, 3, L.w - 20);
   forkExpLine(FT(FS_ADV_BLURB2), L.top + 84, 2, L.w - 20);
@@ -7937,8 +8030,7 @@ static void renderAdvIdle() {
     int x, y, w, h;
     advDiffRect(i, &x, &y, &w, &h);
     const bool on = i == forkAdvDiff;
-    gfx->fillRoundRect(x, y, w, h, 14, on ? (i == RAID_HARD ? UI_BAR_BAD : UI_BAR_WARN) : UI_BG_DAY);
-    gfx->drawRoundRect(x, y, w, h, 14, UI_INK);
+    uiBoxDraw(x, y, w, h, 14, on ? (i == RAID_HARD ? UI_BAR_BAD : UI_BAR_WARN) : UI_BG_DAY);
     gfx->setTextColor(on && i == RAID_HARD ? UI_WHITE : UI_INK);
     const char *n = FT((FStrId)(FS_ADV_EASY + i));
     int ts = 2;
@@ -7957,12 +8049,11 @@ static void renderAdvIdle() {
   if (cost) snprintf(b, sizeof(b), FT(FS_ADV_COST_FMT), (unsigned)cost, (unsigned long)forkData.st.coins);
   else snprintf(b, sizeof(b), "%s", FT(FS_ADV_FREE));
   int dw = E.regW;
-  gfx->fillRoundRect(CX - dw / 2, E.difY, dw, E.difH, 12, cost ? UI_TRACK : UI_BAR_OK);
+  uiPillDraw(CX - dw / 2, E.difY, dw, E.difH, 12, cost ? UI_TRACK : UI_BAR_OK);
   gfx->setTextColor(cost ? UI_INK : UI_WHITE);
   forkExpLine(b, E.difY + (E.difH - 16) / 2, 2, dw - 16);
   const bool live = forkData.st.coins >= cost;
-  gfx->fillRoundRect(E.btnX, E.btnY, E.btnW, E.btnH, 16, live ? UI_BAR_OK : UI_TRACK);
-  gfx->drawRoundRect(E.btnX, E.btnY, E.btnW, E.btnH, 16, live ? UI_INK : UI_INK_SOFT);
+  uiBoxDrawL(E.btnX, E.btnY, E.btnW, E.btnH, 16, live ? UI_BAR_OK : UI_TRACK, live ? UI_INK : UI_INK_SOFT);
   gfx->setTextColor(live ? UI_WHITE : UI_INK_SOFT);
   const bool asking = cost && deadlinePending(advPayUntil);
   forkExpLine(!live ? FT(FS_NO_COINS) : (asking && advPayFor == 0 ? FT(FS_ADV_SURE) : FT(FS_ADV_START)),
@@ -7971,8 +8062,7 @@ static void renderAdvIdle() {
     for (uint8_t i = 0; i < 2; i++) {
       int x, y, w, h;
       advFriendRect(i, &x, &y, &w, &h);
-      gfx->fillRoundRect(x, y, w, h, 16, live ? UI_BG_DAY : UI_TRACK);
-      gfx->drawRoundRect(x, y, w, h, 16, live ? UI_INK : UI_INK_SOFT);
+      uiBoxDrawL(x, y, w, h, 16, live ? UI_BG_DAY : UI_TRACK, live ? UI_INK : UI_INK_SOFT);
       gfx->setTextColor(live ? UI_INK : UI_INK_SOFT);
       const char *lab = i == 0 ? (asking && advPayFor == 1 ? FT(FS_ADV_SURE) : FT(FS_RAID_HOST))
                                : FT(FS_RAID_JOIN);
@@ -8143,8 +8233,7 @@ static void renderAdvLoan() {
       int x, y, w, h;
       advLobbySeatRect(i, &x, &y, &w, &h);
       const bool done = (picked >> i) & 1;
-      gfx->fillRoundRect(x, y, w, h, 10, i == 0 ? UI_BG_DAY : UI_TRACK);
-      gfx->drawRoundRect(x, y, w, h, 10, UI_INK_SOFT);
+      uiBoxDrawL(x, y, w, h, 10, i == 0 ? UI_BG_DAY : UI_TRACK, UI_INK_SOFT);
       gfx->fillCircle(x + 20, y + h / 2, 7, done ? UI_BAR_OK : UI_INK_SOFT);
       gfx->setTextColor(UI_INK);
       gfx->setTextSize(2);
@@ -8161,8 +8250,7 @@ static void renderAdvLoan() {
     advLobbyStartRect(&x, &y, &w, &h);
     if (gRaid.isHost) {
       const bool ok = gRaid.canStart();
-      gfx->fillRoundRect(x, y, w, h, 16, ok ? UI_BAR_OK : UI_TRACK);
-      gfx->drawRoundRect(x, y, w, h, 16, ok ? UI_INK : UI_INK_SOFT);
+      uiBoxDrawL(x, y, w, h, 16, ok ? UI_BAR_OK : UI_TRACK, ok ? UI_INK : UI_INK_SOFT);
       gfx->setTextColor(ok ? UI_WHITE : UI_INK_SOFT);
       forkExpLine(FT(FS_ADV_START), y + h / 2 - 12, 3, w - 24);
     } else {
@@ -8226,16 +8314,14 @@ static void renderAdvDoor(int openT = -1) {
       }
       // The frame, dark inside, the foe's shape lit there, and the leaf
       // narrowing on its hinge as it swings toward us.
-      gfx->fillRoundRect(x, y, w, h, 40, col);
-      gfx->drawRoundRect(x, y, w, h, 40, UI_INK);
+      uiBoxDraw(x, y, w, h, 40, col);
       gfx->fillRoundRect(x + 12, y + 12, w - 24, h - 24, 32, UI_INK);
       const uint8_t *th = thumbs.get(gAdv.battle.boss.mon.dex);
       if (th) drawThumbFit(th, x + w / 2, y + h / 2, (w - 40) * (128 + u / 2) / 255,
                            lerp565(UI_INK, UI_WHITE, 80 + u * 120 / 255, 255));
       const float e = 1.0f - (1.0f - u / 255.0f) * (1.0f - u / 255.0f);
       const int lw = (int)((w - 24) * (1.0f - e)) + 8;
-      gfx->fillRoundRect(x + 12, y + 12, lw, h - 24, lw < 64 ? lw / 2 : 32, col);
-      gfx->drawRoundRect(x + 12, y + 12, lw, h - 24, lw < 64 ? lw / 2 : 32, UI_INK);
+      uiBoxDraw(x + 12, y + 12, lw, h - 24, lw < 64 ? lw / 2 : 32, col);
       advDoorLeafW = lw;
       continue;
     }
@@ -8728,8 +8814,7 @@ static bool advReviveFlashOn = false;
 static void advDownRow(const Combatant &c, int x, int y, int w, int h, int sink) {
   // Darker than a companion's row, which is already UI_TRACK.
   const uint16_t fill = lerp565(UI_TRACK, UI_INK_SOFT, 2, 5), ink = lerp565(UI_INK_SOFT, UI_INK, 1, 3);
-  gfx->fillRoundRect(x, y, w, h, 10, fill);
-  gfx->drawRoundRect(x, y, w, h, 10, UI_INK_SOFT);
+  uiBoxDrawL(x, y, w, h, 10, fill, UI_INK_SOFT);
   const uint8_t *th = thumbs.get(c.dex);
   const int box = (h - 8) - 10 * sink / 255, cy = y + h / 2 + 5 * sink / 255;
   if (th) drawThumbFit(th, x + h / 2 + 4, cy, box, ink);
@@ -9054,8 +9139,7 @@ static void advDrawSpeed() {
   if (advNet()) return;
   int sx, sy, sw, sh;
   advSpeedRect(&sx, &sy, &sw, &sh);
-  gfx->fillRoundRect(sx, sy, sw, sh, 12, adv2x ? UI_INK : UI_BG_DAY);
-  gfx->drawRoundRect(sx, sy, sw, sh, 12, UI_INK);
+  uiBoxDraw(sx, sy, sw, sh, 12, adv2x ? UI_INK : UI_BG_DAY);
   gfx->setTextColor(adv2x ? UI_WHITE : UI_INK);
   gfx->setTextSize(2);
   gfx->setCursor(sx + (sw - 24) / 2, sy + (sh - 16) / 2);
@@ -9093,8 +9177,7 @@ static void advEffChip(int x, int y, int w, int h, int eff, char *said) {
   const int cw = (int)strlen(said) * 12 + 12, ch = 22;
   const int cx = x + w - cw - 8, cy = y + h - ch - 6;
   const uint16_t fill = eff == 0 ? UI_INK_SOFT : eff > 100 ? UI_BAR_OK : UI_BAR_WARN;
-  gfx->fillRoundRect(cx, cy, cw, ch, 6, fill);
-  gfx->drawRoundRect(cx, cy, cw, ch, 6, UI_INK);
+  uiBoxDraw(cx, cy, cw, ch, 6, fill);
   gfx->setTextSize(2);
   gfx->setTextColor(eff == 0 ? UI_WHITE : UI_INK);
   gfx->setCursor(cx + 6, cy + 3);
@@ -9371,14 +9454,12 @@ static void renderAdvFight() {
       advBannerOn = true;
     }
   } else if (advPlayOn && fSeat >= 0) {   // a transform: its own stage, dark, its line beneath
-    gfx->fillRoundRect(L.x, top, L.w, boxH, 12, UI_INK);
-    gfx->drawRoundRect(L.x, top, L.w, boxH, 12, UI_INK_SOFT);
+    uiBoxDrawL(L.x, top, L.w, boxH, 12, UI_INK, UI_INK_SOFT);
     advFormStage(V.b.seat[fSeat].mon, V.b.seat[fSeat].form, L.x, top, L.w, boxH, fT);
     gfx->setTextColor(UI_WHITE);
     if (advLineN) forkExpLine(advLine[0], top + boxH - 34, 2, L.w - 24);
   } else if (advPlayOn) {   // the event on screen, or how the fight ended
-    gfx->fillRoundRect(L.x, top, L.w, boxH, 12, UI_WHITE);
-    gfx->drawRoundRect(L.x, top, L.w, boxH, 12, UI_INK);
+    uiBoxDraw(L.x, top, L.w, boxH, 12, UI_WHITE);
     gfx->setTextColor(UI_INK);
     if (advPlayAt >= advPlayT.n) {
       const char *end = advPlayEnd == ADV_END_BOSS ? FT(FS_ADV_WON)
@@ -9391,8 +9472,7 @@ static void renderAdvFight() {
         forkExpLine(advLine[r], y + r * rowH, 2, L.w - 24);
     }
   } else if (!forkRaidMyTurn()) {   // chosen (or down): the others are still deciding
-    gfx->fillRoundRect(L.x, top, L.w, boxH, 12, UI_BG_DAY);
-    gfx->drawRoundRect(L.x, top, L.w, boxH, 12, UI_INK_SOFT);
+    uiBoxDrawL(L.x, top, L.w, boxH, 12, UI_BG_DAY, UI_INK_SOFT);
     gfx->setTextColor(UI_INK);
     forkExpLine(FT(FS_RAID_WAIT), top + boxH / 2 - 8, 2, L.w - 20);
   } else {
@@ -9400,8 +9480,7 @@ static void renderAdvFight() {
       const char *lab = forkForm(gAdv.battle.seat[0].form)->label;
       int mx, my, mw, mh;
       advMegaRect(&mx, &my, &mw, &mh);
-      gfx->fillRoundRect(mx, my, mw, mh, 12, advMega ? UI_BAR_BAD : UI_BG_DAY);
-      gfx->drawRoundRect(mx, my, mw, mh, 12, UI_INK);
+      uiBoxDraw(mx, my, mw, mh, 12, advMega ? UI_BAR_BAD : UI_BG_DAY);
       gfx->setTextColor(advMega ? UI_WHITE : UI_INK);
       forkExpLine(lab, my + 14, 2, mw - 12);
     }
@@ -9411,8 +9490,7 @@ static void renderAdvFight() {
       int x, y, w, h;
       advCellRect(i, &x, &y, &w, &h);
       const uint8_t mv = me.moves[i];
-      gfx->fillRoundRect(x, y, w, h, 10, mv ? UI_BG_DAY : UI_TRACK);
-      gfx->drawRoundRect(x, y, w, h, 10, UI_INK);
+      uiBoxDraw(x, y, w, h, 10, mv ? UI_BG_DAY : UI_TRACK);
       if (!mv) continue;
       const char *name = moveName(mv);
       gfx->setTextColor(UI_INK);
@@ -9601,8 +9679,7 @@ static void renderAdvCatch() {
   advCatchButtonsOn = true;
   for (int i = 0; i < 2; i++) {
     const int x = L.x + i * (w + 20);
-    gfx->fillRoundRect(x, y, w, h, 16, i == 0 ? UI_BAR_OK : UI_BG_DAY);
-    gfx->drawRoundRect(x, y, w, h, 16, UI_INK);
+    uiBoxDraw(x, y, w, h, 16, i == 0 ? UI_BAR_OK : UI_BG_DAY);
     gfx->setTextColor(i == 0 ? UI_WHITE : UI_INK);
     gfx->setTextSize(2);
     gfx->setCursor(x + w / 2 - (int)strlen(lab[i]) * 6, y + h / 2 - 8);
@@ -9662,8 +9739,7 @@ static void renderAdvKeep() {
     advKeepRect(i, &x, &y, &w, &h);
     const bool sel = advKeepPick == (i < gAdv.caughtN ? (int16_t)i : (int16_t)ADV_KEEP_NONE);
     if (i == gAdv.caughtN) {   // nothing, for double coins
-      gfx->fillRoundRect(x, y, w, h, 10, sel ? UI_BAR_WARN : UI_BG_DAY);
-      gfx->drawRoundRect(x, y, w, h, 10, UI_INK);
+      uiBoxDraw(x, y, w, h, 10, sel ? UI_BAR_WARN : UI_BG_DAY);
       gfx->setTextColor(UI_INK);
       forkExpLine(FT(FS_ADV_NONE), y + h / 2 - 8, 2, w - 16);
       break;
@@ -9697,8 +9773,7 @@ static void renderAdvKeep() {
     gfx->setTextColor(gNight ? UI_INK_NIGHT : UI_INK);
     forkExpLine(b, y - 30, 2, L.w);
   }
-  gfx->fillRoundRect(L.x, y, L.w, h, 16, chosen ? UI_BAR_OK : UI_TRACK);
-  gfx->drawRoundRect(L.x, y, L.w, h, 16, chosen ? UI_INK : UI_INK_SOFT);
+  uiBoxDrawL(L.x, y, L.w, h, 16, chosen ? UI_BAR_OK : UI_TRACK, chosen ? UI_INK : UI_INK_SOFT);
   gfx->setTextColor(chosen ? UI_WHITE : UI_INK_SOFT);
   forkExpLine(held ? FT(FS_RAID_WAIT) : FT(FS_ADV_DONE), y + h / 2 - (held ? 8 : 12), held ? 2 : 3, L.w - 24);
 }
@@ -9790,8 +9865,7 @@ static const char *advRefuseText() {
   }
 }
 static void advButton(int x, int y, int w, int h, const char *lab, bool live) {
-  gfx->fillRoundRect(x, y, w, h, 12, live ? UI_BG_DAY : UI_TRACK);
-  gfx->drawRoundRect(x, y, w, h, 12, live ? UI_INK : UI_INK_SOFT);
+  uiBoxDrawL(x, y, w, h, 12, live ? UI_BG_DAY : UI_TRACK, live ? UI_INK : UI_INK_SOFT);
   gfx->setTextColor(live ? UI_INK : UI_INK_SOFT);
   forkExpLine(lab, y + (h - 16) / 2, 2, w - 12);
 }
@@ -9825,8 +9899,7 @@ static void renderAdvBrowse(uint8_t view) {
   for (uint8_t i = 0; i < n; i++) {
     int x, y, w, h;
     advBrowseRow(i, &x, &y, &w, &h);
-    gfx->fillRoundRect(x, y, w, h, 12, UI_BG_DAY);
-    gfx->drawRoundRect(x, y, w, h, 12, UI_INK);
+    uiBoxDraw(x, y, w, h, 12, UI_BG_DAY);
     gfx->setTextColor(UI_INK);
     forkExpLine(hs[i].name[0] ? hs[i].name : hs[i].addr, y + (h - 24) / 2, 3, w - 20);
   }
@@ -9882,14 +9955,12 @@ static void renderAdvAway() {
   int gx, gy, gw, gh;
   advGiveUpRect(&gx, &gy, &gw, &gh);
   const int top = L.top + 84 + 40, bot = gy - 16;
-  gfx->fillRoundRect(L.x, top, L.w, bot - top, 16, UI_WHITE);
-  gfx->drawRoundRect(L.x, top, L.w, bot - top, 16, UI_INK);
+  uiBoxDraw(L.x, top, L.w, bot - top, 16, UI_WHITE);
   gfx->setTextColor(UI_INK);
   forkExpLine(FT(FS_RAID_AWAY), top + 60, 3, L.w - 20);
   int x, y, w, h;
   advAwayRect(&x, &y, &w, &h);
-  gfx->fillRoundRect(x, y, w, h, 16, UI_BAR_OK);
-  gfx->drawRoundRect(x, y, w, h, 16, UI_INK);
+  uiBoxDraw(x, y, w, h, 16, UI_BAR_OK);
   gfx->setTextColor(UI_WHITE);
   forkExpLine(FT(FS_RAID_REJOIN), y + h / 2 - 12, 3, w - 20);
 }
@@ -10221,7 +10292,8 @@ void uiTransferLines(int *titleY, int *countY, int *hintY, int *countS) {
 void renderMainTall() {
   const PetTallLayout L = petTall();
   gFrameSquareY = -1;
-  const uint16_t panelBg = gNight ? UI_BG_NIGHT : UI_BG_DAY;
+  // ANDROID FORK (2026-12 redesign): a white sheet by day, outlined.
+  const uint16_t panelBg = gNight ? UI_BG_NIGHT : (forkFeatures() ? UI_WHITE : UI_BG_DAY);
 
   // the world, reaching both edges of the canvas
   uiOrigin(L.sceneOy);
@@ -10230,6 +10302,7 @@ void renderMainTall() {
 
   // the lower panel: a sheet with rounded shoulders over the ground
   uiOrigin(0);
+  if (forkFeatures() && !gNight) gfx->fillRoundRect(0, L.panelTop - 3, 466, gPanelH - L.panelTop + 43, 30, UI_INK);
   gfx->fillRoundRect(0, L.panelTop, 466, gPanelH - L.panelTop + 40, 28, panelBg);
 
   uiOrigin(L.sceneOy);
@@ -10285,7 +10358,17 @@ void renderMainTall() {
     char name[28];
     const char *base = pet.nick[0] ? pet.nick : d.name;
     snprintf(name, sizeof(name), T(S_NAME_FMT), pet.shiny ? "*" : "", base, pet.level());
-    drawHeader(name, gNight ? UI_INK_NIGHT : d.accent, statusMsg());
+    if (uiPetPlate()) {
+      // ANDROID FORK (2026-12 redesign): the name and mood on a raised white
+      // plate, the menu's chevron inside it. The name keeps its species colour,
+      // darkened enough to read on white.
+      uiChunkyBox(PT_PLATE_X, PT_PLATE_Y, 466 - 2 * PT_PLATE_X, PT_PLATE_H, 22, UI_WHITE, false);
+      gHdrPlate = true;
+      drawHeader(name, lerp565(d.accent, UI_INK, 2, 5), statusMsg());
+      gHdrPlate = false;
+    } else {
+      drawHeader(name, gNight ? UI_INK_NIGHT : d.accent, statusMsg());
+    }
     drawStreakBadge();
     drawStepCount();
   }
@@ -10334,7 +10417,7 @@ void renderMainTall() {
     int rx, ry, rw, rh;
     uiMenuChevronRect(&rx, &ry, &rw, &rh);
     const int cy = ry + rh / 2;
-    const uint16_t c = gNight ? UI_INK_NIGHT : UI_INK_SOFT;
+    const uint16_t c = (gNight && !uiPetPlate()) ? UI_INK_NIGHT : UI_INK_SOFT;
     for (int k = 0; k < 3; k++) {
       gfx->drawLine(CX - 12, cy - 4 + k, CX, cy + 4 + k, c);
       gfx->drawLine(CX, cy + 4 + k, CX + 12, cy - 4 + k, c);
@@ -10379,8 +10462,7 @@ void drawMainDialogs() {
     } else if (uiChoiceTall()) {
       // the phone's: drawReleasePetTall(), over the chrome (renderMainTall)
     } else {
-      gfx->fillRoundRect(94, 168, 278, 152, 16, UI_WHITE);
-      gfx->drawRoundRect(94, 168, 278, 152, 16, UI_INK);
+      uiBoxDraw(94, 168, 278, 152, 16, UI_WHITE);
       char q[28];
       snprintf(q, sizeof(q), T(S_RELEASE_FMT), DEX_TBL[pet.speciesId].name);
       gfx->setTextColor(UI_INK);
@@ -10414,8 +10496,7 @@ void drawMainDialogs() {
     } else {
       char b[40];
       snprintf(b, sizeof(b), T(S_PARTY_JOINED), partyBannerName);
-      gfx->fillRoundRect(53, 176, 360, 74, 16, UI_BAR_OK);
-      gfx->drawRoundRect(53, 176, 360, 74, 16, UI_INK);
+      uiBoxDraw(53, 176, 360, 74, 16, UI_BAR_OK);
       gfx->setTextColor(UI_WHITE);
       gfx->setTextSize(2);
       gfx->setCursor(CX - (int)strlen(b) * 6, 206);
@@ -11145,8 +11226,7 @@ void applyClock() {
 }
 
 void drawClockBtn(int x, int y, const char *l) {
-  gfx->fillRoundRect(x, y, 58, 58, 12, UI_WHITE);
-  gfx->drawRoundRect(x, y, 58, 58, 12, UI_INK);
+  uiBoxDraw(x, y, 58, 58, 12, UI_WHITE);
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(4);
   gfx->setCursor(x + 17, y + 15);
@@ -11271,14 +11351,12 @@ static void drawStepperRow(int i, const char *fmt, uint8_t v, uint8_t vmax,
                            uint16_t barCol) {
   int rx, ry, rw, rh;
   setRowRect(i, &rx, &ry, &rw, &rh);
-  gfx->fillRoundRect(rx, ry, rw, rh, 10, UI_BG_DAY);
-  gfx->drawRoundRect(rx, ry, rw, rh, 10, UI_INK);
+  uiBoxDraw(rx, ry, rw, rh, 10, UI_BG_DAY);
   for (int b = 0; b < 2; b++) {
     const bool plus = (b != 0);
     const int bx = plus ? rx + rw - SET_STEP_W : rx;
     const bool live = plus ? (v < vmax) : (v > 0);
-    gfx->fillRoundRect(bx, ry, SET_STEP_W, rh, 10, live ? UI_WHITE : UI_TRACK);
-    gfx->drawRoundRect(bx, ry, SET_STEP_W, rh, 10, UI_INK);
+    uiBoxDraw(bx, ry, SET_STEP_W, rh, 10, live ? UI_WHITE : UI_TRACK);
     gfx->setTextColor(live ? UI_INK : 0x8410);
     gfx->setTextSize(3);
     gfx->setCursor(bx + SET_STEP_W / 2 - 8, ry + rh / 2 - 11);
@@ -11314,8 +11392,7 @@ static void renderClockOptions() {
     if (split) rw = hx - UI_SPLIT_GAP - rx;
     const bool snd = audioEnabled();
     const char *sl = snd ? T(S_SND_ON) : T(S_SND_OFF);
-    gfx->fillRoundRect(rx, ry, rw, rh, 10, snd ? UI_BAR_OK : UI_WHITE);
-    gfx->drawRoundRect(rx, ry, rw, rh, 10, UI_INK);
+    uiBoxDraw(rx, ry, rw, rh, 10, snd ? UI_BAR_OK : UI_WHITE);
     gfx->setTextColor(snd ? UI_BG_DAY : UI_INK);
     gfx->setTextSize(2);
     gfx->setCursor(rx + rw / 2 - (int)strlen(sl) * 6, ry + rh / 2 - 8);
@@ -11323,8 +11400,7 @@ static void renderClockOptions() {
     if (split) {
       const bool on = forkHapticsOn();
       const char *bl = FT(on ? FS_BUZZ_ON : FS_BUZZ_OFF);
-      gfx->fillRoundRect(hx, hy, hw, hh, 10, on ? UI_BAR_OK : UI_WHITE);
-      gfx->drawRoundRect(hx, hy, hw, hh, 10, UI_INK);
+      uiBoxDraw(hx, hy, hw, hh, 10, on ? UI_BAR_OK : UI_WHITE);
       gfx->setTextColor(on ? UI_BG_DAY : UI_INK);
       gfx->setCursor(hx + hw / 2 - (int)strlen(bl) * 6, hy + hh / 2 - 8);
       gfx->print(bl);
@@ -11341,8 +11417,7 @@ static void renderClockOptions() {
     int wx, wy, ww, wh;
     const bool split = uiWeatherRect(&wx, &wy, &ww, &wh);
     if (split) rw = wx - UI_SPLIT_GAP - rx;
-    gfx->fillRoundRect(rx, ry, rw, rh, 10, UI_WHITE);
-    gfx->drawRoundRect(rx, ry, rw, rh, 10, UI_INK);
+    uiBoxDraw(rx, ry, rw, rh, 10, UI_WHITE);
     char lp[24];
     snprintf(lp, sizeof(lp), "%s  %s >", T(S_LANG_LABEL), LANG_CODES[gLang]);
     gfx->setTextColor(UI_INK);
@@ -11352,8 +11427,7 @@ static void renderClockOptions() {
     if (split) {
       const bool on = forkWeatherOn();
       const char *wl = FT(on ? FS_WEATHER_ON : FS_WEATHER_OFF);
-      gfx->fillRoundRect(wx, wy, ww, wh, 10, on ? UI_BAR_OK : UI_WHITE);
-      gfx->drawRoundRect(wx, wy, ww, wh, 10, UI_INK);
+      uiBoxDraw(wx, wy, ww, wh, 10, on ? UI_BAR_OK : UI_WHITE);
       gfx->setTextColor(on ? UI_BG_DAY : UI_INK);
       gfx->setCursor(wx + ww / 2 - (int)strlen(wl) * 6, wy + wh / 2 - 8);
       gfx->print(wl);
@@ -11365,8 +11439,7 @@ static void renderClockOptions() {
   if (!forkFeatures()) {
     setRowRect(SET_STEPS, &rx, &ry, &rw, &rh);
     const char *sl = T(gStepCounterEnabled ? S_STEP_ON : S_STEP_OFF);
-    gfx->fillRoundRect(rx, ry, rw, rh, 10, gStepCounterEnabled ? UI_BAR_OK : UI_WHITE);
-    gfx->drawRoundRect(rx, ry, rw, rh, 10, UI_INK);
+    uiBoxDraw(rx, ry, rw, rh, 10, gStepCounterEnabled ? UI_BAR_OK : UI_WHITE);
     gfx->setTextColor(gStepCounterEnabled ? UI_BG_DAY : UI_INK);
     gfx->setTextSize(2);
     gfx->setCursor(CX - (int)strlen(sl) * 6, ry + rh / 2 - 8);
@@ -11444,8 +11517,7 @@ static void drawGameRow(int r, const char *label, int v, int lo, int hi) {
   for (int k = 0; k < 4; k++) {
     const int bx = uiGameBtnX(steps[k]) - GAME_BTN_W / 2;
     const bool live = steps[k] < 0 ? v > lo : v < hi;
-    gfx->fillRoundRect(bx, y, GAME_BTN_W, GAME_ROW_H, 10, live ? UI_WHITE : UI_TRACK);
-    gfx->drawRoundRect(bx, y, GAME_BTN_W, GAME_ROW_H, 10, UI_INK);
+    uiBoxDraw(bx, y, GAME_BTN_W, GAME_ROW_H, 10, live ? UI_WHITE : UI_TRACK);
     gfx->setTextColor(live ? UI_INK : 0x8410);
     gfx->setTextSize(2);
     gfx->setCursor(bx + GAME_BTN_W / 2 - (int)strlen(glyph[k]) * 6, y + GAME_ROW_H / 2 - 8);
@@ -11489,8 +11561,7 @@ void renderGameOptions() {
     gameToggleRect(GAME_EGG_Y, GAME_EGG_H, &rx, &rw);
     const char *lbl = T(S_EGG_NEW);
     const char *yn = T(gEggPreferNew ? S_YES : S_NO);
-    gfx->fillRoundRect(rx, GAME_EGG_Y, rw, GAME_EGG_H, 10, gEggPreferNew ? UI_BAR_OK : UI_WHITE);
-    gfx->drawRoundRect(rx, GAME_EGG_Y, rw, GAME_EGG_H, 10, UI_INK);
+    uiBoxDraw(rx, GAME_EGG_Y, rw, GAME_EGG_H, 10, gEggPreferNew ? UI_BAR_OK : UI_WHITE);
     gfx->setTextColor(gEggPreferNew ? UI_BG_DAY : UI_INK);
     gfx->setTextSize(2);
     const int ty = GAME_EGG_Y + GAME_EGG_H / 2 - 8;
@@ -11622,8 +11693,7 @@ static void drawSaveButtons() {
   for (int i = 0; i < 2; i++) {
     int x, y, w, h;
     if (!saveBtnLocal(i, &x, &y, &w, &h)) return;
-    gfx->fillRoundRect(x, y, w, h, 12, UI_WHITE);
-    gfx->drawRoundRect(x, y, w, h, 12, UI_INK);
+    uiBoxDraw(x, y, w, h, 12, UI_WHITE);
     const char *l = T(i ? S_SAVE_RESTORE : S_SAVE_BACKUP);
     const int n = (int)strlen(l);
     const int s = n * 18 <= w - 16 ? 3 : 2;   // RIPRISTINA does not fit at 3
@@ -11636,8 +11706,7 @@ static void drawSaveButtons() {
 
 // ANDROID FORK: drawn like the sound switch, filled while on.
 static void drawChargeSwitch(int x, int y, int w, int h, bool on, const char *l) {
-  gfx->fillRoundRect(x, y, w, h, 10, on ? UI_BAR_OK : UI_WHITE);
-  gfx->drawRoundRect(x, y, w, h, 10, UI_INK);
+  uiBoxDraw(x, y, w, h, 10, on ? UI_BAR_OK : UI_WHITE);
   gfx->setTextColor(on ? UI_BG_DAY : UI_INK);
   gfx->setTextSize(2);
   gfx->setCursor(x + (w - (int)strlen(l) * 12) / 2, y + h / 2 - 8);
@@ -11730,8 +11799,7 @@ void renderClock() {
     int nx, ny, nw, nh;
     setNavRect(which, &nx, &ny, &nw, &nh);
     const bool live = (which == 0) || (which < 0 ? clockPage > 0 : clockPage + 1 < CLOCK_PAGES);
-    gfx->fillRoundRect(nx, ny, nw, nh, 10, live ? UI_WHITE : UI_TRACK);
-    gfx->drawRoundRect(nx, ny, nw, nh, 10, UI_INK);
+    uiBoxDraw(nx, ny, nw, nh, 10, live ? UI_WHITE : UI_TRACK);
     gfx->setTextColor(live ? UI_INK : 0x8410);
     if (which == 0) {
       const char *bl = T(S_CLOSE);
@@ -12030,8 +12098,7 @@ void drawCelebration() {
     forkBanner(&l1, &l2);   // ANDROID FORK: a step milestone or rank; never on the board
   }
   if (!l1 || !l2) return;
-  gfx->fillRoundRect(73, 150, 320, 96, 16, UI_BAR_WARN);
-  gfx->drawRoundRect(73, 150, 320, 96, 16, UI_INK);
+  uiBoxDraw(73, 150, 320, 96, 16, UI_BAR_WARN);
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(3);
   gfx->setCursor(CX - strlen(l1) * 9, 176);
@@ -12194,8 +12261,7 @@ int drawTypeChip(int x, int y, uint8_t type) { return drawTypeChip(x, y, type, 1
 // The board's row (big = false) is exactly what drawMoveRow() always drew.
 void drawMoveRowAt(int x, int y, int w, int h, uint8_t mv, bool highlight, int16_t dex, bool big) {
   const int s = big ? 2 : 1;
-  gfx->fillRoundRect(x, y, w, h, 12, highlight ? UI_BAR_WARN : UI_BG_DAY);
-  gfx->drawRoundRect(x, y, w, h, 12, UI_INK);
+  uiBoxDraw(x, y, w, h, 12, highlight ? UI_BAR_WARN : UI_BG_DAY);
   if (!mv) {
     const int ts = big ? 3 : 2;
     gfx->setTextColor(UI_INK_SOFT);
@@ -12363,8 +12429,7 @@ void renderEvoPick() {
     const DexEntry &entry = DEX_TBL[options[index]];
     int x, y, w, h;
     evoPickRowRect(i, &x, &y, &w, &h);
-    gfx->fillRoundRect(x, y, w, h, 18, entry.accent);
-    gfx->drawRoundRect(x, y, w, h, 18, UI_INK);
+    uiBoxDraw(x, y, w, h, 18, entry.accent);
     const uint16_t color = entry.accent;
     const int luminance = ((color >> 11) & 31) * 24 +
                           ((color >> 5) & 63) * 24 + (color & 31) * 8;
@@ -13334,8 +13399,7 @@ static void btlSide(int tx, int ty, int sx, int sy, const Combatant &c, uint8_t 
   const int row2 = tall ? 26 : 14, row3 = tall ? 48 : 28;
   int ph = (who == 0) ? 54 : 40;
   if (tall) ph = (who == 0 || c.ailment != AIL_NONE) ? 74 : 50;
-  gfx->fillRoundRect(tx - 8, ty - 8, pw, ph, 8, UI_BG_DAY);
-  gfx->drawRoundRect(tx - 8, ty - 8, pw, ph, 8, UI_INK);
+  uiBoxDraw(tx - 8, ty - 8, pw, ph, 8, UI_BG_DAY);
   char l[28];
   snprintf(l, sizeof(l), "%s Lv.%u", c.name, c.level);
   gfx->setTextColor(UI_INK);
@@ -13627,8 +13691,7 @@ static void btlFoePips(int x, int y) {
 // The caption: every line of the event on screen, as large as they fit.
 static void btlPhoneCaption() {
   const int x = BTL_GRID_X, y = BTL_GRID_Y, w = BTL_GRID_W, h = BTL_GRID_H;
-  gfx->fillRoundRect(x, y, w, h, 12, UI_WHITE);
-  gfx->drawRoundRect(x, y, w, h, 12, UI_INK);
+  uiBoxDraw(x, y, w, h, 12, UI_WHITE);
   const uint8_t n = btlEvLines();
   const bool hold = btlEvHolds();
   char wrapped[12][40];
@@ -13681,8 +13744,7 @@ static void btlPhoneSquadRow() {
     const Combatant &m = (i == btlSquadAt) ? btlYou : btlSquad[i];
     const bool down = (i == btlSquadAt) ? btlShowHp[0] == 0 && btlMsgCount : m.fainted();
     if (i == btlSquadAt) {
-      gfx->fillRoundRect(x - 30, cy - 30, 60, 60, 12, UI_TRACK);
-      gfx->drawRoundRect(x - 30, cy - 30, 60, 60, 12, UI_INK);
+      uiBoxDraw(x - 30, cy - 30, 60, 60, 12, UI_TRACK);
     }
     const uint8_t *th = thumbs.get(m.dex);
     if (th) drawThumbFit(th, x, cy, box, down ? (int32_t)0xA514 : -1);
@@ -13869,6 +13931,81 @@ static void drawBtlSquadRow() {
   }
 }
 
+// ANDROID FORK (2026-12 redesign): the phone's battle cells are raised, and a
+// move is filled with its type's colour. The board keeps its flat cells.
+static bool btlChunky() { return forkFeatures() && uiBattleTall(); }
+static void btlCellBg(int x, int y, bool live) {
+  if (btlChunky()) {
+    uiChunkyBox(x, y, BTL_CELL_W, BTL_CELL_H - UI_CHUNK_SHADOW, 16, live ? UI_WHITE : UI_TRACK, false);
+    return;
+  }
+  uiBoxDrawL(x, y, BTL_CELL_W, BTL_CELL_H, 10, live ? UI_BG_DAY : UI_TRACK, live ? UI_INK : 0x8410);
+}
+// Left-aligned text at the visual x: the UI font centres its proportional
+// glyphs in the old monospace box, so a plain cursor lands a few px right.
+// The face UiCanvas::write() will pick for this text at this size on a
+// rectangle (its ladder, stepped down for a long string), and its width.
+static int uiTextW(int ts, const char *t) {
+  static const UiFont *const LADDER[] = { &UIF_TINY, &UIF_SMALL, &UIF_MID, &UIF_BIG, &UIF_HUGE };
+  const size_t n = strlen(t);
+  if (ts <= 1) return (int)n * 6;
+  int idx = (ts >= 5) ? 4 : (ts == 4) ? 3 : (ts == 3) ? 2 : 1;
+  const int mono = (int)n * 6 * ts;
+  int maxW = (n >= 11) ? (mono + 18) : (mono + 32);
+  if (maxW > LCD_WIDTH - 16) maxW = LCD_WIDTH - 16;
+  while (idx > 0 && UiCanvas::measureUi(*LADDER[idx], (const uint8_t *)t, n) > maxW) idx--;
+  return UiCanvas::measureUi(*LADDER[idx], (const uint8_t *)t, n);
+}
+static void btlTextAt(int x, int y, int ts, const char *t) {
+  const size_t n = strlen(t);
+  const int mono = (int)n * 6 * ts;
+  const int prop = uiTextW(ts, t);
+  gfx->setTextSize(ts);
+  gfx->setCursor(x - (mono - prop) / 2, y);
+  gfx->print(t);
+}
+static void btlPhoneMoveCell(int x, int y, uint8_t mv) {
+  const int w = BTL_CELL_W, h = BTL_CELL_H - UI_CHUNK_SHADOW;
+  if (!mv) { uiChunkyBox(x, y, w, h, 16, UI_TRACK, false); return; }
+  const MoveEntry &m = MOVE_TBL[mv];
+  const uint16_t tc = typeColor(m.type);
+  const bool light = typeColorIsLight(m.type);
+  const uint16_t fg = light ? UI_INK : UI_WHITE;
+  uiChunkyBox(x, y, w, h, 16, tc, false);
+  const char *name = moveName(mv);
+  const int ts = uiTextW(3, name) <= w - 28 ? 3 : 2;
+  gfx->setTextColor(fg);
+  btlTextAt(x + 14, y + 14, ts, name);
+  // the type on a darker pill of its own colour, the power at the right
+  const char *tn = typeName(m.type);
+  const int pw = uiTextW(2, tn) + 16, ph = 22;
+  const int py = y + h - ph - 12;
+  gfx->fillRoundRect(x + 12, py, pw, ph, ph / 2, lerp565(tc, UI_INK, light ? 3 : 2, 5));
+  gfx->setTextColor(UI_WHITE);
+  btlTextAt(x + 20, py + 3, 2, tn);
+  // "PWR 80" where it fits beside the pill, the bare number where it does not
+  char pwr[16];
+  if (m.cat == MC_STATUS) snprintf(pwr, sizeof(pwr), "%s", T(S_MOVE_STATUS));
+  else snprintf(pwr, sizeof(pwr), T(S_MOVE_PWR), m.power);
+  const int room = w - 12 - pw - 10 - 14;
+  if (uiTextW(2, pwr) > room) {
+    if (m.cat == MC_STATUS) snprintf(pwr, sizeof(pwr), "-");
+    else snprintf(pwr, sizeof(pwr), "%u", m.power);
+  }
+  gfx->setTextColor(fg);
+  btlTextAt(x + w - 14 - uiTextW(2, pwr), py + 3, 2, pwr);
+  // how it lands on the creature in front of you: x2 / x4 / x0
+  if (m.cat == MC_STATUS) return;
+  const uint16_t eff = battleEffVs(m.type, btlFoe);
+  const char *tag = eff >= 400 ? "x4" : eff >= 200 ? "x2" : eff == 0 ? "x0" : nullptr;
+  if (!tag) return;
+  const int bw = 44, bh = 26, bx = x + w - bw - 8, by = y - 10;
+  gfx->fillRoundRect(bx - 2, by - 2, bw + 4, bh + 4, (bh + 4) / 2, UI_INK);
+  gfx->fillRoundRect(bx, by, bw, bh, bh / 2, eff ? C565(255, 216, 77) : UI_TRACK);
+  gfx->setTextColor(UI_INK);
+  btlTextAt(bx + (bw - uiTextW(2, tag)) / 2, by + 5, 2, tag);
+}
+
 void renderBattle() {
   btlPlayTick();   // ANDROID FORK: the turn on the phone moves on by the clock
   if (btlWinUntil) { renderWin(); return; }
@@ -13899,8 +14036,7 @@ void renderBattle() {
                  (btlLinkHost ? (btlMyAct && !lan.hasPeerAct())
                               : (lan.state == LINK_WAITING));
   if (lanWait && !btlMsgCount) {
-    gfx->fillRoundRect(BTL_GRID_X, BTL_GRID_Y, BTL_GRID_W, BTL_GRID_H, 12, UI_WHITE);
-    gfx->drawRoundRect(BTL_GRID_X, BTL_GRID_Y, BTL_GRID_W, BTL_GRID_H, 12, UI_INK);
+    uiBoxDraw(BTL_GRID_X, BTL_GRID_Y, BTL_GRID_W, BTL_GRID_H, 12, UI_WHITE);
     gfx->setTextColor(UI_INK_SOFT);
     gfx->setTextSize(2);
     const char *w = T(S_LAN_WAITFOE);
@@ -13909,8 +14045,7 @@ void renderBattle() {
   } else if (btlMsgCount && btlPlayOn()) {   // ANDROID FORK: the whole event, large
     btlPhoneCaption();
   } else if (btlMsgCount) {            // narration takes over the menu area
-    gfx->fillRoundRect(BTL_GRID_X, BTL_GRID_Y, BTL_GRID_W, BTL_GRID_H, 12, UI_WHITE);
-    gfx->drawRoundRect(BTL_GRID_X, BTL_GRID_Y, BTL_GRID_W, BTL_GRID_H, 12, UI_INK);
+    uiBoxDraw(BTL_GRID_X, BTL_GRID_Y, BTL_GRID_W, BTL_GRID_H, 12, UI_WHITE);
     gfx->setTextColor(UI_INK);
     gfx->setTextSize(2);
     char lines[3][25] = {{0}};
@@ -13953,8 +14088,7 @@ void renderBattle() {
       // The bag is dead in a link fight: an item the peer was never told about
       // would desync the two devices, and the host is authoritative.
       bool live = !(i == 1 && btlLink);
-      gfx->fillRoundRect(x, y, BTL_CELL_W, BTL_CELL_H, 10, live ? UI_BG_DAY : UI_TRACK);
-      gfx->drawRoundRect(x, y, BTL_CELL_W, BTL_CELL_H, 10, live ? UI_INK : 0x8410);
+      btlCellBg(x, y, live);
       gfx->setTextColor(live ? UI_INK : 0x8410);
       gfx->setTextSize(ts);
       gfx->setCursor(x + (BTL_CELL_W - (int)strlen(opt[i]) * 6 * ts) / 2,
@@ -13977,8 +14111,7 @@ void renderBattle() {
       if (cell >= 4) break;
       int x = BTL_CELL_X(cell), y = BTL_CELL_Y(cell);
       bool live = !itemIsBall(k) || btlWild;   // a ball needs a wild target
-      gfx->fillRoundRect(x, y, BTL_CELL_W, BTL_CELL_H, 10, live ? UI_BG_DAY : UI_TRACK);
-      gfx->drawRoundRect(x, y, BTL_CELL_W, BTL_CELL_H, 10, live ? UI_INK : 0x8410);
+      btlCellBg(x, y, live);
       y += BTL_CELL_PAD_Y;
       gfx->setTextColor(live ? UI_INK : 0x8410);
       gfx->setTextSize(strlen(itemEntry(k).name) <= 11 ? 2 : 1);
@@ -14004,8 +14137,7 @@ void renderBattle() {
       int x = BTL_CELL_X(i), y = BTL_CELL_Y(i);
       const Combatant &m = (i == btlSquadAt) ? btlYou : btlSquad[i];
       bool usable = (i != btlSquadAt) && !m.fainted();
-      gfx->fillRoundRect(x, y, BTL_CELL_W, BTL_CELL_H, 10, usable ? UI_BG_DAY : UI_TRACK);
-      gfx->drawRoundRect(x, y, BTL_CELL_W, BTL_CELL_H, 10, usable ? UI_INK : 0x8410);
+      btlCellBg(x, y, usable);
       y += BTL_CELL_PAD_Y;
       gfx->setTextColor(usable ? UI_INK : 0x8410);
       gfx->setTextSize(strlen(m.name) <= 11 ? 2 : 1);
@@ -14022,8 +14154,8 @@ void renderBattle() {
     for (int i = 0; i < MOVE_SLOTS; i++) {
       int x = BTL_CELL_X(i), y = BTL_CELL_Y(i);
       uint8_t mv = btlYou.moves[i];
-      gfx->fillRoundRect(x, y, BTL_CELL_W, BTL_CELL_H, 10, mv ? UI_BG_DAY : UI_TRACK);
-      gfx->drawRoundRect(x, y, BTL_CELL_W, BTL_CELL_H, 10, UI_INK);
+      if (btlChunky()) { btlPhoneMoveCell(x, y, mv); continue; }   // ANDROID FORK
+      uiBoxDraw(x, y, BTL_CELL_W, BTL_CELL_H, 10, mv ? UI_BG_DAY : UI_TRACK);
       if (!mv) continue;
       y += BTL_CELL_PAD_Y;
       const char *name = moveName(mv);
@@ -14124,8 +14256,11 @@ void uiBtlBackRect(int *x, int *y, int *w, int *h) { btlBackRectNow(x, y, w, h);
 static void drawBtlBack() {
   int bx, by, bw, bh;
   btlBackRectNow(&bx, &by, &bw, &bh);
-  gfx->fillRoundRect(bx, by, bw, bh, 11, UI_TRACK);
-  gfx->drawRoundRect(bx, by, bw, bh, 11, UI_INK);
+  if (btlChunky()) {
+    uiChunkyBox(bx, by, bw, bh - UI_CHUNK_SHADOW, 14, UI_TRACK, false);   // ANDROID FORK
+  } else {
+    uiBoxDraw(bx, by, bw, bh, 11, UI_TRACK);
+  }
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(2);
   // A button says what it does; "tap: back" is the board's hint for a strip.
@@ -14136,8 +14271,7 @@ static void drawBtlBack() {
   if (btlFormShown()) {
     int fx, fy, fw, fh;
     uiBtlFormRect(&fx, &fy, &fw, &fh);
-    gfx->fillRoundRect(fx, fy, fw, fh, 11, btlFormArmed ? UI_BAR_BAD : UI_BG_DAY);
-    gfx->drawRoundRect(fx, fy, fw, fh, 11, UI_INK);
+    uiBoxDraw(fx, fy, fw, fh, 11, btlFormArmed ? UI_BAR_BAD : UI_BG_DAY);
     gfx->setTextColor(btlFormArmed ? UI_WHITE : UI_INK);
     const char *lab = forkForm(btlYou.canForm)->label;
     int ts = 2;
@@ -14572,8 +14706,7 @@ static void renderPlayerMedals() {
   for (int i = 0; i < MED_COUNT; i++) {
     int x = 46 + (i % 2) * 190, y = 96 + (i / 2) * 58;
     bool g = pet.hasMedal(1 << i);
-    gfx->fillRoundRect(x, y, 180, 48, 10, g ? UI_BAR_OK : UI_TRACK);
-    gfx->drawRoundRect(x, y, 180, 48, 10, UI_INK);
+    uiBoxDraw(x, y, 180, 48, 10, g ? UI_BAR_OK : UI_TRACK);
     gfx->setTextColor(g ? UI_BG_DAY : UI_INK);
     gfx->setTextSize(2);
     gfx->setCursor(x + (180 - (int)strlen(medalLabel(i)) * 12) / 2, y + 6);
@@ -14666,8 +14799,7 @@ static void renderPlayerGoals() {
     const int half = uiSafeHalfWidthFor(ry, ry + GOAL_ROW_H) - 18;
     const int rx = CX - half;
     const bool met = GOALS[i].met();
-    gfx->fillRoundRect(rx, ry, half * 2, GOAL_ROW_H, 10, met ? UI_BAR_OK : UI_TRACK);
-    gfx->drawRoundRect(rx, ry, half * 2, GOAL_ROW_H, 10, UI_INK);
+    uiBoxDraw(rx, ry, half * 2, GOAL_ROW_H, 10, met ? UI_BAR_OK : UI_TRACK);
     // A tick or an empty box, so the state does not rest on colour alone -- the
     // filled green and the grey track are close in luminance and this screen has
     // to read for somebody who cannot tell them apart.
@@ -14740,8 +14872,7 @@ static void renderForkSteps() {
     const char *l = FT(status == FORK_STEPS_OFF ? FS_STEPS_OFF : FS_STEPS_NONE);
     if (status == FORK_STEPS_OFF) {
       const int half = uiSafeHalfWidthFor(STEPS_ASK_Y, STEPS_ASK_Y + STEPS_ASK_H) - 18;
-      gfx->fillRoundRect(CX - half, STEPS_ASK_Y, half * 2, STEPS_ASK_H, 12, UI_BAR_WARN);
-      gfx->drawRoundRect(CX - half, STEPS_ASK_Y, half * 2, STEPS_ASK_H, 12, UI_INK);
+      uiBoxDraw(CX - half, STEPS_ASK_Y, half * 2, STEPS_ASK_H, 12, UI_BAR_WARN);
     }
     gfx->setTextSize(2);
     gfx->setTextColor(status == FORK_STEPS_OFF ? UI_INK : UI_INK_SOFT);
@@ -14756,8 +14887,7 @@ static void renderForkSteps() {
     const int ry = 140 + i * 44, rh = 38;
     const int half = uiSafeHalfWidthFor(ry, ry + rh) - 18;
     const bool met = isToday && ((st.stepMiles >> i) & 1);
-    gfx->fillRoundRect(CX - half, ry, half * 2, rh, 10, met ? UI_BAR_OK : UI_TRACK);
-    gfx->drawRoundRect(CX - half, ry, half * 2, rh, 10, UI_INK);
+    uiBoxDraw(CX - half, ry, half * 2, rh, 10, met ? UI_BAR_OK : UI_TRACK);
     const int bx = CX - half + 14, by = ry + rh / 2;
     if (met) {
       gfx->fillCircle(bx + 8, by, 9, UI_BG_DAY);
@@ -14821,8 +14951,7 @@ static void renderForkAlbum(uint8_t page) {
     const int ry = ALBUM_ROW_Y0 + r * (ALBUM_ROW_H + ALBUM_ROW_GAP);
     const int half = uiSafeHalfWidthFor(ry, ry + ALBUM_ROW_H) - 14;
     const int x0 = CX - half;
-    gfx->fillRoundRect(x0, ry, half * 2, ALBUM_ROW_H, 14, UI_WHITE);
-    gfx->drawRoundRect(x0, ry, half * 2, ALBUM_ROW_H, 14, UI_INK);
+    uiBoxDraw(x0, ry, half * 2, ALBUM_ROW_H, 14, UI_WHITE);
     const uint8_t *th = creatureThumb(e.dex, e.key);
     if (th) drawThumb(th, x0 + 6, ry + (ALBUM_ROW_H - ALBUM_THUMB_BOX) / 2, 2, false);
     else {
@@ -15288,8 +15417,7 @@ void pickDefault(uint8_t cap) {
 // left, level and typing beside it at a size that can be read.
 static void drawPickCellTall(int x, int y, int w, int h, bool on, int16_t dex, uint32_t key,
                              uint16_t lvl, const char *nm, bool shiny) {
-  gfx->fillRoundRect(x, y, w, h, 14, on ? UI_BG_DAY : UI_TRACK);
-  gfx->drawRoundRect(x, y, w, h, 14, on ? UI_INK : 0x8410);
+  uiBoxDrawL(x, y, w, h, 14, on ? UI_BG_DAY : UI_TRACK, on ? UI_INK : 0x8410);
   const uint8_t *th = creatureThumb(dex, key);
   const int body = y + 34;                 // under the name
   // The text column is as wide as the longest type name (8 characters at
@@ -15339,8 +15467,7 @@ static void drawPickCell(uint8_t n, int x, int y, uint8_t capLvl, int w = 0, int
   }
   if (capLvl && lvl > capLvl) lvl = capLvl;   // show the level it will FIGHT at
   if (w) { drawPickCellTall(x, y, w, h, on, dex, key, lvl, nm, shiny); return; }
-  gfx->fillRoundRect(x, y, PICK_CELL_W, PICK_CELL_H, 10, on ? UI_BG_DAY : UI_TRACK);
-  gfx->drawRoundRect(x, y, PICK_CELL_W, PICK_CELL_H, 10, on ? UI_INK : 0x8410);
+  uiBoxDrawL(x, y, PICK_CELL_W, PICK_CELL_H, 10, on ? UI_BG_DAY : UI_TRACK, on ? UI_INK : 0x8410);
   const uint8_t *th = creatureThumb(dex, key);
   if (th) drawThumb(th, x - 12, y - 6, 2, !on);
   gfx->setTextColor(on ? UI_INK : 0x8410);
@@ -15418,8 +15545,7 @@ void renderPick() {
   const int bs = tall ? 3 : 2;   // button label size
   int bx, by, bw, bh;
   uiPickButtonRect(false, &bx, &by, &bw, &bh);
-  gfx->fillRoundRect(bx, by, bw, bh, 12, UI_TRACK);
-  gfx->drawRoundRect(bx, by, bw, bh, 12, UI_INK);
+  uiBoxDraw(bx, by, bw, bh, 12, UI_TRACK);
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(bs);
   const char *bk = gPanelRound ? T(S_BACK) : T(S_BACK_BTN);   // a button says what it does
@@ -15427,8 +15553,7 @@ void renderPick() {
                  tall ? by + (bh - 8 * bs) / 2 : by + 14);
   gfx->print(bk);
   uiPickButtonRect(true, &bx, &by, &bw, &bh);
-  gfx->fillRoundRect(bx, by, bw, bh, 12, ok ? UI_BAR_OK : UI_TRACK);
-  gfx->drawRoundRect(bx, by, bw, bh, 12, UI_INK);
+  uiBoxDraw(bx, by, bw, bh, 12, ok ? UI_BAR_OK : UI_TRACK);
   gfx->setTextColor(ok ? UI_BG_DAY : 0x8410);
   gfx->setTextSize(bs);
   gfx->setCursor(bx + (bw - (int)strlen(T(S_FIGHT)) * 6 * bs) / 2,
@@ -15610,8 +15735,7 @@ static void lanNetDraw(const LanLayout &L) {
   for (uint8_t i = 0; i < n; i++) {
     int x, y, w, h;
     if (!uiLanHostRect(i, &x, &y, &w, &h)) break;
-    gfx->fillRoundRect(x, y, w, h, 12, UI_BG_DAY);
-    gfx->drawRoundRect(x, y, w, h, 12, UI_INK);
+    uiBoxDraw(x, y, w, h, 12, UI_BG_DAY);
     gfx->setTextColor(UI_INK);
     lanLabel(L, hs[i].name[0] ? hs[i].name : hs[i].addr, x, y, w, h);
   }
@@ -15621,8 +15745,7 @@ static void lanNetDraw(const LanLayout &L) {
   }
   int ax, ay, aw, ah;
   uiLanActionRect(&ax, &ay, &aw, &ah);
-  gfx->fillRoundRect(ax, ay, aw, ah, 12, UI_BG_DAY);
-  gfx->drawRoundRect(ax, ay, aw, ah, 12, UI_INK);
+  uiBoxDraw(ax, ay, aw, ah, 12, UI_BG_DAY);
   gfx->setTextColor(UI_INK);
   lanLabel(L, FT(FS_NET_TYPE), ax, ay, aw, ah);
 }
@@ -15684,8 +15807,7 @@ void renderLan() {
     for (int i = 0; i < 2; i++) {
       int bx, by, bw, bh;
       uiLanButtonRect(i, &bx, &by, &bw, &bh);
-      gfx->fillRoundRect(bx, by, bw, bh, 12, UI_BG_DAY);
-      gfx->drawRoundRect(bx, by, bw, bh, 12, UI_INK);
+      uiBoxDraw(bx, by, bw, bh, 12, UI_BG_DAY);
       gfx->setTextColor(UI_INK);
       lanLabel(L, lab[i], bx, by, bw, bh);
     }
@@ -15697,8 +15819,7 @@ void renderLan() {
     lanLine(L, l, L.vsY, 2);
     int ax, ay, aw, ah;
     uiLanActionRect(&ax, &ay, &aw, &ah);
-    gfx->fillRoundRect(ax, ay, aw, ah, 12, UI_BAR_OK);
-    gfx->drawRoundRect(ax, ay, aw, ah, 12, UI_INK);
+    uiBoxDraw(ax, ay, aw, ah, 12, UI_BAR_OK);
     gfx->setTextColor(UI_BG_DAY);
     if (L.tall) lanLabel(L, T(S_FIGHT), ax, ay, aw, ah);
     else {   // the board's FIGHT keeps the size its READY lines left set
@@ -15712,8 +15833,7 @@ void renderLan() {
     if (lan.peerName[0]) lanLine(L, lan.peerName, L.doneY, L.peerS);
     int ax, ay, aw, ah;
     uiLanActionRect(&ax, &ay, &aw, &ah);
-    gfx->fillRoundRect(ax, ay, aw, ah, 12, UI_BG_DAY);
-    gfx->drawRoundRect(ax, ay, aw, ah, 12, UI_INK);
+    uiBoxDraw(ax, ay, aw, ah, 12, UI_BG_DAY);
     gfx->setTextColor(UI_INK);
     lanLabel(L, T(S_LAN_REMATCH), ax, ay, aw, ah);
   }
@@ -15829,8 +15949,7 @@ void renderGyms() {
   if (dw < 120) dw = 120;
   if (tall && dw < 220) dw = 220;
   const int difY = tall ? TL.difY : GYMDIF_Y, difH = tall ? TL.difH : GYMDIF_H;
-  gfx->fillRoundRect(CX - dw / 2, difY, dw, difH, 12,
-                     gymHard ? UI_BAR_BAD : UI_TRACK);
+  uiPillDraw(CX - dw / 2, difY, dw, difH, 12, gymHard ? UI_BAR_BAD : UI_TRACK);
   gfx->setTextColor(gymHard ? UI_BG_DAY : UI_INK);
   gfx->setTextSize(2);
   gfx->setCursor(CX - (int)strlen(dif) * 6, difY + (difH - 16) / 2);
@@ -15845,8 +15964,7 @@ void renderGyms() {
     gymRowRect(i, &rx, &y, &rw, &rh);
     bool done = pet.hasBadge(gymRegion, idx, gymHard);
     bool open_ = gymUnlocked(idx, gymHard);
-    gfx->fillRoundRect(rx, y, rw, rh, 10, done ? UI_TRACK : UI_BG_DAY);
-    gfx->drawRoundRect(rx, y, rw, rh, 10, open_ ? UI_INK : UI_TRACK);
+    uiBoxDrawL(rx, y, rw, rh, 10, done ? UI_TRACK : UI_BG_DAY, open_ ? UI_INK : UI_TRACK);
     // the level of the strongest creature: the honest measure of the wall
     uint8_t top = 0;
     for (int k = 0; k < t.count; k++)
@@ -15878,8 +15996,7 @@ void renderGyms() {
   }
   int lx, ly, lw, lh;
   gymLanRect(&lx, &ly, &lw, &lh);
-  gfx->fillRoundRect(lx, ly, lw, lh, 11, UI_BG_DAY);
-  gfx->drawRoundRect(lx, ly, lw, lh, 11, UI_INK);
+  uiBoxDraw(lx, ly, lw, lh, 11, UI_BG_DAY);
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(2);
   gfx->setCursor(lx + (lw - (int)strlen(T(S_LAN)) * 12) / 2, ly + (lh - 16) / 2);
@@ -15910,8 +16027,7 @@ void renderGyms() {
 static void drawEggRegion() {
   char l[24];
   snprintf(l, sizeof(l), "%s >", pet.regionName());
-  gfx->fillRoundRect(EGGREG_X, EGGREG_Y, EGGREG_W, EGGREG_H, 10, UI_WHITE);
-  gfx->drawRoundRect(EGGREG_X, EGGREG_Y, EGGREG_W, EGGREG_H, 10, UI_INK);
+  uiBoxDraw(EGGREG_X, EGGREG_Y, EGGREG_W, EGGREG_H, 10, UI_WHITE);
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(2);
   gfx->setCursor(EGGREG_X + (EGGREG_W - (int)strlen(l) * 12) / 2, EGGREG_Y + 9);
@@ -16121,8 +16237,7 @@ static void renderRegionPick(uint8_t mode) {
     // It fails in the safe direction: gRegionArt defaults to ALL SET, so a board
     // with no card at all keeps every ladder exactly as before.
     bool open = regionAvailable(i);
-    gfx->fillRoundRect(rx, y, rw, rh, 12, open ? UI_WHITE : UI_BG_DAY);
-    gfx->drawRoundRect(rx, y, rw, rh, 12, open ? UI_INK : UI_TRACK);
+    uiBoxDrawL(rx, y, rw, rh, 12, open ? UI_WHITE : UI_BG_DAY, open ? UI_INK : UI_TRACK);
     const char *nm = forGyms ? TRAINER_SETS[i].region : REGIONS[i].name;
     gfx->setTextColor(open ? UI_INK : UI_TRACK);
     gfx->setTextSize(3);
@@ -16160,8 +16275,7 @@ static void renderRegionPick(uint8_t mode) {
   }
   if (mode == RPICK_FOR_START) {          // the random starter from any region
     const char *rl = T(S_STARTER_RANDOM);
-    gfx->fillRoundRect(LANBTN_X, LANBTN_Y, LANBTN_W, LANBTN_H, 11, UI_WHITE);
-    gfx->drawRoundRect(LANBTN_X, LANBTN_Y, LANBTN_W, LANBTN_H, 11, UI_INK);
+    uiBoxDraw(LANBTN_X, LANBTN_Y, LANBTN_W, LANBTN_H, 11, UI_WHITE);
     gfx->setTextColor(UI_INK);
     gfx->setTextSize(2);
     gfx->setCursor(CX - (int)strlen(rl) * 6, LANBTN_Y + 14);
@@ -16170,8 +16284,7 @@ static void renderRegionPick(uint8_t mode) {
   if (forGyms) {
     int lx, ly, lw, lh;
     rpickLanRect(&lx, &ly, &lw, &lh);
-    gfx->fillRoundRect(lx, ly, lw, lh, 11, UI_BG_DAY);
-    gfx->drawRoundRect(lx, ly, lw, lh, 11, UI_INK);
+    uiBoxDraw(lx, ly, lw, lh, 11, UI_BG_DAY);
     gfx->setTextColor(UI_INK);
     gfx->setTextSize(2);
     gfx->setCursor(CX - strlen(T(S_LAN)) * 6, ly + (lh - 16) / 2);
@@ -16263,8 +16376,7 @@ static void renderLearnTall() {
     drawMoveRowAt(rx, ry, rw, rh, pet.moves[i], false, pet.speciesId, true);
   }
   uiLearnSkipRect(&rx, &ry, &rw, &rh);
-  gfx->fillRoundRect(rx, ry, rw, rh, 12, UI_TRACK);
-  gfx->drawRoundRect(rx, ry, rw, rh, 12, UI_INK);
+  uiBoxDraw(rx, ry, rw, rh, 12, UI_TRACK);
   const int ss = (int)strlen(T(S_LEARN_SKIP)) * 18 <= rw - 24 ? 3 : 2;
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(ss);
@@ -16293,8 +16405,7 @@ void renderLearn() {
 
   for (int i = 0; i < MOVE_SLOTS; i++) drawMoveRow(LEARN_ROW_Y(i), pet.moves[i], false, pet.speciesId);
 
-  gfx->fillRoundRect(70, LEARN_SKIP_Y, 326, 44, 12, UI_TRACK);
-  gfx->drawRoundRect(70, LEARN_SKIP_Y, 326, 44, 12, UI_INK);
+  uiBoxDraw(70, LEARN_SKIP_Y, 326, 44, 12, UI_TRACK);
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(2);
   gfx->setCursor(CX - strlen(T(S_LEARN_SKIP)) * 6, LEARN_SKIP_Y + 14);
@@ -16472,8 +16583,7 @@ static void cardEvoCond(const ForkEvo &e, char *out, size_t n) {
 // One form in a box: thumbnail on the left, name and condition on the right.
 // `big` is the list of up to three (thumbnail at 2x); otherwise Eevee's grid.
 static void drawEvoForm(const ForkEvo &e, int x, int y, int w, int h, bool big) {
-  gfx->fillRoundRect(x, y, w, h, 12, e.picked ? UI_WHITE : UI_TRACK);
-  gfx->drawRoundRect(x, y, w, h, 12, e.picked ? UI_BAR_OK : UI_INK_SOFT);
+  uiBoxDrawL(x, y, w, h, 12, e.picked ? UI_WHITE : UI_TRACK, e.picked ? UI_BAR_OK : UI_INK_SOFT);
   if (e.picked) gfx->drawRoundRect(x + 1, y + 1, w - 2, h - 2, 11, UI_BAR_OK);
   const bool known = pet.isRegistered(e.to);
   const int ts = big ? 2 : 1, tbox = big ? 80 : 44;
@@ -17108,10 +17218,8 @@ static void menuGear(int cx, int cy, uint16_t c) {
 static void menuBagIcon(int cx, int cy) {
   const uint16_t body = C565(0xc0, 0x7a, 0x3c), flap = C565(0x8e, 0x52, 0x22);
   gfx->drawRoundRect(cx - 8, cy - 20, 16, 12, 5, UI_INK);   // the handle
-  gfx->fillRoundRect(cx - 17, cy - 12, 34, 30, 7, body);
-  gfx->drawRoundRect(cx - 17, cy - 12, 34, 30, 7, UI_INK);
-  gfx->fillRoundRect(cx - 17, cy - 12, 34, 13, 6, flap);
-  gfx->drawRoundRect(cx - 17, cy - 12, 34, 13, 6, UI_INK);
+  uiBoxDraw(cx - 17, cy - 12, 34, 30, 7, body);
+  uiBoxDraw(cx - 17, cy - 12, 34, 13, 6, flap);
   gfx->fillRect(cx - 4, cy - 2, 8, 7, UI_BAR_WARN);
   gfx->drawRect(cx - 4, cy - 2, 8, 7, UI_INK);
 }
@@ -17200,8 +17308,7 @@ void drawMenuShade(int dy, int dim) {
     uiMenuRowRect(i, &x, &y, &w, &h);
     y += dy;
     if (y + h < 0) continue;
-    gfx->fillRoundRect(x, y, w, h, 16, UI_WHITE);
-    gfx->drawRoundRect(x, y, w, h, 16, UI_INK);
+    uiBoxDraw(x, y, w, h, 16, UI_WHITE);
     menuTileIcon(i, x + w / 2, y + 32);
     const char *lbl = i == MENU_STATS ? T(S_STATS) : i == MENU_BAG ? T(S_BAG)
                     : i == MENU_DEX ? T(S_TAB_DEX) : i == MENU_JUKE ? T(S_JUKEBOX) : T(S_SETTINGS);
@@ -17215,16 +17322,14 @@ void drawMenuShade(int dy, int dim) {
     uiMenuRowRect(MENU_RETIRE, &x, &y, &w, &h);
     y += dy;
     const bool dead = !pet.canRetireNow();
-    gfx->fillRoundRect(x, y, w, h, 16, dead ? UI_TRACK : UI_WHITE);
-    gfx->drawRoundRect(x, y, w, h, 16, UI_INK);
+    uiBoxDraw(x, y, w, h, 16, dead ? UI_TRACK : UI_WHITE);
     menuCentred(T(S_RETIRE), x + w / 2, y + h / 2 - 12, 3, w - 24, dead ? UI_INK_SOFT : UI_INK);
   }
   if (uiMenuRowCount() > MENU_HELP) {   // ANDROID FORK: HELP, beside it (fork.h section 18)
     int x, y, w, h;
     uiMenuRowRect(MENU_HELP, &x, &y, &w, &h);
     y += dy;
-    gfx->fillRoundRect(x, y, w, h, 16, UI_WHITE);
-    gfx->drawRoundRect(x, y, w, h, 16, UI_INK);
+    uiBoxDraw(x, y, w, h, 16, UI_WHITE);
     gfx->fillCircle(x + w / 2, y + 32, 20, UI_BAR_OK);   // a tile like the others: its icon,
     menuCentred("?", x + w / 2, y + 32 - 12, 3, w, UI_WHITE);   // then its name
     menuCentred(FT(FS_HELP), x + w / 2, y + 62, 3, w - 16, UI_INK);
@@ -17241,17 +17346,14 @@ void drawMenu() {
     gfx->drawFastHLine(0, y, 466, gNight ? 0x0000 : 0x2104);
 
   const MenuLayout L = menuLayout();
-  gfx->fillRoundRect(L.x, L.y, L.w, L.h, 18, UI_WHITE);
-  gfx->drawRoundRect(L.x, L.y, L.w, L.h, 18, UI_INK);
+  uiBoxDraw(L.x, L.y, L.w, L.h, 18, UI_WHITE);
 
   for (int i = 0; i < MENU_ROWS; i++) {
     int y = L.row0 + i * L.pitch;
     bool close = (i == MENU_CLOSE);
     bool dead = (i == MENU_RETIRE && !pet.canRetireNow());   // an egg or a companion
     bool retire = (i == MENU_RETIRE && !dead);
-    gfx->fillRoundRect(L.rowX, y, L.rowW, L.rowH, 12,
-                       retire ? UI_BAR_BAD : close || dead ? UI_TRACK : UI_BG_DAY);
-    gfx->drawRoundRect(L.rowX, y, L.rowW, L.rowH, 12, UI_INK);
+    uiBoxDraw(L.rowX, y, L.rowW, L.rowH, 12, retire ? UI_BAR_BAD : close || dead ? UI_TRACK : UI_BG_DAY);
     char lbl[28];
     menuRowLabel(i, lbl, sizeof(lbl));
     // a label wider than the row drops back a size rather than overrunning it
@@ -17477,9 +17579,7 @@ void renderJukebox() {
     jukeRowRect(i, &rx, &ry, &rw, &rh);
     bool open_ = pet.tuneUnlocked(t);
     bool playing = (on == t);
-    gfx->fillRoundRect(rx, ry, rw, rh, 12,
-                       playing ? UI_BAR_OK : open_ ? UI_WHITE : UI_TRACK);
-    gfx->drawRoundRect(rx, ry, rw, rh, 12, UI_INK);
+    uiBoxDraw(rx, ry, rw, rh, 12, playing ? UI_BAR_OK : open_ ? UI_WHITE : UI_TRACK);
     if (open_) {
       uint16_t ink = playing ? UI_WHITE : UI_INK;
       jukeIcon(rx + 24, ry + rh / 2, playing, ink);
@@ -17505,8 +17605,7 @@ void renderJukebox() {
     int nx, ny, nw, nh;
     jukeNavRect(which, &nx, &ny, &nw, &nh);
     const bool live = (which == 0) || (which < 0 ? jukePage > 0 : jukePage + 1 < JUKE_PAGES);
-    gfx->fillRoundRect(nx, ny, nw, nh, 10, live ? UI_WHITE : UI_TRACK);
-    gfx->drawRoundRect(nx, ny, nw, nh, 10, UI_INK);
+    uiBoxDraw(nx, ny, nw, nh, 10, live ? UI_WHITE : UI_TRACK);
     gfx->setTextColor(live ? UI_INK : 0x8410);
     if (which == 0) {
       const char *bl = T(S_CLOSE);
@@ -17719,8 +17818,7 @@ static void drawForkBagRow(uint8_t row, int rx, int y, int rw, int rh, bool tall
   const bool med = row == 0;
   const bool usable = med ? forkData.st.medicine > 0 && forkSick(pet)
                           : forkData.st.coins >= FORK_MED_PRICE;
-  gfx->fillRoundRect(rx, y, rw, rh, 10, usable ? UI_WHITE : UI_TRACK);
-  gfx->drawRoundRect(rx, y, rw, rh, 10, UI_INK);
+  uiBoxDraw(rx, y, rw, rh, 10, usable ? UI_WHITE : UI_TRACK);
   gfx->setTextColor(usable ? UI_INK : 0x8410);
   const int ts = tall ? 3 : 2;
   gfx->setTextSize(ts);
@@ -17794,8 +17892,7 @@ void renderBag() {
     if (idx < nFork) { drawForkBagRow(idx, rx, y, rw, rh, tall); continue; }
     ItemKey k = bag.keyAt(idx - nFork);
     bool usable = itemUsableInField(k);
-    gfx->fillRoundRect(rx, y, rw, rh, 10, usable ? UI_WHITE : UI_TRACK);
-    gfx->drawRoundRect(rx, y, rw, rh, 10, UI_INK);
+    uiBoxDraw(rx, y, rw, rh, 10, usable ? UI_WHITE : UI_TRACK);
     gfx->setTextColor(usable ? UI_INK : 0x8410);
     const int ts = tall ? 3 : 2;   // 12 characters at size 3 fit the list width
     gfx->setTextSize(ts);
@@ -17818,8 +17915,7 @@ void renderBag() {
     gfx->print(pg);
   }
   if (bagMsgUntil && deadlinePending(bagMsgUntil)) {
-    gfx->fillRoundRect(66, midY - 26, 334, 52, 12, UI_WHITE);
-    gfx->drawRoundRect(66, midY - 26, 334, 52, 12, UI_INK);
+    uiBoxDraw(66, midY - 26, 334, 52, 12, UI_WHITE);
     gfx->setTextColor(UI_INK);
     gfx->setTextSize(2);
     gfx->setCursor(CX - (int)strlen(bagMsg) * 6, midY - 8);
@@ -17990,8 +18086,7 @@ void renderTrain() {
     gfx->drawFastHLine(0, y, 466, gNight ? 0x0000 : 0x2104);
 
   const TrainLayout L = trainLayout();
-  gfx->fillRoundRect(L.x, L.y, L.w, L.h, 18, UI_WHITE);
-  gfx->drawRoundRect(L.x, L.y, L.w, L.h, 18, UI_INK);
+  uiBoxDraw(L.x, L.y, L.w, L.h, 18, UI_WHITE);
 
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(L.titleSize);
@@ -18005,8 +18100,7 @@ void renderTrain() {
 
   for (int i = 0; i < TRAIN_ROWS; i++) {
     int y = L.row0 + i * L.pitch;
-    gfx->fillRoundRect(L.rowX, y, L.rowW, L.rowH, 12, UI_BG_DAY);
-    gfx->drawRoundRect(L.rowX, y, L.rowW, L.rowH, 12, UI_INK);
+    uiBoxDraw(L.rowX, y, L.rowW, L.rowH, 12, UI_BG_DAY);
     gfx->setTextColor(UI_INK);
     gfx->setTextSize(ts);
     gfx->setCursor(L.rowX + 14, y + L.labelDy);
@@ -18375,9 +18469,7 @@ void renderParty() {
 
   // exit: an explicit button, always in the same place
   const char *ex = partyPick ? T(S_PARTY_LETGO) : T(S_CLOSE);
-  gfx->fillRoundRect(PARTYCLOSE_X, PARTYCLOSE_Y, PARTYCLOSE_W, PARTYCLOSE_H, 12,
-                     partyPick ? UI_BAR_BAD : UI_TRACK);
-  gfx->drawRoundRect(PARTYCLOSE_X, PARTYCLOSE_Y, PARTYCLOSE_W, PARTYCLOSE_H, 12, UI_INK);
+  uiBoxDraw(PARTYCLOSE_X, PARTYCLOSE_Y, PARTYCLOSE_W, PARTYCLOSE_H, 12, partyPick ? UI_BAR_BAD : UI_TRACK);
   gfx->setTextColor(partyPick ? UI_WHITE : UI_INK);
   gfx->setTextSize(2);
   gfx->setCursor(CX - (int)strlen(ex) * 6, PARTYCLOSE_Y + 14);
@@ -18459,8 +18551,7 @@ void renderKeyboard() {
   gfx->setCursor(CX - strlen(T(S_NAME)) * 3 * L.titleText, L.titleY);
   gfx->print(T(S_NAME));
   // buffer actual
-  gfx->fillRoundRect(L.fieldX, L.fieldY, L.fieldW, L.fieldH, 8, UI_WHITE);
-  gfx->drawRoundRect(L.fieldX, L.fieldY, L.fieldW, L.fieldH, 8, UI_INK);
+  uiBoxDraw(L.fieldX, L.fieldY, L.fieldW, L.fieldH, 8, UI_WHITE);
   gfx->setTextSize(L.fieldText);
   gfx->setCursor(L.fieldX + 12, L.fieldY + (L.fieldH - 8 * L.fieldText) / 2 + 2);
   gfx->print(nameLen ? nameBuf : "_");
@@ -18471,8 +18562,7 @@ void renderKeyboard() {
     uiKbKeyRect(i, &x, &y, &w, &h);
     const int kw = w - L.gap, kh = h - L.gap;
     bool special = (i >= 28);
-    gfx->fillRoundRect(x, y, kw, kh, 6, special ? UI_BAR_WARN : UI_WHITE);
-    gfx->drawRoundRect(x, y, kw, kh, 6, UI_INK);
+    uiBoxDraw(x, y, kw, kh, 6, special ? UI_BAR_WARN : UI_WHITE);
     gfx->setTextColor(UI_INK);
     gfx->setTextSize(L.keyText);
     if (i < 28) {
@@ -18640,8 +18730,7 @@ void drawThumb(const uint8_t *b, int x, int y, int s, bool sil) {
 // One creature's card on the phone's grid. The board's slot is a disc drawn
 // around a centre; this is the same content laid out in a rectangle.
 static void drawPartyCell(int x, int y, int w, int h, const PartyMon &m, bool big) {
-  gfx->fillRoundRect(x, y, w, h, 14, m.empty() ? UI_TRACK : UI_WHITE);
-  gfx->drawRoundRect(x, y, w, h, 14, UI_INK);
+  uiBoxDraw(x, y, w, h, 14, m.empty() ? UI_TRACK : UI_WHITE);
   gfx->drawRoundRect(x + 1, y + 1, w - 2, h - 2, 13, UI_INK);
   const int cx = x + w / 2;
   if (m.empty()) {
@@ -18696,8 +18785,7 @@ static void drawTallPrompt(const char *t, int y) {
 
 // The pill that replaces the ring's hub: a top line and a small second line.
 static void drawTallHub(const PartyTallLayout &L, const char *top, const char *bot, bool armed) {
-  gfx->fillRoundRect(L.hubX, L.hubY, L.hubW, L.hubH, 20, armed ? UI_BAR_WARN : UI_WHITE);
-  gfx->drawRoundRect(L.hubX, L.hubY, L.hubW, L.hubH, 20, UI_INK);
+  uiBoxDraw(L.hubX, L.hubY, L.hubW, L.hubH, 20, armed ? UI_BAR_WARN : UI_WHITE);
   gfx->drawRoundRect(L.hubX + 1, L.hubY + 1, L.hubW - 2, L.hubH - 2, 19, UI_INK);
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(3);
@@ -18794,8 +18882,7 @@ static void drawForkPartyTabs() {
 // Shared by both tabs, so the farm's CLOSE is the party's own button.
 static void drawPartyTallClose(const PartyTallLayout &L) {
   const char *ex = partyPick ? T(S_PARTY_LETGO) : T(S_CLOSE);
-  gfx->fillRoundRect(L.closeX, L.closeY, L.closeW, L.closeH, 16, partyPick ? UI_BAR_BAD : UI_TRACK);
-  gfx->drawRoundRect(L.closeX, L.closeY, L.closeW, L.closeH, 16, UI_INK);
+  uiBoxDraw(L.closeX, L.closeY, L.closeW, L.closeH, 16, partyPick ? UI_BAR_BAD : UI_TRACK);
   gfx->setTextColor(partyPick ? UI_WHITE : UI_INK);
   gfx->setTextSize(strlen(ex) * 18 <= (size_t)L.closeW - 16 ? 3 : 2);
   const int cw = strlen(ex) * 18 <= (size_t)L.closeW - 16 ? 9 : 6;
@@ -18969,8 +19056,7 @@ static void renderPartyTall() {
   }
 
   const char *ex = partyPick ? T(S_PARTY_LETGO) : T(S_CLOSE);
-  gfx->fillRoundRect(L.closeX, L.closeY, L.closeW, L.closeH, 16, partyPick ? UI_BAR_BAD : UI_TRACK);
-  gfx->drawRoundRect(L.closeX, L.closeY, L.closeW, L.closeH, 16, UI_INK);
+  uiBoxDraw(L.closeX, L.closeY, L.closeW, L.closeH, 16, partyPick ? UI_BAR_BAD : UI_TRACK);
   gfx->setTextColor(partyPick ? UI_WHITE : UI_INK);
   gfx->setTextSize(strlen(ex) * 18 <= (size_t)L.closeW - 16 ? 3 : 2);
   const int cw = strlen(ex) * 18 <= (size_t)L.closeW - 16 ? 9 : 6;
@@ -19239,8 +19325,7 @@ void renderGallery() {
     for (uint8_t i = 0; i < GAL_VIEWS; i++) {
       int bx, bw; galleryViewRect(i, &bx, &bw);
       const bool on = galleryFilter == i;
-      gfx->fillRoundRect(bx, vt, bw, vb - vt, tall ? 12 : 6, on ? UI_INK : UI_WHITE);
-      gfx->drawRoundRect(bx, vt, bw, vb - vt, tall ? 12 : 6, UI_INK);
+      uiBoxDraw(bx, vt, bw, vb - vt, tall ? 12 : 6, on ? UI_INK : UI_WHITE);
       const char *l = T(GAL_VIEW_LABEL[i]);
       gfx->setTextColor(on ? UI_WHITE : UI_INK);
       gfx->setTextSize(ts);
@@ -19392,7 +19477,7 @@ void drawHeader(const char *name, uint16_t nameColor, const char *msg) {
   gfx->setTextSize(3);
   gfx->setCursor(CX - strlen(name) * 9, HEADER_NAME_Y);
   gfx->print(name);
-  gfx->setTextColor(inkColor());
+  gfx->setTextColor(gHdrPlate ? UI_INK : inkColor());   // ANDROID FORK: on the phone's plate
   gfx->setTextSize(2);
   gfx->setCursor(CX - strlen(msg) * 6, 90);
   gfx->print(msg);
@@ -19474,8 +19559,7 @@ void uiConfirmRects(int *b1Top, int *b1Bot, int *b2Top, int *b2Bot) {
 void drawConfirmPanel(const char *q, const char *sub1, const char *sub2,
                       uint16_t subCol, const char *o1, uint16_t c1, uint16_t t1,
                       const char *o2, uint16_t c2, uint16_t t2) {
-  gfx->fillRoundRect(CONFIRM_X, CONFIRM_Y, CONFIRM_W, CONFIRM_H, 16, UI_WHITE);
-  gfx->drawRoundRect(CONFIRM_X, CONFIRM_Y, CONFIRM_W, CONFIRM_H, 16, UI_INK);
+  uiBoxDraw(CONFIRM_X, CONFIRM_Y, CONFIRM_W, CONFIRM_H, 16, UI_WHITE);
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(2);
   gfx->setCursor(CX - (int)strlen(q) * 6, 176);
@@ -19632,8 +19716,7 @@ static void drawPhoneDlg(const PhoneDlg &d) {
   const int16_t oy = gGfxOriginY;   // drawn on the canvas, whatever the caller's origin
   uiOrigin(0);
   uiDimRows(0, gPanelH, MENU_DIM);
-  gfx->fillRoundRect(L.x, L.y, L.w, L.h, 24, UI_WHITE);
-  gfx->drawRoundRect(L.x, L.y, L.w, L.h, 24, UI_INK);
+  uiBoxDraw(L.x, L.y, L.w, L.h, 24, UI_WHITE);
   for (int i = 0; i < L.nq; i++) menuCentred(L.q[i], CX, L.qY + i * 32, 3, L.btnW, UI_INK);
   for (int i = 0; i < L.ns; i++)
     menuCentred(L.sub[i], CX, L.subY + i * 24 + (i >= L.ns1 && L.ns1 > 0 ? CHOICE_SUB_GAP : 0), 2, L.btnW, d.subCol);
@@ -19737,8 +19820,7 @@ void drawFarewellButton() {
   uint32_t now = millis();
   int p = (int)(4 * sinf(now * 0.005f));
   int x = FAR_BTN_X - p, y = FAR_BTN_Y - p, w = FAR_BTN_W + 2 * p, h = FAR_BTN_H + 2 * p;
-  gfx->fillRoundRect(x, y, w, h, 16, UI_BAR_WARN);
-  gfx->drawRoundRect(x, y, w, h, 16, UI_INK);
+  uiBoxDraw(x, y, w, h, 16, UI_BAR_WARN);
   char buf[52];
   const char *nm = pet.nick[0] ? pet.nick : DEX_TBL[pet.speciesId].name;
   snprintf(buf, sizeof(buf), T(S_FAREWELL_BTN), nm);
@@ -20977,8 +21059,7 @@ void drawForkSay(int cx, int topY, uint32_t now) {
   int y = topY - h - 22;
   if (y < 8) y = 8;
   const int tx = cx < x + 20 ? x + 20 : cx > x + w - 20 ? x + w - 20 : cx;
-  gfx->fillRoundRect(x, y, w, h, 12, UI_WHITE);
-  gfx->drawRoundRect(x, y, w, h, 12, UI_INK);
+  uiBoxDraw(x, y, w, h, 12, UI_WHITE);
   gfx->fillTriangle(tx - 8, y + h - 1, tx + 8, y + h - 1, tx, y + h + 12, UI_WHITE);
   gfx->drawLine(tx - 8, y + h - 1, tx, y + h + 12, UI_INK);
   gfx->drawLine(tx + 8, y + h - 1, tx, y + h + 12, UI_INK);
@@ -21266,7 +21347,7 @@ void drawButtonPhone(int i, bool off, bool away, int cx, int cy, int half, int i
   }
   const int in = pressed ? 3 : 0, bx = cx - half + in, by = cy - half + in, sz = 2 * (half - in);
   const int ix = cx - 8 * is, iy = cy - 8 * is + in;
-  const uint16_t panelBg = gNight ? UI_BG_NIGHT : UI_BG_DAY;
+  const uint16_t panelBg = gNight ? UI_BG_NIGHT : (forkFeatures() ? UI_WHITE : UI_BG_DAY);
   if (away) {
     gfx->fillRoundRect(bx, by, sz, sz, 16, UI_TRACK);
     gfx->drawRoundRect(bx, by, sz, sz, 16, inkColor());
@@ -21278,11 +21359,44 @@ void drawButtonPhone(int i, bool off, bool away, int cx, int cy, int half, int i
     gfx->setTextSize(2);
     gfx->setCursor(bx + sz - 30, by + 8);
     gfx->print("Zz");
+  } else if (forkFeatures()) {
+    // ANDROID FORK (2026-12 redesign): a raised, tinted tile that drops onto its
+    // shadow when pressed, and a "!" on the one that answers the most urgent need.
+    static const uint16_t TINT[BTN_COUNT] = { C565(255, 236, 222), C565(222, 244, 238),
+                                              C565(224, 235, 252), C565(236, 233, 252) };
+    const int x0 = cx - half, y0 = cy - half, s0 = 2 * half;
+    uiChunkyBox(x0, y0, s0, s0, 20, pressed ? lerp565(TINT[i], UI_INK, 1, 6) : TINT[i], pressed);
+    const int dy = pressed ? UI_CHUNK_SHADOW - 1 : 0;
+    drawMap(buttons[i].icon, 16, cx - 8 * is, cy - 8 * is + dy, is, false);
+    if (uiButtonNudge() == i) {
+      const int nx = x0 + s0 - 6, ny = y0 + 6 + dy;
+      gfx->fillCircle(nx, ny, 15, UI_WHITE);
+      gfx->fillCircle(nx, ny, 12, UI_BAR_BAD);
+      gfx->setTextColor(UI_WHITE);
+      gfx->setTextSize(2);
+      gfx->setCursor(nx - 5, ny - 7);
+      gfx->print("!");
+    }
   } else {
     gfx->fillRoundRect(bx, by, sz, sz, 16, pressed ? UI_TRACK : UI_WHITE);
     gfx->drawRoundRect(bx, by, sz, sz, 16, inkColor());
     drawMap(buttons[i].icon, 16, ix, iy, is, false);
   }
+}
+
+// ANDROID FORK (2026-12 redesign): which home button the "!" sits on -- the one
+// that answers the lowest of the needs a button can fix (food, rest, a bath),
+// once that need is under the level evolution asks for. -1: none. Joy has no
+// button of its own (play and petting raise it), so it never takes the mark.
+#define UI_NUDGE_BELOW 40
+int uiButtonNudge() {
+  if (pet.isEgg() || pet.sleeping || forkAway(pet)) return -1;
+  const int btn[3] = { BTN_FOOD, BTN_LIGHT, BTN_BATH };
+  const uint8_t val[3] = { pet.fullness, pet.energy, pet.hygiene };
+  int best = -1;
+  for (int k = 0; k < 3; k++)
+    if (val[k] < UI_NUDGE_BELOW && (best < 0 || val[k] < val[best])) best = k;
+  return best < 0 ? -1 : btn[best];
 }
 
 // The four care stats as labelled horizontal bars, for the full-height layout:
@@ -21298,6 +21412,19 @@ void drawBarsTall(int top) {
   for (int i = 0; i < 4; i++) {
     int x = margin + (i % 2) * (w + gap);
     int y = top + (i / 2) * (PT_BAR_ROW + PT_BAR_GAP);
+    if (forkFeatures()) {
+      // ANDROID FORK (2026-12 redesign): a colour key, the name, and an
+      // outlined bar under it.
+      gfx->fillRoundRect(x, y + 2, 12, 12, 3, CARE_COL[i]);
+      gfx->setTextColor(val[i] < CARE_LOW ? UI_BAR_BAD : inkColor());
+      gfx->setTextSize(2);
+      const char *lb = T(LBL[i]);
+      const int pad = ((int)strlen(lb) * 12 - UiCanvas::measureUi(UIF_SMALL, (const uint8_t *)lb, strlen(lb))) / 2;
+      gfx->setCursor(x + 20 - pad, y);
+      gfx->print(lb);
+      uiChunkyBar(x, y + PT_BAR_ROW - PT_BAR_H - 4, w, PT_BAR_H + 4, shown[i], CARE_COL[i]);
+      continue;
+    }
     gfx->setTextColor(val[i] < CARE_LOW ? UI_BAR_BAD : inkColor());
     gfx->setTextSize(2);
     gfx->setCursor(x, y);
@@ -22272,8 +22399,7 @@ void renderForkHelp() {
   const int pitch = 46;
   int shown = 0;
   for (uint8_t k = 0; k < FORK_HELP_LINES; k++) shown += forkHelpLine(pg, k)[0] ? 1 : 0;
-  gfx->fillRoundRect(20, sheetY, 466 - 40, shown * pitch + 20, 18, UI_WHITE);
-  gfx->drawRoundRect(20, sheetY, 466 - 40, shown * pitch + 20, 18, UI_INK);
+  uiBoxDraw(20, sheetY, 466 - 40, shown * pitch + 20, 18, UI_WHITE);
   int row = 0;
   for (uint8_t k = 0; k < FORK_HELP_LINES; k++) {
     const char *l = forkHelpLine(pg, k);
@@ -22369,10 +22495,8 @@ void drawForkFrame() {
   }
 
   // The chip: FRAME and its name, a swatch, and what the next one needs.
-  gfx->fillRoundRect(cx, cy, cw, ch, 14, UI_WHITE);
-  gfx->drawRoundRect(cx, cy, cw, ch, 14, UI_INK);
-  gfx->fillRoundRect(cx + 12, cy + ch / 2 - 12, 24, 24, 6, c);
-  gfx->drawRoundRect(cx + 12, cy + ch / 2 - 12, 24, 24, 6, UI_INK);
+  uiBoxDraw(cx, cy, cw, ch, 14, UI_WHITE);
+  uiBoxDraw(cx + 12, cy + ch / 2 - 12, 24, 24, 6, c);
   char b[32];
   snprintf(b, sizeof(b), "%s: %s", FT(FS_FRAME), forkFrameName(f));
   gfx->setTextColor(UI_INK);
