@@ -74,6 +74,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "o desliza hacia arriba", "Se une a tu equipo y llega un huevo nuevo.", "Se va para siempre, y el proximo evoluciona un dia mas tarde.",
     // the five tabs (REDESIGN_PLAN.md step 4)
     "MEDALLAS", "SALVAJE",
+    // the home buttons (REDESIGN_PLAN.md step 5)
+    "COMER", "DORMIR", "ARRIBA", "BANO", "PESAS",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -145,6 +147,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "or swipe up", "It joins your team, and a new egg arrives.", "It leaves for good, and the next one evolves a day later.",
     // the five tabs (REDESIGN_PLAN.md step 4)
     "MEDALS", "WILD",
+    // the home buttons (REDESIGN_PLAN.md step 5)
+    "FEED", "SLEEP", "WAKE", "BATH", "TRAIN",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -216,6 +220,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "ou glisse vers le haut", "Il rejoint ton equipe et un nouvel oeuf arrive.", "Il part pour de bon, et le suivant evolue un jour plus tard.",
     // the five tabs (REDESIGN_PLAN.md step 4)
     "MEDAILLES", "NATURE",
+    // the home buttons (REDESIGN_PLAN.md step 5)
+    "REPAS", "DODO", "REVEIL", "BAIN", "SPORT",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -287,6 +293,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "oder nach oben wischen", "Es kommt in dein Team, und ein neues Ei kommt.", "Es geht fuer immer, und das naechste entwickelt sich einen Tag spaeter.",
     // the five tabs (REDESIGN_PLAN.md step 4)
     "MEDAILLEN", "WILDNIS",
+    // the home buttons (REDESIGN_PLAN.md step 5)
+    "ESSEN", "RUHE", "WACH", "BAD", "SPORT",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -358,6 +366,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "o scorri verso l'alto", "Si unisce alla squadra e arriva un nuovo uovo.", "Se ne va per sempre, e il prossimo evolve un giorno dopo.",
     // the five tabs (REDESIGN_PLAN.md step 4)
     "MEDAGLIE", "NATURA",
+    // the home buttons (REDESIGN_PLAN.md step 5)
+    "CIBO", "NANNA", "DESTA", "BAGNO", "SPORT",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -429,6 +439,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "ou deslize para cima", "Entra na sua equipe e chega um ovo novo.", "Vai embora para sempre, e o proximo evolui um dia depois.",
     // the five tabs (REDESIGN_PLAN.md step 4)
     "MEDALHAS", "SELVAGEM",
+    // the home buttons (REDESIGN_PLAN.md step 5)
+    "COMER", "DORMIR", "DE PE", "BANHO", "TREINO",
   },
   { // NL
     "MEER BAND NODIG",
@@ -500,6 +512,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "of veeg omhoog", "Het komt in je team, en er komt een nieuw ei.", "Het vertrekt voorgoed, en de volgende evolueert een dag later.",
     // the five tabs (REDESIGN_PLAN.md step 4)
     "MEDAILLES", "WILDERNIS",
+    // the home buttons (REDESIGN_PLAN.md step 5)
+    "ETEN", "SLAAP", "WEK", "BAD", "SPORT",
   },
 };
 

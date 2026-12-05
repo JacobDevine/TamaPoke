@@ -10,6 +10,7 @@
 #include "dex.h"
 #include "fork.h"
 #include "fork_adv.h"
+#include "i18n.h"
 #include <string.h>
 
 uint32_t g_seed = 0x5AB5;
@@ -50,6 +51,10 @@ void uiSubTabRect(int k, int *x, int *y, int *w, int *h);
 void uiExploreTabRect(int i, int *x, int *y, int *w, int *h);
 bool uiScrollBandRect(int *top, int *bot);
 void onSwipe(int dir);
+const char *uiButtonLabel(int i);
+int uiButtonLabelW(int i);
+void uiButtonAt(int i, int *cx, int *cy, int *half);
+
 
 static const int H = 1010;
 static int fails = 0;
@@ -240,6 +245,50 @@ int main() {
     CHECK(none, "the single-stop tabs have no pills");
   }
 
+  // ===================== the home buttons' labels (step 5) =====================
+  {
+    go("pet");
+    pet.sleeping = false;
+    step(3);
+    // every label, in every language, fits its tile with a margin each side
+    int worst = 0, over = 0;
+    for (uint8_t lg = 0; lg < LANG_COUNT; lg++) {
+      setLang((Lang)lg);
+      for (int s = 0; s < 2; s++) {
+        pet.sleeping = s;
+        for (int i = 0; i < 4; i++) {
+          int cx, cy, half;
+          uiButtonAt(i, &cx, &cy, &half);
+          const int w = uiButtonLabelW(i);
+          if (w > worst) worst = w;
+          if (w > 2 * half - 8) { over++; printf("  lang %u button %d '%s' %d px\n", lg, i, uiButtonLabel(i), w); }
+        }
+      }
+    }
+    setLang(LANG_EN);
+    pet.sleeping = false;
+    CHECK(over == 0, "every button label fits its tile in all seven languages (widest %d px)", worst);
+    CHECK(!strcmp(uiButtonLabel(1), "SLEEP"), "awake, the light button says SLEEP (%s)", uiButtonLabel(1));
+    pet.sleeping = true;
+    CHECK(!strcmp(uiButtonLabel(1), "WAKE"), "asleep, it says WAKE (%s)", uiButtonLabel(1));
+    pet.sleeping = false;
+    step(3);
+    // and it is drawn: dark ink in the label's band of each tile
+    bool inked = true;
+    for (int i = 0; i < 4; i++) {
+      int cx, cy, half;
+      uiButtonAt(i, &cx, &cy, &half);
+      int n = 0;
+      for (int y = cy + 20; y < cy + 38; y++)
+        for (int x = cx - half + 6; x < cx + half - 6; x++) {
+          const uint16_t c = px(x, y);
+          if (((c >> 11) & 31) < 10 && ((c >> 5) & 63) < 20) n++;
+        }
+      if (n < 40) { inked = false; printf("  button %d label ink %d\n", i, n); }
+    }
+    CHECK(inked, "each tile has its label drawn under the icon");
+  }
+
   // ===================== switch off: upstream's bar =====================
   {
     forkSetFeatures(false);
@@ -255,6 +304,7 @@ int main() {
     int ex, ey, ew, eh;
     uiExploreTabRect(0, &ex, &ey, &ew, &eh);
     CHECK(ey < uiSubTabsBot(), "switch off, explore's row is back at the top (%d)", ey);
+    CHECK(uiButtonLabel(0) == nullptr, "switch off, the home buttons carry no labels");
     forkSetFeatures(true);
     go("pet");
   }

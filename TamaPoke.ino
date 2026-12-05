@@ -22195,8 +22195,36 @@ static void drawMapFaded(const char *const *map, int n, int x, int y, int s, uin
       gfx->fillRect(x + c * s, y + r * s, s, s, lerp565(spriteColor(ch), bg, 3, 5));
     }
 }
+// ANDROID FORK (redesign step 5): what a home button does, named inside its
+// tile under the icon. The light button names what a tap will do.
+static const char *buttonLabel(int i) {
+  switch (i) {
+    case BTN_FOOD:  return FT(FS_BTN_FEED);
+    case BTN_LIGHT: return FT(pet.sleeping ? FS_BTN_WAKE : FS_BTN_SLEEP);
+    case BTN_BATH:  return FT(FS_BTN_BATH);
+    default:        return FT(FS_BTN_TRAIN);
+  }
+}
+#define BTN_LABEL_DY 20   // the label's top, below the tile's centre
+#define BTN_ICON_UP 10    // the icon moves up this much to make room
+const char *uiButtonLabel(int i) { return forkFeatures() ? buttonLabel(i) : nullptr; }
+// The width the label draws at, for a test to hold inside its tile.
+int uiButtonLabelW(int i) {
+  const char *t = buttonLabel(i);
+  return UiCanvas::measureUi(UIF_SMALL, (const uint8_t *)t, strlen(t));
+}
+static void drawButtonLabel(int i, int cx, int cy, uint16_t col) {
+  const char *t = buttonLabel(i);
+  gfx->setTextColor(col);
+  gfx->setTextSize(2);
+  gfx->setCursor(cx - (int)strlen(t) * 6, cy + BTN_LABEL_DY);   // UiCanvas centres it on the mono box
+  gfx->print(t);
+}
+
 void drawButtonPhone(int i, bool off, bool away, int cx, int cy, int half, int is) {
   cx += uiButtonShakeDx(i);
+  const bool lab = forkFeatures();
+  const int up = lab ? BTN_ICON_UP : 0;
   int16_t px, py;
   bool pressed = false;
   if (!off && uiPressAt(&px, &py)) {
@@ -22204,12 +22232,13 @@ void drawButtonPhone(int i, bool off, bool away, int cx, int cy, int half, int i
     pressed = dx * dx + dy * dy <= hr * hr;
   }
   const int in = pressed ? 3 : 0, bx = cx - half + in, by = cy - half + in, sz = 2 * (half - in);
-  const int ix = cx - 8 * is, iy = cy - 8 * is + in;
+  const int ix = cx - 8 * is, iy = cy - 8 * is + in - up;
   const uint16_t panelBg = gNight ? UI_BG_NIGHT : (forkFeatures() ? UI_WHITE : UI_BG_DAY);
   if (away) {
     gfx->fillRoundRect(bx, by, sz, sz, 16, UI_TRACK);
     gfx->drawRoundRect(bx, by, sz, sz, 16, inkColor());
     drawMap(buttons[i].icon, 16, ix, iy, is, true);
+    if (lab) drawButtonLabel(i, cx, cy, lerp565(inkColor(), UI_TRACK, 1, 2));
   } else if (off) {   // asleep: the light alone still works
     gfx->drawRoundRect(bx, by, sz, sz, 16, lerp565(inkColor(), panelBg, 1, 2));
     drawMapFaded(buttons[i].icon, 16, ix, iy, is, panelBg);
@@ -22217,6 +22246,7 @@ void drawButtonPhone(int i, bool off, bool away, int cx, int cy, int half, int i
     gfx->setTextSize(2);
     gfx->setCursor(bx + sz - 30, by + 8);
     gfx->print("Zz");
+    if (lab) drawButtonLabel(i, cx, cy, lerp565(inkColor(), panelBg, 1, 3));
   } else if (forkFeatures()) {
     // ANDROID FORK (2026-12 redesign): a raised, tinted tile that drops onto its
     // shadow when pressed, and a "!" on the one that answers the most urgent need.
@@ -22225,7 +22255,8 @@ void drawButtonPhone(int i, bool off, bool away, int cx, int cy, int half, int i
     const int x0 = cx - half, y0 = cy - half, s0 = 2 * half;
     uiChunkyBox(x0, y0, s0, s0, 20, pressed ? lerp565(TINT[i], UI_INK, 1, 6) : TINT[i], pressed);
     const int dy = pressed ? UI_CHUNK_SHADOW - 1 : 0;
-    drawMap(buttons[i].icon, 16, cx - 8 * is, cy - 8 * is + dy, is, false);
+    drawMap(buttons[i].icon, 16, cx - 8 * is, cy - 8 * is + dy - up, is, false);
+    drawButtonLabel(i, cx, cy + dy, UI_INK);
     if (uiButtonNudge() == i) {
       const int nx = x0 + s0 - 6, ny = y0 + 6 + dy;
       gfx->fillCircle(nx, ny, 15, UI_WHITE);

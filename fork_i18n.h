@@ -259,6 +259,10 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // two merged tabs. At most 12, two share a 466 px row at size 2.
   FS_SUB_MEDALS,        // Trainer tab: the medals screen
   FS_SUB_WILD,          // Explore tab: explore / expedition / adventure, beside GYMS
+  // The home buttons' labels (REDESIGN_PLAN.md step 5), inside an 88 px tile at
+  // size 2: at most 6 or 7 characters, fivetab_test measures them. The light
+  // button says what a tap will do: SLEEP while awake, WAKE asleep.
+  FS_BTN_FEED, FS_BTN_SLEEP, FS_BTN_WAKE, FS_BTN_BATH, FS_BTN_TRAIN,
   FS_COUNT
 };
 

@@ -57,7 +57,8 @@ one at a time; `uiScreenTall()` is the one table of which:
 - **The pet screen is full height.** The scene is the square layout's,
   translated down so its ground meets a lower panel laid out for the height:
   the name and mood on a raised white plate below the camera cutout, four
-  labelled care bars, a straight row of big buttons, and the tab bar along
+  labelled care bars, a straight row of big named buttons (FEED, SLEEP or
+  WAKE, BATH, TRAIN), and the tab bar along
   the bottom edge. A red "!" sits on the button that answers the lowest of
   food, rest and cleanliness once it is under 40 (`uiButtonNudge()`).
 - **The look (2026-12).** Buttons, rows and cards on a full-height screen are

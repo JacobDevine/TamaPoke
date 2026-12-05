@@ -108,10 +108,20 @@ sprites stay crisp. Care bars carry no numbers.
   `uiStackPageOy(0)`: that page no longer sits at canvas offset 0.
 - `fivetab_test` covers it, switch off unchanged (upstream's seven cells).
 
+## Done (part 5: labels on the home buttons)
+
+- FEED / SLEEP / BATH / TRAIN inside each tile, under the icon (moved up 10 px),
+  so the row's height and hit areas are unchanged. The light button names what
+  a tap does: SLEEP while awake, WAKE asleep. Labelled in the raised, asleep
+  and away states; switch off, no labels (`uiButtonLabel()` is null).
+- Seven languages in `fork_i18n` (`FS_BTN_*`). UIF_SMALL is ~15 px a letter,
+  so five letters is the budget: several translations are deliberately short
+  (ES PESAS, DE ESSEN / RUHE / WACH, IT DESTA, PT DE PE, NL SLAAP / WEK).
+  `fivetab_test` measures every label against its tile (80 px) in every
+  language, both sleep states.
+
 ## Next steps, roughly in order
 
-5. **Labels on the home buttons** (FEED / SLEEP / BATH / TRAIN): new strings
-   in all seven languages, and the buttons are 88 px, so check the row height.
 6. **Battle HP plates** in the chunky style, and the prompt strip ("What will
    X do?") above the grid.
 7. **Team screen as a list** (mockup "Team"): nickname, species, type pills,
