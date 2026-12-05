@@ -266,6 +266,47 @@ Steps, each landing on its own and measured on the S24:
   on the heaviest screens: home (scene and walking creature), battle,
   Pokedex while scrolling, the creature card. The numbers decide whether 10c
   is needed at all.
+
+  **Done, measured on the S24 2026-12-06** (debug build, all regions). The
+  log is now one line per screen every 10 s: frames and fps over the time
+  spent on that screen, loop passes, draw / convert / upload averages and
+  worsts, present on frame passes and on the passes between, the wall time
+  of a frame pass, and the longest gap between frames under a second.
+  Averages in ms:
+
+  | screen | state | fps | draw | convert | upload | frame pass |
+  |---|---|---|---|---|---|---|
+  | battle | idle at the prompt | 58-59 | 7.3 | 3.5 | 1.6 | 13.1 |
+  | main | finger held, dragging | 45 | 7.0 | 3.7 | 1.7 | 13.2 |
+  | main | swipe to the card and back | 58 | 6.7 | 3.8 | 1.6 | 12.9 |
+  | main | idle (10 fps by design) | 10 | 11.5 | 4.1 | 2.1 | 18.6 |
+  | card | finger held | 45 | 8.5 | 3.3 | 1.6 | 14.2 |
+  | gallery (Pokedex grid) | flinging up and down | 32 | **18.1** | 2.3 | 1.9 | 22.6 |
+  | pick (team select) | idle | 10 | **17.3** | 3.5 | 1.9 | 23.5 |
+
+  What it says:
+  - **60 fps is already there when the period asks for it**: the battle
+    holds 58-59 at a 13 ms frame. Convert + upload is ~5 ms of that, about
+    40%; present on a frame pass is only 0.7 ms.
+  - **Home and the card at 45 fps are not a cost problem.** Their frame
+    costs the same 13 ms as the battle's, but their worst gap is ~110 ms
+    with a finger down, so some stretches fell back to the 10 fps period.
+    Find out why `uiPhonePeriod()` lets go during a held drag before making
+    anything faster (adb's `input swipe` may be part of it; check with a
+    real finger).
+  - **The Pokedex grid and team select are draw-bound** at 17-18 ms, more
+    than a 60 fps frame on drawing alone. 10b cannot help them; 10f can.
+    Those two are where profiling should start.
+  - **The loop presents at the display's 120 Hz even when idle**: 120
+    passes a second against 10 new frames, each one copying the full-size
+    texture through the `up` target and presenting it. Present on the passes
+    between frames is 4-8 ms, mostly vsync waiting, but the GPU copy is real
+    battery spent showing an unchanged picture. Skipping present when no
+    new frame and no transition is due is cheap and worth doing with 10b.
+  - Idle draw (11.5 ms) is slower than active (7 ms) for the same screen:
+    the CPU clocks down at 10 fps. Expected, and harmless.
+  - **10c is not needed for 60.** At 120 (8.3 ms) even the battle's 7 ms
+    draw is over budget, so 120 depends on 10f first; revisit 10c then.
 - **10b. Upload only the rows that changed.** Keep a copy of the last
   uploaded framebuffer. Find the first and last rows that differ (a `memcmp`
   per 2880-byte row, ~1 ms for the whole frame), then convert and upload only

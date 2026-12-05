@@ -352,6 +352,64 @@ static void touchApply() {
 // uiBackKey() is the down-swipe's BACK path with the finger's wake rules. On
 // the main screen there is nothing to back out of, so Back does what it does in
 // any Android app and sends the task to the background.
+// Frame timing per screen (REDESIGN_PLAN part 10a). Every loop pass is
+// counted; a pass that uploaded a new frame also counts as a FRAME and adds
+// its conversion and upload. "present" is RenderCopy..RenderPresent, which
+// includes waiting for vsync, so it is a ceiling on GPU cost, not a measure;
+// it is reported for frame passes and for the passes between them. "frame
+// pass" is the wall time from the end of the previous pass to the end of one
+// that showed a new frame.
+// "draw" is the sketch's loop() plus an early render(); on a pass with no new
+// frame it is mostly the game ticking, so it is averaged over frames only.
+struct FrameStat {
+  int passes = 0, frames = 0;
+  double ms = 0;   // wall time spent on this screen
+  double draw = 0, conv = 0, up = 0, pres = 0, presFrame = 0, wallFrame = 0;
+  double maxDraw = 0, maxConv = 0, maxUp = 0, maxGap = 0;
+  uint64_t lastFrame = 0;   // ms of the previous new frame, for the gap
+};
+static std::map<std::string, FrameStat> gFrameStats;
+static uint32_t gFrameStatsSince = 0;
+
+static void frameStatsAdd(const char *screen, bool frame, double wall, double draw,
+                          double conv, double up, double pres) {
+  FrameStat &s = gFrameStats[screen];
+  s.passes++;
+  s.ms += wall;
+  if (!frame) { s.pres += pres; return; }
+  s.presFrame += pres;
+  s.wallFrame += wall;
+  const uint64_t now = SDL_GetTicks();
+  if (s.lastFrame && now - s.lastFrame < 1000)   // longer is idle, not a stall
+    s.maxGap = std::max(s.maxGap, (double)(now - s.lastFrame));
+  s.lastFrame = now;
+  s.frames++;
+  s.draw += draw; s.conv += conv; s.up += up;
+  s.maxDraw = std::max(s.maxDraw, draw);
+  s.maxConv = std::max(s.maxConv, conv);
+  s.maxUp = std::max(s.maxUp, up);
+}
+
+static void frameStatsReport(int gw, int gh) {
+  const uint32_t now = SDL_GetTicks();
+  if (!gFrameStatsSince) gFrameStatsSince = now;
+  if (now - gFrameStatsSince < 10000) return;
+  for (auto &kv : gFrameStats) {
+    const FrameStat &s = kv.second;
+    if (!s.frames) continue;
+    const double secs = s.ms / 1000.0;
+    printf("android: frames %s %dx%d: %d in %.1fs (%.1f fps, %d passes) draw %.1f (worst %.1f) "
+           "convert %.1f (worst %.1f) upload %.1f (worst %.1f) present %.1f (idle pass %.1f) "
+           "frame pass %.1f ms, worst gap %.0f ms\n",
+           kv.first.c_str(), gw, gh, s.frames, secs, s.frames / secs, s.passes,
+           s.draw / s.frames, s.maxDraw, s.conv / s.frames, s.maxConv,
+           s.up / s.frames, s.maxUp, s.presFrame / s.frames,
+           s.passes > s.frames ? s.pres / (s.passes - s.frames) : 0.0, s.wallFrame / s.frames, s.maxGap);
+  }
+  gFrameStats.clear();
+  gFrameStatsSince = now;
+}
+
 static bool onMainScreen() { return !strcmp(SCREEN_NAME[uiCurrentScreen()], "main"); }
 
 static void moveTaskToBack() {
@@ -1250,15 +1308,16 @@ int main(int argc, char **argv) {
       SDL_SensorUpdate();
       if (SDL_SensorGetData(accel, a, 3) == 0) forkMotionSample(a[0], a[1], a[2], millis());
     }
-    // Frame cost at the grid's size (REDESIGN_PLAN part 9e): the sketch's
-    // loop (where it draws) and the conversion and upload below, logged as
-    // averages and worsts every 10 s while frames are being drawn.
+    // Frame cost at the grid's size (REDESIGN_PLAN parts 9e and 10a): the
+    // sketch's loop (where it draws), the conversion, the upload and the
+    // present, logged per screen every 10 s -- see frameStatsReport().
     const uint64_t tLoop0 = SDL_GetPerformanceCounter();
     loop();
-    const uint64_t tLoop1 = SDL_GetPerformanceCounter();
     // A change of screen draws its first frame NOW rather than at the next
     // 100 ms render tick, so the transition starts under the finger.
     if (gfx && !gfx->frameReady && haveShown && !motionSameView(motionViewNow(), shown)) render();
+    const uint64_t tLoop1 = SDL_GetPerformanceCounter();
+    uint64_t tConv = 0, tUp = 0;   // set only when a new frame is uploaded
 
     // The game saves on its own schedule into the in-memory store; this puts
     // that store on disk. Android may kill a backgrounded process without
@@ -1345,23 +1404,11 @@ int main(int argc, char **argv) {
       }
       shown = v;
       haveShown = true;
+      tConv = SDL_GetPerformanceCounter();
       SDL_UpdateTexture(tex, nullptr, px.data(), GW * 4);
-      static double sumDraw = 0, sumConv = 0, maxDraw = 0, maxConv = 0;
-      static int frames = 0;
-      static uint32_t lastReport = 0;
-      const double f = 1000.0 / (double)SDL_GetPerformanceFrequency();
-      const double draw = (tLoop1 - tLoop0) * f, conv = (SDL_GetPerformanceCounter() - tLoop1) * f;
-      sumDraw += draw; sumConv += conv; frames++;
-      if (draw > maxDraw) maxDraw = draw;
-      if (conv > maxConv) maxConv = conv;
-      if (SDL_GetTicks() - lastReport > 10000) {
-        printf("android: %d frames at %dx%d: draw %.1f ms (worst %.1f), convert+upload %.1f ms (worst %.1f)\n",
-               frames, GW, GH, sumDraw / frames, maxDraw, sumConv / frames, maxConv);
-        sumDraw = sumConv = maxDraw = maxConv = 0;
-        frames = 0;
-        lastReport = SDL_GetTicks();
-      }
+      tUp = SDL_GetPerformanceCounter();
     }
+    const uint64_t tPres0 = SDL_GetPerformanceCounter();
     SDL_Texture *src = tex;
     if (up && SDL_SetRenderTarget(ren, up) == 0) {
       SDL_RenderCopy(ren, tex, nullptr, nullptr);   // same size: a copy
@@ -1376,6 +1423,17 @@ int main(int argc, char **argv) {
     if ((!panel || panel->brightness) && !(src == up && drawMotion()))
       SDL_RenderCopy(ren, src, nullptr, &dst);
     SDL_RenderPresent(ren);   // vsync paces the loop
+    {
+      const double f = 1000.0 / (double)SDL_GetPerformanceFrequency();
+      const uint64_t tEnd = SDL_GetPerformanceCounter();
+      static uint64_t tPrevEnd = tLoop0;
+      frameStatsAdd(SCREEN_NAME[uiCurrentScreen()], tUp != 0, (tEnd - tPrevEnd) * f,
+                    (tLoop1 - tLoop0) * f,
+                    tUp ? (tConv - tLoop1) * f : 0, tUp ? (tUp - tConv) * f : 0,
+                    (tEnd - tPres0) * f);
+      tPrevEnd = tEnd;
+      frameStatsReport(GW, GH);
+    }
   }
 
   flushBeforePowerLoss("app quit");
