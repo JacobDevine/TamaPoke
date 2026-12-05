@@ -12024,11 +12024,34 @@ static bool chargeRowLocal(int *x, int *y, int *w, int *h) {
   *y = SET_PHONE_TOP; *h = SET_ROW_H;
   return true;
 }
+// ANDROID FORK: the FRAME RATE row (REDESIGN_PLAN part 10d) under the
+// charging row: its caption in the gap above, AUTO | 60 | 120 (no 120 without
+// a fast display), and a line under it saying the faster ones cost battery.
+#define SET_FPS_CAP_GAP 30   // the charging row's bottom to this row's top
+#define SET_FPS_NOTE_H 22    // under the row, for its battery line
+static bool fpsRowLocal(int *x, int *y, int *w, int *h) {
+  int cx, cy, cw, ch;
+  if (!chargeRowLocal(&cx, &cy, &cw, &ch)) return false;
+  *x = cx; *w = cw;
+  *y = cy + ch + SET_FPS_CAP_GAP; *h = SET_ROW_H;
+  return true;
+}
+// Segment i of n, side by side with the split rows' gap between them.
+static bool fpsSegLocal(int i, int *x, int *y, int *w, int *h) {
+  int rx, ry, rw, rh;
+  const int n = forkFrameRateChoices();
+  if (i < 0 || i >= n || !fpsRowLocal(&rx, &ry, &rw, &rh)) return false;
+  const int sw = (rw - (n - 1) * UI_SPLIT_GAP) / n;
+  *x = i == n - 1 ? rx + rw - sw : rx + i * (sw + UI_SPLIT_GAP);
+  *y = ry; *w = sw; *h = rh;
+  return true;
+}
 static bool saveBtnLocal(int i, int *x, int *y, int *w, int *h) {
   if (!setPhoneItem()) return false;
   int top = SET_PHONE_TOP;
   int cx, cy, cw, ch;
   if (chargeRowLocal(&cx, &cy, &cw, &ch)) top = cy + ch + SAVE_BTN_GAP;
+  if (fpsRowLocal(&cx, &cy, &cw, &ch)) top = cy + ch + SET_FPS_NOTE_H + SAVE_BTN_GAP;
   int sx, sw;
   setPhoneSpan(&sx, &sw);
   const int bw = (sw - SAVE_BTN_GAP) / 2;
@@ -12068,6 +12091,14 @@ bool uiStandbyRect(int *x, int *y, int *w, int *h) {
   if (w) *w = half;
   if (h) *h = rh;
   return true;
+}
+// FORK_FPS_* segment i of the frame-rate row, where the column draws it now.
+// False off the phone, without the fork, or past the choices offered. The one
+// answer for the drawing, clockTap() and the tests.
+bool uiFrameRateRect(int i, int *x, int *y, int *w, int *h) {
+  int lx, ly, lw, lh;
+  const bool ok = fpsSegLocal(i, &lx, &ly, &lw, &lh);
+  return phoneRectOut(ok, lx, ly, lw, lh, x, y, w, h);
 }
 // BACK UP (0) and RESTORE (1), side by side, a finger tall. False when there
 // is no host or the screen is square. The one answer for the drawing,
@@ -12116,9 +12147,30 @@ static void drawSelfCareSwitch() {
   const bool clock = forkStandbyOn();
   drawChargeSwitch(x + w - half, y, half, h, clock, FT(clock ? FS_STANDBY_ON : FS_STANDBY_OFF));
 }
+// ANDROID FORK: the frame-rate row, the chosen segment filled like a switch.
+static void drawFrameRateRow() {
+  int x, y, w, h;
+  if (!fpsRowLocal(&x, &y, &w, &h)) return;
+  gfx->setTextColor(UI_INK_SOFT);
+  gfx->setTextSize(1);
+  const char *cap = FT(FS_FPS_LABEL);
+  gfx->setCursor(CX - (int)strlen(cap) * 3, y - 13);
+  gfx->print(cap);
+  const char *note = FT(FS_FPS_NOTE);
+  gfx->setCursor(CX - (int)strlen(note) * 3, y + h + 8);
+  gfx->print(note);
+  const uint8_t cur = forkFrameRate();
+  static const char *const NUM[FORK_FPS_COUNT] = { nullptr, "60", "120" };
+  for (int i = 0; i < forkFrameRateChoices(); i++) {
+    int sx, sy, sw, sh;
+    if (!fpsSegLocal(i, &sx, &sy, &sw, &sh)) break;
+    drawChargeSwitch(sx, sy, sw, sh, cur == i, i == FORK_FPS_AUTO ? FT(FS_FPS_AUTO) : NUM[i]);
+  }
+}
 // The phone's item in the settings column: its own coordinates, like a page.
 void renderSetPhoneItem() {
   drawSelfCareSwitch();   // ANDROID FORK: nothing without the switch
+  drawFrameRateRow();     // ANDROID FORK: nor without the fork
   drawSaveButtons();
   int x, y, w, h;
   if (!saveBtnLocal(0, &x, &y, &w, &h)) return;
@@ -12244,6 +12296,14 @@ void clockTap(int16_t x, int16_t y) {
     if (!resetConfirm && uiStandbyRect(&sx, &sy, &sw, &sh) &&
         x >= sx && x <= sx + sw && y >= sy && y <= sy + sh) {
       forkSetStandby(!forkStandbyOn());
+      sfxPlay(SFX_TAP);
+      return;
+    }
+    // the frame rate (REDESIGN_PLAN part 10d)
+    for (int i = 0; i < FORK_FPS_COUNT && !resetConfirm; i++) {
+      if (!uiFrameRateRect(i, &sx, &sy, &sw, &sh)) break;
+      if (x < sx || x > sx + sw || y < sy || y > sy + sh) continue;
+      forkSetFrameRate((uint8_t)i);
       sfxPlay(SFX_TAP);
       return;
     }
@@ -23430,9 +23490,19 @@ static bool uiPolishAnimating(uint32_t now) {
 // the pet screen while it was touched in the last few seconds or the creature
 // is busy (walking, eating, bathing, reacting). Idle, the board's 10 fps: a pet
 // left open on a desk should not cost a game's worth of battery.
+// The FRAME RATE setting (REDESIGN_PLAN part 10d) is read here and nowhere
+// else: 60 or 120 hold 16 or 8 ms whenever the screen is lit, and the dimmed,
+// dark and transfer checks still come first in every mode. (Standby's one
+// frame a second is applied after this, by the caller.)
 uint32_t uiPhonePeriod(uint32_t period, uint32_t now) {
-  if (!uiPolishOn() || period <= 16) return period;
+  if (!uiPolishOn()) return period;
+  const uint8_t fps = forkFrameRate();
+  if (fps == FORK_FPS_AUTO && period <= 16) return period;
   if (gBrightNow == 0 || dimStage > 0 || screenOff || transferMode()) return period;
+  if (fps != FORK_FPS_AUTO) {
+    const uint32_t want = fps == FORK_FPS_120 ? 8 : 16;
+    return period < want ? period : want;
+  }
   if (wasPressed || uiPolishAnimating(now)) return 16;
   const uint8_t scr = uiCurrentScreen();
   if (scr == SCR_BATTLE) return 16;

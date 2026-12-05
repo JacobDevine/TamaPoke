@@ -178,6 +178,15 @@ false on the round board, so every board shot stays byte-identical.
   screen for 4 s after a touch or while the creature walks, eats, bathes or
   reacts. Otherwise it keeps the board's 10 fps, so a pet left open on a desk
   costs no more than before (`uiPhonePeriod()`).
+- **A FRAME RATE setting** in the phone's block of settings: AUTO (the line
+  above), 60 or 120. 60 and 120 draw every 16 or 8 ms whenever the screen is
+  lit; dimmed, dark, standby and transfer mode still fall back in every mode.
+  120 is offered only on a display faster than 60 Hz, and while it is chosen
+  the window asks Android for its fastest mode (Samsung otherwise holds an app
+  at 60). A u8 at the end of the fork record (`forkFrameRate()`); a save that
+  chose 120, restored onto a 60 Hz phone, runs at 60. On the S24, 120 holds
+  about 95 fps: a frame costs ~9.5 ms against the 8.3 ms budget
+  (`android/REDESIGN_PLAN.md` part 10).
 - **Time, not frames.** The board moved two things by a fixed step each
   frame: the creature's walk (3 px) and the battle's HP drain (a fifth of the
   gap). At 60 fps both would run six times as fast, so on the phone both move

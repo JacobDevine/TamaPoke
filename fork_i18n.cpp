@@ -82,6 +82,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "HUECOS LIBRES: %u", "Lo que retires o atrapes llega aqui.",
     // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
     "TOCA", "Anillo dorado: ganado en DIFICIL",
+    "FOTOGRAMAS", "AUTO", "Mas alto gasta mas bateria",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -161,6 +162,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "FREE SLOTS: %u", "Retired and caught creatures join here.",
     // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
     "NEXT", "Gold ring: beaten on HARD",
+    "FRAME RATE", "AUTO", "Higher uses more battery",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -240,6 +242,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "PLACES LIBRES: %u", "Retraites et captures arrivent ici.",
     // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
     "SUIV", "Anneau dore: gagne en DIFFICILE",
+    "IMAGES PAR SECONDE", "AUTO", "Plus haut consomme plus de batterie",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -319,6 +322,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "FREIE PLAETZE: %u", "Verabschiedete und Gefangene kommen her.",
     // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
     "DRAN", "Goldring: auf SCHWER besiegt",
+    "BILDRATE", "AUTO", "Hoeher braucht mehr Akku",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -398,6 +402,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "POSTI LIBERI: %u", "Ritirati e catturati arrivano qui.",
     // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
     "PROX", "Anello d'oro: vinto in DIFFICILE",
+    "FOTOGRAMMI", "AUTO", "Piu alto consuma piu batteria",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -477,6 +482,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "VAGAS LIVRES: %u", "Aposentados e capturados chegam aqui.",
     // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
     "PROX", "Anel dourado: vencido no DIFICIL",
+    "QUADROS POR SEGUNDO", "AUTO", "Mais alto gasta mais bateria",
   },
   { // NL
     "MEER BAND NODIG",
@@ -556,6 +562,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "VRIJE PLEKKEN: %u", "Gepensioneerd en gevangen komt hier.",
     // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
     "VOLG", "Gouden ring: verslagen op MOEILIJK",
+    "BEELDSNELHEID", "AUTO", "Hoger kost meer batterij",
   },
 };
 

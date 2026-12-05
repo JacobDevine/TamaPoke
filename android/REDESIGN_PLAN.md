@@ -320,6 +320,30 @@ Steps, each landing on its own and measured on the S24:
   rows skips the upload entirely. Portable and safe; do it before anything
   clever. Keep the band finder a pure function (alongside `phone_motion.cpp`)
   so a host test can drive it.
+
+  **Done, measured on the S24 2026-12-06** (`phone_frame.cpp`,
+  `frameband_test`). The log line gained the share of rows uploaded, the
+  frames with nothing changed, and the passes that did not present.
+  - **Home while dragging** (a 25 s drag, two whole windows): 56.3 / 56.4
+    fps, against 57 before -- within the noise. About 31% of the rows go up
+    each frame. Convert fell from 3.9 to 2.4 ms. **Upload did not move**
+    (1.6 -> 1.7 ms) for a third of the bytes, so `SDL_UpdateTexture`'s cost
+    there is mostly fixed (synchronisation, not copying). That is worth
+    knowing before 10c: halving the bytes again may buy little.
+  - **Idle at 10 fps**: 967 of 1063 passes in a window no longer present;
+    only the frame passes do. The 10a waste is gone.
+  - **Skipping present while frames flow was tried and dropped.** Resting
+    the GPU on every pass between 60 fps frames (a flat 8 ms sleep, then a
+    sleep to the estimated next vsync) cost 4-5 fps on home while dragging
+    (52-53, gaps 298/232 instead of 497/58): without a present each pass the
+    display's buffer queue no longer absorbs the frame passes' jitter, and
+    one frame in two waited an extra vsync. So every pass presents while the
+    last gap between frames was under 40 ms and for 150 ms after the last
+    frame; otherwise only a new frame, a transition, the panel going dark or
+    lit, or a window event presents.
+  - The square frame (jukebox, evolution picker) uploads its band too; its
+    corner colour and its two band colours are remembered, and a change to
+    any of them sends the whole frame. Checked by eye on the jukebox.
 - **10c. A 16-bit upload, only if 10a/10b leave it worth having.** Bind
   SDL's own texture with `SDL_GL_BindTexture()`, give it RGB565 storage
   once (`glTexImage2D(GL_RGB, GL_UNSIGNED_SHORT_5_6_5)`), then
@@ -353,6 +377,32 @@ Steps, each landing on its own and measured on the S24:
   - Audit first: anything still moving by a fixed step PER FRAME runs twice
     as fast at 120 than at 60. The walk and the HP drain were moved onto the
     clock in polish tier 2. Grep for any others before turning 120 on.
+
+  **Done 2026-12-06** (`fps_test`). As planned: the row sits under the
+  charging switches in the phone's block of settings, the segments AUTO | 60
+  | 120 with the caption above and "Higher uses more battery" under it; the
+  record's byte is `FORK_OFF_FPS` (142); `gForkHost.maxHz` asks
+  `MainActivity.maxRefreshHz()` once, and `setFrameRate()` sets the window's
+  `preferredDisplayModeId` to the fastest mode at the current resolution
+  while 120 is chosen, 0 otherwise. The audit found nothing still stepped per
+  frame: the walk, the HP drain, the care bars, the tab pill, the scroll
+  coast, the menu shade, sprite frames and the minigames' physics all run on
+  the clock, and the type ritual steps per gesture. Six breaks were each
+  caught by `fps_test`; 63 board shots compared, the only differences the
+  clock-driven `main`, `dance`, `steps`, `stepsoff` and `battleanim`, which
+  differ between two runs of the same build too.
+
+  Measured on the S24 (home screen):
+
+  | mode | state | fps | draw | convert | upload | frame pass |
+  |---|---|---|---|---|---|---|
+  | 120 | idle | 95.9 | 4.3 | 1.6 | 2.3 | 9.2 |
+  | 120 | dragging | 95.5 / 94.7 | 4.6-4.9 | 1.6-1.7 | 2.6-2.7 | 9.7-9.9 |
+  | 60 | idle | 57.5 | 8.2 | 2.6 | 0.8 | 12.4 |
+
+  Drawing is faster at 120 than at 60 (4.5 against 8 ms) because the CPU
+  clocks up. 120 does not hold: the frame pass is ~9.5 ms against 8.3, so
+  about one frame in five waits an extra vsync. 10f decides whether it can.
 - **10f. A cheaper draw, for 120.** Profile a frame on the S24 (simpleperf),
   then fix what it shows. Likely candidates: `gDisc()` and `fillTriangle()`
   evaluate every pixel of their bounding box with a sqrt or three edge

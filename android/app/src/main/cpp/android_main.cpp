@@ -42,6 +42,7 @@
 #include "save.h"
 #include "i18n.h"
 #include "phone_save.h"
+#include "phone_frame.h"
 #include "phone_motion.h"
 #include "phone_remind.h"
 #include "phone_clock.h"
@@ -366,6 +367,10 @@ struct FrameStat {
   double ms = 0;   // wall time spent on this screen
   double draw = 0, conv = 0, up = 0, pres = 0, presFrame = 0, wallFrame = 0;
   double maxDraw = 0, maxConv = 0, maxUp = 0, maxGap = 0;
+  double rows = 0;          // share of the grid's rows uploaded, summed over frames (10b)
+  int still = 0;            // frames whose pixels had not changed: nothing uploaded
+  int skipped = 0;          // passes that did not present at all (10b)
+  int presIdle = 0;         // passes between frames that did present
   uint64_t lastFrame = 0;   // ms of the previous new frame, for the gap
   int gaps[4] = {};         // gaps <= 20 / <= 29 / <= 40 / longer (under 1 s)
 };
@@ -373,11 +378,14 @@ static std::map<std::string, FrameStat> gFrameStats;
 static uint32_t gFrameStatsSince = 0;
 
 static void frameStatsAdd(const char *screen, bool frame, double wall, double draw,
-                          double conv, double up, double pres) {
+                          double conv, double up, double pres, double rows, bool presented) {
   FrameStat &s = gFrameStats[screen];
   s.passes++;
   s.ms += wall;
-  if (!frame) { s.pres += pres; return; }
+  if (!presented) s.skipped++;
+  if (!frame) { if (presented) { s.pres += pres; s.presIdle++; } return; }
+  s.rows += rows;
+  if (rows <= 0) s.still++;
   s.presFrame += pres;
   s.wallFrame += wall;
   const uint64_t now = SDL_GetTicks();
@@ -405,12 +413,14 @@ static void frameStatsReport(int gw, int gh) {
     const double secs = s.ms / 1000.0;
     printf("android: frames %s %dx%d: %d in %.1fs (%.1f fps, %d passes) draw %.1f (worst %.1f) "
            "convert %.1f (worst %.1f) upload %.1f (worst %.1f) present %.1f (idle pass %.1f) "
-           "frame pass %.1f ms, worst gap %.0f ms, gaps %d/%d/%d/%d (<=20/<=29/<=40/more)\n",
+           "frame pass %.1f ms, worst gap %.0f ms, gaps %d/%d/%d/%d (<=20/<=29/<=40/more), "
+           "rows uploaded %.0f%% (%d unchanged), %d passes not presented\n",
            kv.first.c_str(), gw, gh, s.frames, secs, s.frames / secs, s.passes,
            s.draw / s.frames, s.maxDraw, s.conv / s.frames, s.maxConv,
            s.up / s.frames, s.maxUp, s.presFrame / s.frames,
-           s.passes > s.frames ? s.pres / (s.passes - s.frames) : 0.0, s.wallFrame / s.frames, s.maxGap,
-           s.gaps[0], s.gaps[1], s.gaps[2], s.gaps[3]);
+           s.presIdle ? s.pres / s.presIdle : 0.0, s.wallFrame / s.frames, s.maxGap,
+           s.gaps[0], s.gaps[1], s.gaps[2], s.gaps[3],
+           100.0 * s.rows / s.frames, s.still, s.skipped);
   }
   gFrameStats.clear();
   gFrameStatsSince = now;
@@ -942,6 +952,34 @@ static void keepScreenPoll() {
   callVoid("setKeepScreenOn", "(Z)V", (jboolean)(want ? JNI_TRUE : JNI_FALSE));
 }
 
+// The FRAME RATE setting (REDESIGN_PLAN part 10d). What the display can do,
+// asked once: the answer does not change while the app runs.
+static uint16_t hostMaxHz() {
+  static int cached = -1;
+  if (cached >= 0) return (uint16_t)cached;
+  cached = 60;
+  JNIEnv *env;
+  jobject act = activityRef(&env);
+  if (!act) return (uint16_t)cached;
+  if (jmethodID m = activityMethod(env, act, "maxRefreshHz", "()I")) {
+    const jint r = env->CallIntMethod(act, m);
+    if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); }
+    else if (r > 0) cached = r;
+  }
+  env->DeleteLocalRef(act);
+  printf("android: display up to %d Hz\n", cached);
+  return (uint16_t)cached;
+}
+// ...and the window asks Android for the fast mode while 120 is chosen.
+// Applied only on a change: each call is a hop to the UI thread.
+static void frameRatePoll() {
+  static int applied = -1;
+  const int want = forkFrameRate() == FORK_FPS_120 ? 120 : 0;
+  if (want == applied) return;
+  applied = want;
+  callVoid("setFrameRate", "(I)V", (jint)want);
+}
+
 // --- going to the background is switching the board off ---
 static void onBackground() {
   audioPause(true);
@@ -1083,6 +1121,7 @@ int main(int argc, char **argv) {
   gForkHost.raidPoll = netRaidPoll;
   gForkHost.raidEnd = hostNetEnd;
   gForkHost.deviceId = hostDeviceId;
+  gForkHost.maxHz = hostMaxHz;               // the frame-rate setting (part 10d)
   setup();
   forkWeatherSync();   // a saved WEATHER setting starts the fetching; off tells the phone to forget
   phoneClockAdopt(pet);   // setup() has measured the absence; now today's zone
@@ -1132,6 +1171,27 @@ int main(int argc, char **argv) {
     lut565[c] = 0xFF000000 | (r << 16) | (g << 8) | b;
   }
   auto to8888 = [&](uint16_t c) -> uint32_t { return lut565[c]; };
+
+  // Part 10b: only the rows that changed are converted and uploaded. `lastFb`
+  // is the framebuffer as it was last uploaded; `fullNext` forces a whole
+  // frame -- the first, and after a lost GL context, whose textures come back
+  // empty. The square frame's corner colour and band colours are remembered
+  // too: when one of those changes, rows the sketch did not touch change on
+  // the screen, so the whole frame goes up.
+  std::vector<uint16_t> lastFb((size_t)GW * GH);
+  bool fullNext = true;
+  int lastSq = -1;
+  bool lastFill = false;
+  uint16_t lastDisc = 0;
+  uint32_t lastTop = 0, lastBot = 0;
+  // ...and the screen is only presented when something on it changed: a new
+  // band, a transition running, the panel going dark or lit, a window event.
+  // Presenting an unchanged frame at the display's 120 Hz was the GPU copying
+  // the full-size texture for nothing (part 10a).
+  bool presentNext = true;
+  bool lastLit = true;
+  bool upStale = true;   // `up` no longer matches `tex`: copy before showing it
+  uint32_t lastNewFrame = 0, lastFrameGap = 1000;   // ms: the last uploaded band, and the gap before it
 
   // The frame is drawn at the screen's width (part 9), so it is shown 1:1.
   // `up` is a render-target copy of it -- what a transition composites, and
@@ -1265,15 +1325,21 @@ int main(int argc, char **argv) {
       switch (e.type) {
         case SDL_QUIT: run = false; break;
         case SDL_APP_WILLENTERBACKGROUND: onBackground(); break;
-        case SDL_APP_DIDENTERFOREGROUND: onForeground(); layout(); fadeIn = true; break;
+        case SDL_APP_DIDENTERFOREGROUND:
+          onForeground(); layout(); fadeIn = true;
+          fullNext = presentNext = true;
+          if (gfx) gfx->frameReady = true;
+          break;
         case SDL_WINDOWEVENT:
           if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) layout();
+          presentNext = true;   // shown, exposed, resized: put the picture back
           break;
         // A GL context lost behind the app's back takes texture contents with
         // it; the next present would show garbage until the screen changed.
         case SDL_RENDER_TARGETS_RESET:
         case SDL_RENDER_DEVICE_RESET:
           if (gfx) gfx->frameReady = true;
+          fullNext = presentNext = true;
           break;
         case SDL_KEYDOWN:
           if (e.key.keysym.sym == SDLK_AC_BACK && !haveFinger && !g_touchDown && g_touchQ.empty()) {
@@ -1309,6 +1375,7 @@ int main(int argc, char **argv) {
     }
     touchApply();
     restorePoll();
+    frameRatePoll();
     if (accel) {   // m/s^2 with gravity, z out of the screen: what fork.cpp expects
       float a[3];
       SDL_SensorUpdate();
@@ -1324,6 +1391,7 @@ int main(int argc, char **argv) {
     if (gfx && !gfx->frameReady && haveShown && !motionSameView(motionViewNow(), shown)) render();
     const uint64_t tLoop1 = SDL_GetPerformanceCounter();
     uint64_t tConv = 0, tUp = 0;   // set only when a new frame is uploaded
+    int bandLo = 0, bandHi = 0;    // the grid rows that new frame uploaded
 
     // The game saves on its own schedule into the in-memory store; this puts
     // that store on disk. Android may kill a backgrounded process without
@@ -1363,7 +1431,10 @@ int main(int argc, char **argv) {
       gfx->frameReady = false;
       const uint16_t *fb = gfx->buffer();
       const int sq = gFrameSquareY;
-      if (sq >= 0 && sq + PANEL <= canvasH) {
+      const bool square = sq >= 0 && sq + PANEL <= canvasH;
+      bool full = fullNext || (square ? sq : -1) != lastSq;
+      int lo = 0, hi = GH;
+      if (square) {
         // A SQUARE frame, centred. Fill a disc-shaped menu's corners in its
         // own colour, then continue the square's first and last rows into the
         // bands above and below: the sky runs up, the ground runs down.
@@ -1372,7 +1443,11 @@ int main(int argc, char **argv) {
         const uint16_t *sfb = fb + (size_t)g0 * GW;
         uint16_t disc = 0;
         const bool fillCorners = discColour(sfb, rows, &disc);
-        for (int y = 0; y < rows; y++)
+        full = full || fillCorners != lastFill || (fillCorners && disc != lastDisc);
+        lastFill = fillCorners; lastDisc = disc;
+        if (full) { lo = g0; hi = g1; }
+        else frameChangedBand(lastFb.data(), fb, GW, g0, g1, &lo, &hi);
+        for (int y = lo - g0; y < hi - g0; y++)
           for (int x = 0; x < GW; x++) {
             uint16_t c = sfb[(size_t)y * GW + x];
             if (fillCorners && c == 0 && offDisc(x, y)) c = disc;
@@ -1391,13 +1466,32 @@ int main(int argc, char **argv) {
           }
           return best;
         };
-        const uint32_t topC = dominant((size_t)g0), botC = dominant((size_t)(g1 - 1));
-        std::fill(px.begin(), px.begin() + (size_t)g0 * GW, topC);
-        std::fill(px.begin() + (size_t)g1 * GW, px.end(), botC);
+        // An edge row outside the band kept its colour, so its band did too.
+        // A band that changes colour joins the upload; the band of changed
+        // rows already reaches it, as its edge row is one of them.
+        const bool any = hi > lo;
+        const uint32_t topC = (full || (any && lo == g0)) ? dominant((size_t)g0) : lastTop;
+        const uint32_t botC = (full || (any && hi == g1)) ? dominant((size_t)(g1 - 1)) : lastBot;
+        if (full || topC != lastTop) {
+          std::fill(px.begin(), px.begin() + (size_t)g0 * GW, topC);
+          lo = 0;
+        }
+        if (full || botC != lastBot) {
+          std::fill(px.begin() + (size_t)g1 * GW, px.end(), botC);
+          hi = GH;
+        }
+        lastTop = topC; lastBot = botC;
+        // only the square's rows are compared next time; the bands are not drawn
+        const int c0 = std::max(lo, g0), c1 = std::min(hi, g1);
+        if (c1 > c0) memcpy(&lastFb[(size_t)c0 * GW], fb + (size_t)c0 * GW, (size_t)(c1 - c0) * GW * 2);
       } else {
-        const size_t n = (size_t)GW * GH;
-        for (size_t i = 0; i < n; i++) px[i] = lut565[fb[i]];
+        if (!full) frameChangedBand(lastFb.data(), fb, GW, 0, GH, &lo, &hi);
+        for (size_t i = (size_t)lo * GW, n = (size_t)hi * GW; i < n; i++) px[i] = lut565[fb[i]];
+        if (hi > lo) memcpy(&lastFb[(size_t)lo * GW], fb + (size_t)lo * GW, (size_t)(hi - lo) * GW * 2);
       }
+      lastSq = square ? sq : -1;
+      fullNext = false;
+      bandLo = lo; bandHi = hi;
       // A new view: keep the old frame for the transition before replacing it.
       const MotionView v = motionViewNow();
       const bool lit = !panel || panel->brightness;
@@ -1411,24 +1505,57 @@ int main(int argc, char **argv) {
       shown = v;
       haveShown = true;
       tConv = SDL_GetPerformanceCounter();
-      SDL_UpdateTexture(tex, nullptr, px.data(), GW * 4);
+      if (bandHi > bandLo) {
+        const SDL_Rect band = { 0, bandLo, GW, bandHi - bandLo };
+        SDL_UpdateTexture(tex, &band, px.data() + (size_t)bandLo * GW, GW * 4);
+        upStale = presentNext = true;
+        lastFrameGap = SDL_GetTicks() - lastNewFrame;
+        lastNewFrame = SDL_GetTicks();
+      }
       tUp = SDL_GetPerformanceCounter();
     }
     const uint64_t tPres0 = SDL_GetPerformanceCounter();
-    SDL_Texture *src = tex;
-    if (up && SDL_SetRenderTarget(ren, up) == 0) {
-      SDL_RenderCopy(ren, tex, nullptr, nullptr);   // same size: a copy
-      SDL_SetRenderTarget(ren, nullptr);
-      src = up;
-    }
-    SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
-    SDL_RenderClear(ren);
     // The board's panel goes dark at brightness 0 (the PWR button; here, the
     // phone lying face down -- fork.h section 9). The dim steps above 0 are
     // left to the phone's own screen timeout. A touch turns it back on.
-    if ((!panel || panel->brightness) && !(src == up && drawMotion()))
-      SDL_RenderCopy(ren, src, nullptr, &dst);
-    SDL_RenderPresent(ren);   // vsync paces the loop
+    const bool lit = !panel || panel->brightness;
+    if (lit != lastLit) { lastLit = lit; presentNext = true; }
+    const bool moving = motion.kind != MOTION_NONE;
+    // While frames are flowing (60 fps: touched, a fight, a walk) every pass
+    // presents, as before part 10b. Skipping the passes between them as well
+    // was tried: the display's buffer queue stops absorbing the frame passes'
+    // own jitter, and home while dragging fell from 57 to 52 fps. So every
+    // pass presents while frames arrive at a 60 fps pace (the last gap under
+    // 40 ms) and for 150 ms after the last; otherwise -- the idle 10 fps, the
+    // dark panel, standby -- only a new frame presents, which is where 10a
+    // found the waste.
+    const bool flowing = lastFrameGap < 40 && SDL_GetTicks() - lastNewFrame < 150;
+    const bool presented = presentNext || moving || flowing;
+    if (presented) {
+      presentNext = false;
+      SDL_Texture *src = tex;
+      if (up) {
+        // `up` follows `tex` only when `tex` changed; a transition reads it
+        if (!upStale || SDL_SetRenderTarget(ren, up) == 0) {
+          if (upStale) {
+            SDL_RenderCopy(ren, tex, nullptr, nullptr);   // same size: a copy
+            SDL_SetRenderTarget(ren, nullptr);
+            upStale = false;
+          }
+          src = up;
+        }
+      }
+      SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+      SDL_RenderClear(ren);
+      if (lit && !(src == up && drawMotion()))
+        SDL_RenderCopy(ren, src, nullptr, &dst);
+      SDL_RenderPresent(ren);   // vsync paces the loop
+    } else {
+      // Resting: no vsync to wait on, so pace the loop by hand at about the
+      // display's 120 Hz. The sketch's loop and the finger still run every
+      // pass; only the GPU rests.
+      SDL_Delay(8);
+    }
     {
       const double f = 1000.0 / (double)SDL_GetPerformanceFrequency();
       const uint64_t tEnd = SDL_GetPerformanceCounter();
@@ -1436,7 +1563,7 @@ int main(int argc, char **argv) {
       frameStatsAdd(SCREEN_NAME[uiCurrentScreen()], tUp != 0, (tEnd - tPrevEnd) * f,
                     (tLoop1 - tLoop0) * f,
                     tUp ? (tConv - tLoop1) * f : 0, tUp ? (tUp - tConv) * f : 0,
-                    (tEnd - tPres0) * f);
+                    (tEnd - tPres0) * f, (double)(bandHi - bandLo) / GH, presented);
       tPrevEnd = tEnd;
       frameStatsReport(GW, GH);
     }

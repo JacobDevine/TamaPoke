@@ -114,12 +114,12 @@ CORE=("$ROOT/gbsynth.cpp" "$ROOT/pet.cpp" "$ROOT/i18n.cpp" "$ROOT/party.cpp" "$R
 FLAGS=(-std=c++17 -O1 -w -I"$EMU" -I"$ROOT" -DSPRITE_DIR="\"$SPRITE_DIR\"")
 
 # these drive setup()/loop()/render(), so they need the sketch itself
-needs_sketch() { case "$1" in btlplay_test|phone_test|touch_test|flush_test|joy_test|anim_test|swipe_test|lan_test|console_test|capture_test|hit_test|starter_test|release_test|focus_test|explore_test|evopick_test|view_test|transfer_test|tall_test|sick_test|forksteps_test|exped_test|gesture_test|behave_test|motion_test|polish_test|world_test|weather_test|farm_test|advscreen_test|advboss_test|advshield_test|advteam_test|advmove_test|advround_test|keptform_test|formfight_test|netlan_test|raidscreen_test|acc_test|cardtab_test|menuplate_test|fivetab_test|smaller_test|hdthumb_test|ritual_test|dim_test|jukebox_test|farewelldlg_test|forkwrap_test|trainlevel_test|mythical_test|grid_test) return 0;; *) return 1;; esac; }
+needs_sketch() { case "$1" in fps_test|btlplay_test|phone_test|touch_test|flush_test|joy_test|anim_test|swipe_test|lan_test|console_test|capture_test|hit_test|starter_test|release_test|focus_test|explore_test|evopick_test|view_test|transfer_test|tall_test|sick_test|forksteps_test|exped_test|gesture_test|behave_test|motion_test|polish_test|world_test|weather_test|farm_test|advscreen_test|advboss_test|advshield_test|advteam_test|advmove_test|advround_test|keptform_test|formfight_test|netlan_test|raidscreen_test|acc_test|cardtab_test|menuplate_test|fivetab_test|smaller_test|hdthumb_test|ritual_test|dim_test|jukebox_test|farewelldlg_test|forkwrap_test|trainlevel_test|mythical_test|grid_test) return 0;; *) return 1;; esac; }
 
 # and these are standalone: gbsynth.cpp has no Arduino dependency at all, which
 # is the point of it -- linking the game core in would only demand stubs for
 # symbols the test never calls.
-standalone() { case "$1" in audio_test|phoneaudio_test|synth_test|palette_test|cry_test|crc32_test|battery_test|blit_test|music_test) return 0;; *) return 1;; esac; }
+standalone() { case "$1" in primitive_test|frameband_test|audio_test|phoneaudio_test|synth_test|palette_test|cry_test|crc32_test|battery_test|blit_test|music_test) return 0;; *) return 1;; esac; }
 
 # sprite_test drives PmdMon straight off the sprite directory, so it needs the
 # host's SD stubs but none of the sketch
@@ -208,6 +208,11 @@ run_one() {
     motion_test)
       suite_flags+=(-I"$ROOT/android/app/src/main/cpp")
       suite_sources+=("$ROOT/android/app/src/main/cpp/phone_motion.cpp")
+      ;;
+    # the phone's changed-row finder, as the app compiles it
+    frameband_test)
+      suite_flags+=(-I"$ROOT/android/app/src/main/cpp")
+      suite_sources+=("$ROOT/android/app/src/main/cpp/phone_frame.cpp")
       ;;
     workflow_test)
       suite_flags+=(-I"$HERE/audio_stubs" -pthread -DTAMA_REAL_AUDIO -DTAMA_DETERMINISTIC_CLOCK)

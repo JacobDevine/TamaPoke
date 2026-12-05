@@ -126,7 +126,10 @@ void forkSetFeatures(bool on);
 #define FORK_OFF_MYTH_FLAGS 133    // u8:  FORK_MYTH_* latches
 #define FORK_OFF_MELTAN_KEY 134    // u32: forkCreatureKey() of the MELTAN walking towards MELMETAL
 #define FORK_OFF_MELTAN_STEPS 138  // u32: stepsTotal when it started
-#define FORK_BODY_LEN     142
+// The phone's frame-rate setting (android/REDESIGN_PLAN.md part 10d). The
+// PLAYER's. A value this build does not know reads as AUTO.
+#define FORK_OFF_FPS        142    // u8:  FORK_FPS_*
+#define FORK_BODY_LEN     143
 
 // FORK_OFF_FLAGS bits. A save that predates a bit reads it as 0, so a bit
 // that turns something OFF is how a setting defaults to on.
@@ -193,6 +196,7 @@ struct ForkState {
   uint8_t mythFlags = 0;
   uint32_t meltanKey = 0;
   uint32_t meltanSteps = 0;
+  uint8_t fps = 0;   // FORK_FPS_*, as chosen (forkFrameRate() is what applies)
 };
 
 // Is accessory a owned in s: bit (a - 1) of accOwned for the first sixteen,
@@ -511,6 +515,9 @@ struct ForkHost {
   // save, so a backup restored onto a second phone does not make it the
   // first. Unset (the tests, the board): derived from the fork record.
   uint32_t (*deviceId)() = nullptr;
+  // Part 10d: the display's fastest refresh rate, in Hz. Unset (the board, the
+  // tests unless they set it): 60, so the 120 choice is not offered.
+  uint16_t (*maxHz)() = nullptr;
 };
 extern ForkHost gForkHost;
 
@@ -827,6 +834,17 @@ bool forkSelfCareOn();
 // the phone nothing buzzes whatever this says (gHostHaptic is null).
 bool forkHapticsOn();
 void forkSetHaptics(bool on);
+// The frame rate (android/REDESIGN_PLAN.md part 10d), a SETTINGS row on the
+// phone. AUTO is the phone's default: 60 fps while touched, through a fight or
+// while something moves, the board's 10 fps when idle. 60 and 120 draw at that
+// rate whenever the screen is lit; dimmed, dark, standby and transfer mode
+// still fall back in every mode (uiPhonePeriod(), the only reader). 120 is
+// offered only when the host reports a display above 60 Hz (gForkHost.maxHz);
+// a save that chose it, restored onto a phone without one, runs at 60.
+enum : uint8_t { FORK_FPS_AUTO = 0, FORK_FPS_60, FORK_FPS_120, FORK_FPS_COUNT };
+uint8_t forkFrameRate();          // what applies now; AUTO off the phone
+uint8_t forkFrameRateChoices();   // 3 with a fast display, 2 without (no 120)
+void forkSetFrameRate(uint8_t f);
 void forkSetSelfCare(bool on);
 // The live check, from the sketch's loop: charging, the setting, untouched for
 // `idleMs`. True if it raised anything.

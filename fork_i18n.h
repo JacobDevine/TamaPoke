@@ -275,6 +275,11 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // The key under the case explains the gold ring, at size 2 when it fits the
   // 418 px case, size 1 when not.
   FS_BADGE_NEXT, FS_BADGE_HARD_KEY,
+  // The phone's FRAME RATE row in settings (REDESIGN_PLAN.md part 10d): the
+  // caption above it and the line under it, both in the size-1 font across a
+  // 380 px row (at most 63 characters); AUTO sits in a segment a third of the
+  // row wide, at size 2 (at most 9). The 60 and 120 beside it are numbers.
+  FS_FPS_LABEL, FS_FPS_AUTO, FS_FPS_NOTE,
   FS_COUNT
 };
 

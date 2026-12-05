@@ -19,6 +19,7 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.MediaStore;
 import android.util.Log;
+import android.view.Display;
 import android.view.DisplayCutout;
 import android.view.View;
 import android.view.WindowManager;
@@ -437,6 +438,41 @@ public class MainActivity extends SDLActivity {
                     (d, w) -> nativeJoinAddress(field.getText().toString().trim()))
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
+        });
+    }
+
+    // From native (REDESIGN_PLAN part 10d): the display's fastest refresh
+    // rate, so the FRAME RATE setting offers 120 only where it exists.
+    public int maxRefreshHz() {
+        Display d = getWindowManager().getDefaultDisplay();
+        float best = d.getRefreshRate();
+        if (Build.VERSION.SDK_INT >= 23)
+            for (Display.Mode m : d.getSupportedModes()) best = Math.max(best, m.getRefreshRate());
+        return Math.round(best);
+    }
+
+    // From native (part 10d): the FRAME RATE setting chose 120, or left it.
+    // Samsung's adaptive refresh otherwise holds an app at 60 whatever it
+    // renders, so ask for the fastest mode at the current resolution; 0
+    // hands the choice back to the system.
+    public void setFrameRate(final int hz) {
+        runOnUiThread(() -> {
+            if (Build.VERSION.SDK_INT < 23) return;
+            Display d = getWindowManager().getDefaultDisplay();
+            Display.Mode cur = d.getMode();
+            int id = 0;
+            float best = 0;
+            if (hz > 0)
+                for (Display.Mode m : d.getSupportedModes()) {
+                    if (m.getPhysicalWidth() != cur.getPhysicalWidth()
+                            || m.getPhysicalHeight() != cur.getPhysicalHeight()) continue;
+                    if (m.getRefreshRate() > best) { best = m.getRefreshRate(); id = m.getModeId(); }
+                }
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            if (lp.preferredDisplayModeId == id) return;
+            lp.preferredDisplayModeId = id;
+            getWindow().setAttributes(lp);
+            Log.i("TamaPoke", "frame rate: display mode " + id + " (" + best + " Hz)");
         });
     }
 

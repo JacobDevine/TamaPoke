@@ -142,6 +142,8 @@ Everything in the board game is here. On top of it, only in the app:
   it, with your progress.
 
 **Your save is safe**
+- **A frame-rate setting**: AUTO saves battery, 60 or 120 for smoothness on a
+  phone whose screen can do it.
 - **Back up and restore** from Settings, as a `.tpsave` file the board's web
   installer reads too.
 - **Updates itself** from this repo's releases.
