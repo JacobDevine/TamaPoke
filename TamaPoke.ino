@@ -754,10 +754,18 @@ struct PartyTallLayout {
   int closeX, closeY, closeW, closeH;  // party only
   int backY;                       // box only: the BACK hint
   int pagesPerView;                // box only: board pages per view
+  bool list;                       // ANDROID FORK: the party as six rows (REDESIGN_PLAN.md step 7)
 };
 #define PT_GRID_X 22
 #define PT_HUB_H 96   // over UI_TAP_FINGER, which tall_test holds it to
 #define PT_BOX_ROW_MIN 112   // a box row's pitch never drops under this
+// ANDROID FORK: the party's list rows (REDESIGN_PLAN.md step 7). Never under
+// UI_TAP_FINGER (94, defined further down; fivetab_test holds it): a phone too
+// short for six of these keeps the 2x3 grid.
+#define PT_ROW_MIN 96
+#define PT_ROW_MAX 120
+#define PT_ROW_GAP 12
+bool forkFarmShowing();
 static PartyTallLayout partyTall(bool box) {
   PartyTallLayout L = {};
   const int top = gInsetTop;
@@ -784,6 +792,30 @@ static PartyTallLayout partyTall(bool box) {
     L.cellH = (gridBot - L.gridTop - (L.rows - 1) * L.gapY) / L.rows;
     if (L.cellH > 220) L.cellH = 220;
     L.pagesPerView = 1;
+    // ANDROID FORK: with the switch, the party is a list when six finger-sized
+    // rows fit. BOX and CLOSE then share one row under it, which is what buys
+    // the rows their height. Where the hub is not drawn (a newcomer waiting
+    // for a slot, the farm), CLOSE takes the whole row.
+    if (forkFeatures()) {
+      PartyTallLayout R = L;
+      R.list = true;
+      R.cols = 1;
+      R.cellW = 466 - 2 * PT_GRID_X;
+      R.gapY = PT_ROW_GAP;
+      R.hubH = R.closeH = PT_HUB_H;
+      R.hubY = R.closeY = dotY - 22 - PT_HUB_H;
+      R.hubX = PT_GRID_X;
+      R.hubW = (R.cellW - L.gapX) / 2;
+      if (partyPick || forkFarmShowing()) {
+        R.closeX = PT_GRID_X; R.closeW = R.cellW;
+      } else {
+        R.closeX = R.hubX + R.hubW + L.gapX; R.closeW = R.cellW - R.hubW - L.gapX;
+      }
+      R.rows = PARTY_SLOTS;
+      R.cellH = (R.hubY - 20 - R.gridTop - (R.rows - 1) * R.gapY) / R.rows;
+      if (R.cellH > PT_ROW_MAX) R.cellH = PT_ROW_MAX;
+      if (R.cellH >= PT_ROW_MIN) return R;
+    }
   } else {
     L.backY = gPanelH - gInsetBot - 34;
     L.hubY = L.backY - 16 - L.hubH;
@@ -19684,10 +19716,11 @@ static void drawTallHub(const PartyTallLayout &L, const char *top, const char *b
   gfx->drawRoundRect(L.hubX + 1, L.hubY + 1, L.hubW - 2, L.hubH - 2, 19, UI_INK);
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(3);
-  gfx->setCursor(CX - (int)strlen(top) * 9, L.hubY + 20);
+  const int hcx = L.hubX + L.hubW / 2;   // CX but on the phone's party list
+  gfx->setCursor(hcx - (int)strlen(top) * 9, L.hubY + 20);
   gfx->print(top);
   gfx->setTextSize(2);
-  gfx->setCursor(CX - (int)strlen(bot) * 6, L.hubY + L.hubH - 34);
+  gfx->setCursor(hcx - (int)strlen(bot) * 6, L.hubY + L.hubH - 34);
   gfx->print(bot);
 }
 
@@ -19781,7 +19814,7 @@ static void drawPartyTallClose(const PartyTallLayout &L) {
   gfx->setTextColor(partyPick ? UI_WHITE : UI_INK);
   gfx->setTextSize(strlen(ex) * 18 <= (size_t)L.closeW - 16 ? 3 : 2);
   const int cw = strlen(ex) * 18 <= (size_t)L.closeW - 16 ? 9 : 6;
-  gfx->setCursor(CX - (int)strlen(ex) * cw, L.closeY + L.closeH / 2 - (cw == 9 ? 11 : 7));
+  gfx->setCursor(L.closeX + L.closeW / 2 - (int)strlen(ex) * cw, L.closeY + L.closeH / 2 - (cw == 9 ? 11 : 7));
   gfx->print(ex);
 }
 
@@ -19919,6 +19952,106 @@ bool uiFarmSpot(int i, int *cx, int *cy) {
 }
 int8_t uiFarmSelected() { return forkFarmSel; }
 
+// ANDROID FORK: one party member as a list row (REDESIGN_PLAN.md step 7, the
+// mockup's "Team"): the creature on a tile tinted by its first type, the name
+// with a shiny sparkle, the species under a nickname and the typing as pills,
+// and the level big on the right. The typing is the one it fights with, a kept
+// fusion's included -- the card asks the same two functions. The FIRST empty
+// row says how many slots are free and what fills them; the rest are only
+// outlined. Every row stays its own target either way: an empty slot is where
+// a box creature waiting for one lands.
+static void drawPartySparkle(int cx, int cy, int r, uint16_t c) {
+  gfx->fillTriangle(cx - r / 3, cy, cx + r / 3, cy, cx, cy - r, c);
+  gfx->fillTriangle(cx - r / 3, cy, cx + r / 3, cy, cx, cy + r, c);
+  gfx->fillTriangle(cx, cy - r / 3, cx, cy + r / 3, cx - r, cy, c);
+  gfx->fillTriangle(cx, cy - r / 3, cx, cy + r / 3, cx + r, cy, c);
+}
+static void drawPartyRow(int x, int y, int w, int h, int i) {
+  const PartyMon &m = party.slots[i];
+  if (m.empty()) {
+    const uint16_t soft = lerp565(UI_BG_DAY, UI_INK, 2, 7);
+    gfx->drawRoundRect(x, y, w, h, 18, soft);
+    gfx->drawRoundRect(x + 1, y + 1, w - 2, h - 2, 17, soft);
+    if (party.firstFree() != i) return;
+    char t[40];
+    snprintf(t, sizeof(t), FT(FS_PARTY_FREE), (unsigned)(PARTY_SLOTS - party.count()));
+    const char *why = FT(FS_PARTY_FREE_WHY);
+    const int ws = uiTextW(2, why) <= w - 36 ? 2 : 1;
+    gfx->setTextColor(UI_INK_SOFT);
+    btlTextAt(x + 18, y + h / 2 - (ws == 2 ? 22 : 16), 2, t);
+    btlTextAt(x + 18, y + h / 2 + (ws == 2 ? 4 : 6), ws, why);
+    return;
+  }
+  uiBoxDraw(x, y, w, h, 18, UI_WHITE);
+  const DexEntry &d = DEX_TBL[m.dex];
+  Combatant fv;
+  combatantFromParty(fv, m);
+  forkSquadForm(fv, monKey(m));
+  const uint8_t ty1 = fv.typed ? fv.type1 : d.type1, ty2 = fv.typed ? fv.type2 : d.type2;
+  // the tile, square, inset from the row's top and bottom
+  const int ts = h - 22, tx = x + 10, ty = y + (h - 3 - ts) / 2;
+  gfx->fillRoundRect(tx, ty, ts, ts, 14, lerp565(UI_WHITE, typeColor(ty1), 2, 7));
+  if (const uint8_t *th = monThumb(m)) {
+    const int big = th[0] > th[1] ? th[0] : th[1];
+    // thumbnails are cropped close, so a little past the tile's edge is
+    // still margin: the grid's cards drew these at 3x
+    int sc = big ? (ts + 12) / big : 1;
+    if (sc > 3) sc = 3;
+    if (sc < 1) sc = 1;
+    drawThumbCentred(th, tx + ts / 2, ty + ts / 2, sc);
+  }
+  // the level on the right: the format's word small over its number big
+  char lv[12];
+  snprintf(lv, sizeof(lv), T(S_LVL_FMT), (unsigned)m.level);
+  char word[12];
+  size_t k = 0;
+  while (lv[k] && (lv[k] < '0' || lv[k] > '9') && k < sizeof(word) - 1) { word[k] = lv[k]; k++; }
+  while (k && (word[k - 1] == '.' || word[k - 1] == ' ')) k--;
+  word[k] = 0;
+  const char *num = lv + strlen(word);
+  while (*num && (*num < '0' || *num > '9')) num++;
+  const int rx = x + w - 18;
+  const int nw = uiTextW(4, num);
+  const int colW = nw > uiTextW(2, word) ? nw : uiTextW(2, word);
+  gfx->setTextColor(UI_INK_SOFT);
+  btlTextAt(rx - colW / 2 - uiTextW(2, word) / 2, y + h / 2 - 30, 2, word);
+  gfx->setTextColor(UI_INK);
+  btlTextAt(rx - colW / 2 - nw / 2, y + h / 2 - 8, 4, num);
+  // the name, the sparkle, then the species and the typing
+  const int lx = tx + ts + 16, maxW = rx - colW - 14 - lx;
+  const char *nm = m.nick[0] ? m.nick : d.name;
+  const int ns = uiTextW(3, nm) <= maxW - (m.shiny ? 24 : 0) ? 3 : 2;
+  const int nameY = y + (h - 3) / 2 - (8 * ns + 8 + BTL_PILL_H) / 2;
+  gfx->setTextColor(UI_INK);
+  btlTextAt(lx, nameY, ns, nm);
+  if (m.shiny) drawPartySparkle(lx + uiTextW(ns, nm) + 14, nameY + 4 * ns, 9, UI_BAR_WARN);
+  // the species beside the pills under a nickname, when both fit
+  const int py = nameY + 8 * ns + 8;
+  const int p1 = uiTextW(2, typeName(ty1)) + 16;
+  const int p2 = ty2 != T_NONE ? uiTextW(2, typeName(ty2)) + 22 : 0;
+  int cx = lx;
+  if (m.nick[0] && uiTextW(2, d.name) + 10 + p1 + p2 <= maxW) {
+    gfx->setTextColor(UI_INK_SOFT);
+    btlTextAt(lx, py + 3, 2, d.name);
+    cx += uiTextW(2, d.name) + 10;
+  }
+  btlTypePill(cx, py, ty1);
+  if (ty2 != T_NONE && cx + p2 - 6 <= lx + maxW) btlTypePill(cx, py, ty2);
+}
+
+// For fivetab_test: the room left on a list row by the free-slots line and the
+// line under it, at the sizes drawPartyRow() picks, in the current language.
+// Negative = it runs off the row.
+int uiPartyFreeSpare() {
+  const int w = 466 - 2 * PT_GRID_X - 36;
+  char t[40];
+  snprintf(t, sizeof(t), FT(FS_PARTY_FREE), (unsigned)PARTY_SLOTS);
+  const char *why = FT(FS_PARTY_FREE_WHY);
+  const int a = w - uiTextW(2, t);
+  const int b = w - (uiTextW(2, why) <= w ? uiTextW(2, why) : uiTextW(1, why));
+  return a < b ? a : b;
+}
+
 static void renderPartyTall() {
   if (forkFarmShowing()) { renderForkFarm(); return; }
   uiPanelBg();
@@ -19941,7 +20074,9 @@ static void renderPartyTall() {
 
   for (int i = 0; i < PARTY_SLOTS; i++) {
     int x, y, w, h;
-    if (partyCellRect(i, &x, &y, &w, &h)) drawPartyCell(x, y, w, h, party.slots[i], true);
+    if (!partyCellRect(i, &x, &y, &w, &h)) continue;
+    if (L.list) drawPartyRow(x, y, w, h, i);   // ANDROID FORK (REDESIGN_PLAN.md step 7)
+    else drawPartyCell(x, y, w, h, party.slots[i], true);
   }
 
   if (!partyPick) {
@@ -19950,13 +20085,7 @@ static void renderPartyTall() {
     drawTallHub(L, T(S_BOX_BTN), bl, boxSwapFrom != 0);
   }
 
-  const char *ex = partyPick ? T(S_PARTY_LETGO) : T(S_CLOSE);
-  uiBoxDraw(L.closeX, L.closeY, L.closeW, L.closeH, 16, partyPick ? UI_BAR_BAD : UI_TRACK);
-  gfx->setTextColor(partyPick ? UI_WHITE : UI_INK);
-  gfx->setTextSize(strlen(ex) * 18 <= (size_t)L.closeW - 16 ? 3 : 2);
-  const int cw = strlen(ex) * 18 <= (size_t)L.closeW - 16 ? 9 : 6;
-  gfx->setCursor(CX - (int)strlen(ex) * cw, L.closeY + L.closeH / 2 - (cw == 9 ? 11 : 7));
-  gfx->print(ex);
+  drawPartyTallClose(L);
   uiChrome();
   gfx->flush();
 }

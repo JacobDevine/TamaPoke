@@ -78,6 +78,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "COMER", "DORMIR", "ARRIBA", "BANO", "PESAS",
     // the battle prompt (REDESIGN_PLAN.md step 6), the creature's name
     "Que hara %s?",
+    // the party list (REDESIGN_PLAN.md step 7): its first empty row
+    "HUECOS LIBRES: %u", "Lo que retires o atrapes llega aqui.",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -153,6 +155,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "FEED", "SLEEP", "WAKE", "BATH", "TRAIN",
     // the battle prompt (REDESIGN_PLAN.md step 6), the creature's name
     "What will %s do?",
+    // the party list (REDESIGN_PLAN.md step 7): its first empty row
+    "FREE SLOTS: %u", "Retired and caught creatures join here.",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -228,6 +232,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "REPAS", "DODO", "REVEIL", "BAIN", "SPORT",
     // the battle prompt (REDESIGN_PLAN.md step 6), the creature's name
     "Que fera %s ?",
+    // the party list (REDESIGN_PLAN.md step 7): its first empty row
+    "PLACES LIBRES: %u", "Retraites et captures arrivent ici.",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -303,6 +309,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "ESSEN", "RUHE", "WACH", "BAD", "SPORT",
     // the battle prompt (REDESIGN_PLAN.md step 6), the creature's name
     "Was macht %s?",
+    // the party list (REDESIGN_PLAN.md step 7): its first empty row
+    "FREIE PLAETZE: %u", "Verabschiedete und Gefangene kommen her.",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -378,6 +386,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "CIBO", "NANNA", "DESTA", "BAGNO", "SPORT",
     // the battle prompt (REDESIGN_PLAN.md step 6), the creature's name
     "Cosa fara %s?",
+    // the party list (REDESIGN_PLAN.md step 7): its first empty row
+    "POSTI LIBERI: %u", "Ritirati e catturati arrivano qui.",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -453,6 +463,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "COMER", "DORMIR", "DE PE", "BANHO", "TREINO",
     // the battle prompt (REDESIGN_PLAN.md step 6), the creature's name
     "O que %s vai fazer?",
+    // the party list (REDESIGN_PLAN.md step 7): its first empty row
+    "VAGAS LIVRES: %u", "Aposentados e capturados chegam aqui.",
   },
   { // NL
     "MEER BAND NODIG",
@@ -528,6 +540,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "ETEN", "SLAAP", "WEK", "BAD", "SPORT",
     // the battle prompt (REDESIGN_PLAN.md step 6), the creature's name
     "Wat doet %s?",
+    // the party list (REDESIGN_PLAN.md step 7): its first empty row
+    "VRIJE PLEKKEN: %u", "Gepensioneerd en gevangen komt hier.",
   },
 };
 

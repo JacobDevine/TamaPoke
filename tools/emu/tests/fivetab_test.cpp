@@ -59,6 +59,17 @@ int uiBtlPromptSpare(const char *name);
 bool uiBtlPromptDrawn();
 int uiBtlSceneBot();
 extern bool battleOpen;
+extern bool partyOpen, boxOpen, partyPick;
+extern uint8_t partyDetail;
+bool partyCellRect(int i, int *x, int *y, int *w, int *h);
+int partySlotAt(int16_t x, int16_t y);
+bool partyHubAt(int16_t x, int16_t y);
+bool partyCloseAt(int16_t x, int16_t y);
+int uiTapFinger();
+int uiPartyFreeSpare();
+#include "types.h"
+#include "party.h"
+extern Party party;
 
 
 static const int H = 1010;
@@ -320,6 +331,93 @@ int main() {
     step(4);
   }
 
+  // ===================== the party as a list (step 7) =====================
+  {
+    for (int i = 0; i < PARTY_SLOTS; i++) party.slots[i] = PartyMon();
+    for (int i = 0; i < 3; i++) {
+      PartyMon m; m.dex = (int16_t)(4 + 3 * i); m.level = (uint8_t)(20 + i);   // 4 7 10
+      party.replaceAt(i, m);
+    }
+    go("party");
+    CHECK(partyOpen && !boxOpen, "the party is open (%s)", scr());
+    step(10);   // a frame or two: the panel redraws at 10 fps
+    // six full-width rows, finger-sized, stacked in order, each answering at
+    // all four corners
+    int prevBot = 0, wrong = 0, x = 0, y = 0, w = 0, h = 0, minH = 9999, minW = 9999;
+    bool ordered = true;
+    for (int i = 0; i < PARTY_SLOTS; i++) {
+      if (!partyCellRect(i, &x, &y, &w, &h)) { wrong++; continue; }
+      if (y <= prevBot) ordered = false;
+      prevBot = y + h;
+      if (h < minH) minH = h;
+      if (w < minW) minW = w;
+      const int cx4[4] = { x + 3, x + w - 4, x + 3, x + w - 4 };
+      const int cy4[4] = { y + 3, y + 3, y + h - 4, y + h - 4 };
+      for (int c = 0; c < 4; c++) if (partySlotAt(cx4[c], cy4[c]) != i) wrong++;
+    }
+    CHECK(wrong == 0 && ordered, "six rows, top to bottom, each answering at its corners (%d wrong)", wrong);
+    CHECK(minW >= 400 && minH >= uiTapFinger(), "a row spans the screen and is finger-sized (%dx%d)", minW, minH);
+    CHECK(!partyCellRect(PARTY_SLOTS, &x, &y, &w, &h), "and there is no seventh");
+    // the typing is drawn: row 0 (CHARMANDER) carries FIRE's colour, row 1 (SQUIRTLE) WATER's
+    int fire = 0, water = 0;
+    partyCellRect(0, &x, &y, &w, &h);
+    for (int yy = y; yy < y + h; yy++) for (int xx = x; xx < x + w; xx++) fire += px(xx, yy) == typeColor(T_FIRE);
+    partyCellRect(1, &x, &y, &w, &h);
+    for (int yy = y; yy < y + h; yy++) for (int xx = x; xx < x + w; xx++) water += px(xx, yy) == typeColor(T_WATER);
+    CHECK(fire > 200 && water > 200, "each row shows its creature's type pill (%d, %d px)", fire, water);
+    // the first empty row explains itself; the next is only outlined
+    auto ink = [&](int i) {
+      int n = 0;
+      partyCellRect(i, &x, &y, &w, &h);
+      for (int yy = y + 6; yy < y + h - 6; yy++)
+        for (int xx = x + 6; xx < x + w - 6; xx++) {
+          const uint16_t c = px(xx, yy);
+          if (((c >> 11) & 31) < 16 && ((c >> 5) & 63) < 32) n++;
+        }
+      return n;
+    };
+    CHECK(ink(3) > 2000 && ink(4) < 20, "the first free row has both its lines, the next none (%d, %d)", ink(3), ink(4));
+    int worst = 9999;
+    for (uint8_t lg = 0; lg < LANG_COUNT; lg++) {
+      setLang((Lang)lg);
+      const int sp = uiPartyFreeSpare();
+      if (sp < worst) worst = sp;
+      if (sp < 0) printf("  lang %u: %d px over\n", lg, -sp);
+    }
+    setLang(LANG_EN);
+    CHECK(worst >= 0, "the free-slots lines fit a row in all seven languages (%d px spare)", worst);
+    // BOX and CLOSE share the row under the list, both finger-sized
+    int bx = -1, cxp = -1, by = -1;
+    for (int yy = H - 1; yy > prevBot && by < 0; yy -= 2)
+      for (int xx = 0; xx < 466 && by < 0; xx += 2) if (partyHubAt(xx, yy)) by = yy;
+    for (int xx = 0; xx < 466 && bx < 0; xx++) if (partyHubAt(xx, by)) bx = xx;
+    for (int xx = 465; xx >= 0 && cxp < 0; xx--) if (partyCloseAt(xx, by)) cxp = xx;
+    int bTop = by, bBot = by;
+    while (partyHubAt(bx, bTop - 1)) bTop--;
+    while (partyHubAt(bx, bBot + 1)) bBot++;
+    CHECK(by > prevBot && bx >= 0 && bx < 233 && cxp > 233, "BOX on the left and CLOSE on the right, under the rows");
+    CHECK(bBot - bTop + 1 >= uiTapFinger() && partyCloseAt(cxp - 4, bTop + 2) && partyCloseAt(cxp - 4, bBot - 2),
+          "both are finger-sized, side by side (%d tall)", bBot - bTop + 1);
+    CHECK(!partyHubAt(cxp - 4, by) && !partyCloseAt(bx + 4, by), "and neither answers for the other");
+    partyCellRect(1, &x, &y, &w, &h);
+    tap(x + w - 8, y + h - 8);
+    CHECK(partyDetail == 2, "a row's corner opens that creature's sheet (%u)", partyDetail);
+    partyDetail = 0;
+    step(3);
+    tap(bx + 8, (bTop + bBot) / 2);
+    CHECK(boxOpen, "BOX opens the box");
+    boxOpen = false;
+    step(3);
+    // a newcomer waiting for a slot: no hub, so LET GO takes the whole row
+    partyPick = true;
+    step(3);
+    CHECK(partyCloseAt(bx + 4, by) && partyCloseAt(cxp - 4, by), "with a newcomer waiting, LET GO spans the row");
+    partyPick = false;
+    step(3);
+    tap(cxp - 8, by);
+    CHECK(!partyOpen, "CLOSE closes the party");
+  }
+
   // ===================== switch off: upstream's bar =====================
   {
     forkSetFeatures(false);
@@ -336,6 +434,11 @@ int main() {
     uiExploreTabRect(0, &ex, &ey, &ew, &eh);
     CHECK(ey < uiSubTabsBot(), "switch off, explore's row is back at the top (%d)", ey);
     CHECK(uiButtonLabel(0) == nullptr, "switch off, the home buttons carry no labels");
+    go("party");
+    int qx, qy, qw, qh;
+    CHECK(partyCellRect(0, &qx, &qy, &qw, &qh) && qw < 233 && partyCellRect(1, &qx, &qy, &qw, &qh) && qx > 233,
+          "switch off, the party is the 2x3 grid again");
+    go("pet");
     startTrainerBattle(0, false);
     step(200);
     CHECK(battleOpen && !uiBtlPromptDrawn(), "switch off, a fight shows no prompt strip");

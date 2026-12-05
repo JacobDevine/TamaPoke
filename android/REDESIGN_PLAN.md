@@ -136,10 +136,29 @@ sprites stay crisp. Care bars carry no numbers.
 - `fivetab_test` checks the strip is drawn, fits an 11-letter name in every
   language, and that switch off there is none and the scene is as before.
 
+## Done (part 7: the party as a list)
+
+- Six full-width rows in place of the 2x3 grid (`drawPartyRow()`): the
+  creature on a tile tinted by its first type, the name with a gold sparkle
+  for a shiny, the species beside the type pills under a nickname (dropped
+  when it does not fit), and "Lv" over the level, big, on the right. The
+  typing is the one it fights with (`combatantFromParty()` +
+  `forkSquadForm()`), so a kept fusion shows its own.
+- **No LEAD mark**, unlike the mockup: the live pet leads a squad
+  (`buildSquad()` puts it first), and it is not on this list, so a LEAD on
+  slot 1 would be false whenever the pet fights.
+- The first empty row says how many slots are free and what fills them
+  (`FS_PARTY_FREE`, `FS_PARTY_FREE_WHY`); the others are only outlined. Each
+  stays its own target, since a box creature waiting for a slot lands there.
+- BOX and CLOSE share one row under the list, which is what buys the rows
+  their height (`PT_ROW_MIN` 96, over the finger floor). Where no hub is
+  drawn (a newcomer waiting, the farm) CLOSE / LET GO takes the whole row. A
+  phone too short for six such rows keeps the grid. `partyTall().list`.
+- `fivetab_test` covers it; `farm_test` finds the hub anywhere across now.
+  Switch off: the grid, unchanged.
+
 ## Next steps, roughly in order
 
-7. **Team screen as a list** (mockup "Team"): nickname, species, type pills,
-   level, LEAD and shiny marks, an empty-slot explanation.
 8. **Pokedex cards** tinted by type with the dex number; **Trainer card** as an
    ID card with one region's badge case at a time and a NEXT marker.
 

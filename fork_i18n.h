@@ -266,6 +266,10 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // Above the phone's battle grid (REDESIGN_PLAN.md step 6): "%s" is the
   // creature out, up to 11 characters; the whole line fits 426 px at size 2.
   FS_BTL_PROMPT,
+  // The phone's party list (REDESIGN_PLAN.md step 7), on its first empty row:
+  // the count of free slots ("%u"), then what fills them. The second line is
+  // drawn at size 2 when it fits the 422 px row, size 1 when not.
+  FS_PARTY_FREE, FS_PARTY_FREE_WHY,
   FS_COUNT
 };
 
