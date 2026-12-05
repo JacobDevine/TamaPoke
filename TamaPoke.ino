@@ -71,6 +71,27 @@ extern bool gPanelRound;
 // phone card can step a long name down a font. Set around one print, back to
 // 0 after; the board never sets it.
 int16_t gUiTextMaxW = 0;
+// ANDROID FORK (android/REDESIGN_PLAN.md, part 9): the pixel grid behind the
+// canvas. On the board it is the canvas itself, 466 wide, one grid pixel per
+// canvas pixel. A phone host may make it its screen's own size (the host
+// canvas's setScale()), and then every primitive takes canvas coordinates and
+// fills grid pixels. The few places below that write the framebuffer
+// themselves map through toGrid(), which at scale 1 is the identity -- the
+// board's arithmetic, unchanged. Set by the host's canvas, never here.
+int gGridW = LCD_WIDTH, gGridH = LCD_HEIGHT;
+int32_t gGridS16 = 65536;   // grid pixels per canvas pixel, 16.16
+static inline bool gridScaled() { return gGridS16 != 65536; }
+static inline int toGrid(int v) { return (int)(((int64_t)v * gGridS16) >> 16); }
+static inline float gridS() { return gGridS16 / 65536.0f; }
+static inline uint16_t gridMix(uint16_t bg, uint16_t c, int a) {   // a: 0..256
+  const int r = (bg >> 11) + ((((c >> 11) - (bg >> 11)) * a) >> 8);
+  const int g = ((bg >> 5) & 63) + (((((c >> 5) & 63) - ((bg >> 5) & 63)) * a) >> 8);
+  const int b = (bg & 31) + ((((c & 31) - (bg & 31)) * a) >> 8);
+  return (uint16_t)((r << 11) | (g << 5) | b);
+}
+// A phone host may draw UI text from glyphs baked at its own size (part 9c):
+// true when it drew the run. Null on the board.
+bool (*gHiText)(int font, const uint8_t *s, size_t len, int x, int baseY, uint16_t col) = nullptr;
 class UiCanvas : public Arduino_Canvas {
 public:
   using Arduino_Canvas::Arduino_Canvas;
@@ -86,6 +107,12 @@ public:
     if (!buf || !len) return 0;
     // Stay on the 5x7 bitmap path for size-1 micro-labels or non-ASCII bytes.
     if (textsize_x <= 1) {
+      // ANDROID FORK (part 9c): a phone drawing at its own size has a smooth
+      // stand-in for the 5x7 font (font 5), set in the same 6 px cells
+      if (gridScaled() && gHiText && gHiText(5, buf, len, cursor_x, cursor_y + gGfxOriginY, textcolor)) {
+        cursor_x += (int16_t)(len * 6);
+        return len;
+      }
       for (size_t i = 0; i < len; i++) Arduino_Canvas::write(buf[i]);
       return len;
     }
@@ -113,6 +140,11 @@ public:
     const int propW = measureUi(f, buf, len);
     int x = cursor_x + (monoW - propW) / 2;
     int baseY = cursor_y + gGfxOriginY + (monoH + f.ascent) / 2;
+    if (gridScaled()) {   // ANDROID FORK: a phone drawing at its own size
+      if (!gHiText || !gHiText(idx, buf, len, x, baseY, textcolor)) drawGlyphsGrid(f, buf, len, x, baseY);
+      cursor_x += monoW;
+      return len;
+    }
     uint16_t *fb = getFramebuffer();
     const int fr = textcolor >> 11, fg = (textcolor >> 5) & 63, fb_ = textcolor & 31;
     for (size_t k = 0; k < len; k++) {
@@ -141,6 +173,34 @@ public:
     }
     cursor_x += monoW;
     return len;
+  }
+
+  // ANDROID FORK: the same glyphs on a scaled grid, each glyph pixel a block of
+  // grid pixels -- what text looks like when no bigger glyphs are at hand.
+  void drawGlyphsGrid(const UiFont &f, const uint8_t *buf, size_t len, int x, int baseY) {
+    uint16_t *fb = getFramebuffer();
+    for (size_t k = 0; k < len; k++) {
+      const UiGlyph &g = f.g[buf[k] - 32];
+      for (int j = 0; j < g.h; j++) {
+        const int py = baseY + g.yo + j;
+        if (py < 0 || py >= gPanelH) continue;
+        const int Y0 = toGrid(py), Y1 = toGrid(py + 1);
+        for (int i = 0; i < g.w; i++) {
+          const int n = j * g.w + i;
+          const uint8_t a = (f.bits[g.off + (n >> 1)] >> ((n & 1) ? 0 : 4)) & 15;
+          if (!a) continue;
+          const int px = x + g.xo + i;
+          if (px < 0 || px >= LCD_WIDTH) continue;
+          const int X0 = toGrid(px), X1 = toGrid(px + 1);
+          for (int Y = Y0; Y < Y1 && Y < gGridH; Y++)
+            for (int X = X0; X < X1 && X < gGridW; X++) {
+              uint16_t &dst = fb[(size_t)Y * gGridW + X];
+              dst = a == 15 ? textcolor : gridMix(dst, textcolor, a * 256 / 15);
+            }
+        }
+      }
+      x += g.adv;
+    }
   }
 };
 
@@ -1952,6 +2012,54 @@ int uiSafeHalfWidthFor(int y0, int y1) {
   return a < b ? a : b;
 }
 
+// ANDROID FORK (part 9): uiArc() on a scaled grid. The same band -- the annulus
+// r +- rad between the two angles, with a round cap at each end -- as a
+// distance field, so its edges are antialiased at the grid's own size. Canvas
+// rows like uiArc() (no origin), canvas pixel centres on whole numbers.
+static void uiArcGrid(int cx, int cy, int r, int a0, int a1, int rad, uint16_t col) {
+  uint16_t *fb = gfx->getFramebuffer();
+  if (!fb) return;
+  const float s = gridS(), hw = rad + 0.5f;   // a canvas pixel reaches half past its middle
+  const int span = a1 - a0;
+  const float e0 = ((float)a0 - 90.0f) * 0.01745329f, e1 = ((float)a1 - 90.0f) * 0.01745329f;
+  const float c0 = cosf(e0), s0 = sinf(e0), c1 = cosf(e1), s1 = sinf(e1);
+  const float k0x = c0 * r, k0y = s0 * r, k1x = c1 * r, k1y = s1 * r;   // the caps
+  const bool reflex = span > 180, full = span >= 360;
+  const float ext = r + hw + 1;
+  int y0 = toGrid((int)floorf(cy - ext)), y1 = toGrid((int)ceilf(cy + ext) + 1);
+  int x0 = toGrid((int)floorf(cx - ext)), x1 = toGrid((int)ceilf(cx + ext) + 1);
+  if (y0 < 0) y0 = 0;
+  if (x0 < 0) x0 = 0;
+  if (y1 > toGrid(LCD_HEIGHT)) y1 = toGrid(LCD_HEIGHT);
+  if (y1 > gGridH) y1 = gGridH;
+  if (x1 > gGridW) x1 = gGridW;
+  for (int Y = y0; Y < y1; Y++) {
+    const float dy = (Y + 0.5f) / s - 0.5f - cy;
+    for (int X = x0; X < x1; X++) {
+      const float dx = (X + 0.5f) / s - 0.5f - cx;
+      const float d = sqrtf(dx * dx + dy * dy);
+      if (d > r + hw + 1.5f || d < r - hw - 1.5f) continue;
+      float sd = 1e9f;   // signed distance to the band, canvas px
+      if (span > 0) {
+        bool in = full;
+        if (!in) {
+          const bool ge0 = (c0 * dy - s0 * dx) >= 0, le1 = (c1 * dy - s1 * dx) <= 0;
+          in = reflex ? (ge0 || le1) : (ge0 && le1);
+        }
+        if (in) sd = fabsf(d - r) - hw;
+      }
+      const float d0 = sqrtf((dx - k0x) * (dx - k0x) + (dy - k0y) * (dy - k0y)) - hw;
+      const float d1 = sqrtf((dx - k1x) * (dx - k1x) + (dy - k1y) * (dy - k1y)) - hw;
+      if (d0 < sd) sd = d0;
+      if (d1 < sd) sd = d1;
+      float cov = 0.5f - sd * s;
+      if (cov <= 0.0f) continue;
+      uint16_t &p = fb[(size_t)Y * gGridW + X];
+      p = cov >= 1.0f ? col : gridMix(p, col, (int)(cov * 256.0f));
+    }
+  }
+}
+
 // An arc segment: Arduino_GFX has no arc primitive, and building the band out
 // of fillTriangle slices left 1 px diagonal seam cracks on ESP32 hardware.
 // Rasterize the annular wedge + round endcaps directly into the canvas buffer
@@ -1961,6 +2069,7 @@ void uiArc(int cx, int cy, int r, int a0, int a1, int w, uint16_t col) {
   if (a1 < a0) { int t = a0; a0 = a1; a1 = t; }
   int rad = w / 2;
   if (rad < 1) rad = 1;
+  if (gridScaled()) { uiArcGrid(cx, cy, r, a0, a1, rad, col); return; }   // ANDROID FORK
   int ri = r - rad;
   if (ri < 0) ri = 0;
   int ro = r + rad;
@@ -17982,6 +18091,7 @@ static void stackProbe(uint8_t scr, uint8_t n) {
   const bool keep = gStack.scr == scr && gStack.n == n && gStack.sub == stackSub(scr);
   uint16_t *fb = gfx->getFramebuffer();
   const int W = LCD_WIDTH, XS = W - 20;
+  (void)W;
   for (int i = 0; i < n; i++) {
     const int rows = stackItemRows(scr, i);
     uiOrigin(0);
@@ -17989,10 +18099,17 @@ static void stackProbe(uint8_t scr, uint8_t n) {
     stackItemDraw(scr, i);
     uiOrigin(0);
     int lo = -1, hi = -1;
+    // ANDROID FORK (part 9): canvas row r is grid rows toGrid(r)..toGrid(r+1)
+    // (just row r at scale 1)
+    const int GXS = toGrid(XS);
     for (int r = 0; r < rows && fb; r++) {
-      const uint16_t *row = fb + (size_t)r * W;
-      for (int x = 0; x < XS; x++)
-        if (row[x] != UI_BG_DAY) { if (lo < 0) lo = r; hi = r + 1; break; }
+      bool ink = false;
+      for (int gr = toGrid(r); gr < toGrid(r + 1) && gr < gGridH && !ink; gr++) {
+        const uint16_t *row = fb + (size_t)gr * gGridW;
+        for (int x = 0; x < GXS; x++)
+          if (row[x] != UI_BG_DAY) { ink = true; break; }
+      }
+      if (ink) { if (lo < 0) lo = r; hi = r + 1; }
     }
     if (lo < 0) { lo = 0; hi = 0; }   // a blank page takes no room
     if (keep && gStack.hi[i] > gStack.lo[i]) {
@@ -18308,9 +18425,9 @@ static void uiDimRows(int y0, int y1, int a) {
   uint16_t *fb = gfx->getFramebuffer();
   if (!fb) return;
   const int k = 256 - a;
-  for (int y = y0; y < y1; y++) {
-    uint16_t *p = fb + (size_t)y * 466;
-    for (int x = 0; x < 466; x++) {
+  for (int y = toGrid(y0); y < toGrid(y1); y++) {   // grid rows (part 9)
+    uint16_t *p = fb + (size_t)y * gGridW;
+    for (int x = 0; x < gGridW; x++) {
       const uint16_t c = p[x];
       const int r = (((c >> 11) & 31) * k) >> 8, g = (((c >> 5) & 63) * k) >> 8, b = ((c & 31) * k) >> 8;
       p[x] = (uint16_t)((r << 11) | (g << 5) | b);
@@ -21599,8 +21716,33 @@ static void drawRitualGlow(uint32_t now) {
 static inline int RX(float dx) { return (int)beh.x + (int)lroundf(dx); }
 static inline int RY(float dy) { return PET_GROUND + (int)lroundf(dy); }
 
+// ANDROID FORK (part 9): ritDarken() on a scaled grid, the lantern measured
+// from each grid pixel's middle in canvas pixels.
+static void ritDarkenGrid(int cx, int cy, int r, int y0, int y1) {
+  uint16_t *fb = gfx->getFramebuffer();
+  const int oy = gGfxOriginY;
+  const float s = gridS();
+  y0 = max(0, y0 + oy);
+  y1 = min((int)gPanelH, y1 + oy);
+  cy += oy;
+  const float r2 = (float)r * r, soft = (float)(r + 26) * (r + 26);
+  for (int Y = toGrid(y0); Y < toGrid(y1) && Y < gGridH; Y++) {
+    uint16_t *row = fb + (size_t)Y * gGridW;
+    const float dy = (Y + 0.5f) / s - 0.5f - cy;
+    for (int X = 0; X < gGridW; X++) {
+      const float dx = (X + 0.5f) / s - 0.5f - cx, d = dx * dx + dy * dy;
+      if (r > 0 && d <= r2) continue;
+      const uint16_t p = row[X];
+      const int sh = (r > 0 && d <= soft) ? 1 : 2;
+      const uint16_t rr = ((p >> 11) & 31) >> sh, gg = ((p >> 5) & 63) >> sh, bb = (p & 31) >> sh;
+      row[X] = (uint16_t)((rr << 11) | (gg << 5) | bb);
+    }
+  }
+}
+
 // Dims every pixel of the scene outside a circle (the lantern), in place.
 static void ritDarken(int cx, int cy, int r, int y0, int y1) {
+  if (gridScaled()) { ritDarkenGrid(cx, cy, r, y0, y1); return; }   // ANDROID FORK
   uint16_t *fb = gfx->getFramebuffer();
   const int W = LCD_WIDTH, oy = gGfxOriginY;
   y0 = max(0, y0 + oy);
@@ -23201,7 +23343,9 @@ bool uiScrollRender() {
   scrollSync();
   const int f = (int)gScroll.frac;
   if (f < 1 || gScroll.view + 1 >= uiRimPages()) return false;
-  const int W = LCD_WIDTH, H = bot - top, v = gScroll.view;
+  // ANDROID FORK (part 9): in grid pixels, which at scale 1 are canvas pixels
+  const int W = gGridW, v = gScroll.view;
+  const int gTop = toGrid(top), gBot = toGrid(bot), H = gBot - gTop, gF = toGrid(top + f) - gTop;
   static uint16_t *tmp = nullptr;
   static size_t tmpN = 0;
   const size_t need = (size_t)W * H;
@@ -23221,19 +23365,19 @@ bool uiScrollRender() {
   // (x 449..455) belongs to the frame, not to either view, and splicing it
   // left a piece of view v+1's bar in the band. Every scrolling screen's
   // content ends by x 444 (TL_X, PT_GRID_X and PKT_X margins are 22..24).
-  const int XS = LCD_WIDTH - 20;
-  for (int r = 0; r < f; r++)
-    memcpy(tmp + (size_t)r * XS, fb + (size_t)(top + r) * W, (size_t)XS * sizeof(uint16_t));
+  const int XS = toGrid(LCD_WIDTH - 20);
+  for (int r = 0; r < gF; r++)
+    memcpy(tmp + (size_t)r * XS, fb + (size_t)(gTop + r) * W, (size_t)XS * sizeof(uint16_t));
   // ...under this view's band moved up by f. This view is drawn last, so the
   // chrome around the band -- titles, page number, buttons -- is its own.
   uiRimSetView(v);
   galleryDirty = true;
   renderScreen();
   gScrollComposing = false;
-  for (int r = 0; r < H - f; r++)
-    memmove(fb + (size_t)(top + r) * W, fb + (size_t)(top + f + r) * W, (size_t)XS * sizeof(uint16_t));
-  for (int r = 0; r < f; r++)
-    memcpy(fb + (size_t)(bot - f + r) * W, tmp + (size_t)r * XS, (size_t)XS * sizeof(uint16_t));
+  for (int r = 0; r < H - gF; r++)
+    memmove(fb + (size_t)(gTop + r) * W, fb + (size_t)(gTop + gF + r) * W, (size_t)XS * sizeof(uint16_t));
+  for (int r = 0; r < gF; r++)
+    memcpy(fb + (size_t)(gBot - gF + r) * W, tmp + (size_t)r * XS, (size_t)XS * sizeof(uint16_t));
   uiDrawRimBar();   // the bar sits in the band; redraw it at the true position
   gfx->flush();
   return true;
@@ -24127,6 +24271,14 @@ static void blitSmooth(const uint8_t *d, int W, int H, const uint16_t *pal, bool
                        int dx, int dy, int dw, int dh) {
   uint16_t *fb = gfx->getFramebuffer();
   if (!fb || W <= 0 || H <= 0 || dw <= 0 || dh <= 0) return;
+  {   // ANDROID FORK (part 9): the destination in grid pixels -- unchanged at scale 1
+    const int oy = gGfxOriginY, gx0 = toGrid(dx), gy0 = toGrid(dy + oy);
+    dw = toGrid(dx + dw) - gx0;
+    dh = toGrid(dy + oy + dh) - gy0;
+    dx = gx0;
+    dy = gy0 - oy;   // the loop adds the origin back
+    if (dw <= 0 || dh <= 0) return;
+  }
   const bool shrink = W > dw || H > dh;
   int32_t pr, pg, pb, pa;   // premultiplied sums: colour x weight
   auto take = [&](int c, int r, int32_t wgt) {
@@ -24141,8 +24293,8 @@ static void blitSmooth(const uint8_t *d, int W, int H, const uint16_t *pal, bool
   };
   for (int j = 0; j < dh; j++) {
     const int cy = dy + j + gGfxOriginY;
-    if (cy < 0 || cy >= gPanelH) continue;
-    uint16_t *row = fb + (size_t)cy * 466;
+    if (cy < 0 || cy >= gGridH) continue;
+    uint16_t *row = fb + (size_t)cy * gGridW;
     // source rows, 16.16 fixed point
     const int64_t v0 = (int64_t)j * H * 65536 / dh, v1 = (int64_t)(j + 1) * H * 65536 / dh;
     int64_t vc = ((int64_t)(2 * j + 1) * H * 65536 / (2 * dh)) - 32768;
@@ -24150,7 +24302,7 @@ static void blitSmooth(const uint8_t *d, int W, int H, const uint16_t *pal, bool
     const int r0 = (int)(vc >> 16), r1 = r0 + 1 < H ? r0 + 1 : r0, fv = (int)((vc >> 8) & 255);
     for (int i = 0; i < dw; i++) {
       const int cx = dx + i;
-      if (cx < 0 || cx >= 466) continue;
+      if (cx < 0 || cx >= gGridW) continue;
       pr = pg = pb = pa = 0;
       int32_t total;
       if (shrink) {                        // the source area under this pixel, in 1/256ths

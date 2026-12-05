@@ -192,13 +192,55 @@ sprites stay crisp. Care bars carry no numbers.
   ways, the band as the rename target, NEXT fitting in every language.
   Negative-checked: the old tap division and a missing ring each fail it.
 
+## Done (part 9: draw at the phone's own resolution)
+
+- **The grid.** On the phone the host canvas (`tools/emu/Arduino_GFX_Library.h`)
+  fills a grid the screen's width across (`setScale(outW)`: 1440x3121 on the
+  S24, x3.09) while every caller keeps 466-wide canvas coordinates. At scale 1
+  each primitive runs exactly its old code, so the board, the emulator and
+  every test are unchanged; the 466 board shots and the old phone shots
+  compare byte-identical (flaky ones by majority over five runs).
+- **Shapes.** Rectangles land on whole grid pixels, so sprites (runs of
+  `fillRect`) stay nearest-neighbour pixel art. Rounded boxes, circles,
+  slopes, triangles and `uiArc()` are antialiased by coverage. A canvas
+  circle of radius r is drawn as the disc of r + 0.5 around its centre
+  pixel's middle, the area those pixels covered; a box corner is clamped to
+  half the box, so `r == h / 2` stays a pill.
+- **The sketch's own pixel writers** (the glyph loop, `uiArc`, the stack
+  probe, `uiDimRows`, `ritDarken`, the scroll splice, `blitSmooth`) map
+  through `toGrid()` / `gGridW` (globals in `TamaPoke.ino` beside `gPanelH`,
+  set by the host canvas). `blitSmooth` resamples the HD icons straight to
+  grid size. `grid_test` fails if a `getFramebuffer()` user appears in a
+  function that never mentions the grid.
+- **Text** (9c): `tools/gen_font.py --hi 3` bakes the five sizes x3 into
+  `uifont_hi.h` (host only, ~1 MB), plus `UIFH_MICRO`, a Fredoka stand-in for
+  the 5x7 size-1 font set in its 6 px cells. `tools/emu/hitext.cpp` resamples
+  each glyph to the grid's factor once (area-weighted) and draws it with the
+  pen advancing by `uifont.h`'s own widths, so no layout moves. The sketch
+  reaches it through `gHiText`, null on the board. `tools/fonts/Fredoka.ttf`
+  comes from upstream's `fix/consistent-ui-typography` branch (same advances
+  as the committed `uifont.h`).
+- **Host** (`android_main.cpp`): uploads the grid 1:1 (RGB565 to ARGB by a
+  table), the square-frame bands and disc corners work in grid rows, and
+  transitions composite grid-sized textures. Taps are unchanged.
+- **Shots** (9d): `make_phone_screens.sh` passes `--grid 1440`, so
+  `docs/screens/phone/` are 1440 wide, what the S24 shows. The emulator's
+  `--grid W` works with `--shot` and `--tall` only.
+- **Speed** (9e), measured on the S24 (logged every 10 s as "frames at"):
+  draw ~7 ms, convert + upload ~5.4 ms a frame on the home screen and the
+  card, worsts ~20 ms each, so 30-40 fps while touched. No layer split was
+  needed for the 10 fps floor. Room left if 60 fps matters: upload RGB565
+  directly, or redraw only what changed.
+- A debug build over the self-updated release needs
+  `-Ptamapoke.versionCode=<installed>`, or the install is a downgrade.
+
 ## Next steps
 
 The mockup's screens are all done. Still open from it, never planned as a
 step: the Pokedex header as a red band with a progress bar and region pills
 (the region is still chosen on the chooser).
 
-### Part 9: draw at the phone's own resolution
+### Part 9: draw at the phone's own resolution (DONE, see above; the plan as written)
 
 **Why.** On the S24 the redesign looks blocky next to the mockups. The
 mockups were HTML, so the browser drew every corner, curve and glyph at the
