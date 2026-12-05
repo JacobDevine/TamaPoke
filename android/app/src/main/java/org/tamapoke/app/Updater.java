@@ -43,16 +43,14 @@ import java.util.regex.Pattern;
 // dash is the versionCode inside the APK, and the script refuses a tag that
 // does not match the APK it is uploading.
 //
-// WHERE. Releases live in their own public repo, TamaPoke-releases, which holds
-// nothing but them, so the source repo can be private: an unauthenticated
-// request to a private repo's releases is a 404, and a read token shipped in
-// the APK would be public. Android 7 and older still check the source repo,
-// so android-8 (the build that moved here) was published to both.
+// android-8 alone checked a separate repo, JacobDevine/TamaPoke-releases;
+// android-9 moved back here and was published to both, so that android-8
+// phones would find it.
 //
 // THE CHECK. Every time the app comes to the front, at most once an hour
 // (well inside GitHub's 60 unauthenticated calls an hour), one GET of
 //
-//   https://api.github.com/repos/JacobDevine/TamaPoke-releases/releases?per_page=20
+//   https://api.github.com/repos/JacobDevine/TamaPoke/releases?per_page=20
 //
 // with no identifier, no key and no account: GitHub sees an IP and this app's
 // generic user agent, nothing about the player or the save. The highest
@@ -73,7 +71,7 @@ import java.util.regex.Pattern;
 final class Updater {
     private static final String TAG = "TamaPoke";
     private static final String PREFS = "update";
-    private static final String API = "https://api.github.com/repos/JacobDevine/TamaPoke-releases/releases?per_page=20";
+    private static final String API = "https://api.github.com/repos/JacobDevine/TamaPoke/releases?per_page=20";
     private static final Pattern TAG_RE = Pattern.compile("^android-(\\d+)$");
     private static final long CHECK_EVERY_MS = 60L * 60 * 1000;   // every open, at most hourly
     private static final long MAX_APK_BYTES = 1024L * 1024 * 1024;   // sanity, not policy
