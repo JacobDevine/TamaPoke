@@ -379,11 +379,17 @@ int main() {
     dump("farm_sel", frame());
     CHECK(uiFarmSelected() == 2, "tapping a creature where it is drawn picks it (%d)", uiFarmSelected());
     // the BOX hub's place on the party tab: nothing of the party answers here
-    int hx = 233, hy = -1;
-    for (int y = 100; y < H && hy < 0; y += 4) if (partyHubAt(hx, y)) hy = y + 10;
+    // anywhere across: on the phone's party list it shares a row with CLOSE
+    int hx = -1, hy = -1;
+    for (int y = 100; y < H && hy < 0; y += 4)
+      for (int x = 0; x < 466 && hy < 0; x += 4) if (partyHubAt(x, y)) { hx = x + 10; hy = y + 10; }
     CHECK(hy > 0, "found the party's BOX hub (y %d)", hy);
     tap(hx, hy);
-    CHECK(partyOpen && !boxOpen && forkFarmShowing(), "on the farm, the hidden BOX hub does not open the box");
+    // the farm draws no hub, so its CLOSE takes that row whole
+    CHECK(!boxOpen && !partyOpen, "on the farm, the hidden BOX hub's spot is CLOSE, never the box");
+    uiTileGo(uiTileNamed("party"));
+    step(3);
+    CHECK(partyOpen && forkFarmShowing(), "the party reopens on the farm tab");
     tap(466 / 4, gInsetTop + 22 + 10);
     CHECK(partyOpen && !forkFarmShowing(), "the left half goes back to PARTY");
     tap(hx, hy);

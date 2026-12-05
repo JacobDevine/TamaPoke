@@ -56,14 +56,28 @@ one at a time; `uiScreenTall()` is the one table of which:
 
 - **The pet screen is full height.** The scene is the square layout's,
   translated down so its ground meets a lower panel laid out for the height:
-  header below the camera cutout, four labelled care bars, a straight row of
-  big buttons, and the tab bar along the bottom edge.
-- **A tab bar** replaces the board's six tile dots on every screen of the
-  tile axis: PLAYER, PARTY, HOME, EXPLORE, GYMS, POKEDEX, each with an icon
-  (your avatar, the creature you are raising), the current one named on a
-  pill. A tap goes to that screen, and tapping the one you are on goes to its
-  root (a gym ladder back to its region chooser). The horizontal swipe still
-  works. It is refused under a confirm, an evolution or a party-replacement
+  the name and mood on a raised white plate below the camera cutout, four
+  labelled care bars, a straight row of big named buttons (FEED, SLEEP or
+  WAKE, BATH, TRAIN), and the tab bar along
+  the bottom edge. A red "!" sits on the button that answers the lowest of
+  food, rest and cleanliness once it is under 40 (`uiButtonNudge()`).
+- **The look (2026-12).** Buttons, rows and cards on a full-height screen are
+  "chunky": a dark outline and a solid shadow under them (`uiChunkyBox()`).
+  Every outlined box goes through `uiBoxDraw()`, which draws exactly the old
+  flat fill and outline on the board and on square screens, so board shots do
+  not change. A move button in a fight is filled with its type's colour, with
+  its power and an x2 / x4 / x0 tag against the creature in front of you.
+- **A tab bar** replaces the board's tile dots on every screen of the
+  tile axis: five tabs, PLAYER, PARTY, HOME, EXPLORE, POKEDEX, each with an
+  icon (your avatar, the creature you are raising) on a dark disc across a red
+  bar, the current one lifted onto a white disc and named. The seven stops
+  are still there: MEDALS shares the PLAYER tab and GYMS the EXPLORE tab, each
+  the second of two pills at the top of its screen (`uiDrawSubTabs()`; a gym
+  ladder, a level deeper, keeps its back arrow instead). `TILE[]` and the
+  swipe are upstream's, so a sideways swipe still walks all seven. A tap goes
+  to the tab's first screen, and tapping the one you are on goes back to it
+  (a gym ladder back to explore). With the fork's switch off the bar is
+  upstream's seven cells. It is refused under a confirm, an evolution or a party-replacement
   choice, and absent under a creature's sheet or a Pokedex entry.
 - **The minigames** spread the board's layout down the canvas (`gameY()`),
   bigger, with the physics and their timing unchanged. A hit lands at
@@ -170,8 +184,8 @@ false on the round board, so every board shot stays byte-identical.
   by the clock at the board's speed (`uiWalkStep()`, `uiBtlEaseSmooth()`).
   Anything else added to a render path has to follow the same rule.
 - **Bars and the tab pill slide.** The care bars ease to a new value over
-  about a third of a second, and the tab bar's pill slides from the stop you
-  left. Both snap instead after half a second off screen, so a screen you
+  about a third of a second, and the tab bar's lifted disc slides from the stop
+  you left. Both snap instead after half a second off screen, so a screen you
   come back to shows where things are rather than replaying.
 - **Pressed states.** A home button sinks into a darker well under the
   finger, and another tab's place greys, until the finger moves (then it is

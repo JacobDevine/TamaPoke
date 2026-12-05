@@ -29,6 +29,7 @@ int FakeSerial::available() { return 0; }
 String FakeSerial::readStringUntil(char) { return String(""); }
 
 void setup();
+int uiStackPageOy(uint8_t page);
 void loop();
 void render();
 extern Pet pet;
@@ -463,7 +464,9 @@ int main() {
         if (playerTallNameHit((int16_t)xx, (int16_t)yy)) overlap = true;
     CHECK(!overlap, "it never overlaps the name's rename target");
     gAsked = 0;
-    tap(x + w / 2, y + h / 2);
+    // the rect is in the overview page's own rows (as the name's target is);
+    // the column places that page below the phone's pills
+    tap(x + w / 2, uiStackPageOy(0) + y + h / 2);
     CHECK(gAsked == 1 && playerOpen, "a tap opens the phone's date picker, and the card stays open");
     gForkHost.askBirthday = nullptr;
     forkSetBirthday(0, 0);
