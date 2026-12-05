@@ -86,12 +86,30 @@ sprites stay crisp. Care bars carry no numbers.
   while the plate is up. `drawPetPlate()`, `uiPlateBarRect()`.
 - `menuplate_test` covers both, switch off unchanged.
 
+## Done (part 4: five tabs)
+
+- The owner chose the merge (2026-12-05): **PLAYER, PARTY, HOME, EXPLORE,
+  POKEDEX**. MEDALS shares the PLAYER tab and GYMS the EXPLORE tab, each the
+  second of two chunky pills at the top of its screen (`uiDrawSubTabs()`,
+  `uiSubTabRect()`, `uiSubTabsBot()`): PLAYER | MEDALS, WILD | GYMS. On the
+  gym chooser the lit GYMS pill replaces the title; a gym ladder is a level
+  deeper and keeps its back arrow, no pills.
+- **`TILE[]` and the swipe are untouched.** The bar maps the seven stops onto
+  five cells (`tabHome()`, `tabCellTile()`, `tabTileCell()`), so a sideways
+  swipe still walks all seven, `uiTabCellRect(tile)` still takes a stop (the
+  cell it lives in), and nothing upstream's axis touches needs merging by
+  hand. The lifted disc follows the tab, so it stays put between two stops of
+  one tab. Tapping the current tab goes to its first stop.
+- Still only the current tab is named: five names do not fit at size 2
+  (EXPLORE ran into POKEDEX; German is longer still).
+- The stacked trainer and medals columns start under the pills
+  (`stackBandRows()`); explore's own three-way row and the chooser's rows move
+  down. A test aiming at a rect on the trainer card's overview adds
+  `uiStackPageOy(0)`: that page no longer sits at canvas offset 0.
+- `fivetab_test` covers it, switch off unchanged (upstream's seven cells).
+
 ## Next steps, roughly in order
 
-4. **Five tabs instead of seven** (Trainer, Team, Home, Explore, Dex: Medals
-   into Trainer, Gyms into Explore). This changes the tile axis (`TILE[]`),
-   swipes and several tests -- a design decision for the owner first. Until
-   then only the active tab is labelled: seven labels do not fit legibly.
 5. **Labels on the home buttons** (FEED / SLEEP / BATH / TRAIN): new strings
    in all seven languages, and the buttons are 88 px, so check the row height.
 6. **Battle HP plates** in the chunky style, and the prompt strip ("What will

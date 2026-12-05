@@ -27,6 +27,7 @@ int FakeSerial::available() { return 0; }
 String FakeSerial::readStringUntil(char) { return String(""); }
 
 void setup();
+int uiStackPageOy(uint8_t page);
 void loop();
 void render();
 extern Pet pet;
@@ -369,7 +370,11 @@ int main() {
     int fx, fy, fw, fh, bx, by, bw, bh;
     CHECK(uiFrameChipRect(&fx, &fy, &fw, &fh) && fh >= 44, "the frame chip is there, at least the 44 px floor tall");
     forkSetBirthday(0, 0);
-    if (uiBdayChipRect(&bx, &by, &bw, &bh))
+    // both rects are in the overview page's own rows; the column places that
+    // page below the phone's pills, so aim where it is drawn
+    const int oy = uiStackPageOy(0);
+    fy += oy;
+    if (uiBdayChipRect(&bx, &by, &bw, &bh) && (by += oy, true))
       CHECK(by + bh <= fy, "and below the birthday chip, never over it (%d..%d vs %d)", by, by + bh, fy);
     const std::vector<uint16_t> plain = frame();
     tap(fx + fw / 2, fy + fh / 2);

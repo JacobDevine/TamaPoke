@@ -617,6 +617,10 @@ float uiWalkStep(uint32_t now);
 bool uiBtlEaseSmooth();
 void uiCareEase(const uint8_t real[4], float shown[4]);
 int uiTabPillX(int tab, int targetX);
+bool uiSubTabsFor(uint8_t scr);   // ANDROID FORK: a merged tab's pills (redesign step 4)
+int uiSubTabsBot();
+void uiDrawSubTabs();
+bool uiSubTabTap(int16_t x, int16_t y);
 bool uiPressAt(int16_t *x, int16_t *y);
 void uiButtonDenied(int i);
 int uiButtonShakeDx(int i);
@@ -1569,6 +1573,7 @@ static ExploreLayout exploreLayout() {
   uiBottomNav(&navY, &dotY);
   const int x = 24, w = 466 - 2 * 24;
   L.titleX = x; L.titleW = w; L.titleH = 64; L.titleY = gInsetTop + 14;
+  if (uiSubTabsFor(SCR_EXPLORE)) L.titleY = uiSubTabsBot() + 2;   // ANDROID FORK: under WILD | GYMS
   L.btnX = x; L.btnW = w; L.btnH = 100;
   L.btnY = navY - 30 - L.btnH;
   L.difH = 64;
@@ -7114,13 +7119,48 @@ bool uiTabBarOn() {
   return gPanelH > LCD_HEIGHT && uiTall() && uiTabCurrent() >= 0 && !partyDetail && !galleryDetail;
 }
 int uiTabBarTop() { return gPanelH - gInsetBot - UI_TAB_H; }
-void uiTabCellRect(int i, int *x, int *y, int *w, int *h) {
-  // 466 does not divide by six: the cells tile the width with no dead pixel
-  *x = 466 * i / TILE_COUNT;
-  *w = 466 * (i + 1) / TILE_COUNT - *x;
+
+// ANDROID FORK (redesign step 4): FIVE TABS on the phone, over the same seven
+// stops. MEDALS shares the Trainer tab and GYMS the Explore tab, each reached
+// by a second pill at the top of its screen (uiDrawSubTabs()). TILE[] and the
+// swipe axis are untouched -- a swipe still walks all seven, the disc simply
+// stays put between two stops of one tab -- so upstream's axis, its tests and
+// the board all merge as they are. A cell is asked by TILE index everywhere
+// outside this block: uiTabCellRect(tile) is the cell that tile lives in.
+static bool uiTabsFive() { return forkFeatures(); }
+// The tab a screen belongs to, named by its first stop's screen.
+static uint8_t tabHome(uint8_t scr) {
+  return scr == SCR_MEDALS ? SCR_PLAYER : (scr == SCR_GYM || scr == SCR_GYMPICK) ? SCR_EXPLORE : scr;
+}
+static int tabCells() {
+  if (!uiTabsFive()) return TILE_COUNT;
+  int n = 0;
+  for (int i = 0; i < TILE_COUNT; i++) n += tabHome(TILE[i].scr) == TILE[i].scr;
+  return n;
+}
+// Cell c's first stop, and stop i's cell.
+static int tabCellTile(int c) {
+  if (!uiTabsFive()) return c;
+  for (int i = 0, k = 0; i < TILE_COUNT; i++)
+    if (tabHome(TILE[i].scr) == TILE[i].scr && k++ == c) return i;
+  return TILE_PET;
+}
+static int tabTileCell(int i) {
+  if (!uiTabsFive() || i < 0) return i;
+  const uint8_t home = tabHome(TILE[i].scr);
+  for (int c = 0; c < tabCells(); c++)
+    if (TILE[tabCellTile(c)].scr == home) return c;
+  return i;
+}
+static void tabCellRect(int c, int *x, int *y, int *w, int *h) {
+  // 466 does not divide by seven: the cells tile the width with no dead pixel
+  const int n = tabCells();
+  *x = 466 * c / n;
+  *w = 466 * (c + 1) / n - *x;
   *y = uiTabBarTop();
   *h = UI_TAB_H;
 }
+void uiTabCellRect(int i, int *x, int *y, int *w, int *h) { tabCellRect(tabTileCell(i), x, y, w, h); }
 // Both of these ask TILE[] what a cell IS, never its position: upstream
 // inserted MEDALS at index 1 in v4.3.0, and a switch on the index labelled
 // every tab after PLAYER as its left-hand neighbour.
@@ -7253,6 +7293,16 @@ void uiTabLabelSpan(int i, int *l, int *r) {
 // tall_test see no difference.
 static void uiDrawTabBarCream(int t);
 #define TAB_DISC_R 25
+static void tabBarLabel(int i, int y, uint16_t col) {
+  const char *lab = tabLabel(i);
+  int l, r;
+  uiTabLabelSpan(i, &l, &r);
+  const int lx = l - ((int)strlen(lab) * 12 - (r - l)) / 2;   // the cursor that draws at l
+  gfx->setTextColor(col);
+  gfx->setTextSize(2);
+  gfx->setCursor(lx, y + 56);
+  gfx->print(lab);
+}
 static void uiDrawTabBar(int t) {
   if (!forkFeatures()) { uiDrawTabBarCream(t); return; }
   const int top = uiTabBarTop();
@@ -7260,34 +7310,31 @@ static void uiDrawTabBar(int t) {
   gfx->fillRect(0, top, 466, 3, UI_INK);
   int16_t fx = -1, fy = -1;
   const bool press = uiPressAt(&fx, &fy) && fy >= top;
-  for (int i = 0; i < TILE_COUNT; i++) {
-    if (i == t) continue;
+  // Only the current tab is named: five names at a readable size do not fit
+  // 466 px (EXPLORE ran into POKEDEX, and German is longer still).
+  const int tc = tabTileCell(t);
+  for (int c = 0; c < tabCells(); c++) {
+    if (c == tc) continue;
     int x, y, w, h;
-    uiTabCellRect(i, &x, &y, &w, &h);
+    tabCellRect(c, &x, &y, &w, &h);
     const int cx = x + w / 2, cy = y + 30;
     const bool held = press && fx >= x && fx < x + w;
     gfx->fillCircle(cx, cy, TAB_DISC_R, held ? lerp565(UI_PHONE_NAVY, UI_WHITE, 1, 4) : UI_PHONE_NAVY);
-    tabIcon(i, cx, cy);
+    tabIcon(tabCellTile(c), cx, cy);
   }
-  // The current stop last, over the others: its lifted disc slides from the
-  // stop you left (uiTabPillX()), carrying the icon; the name waits where it
-  // is going.
+  // The current tab last, over the others: its lifted disc slides from the
+  // tab you left (uiTabPillX()), carrying the icon; the name waits where it
+  // is going. The disc shows the tab, not the stop: between MEDALS and the
+  // trainer card it stays where it is.
   int x, y, w, h;
-  uiTabCellRect(t, &x, &y, &w, &h);
+  tabCellRect(tc, &x, &y, &w, &h);
   // (kept inside the bar: the screen above it never changes for the bar's sake)
-  const int cy = y + TAB_DISC_R + 3, dx = uiTabPillX(t, x + w / 2);
+  const int cy = y + TAB_DISC_R + 3, dx = uiTabPillX(tc, x + w / 2);
   gfx->fillCircle(dx, cy + UI_CHUNK_SHADOW, TAB_DISC_R + 2, UI_INK);
   gfx->fillCircle(dx, cy, TAB_DISC_R + 2, UI_INK);
   gfx->fillCircle(dx, cy, TAB_DISC_R - 1, UI_WHITE);
-  tabIcon(t, dx, cy);
-  const char *lab = tabLabel(t);
-  int l, r;
-  uiTabLabelSpan(t, &l, &r);
-  const int lx = l - ((int)strlen(lab) * 12 - (r - l)) / 2;   // the cursor that draws at l
-  gfx->setTextColor(UI_WHITE);
-  gfx->setTextSize(2);
-  gfx->setCursor(lx, y + 56);
-  gfx->print(lab);
+  tabIcon(tabCellTile(tc), dx, cy);
+  tabBarLabel(tabCellTile(tc), y, UI_WHITE);
 }
 
 static void uiDrawTabBarCream(int t) {
@@ -7368,6 +7415,86 @@ bool uiTabBarTap(int16_t x, int16_t y) {
   return true;   // the bar's own pixels never fall through to the screen under it
 }
 
+// ---- ANDROID FORK: a merged tab's two pills (redesign step 4) ----
+// Trainer is the trainer card and MEDALS; Explore is WILD (explore, expedition,
+// adventure) and GYMS. The pills sit at the top of the screen, the creature
+// card's chunky tabs again. Not on a gym ladder: that is a level deeper and
+// has its back arrow there; the bar's Explore tab and the swipe still leave it.
+#define SUBTAB_X0 12
+#define SUBTAB_GAP 8
+#define SUBTAB_H 56
+bool uiSubTabsFor(uint8_t scr) {
+  if (!uiTabsFive() || gPanelRound || !uiTallFor(scr)) return false;
+  // Not during an adventure run: the fight needs the rows, and the run is not
+  // a place to switch from (the bar still leaves it, as before).
+  if (scr == SCR_EXPLORE && forkAdvMode && gAdv.phase != ADV_IDLE) return false;
+  return scr == SCR_PLAYER || scr == SCR_MEDALS || scr == SCR_EXPLORE || scr == SCR_GYMPICK;
+}
+static int subTabTop() { return gInsetTop + 8; }
+// The first row free below them: the screen's own layout starts here.
+int uiSubTabsBot() { return subTabTop() + SUBTAB_H + UI_CHUNK_SHADOW + 10; }
+void uiSubTabRect(int k, int *x, int *y, int *w, int *h) {
+  *w = (466 - 2 * SUBTAB_X0 - SUBTAB_GAP) / 2;
+  *x = SUBTAB_X0 + k * (*w + SUBTAB_GAP);
+  *y = subTabTop();
+  *h = SUBTAB_H;
+}
+// The tab's two stops by screen, and which one a screen is.
+static uint8_t subTabStop(uint8_t scr, int k) {
+  if (tabHome(scr) == SCR_PLAYER) return k ? SCR_MEDALS : SCR_PLAYER;
+  return k ? SCR_GYM : SCR_EXPLORE;
+}
+static int subTabOf(uint8_t scr) { return (scr == SCR_PLAYER || scr == SCR_EXPLORE) ? 0 : 1; }
+static const char *subTabLabel(uint8_t stop) {
+  switch (stop) {
+    case SCR_PLAYER:  return T(S_TAB_PLAYER);
+    case SCR_MEDALS:  return FT(FS_SUB_MEDALS);
+    case SCR_EXPLORE: return FT(FS_SUB_WILD);
+    default:          return T(S_GYMS);
+  }
+}
+static int tileOfScr(uint8_t scr) {
+  for (int i = 0; i < TILE_COUNT; i++)
+    if (TILE[i].scr == scr) return i;
+  return -1;
+}
+
+void uiDrawSubTabs() {
+  const uint8_t scr = uiCurrentScreen();
+  if (!uiSubTabsFor(scr) || !uiTabBarOn()) return;
+  const int cur = subTabOf(scr);
+  for (int k = 0; k < 2; k++) {
+    int x, y, w, h;
+    uiSubTabRect(k, &x, &y, &w, &h);
+    const bool on = k == cur;
+    uiChunkyBox(x, y, w, h, 16, on ? UI_PHONE_NAVY : UI_WHITE, on);
+    const char *lbl = subTabLabel(subTabStop(scr, k));
+    const int s = (int)strlen(lbl) * 12 <= w - 12 ? 2 : 1;
+    gfx->setTextSize(s);
+    gfx->setTextColor(on ? UI_WHITE : UI_INK);
+    const int oy = on ? UI_CHUNK_SHADOW - 1 : 0;
+    gfx->setCursor(x + (w - (int)strlen(lbl) * 6 * s) / 2, y + oy + (h - 3 - 8 * s) / 2);
+    gfx->print(lbl);
+  }
+}
+
+// A tap on the pills. True if it was theirs, whether or not it moved: the
+// row never falls through to the screen under it.
+bool uiSubTabTap(int16_t x, int16_t y) {
+  const uint8_t scr = uiCurrentScreen();
+  if (!uiSubTabsFor(scr) || !uiTabBarOn() || choiceKind) return false;
+  if (y < subTabTop() - 6 || y >= subTabTop() + SUBTAB_H + UI_CHUNK_SHADOW + 4) return false;
+  if (pet.ceremony || confirmUntil || partyPick) { sfxPlay(SFX_DENY); uiHaptic(HAPTIC_DENY); return true; }
+  int x1, y1, w1, h1;
+  uiSubTabRect(1, &x1, &y1, &w1, &h1);
+  const int k = x >= x1 - SUBTAB_GAP / 2 ? 1 : 0;   // the gap splits, no dead pixel
+  if (k != subTabOf(scr)) {
+    uiTileGo(tileOfScr(subTabStop(scr, k)));
+    uiHaptic(HAPTIC_TICK);
+  }
+  return true;
+}
+
 void uiDrawTileDots() {
   int t = uiTabCurrent();
   if (t < 0) return;
@@ -7446,6 +7573,7 @@ void uiDrawRimBar() {
 // flushes. One call, so a screen either has the chrome or visibly does not.
 void uiChrome() {
   uiDrawTileDots();
+  uiDrawSubTabs();   // ANDROID FORK: a merged tab's pills (nothing elsewhere)
   uiDrawRimBar();
 }
 
@@ -16234,7 +16362,10 @@ static RpickTallLayout rpickTallLayout(uint8_t mode) {
     above = L.lanY;
   }
   L.dotsY = above - 24;
-  L.rows = tallList(rpickRegions(mode), L.titleY + 56, L.dotsY - 20, 110);
+  // ANDROID FORK: WILD | GYMS replaces the title (GYMS is lit), so the rows
+  // start under the pills.
+  const int rowsTop = mode == RPICK_FOR_GYMS && uiSubTabsFor(SCR_GYMPICK) ? uiSubTabsBot() + 6 : L.titleY + 56;
+  L.rows = tallList(rpickRegions(mode), rowsTop, L.dotsY - 20, 110);
   return L;
 }
 // Regions per view: the board's three, or as many as the canvas gives.
@@ -16316,7 +16447,8 @@ static void renderRegionPick(uint8_t mode) {
   const int tts = (tall && strlen(ttl) * 18 <= 400) ? 3 : 2;
   gfx->setTextSize(tts);
   gfx->setCursor(CX - (int)strlen(ttl) * 3 * tts, tall ? TL.titleY : 48);
-  gfx->print(ttl);
+  // ANDROID FORK: on the phone the lit GYMS pill is the title (uiDrawSubTabs())
+  if (!(forGyms && uiSubTabsFor(SCR_GYMPICK))) gfx->print(ttl);
 
   for (uint8_t row = 0; row < per; row++) {
     uint8_t i = (uint8_t)(first + row);
@@ -17536,7 +17668,8 @@ static void stackProbe(uint8_t scr, uint8_t n) {
 // The rows the column scrolls in: from the cutout down to just above the tab
 // bar (or the bottom edge, off the tile axis).
 static void stackBandRows(int *top, int *bot) {
-  *top = uiCardTabs() ? cardHead().bot : gInsetTop;   // ANDROID FORK: under the card's tabs
+  // ANDROID FORK: under the card's tabs, or a merged tab's pills
+  *top = uiCardTabs() ? cardHead().bot : uiSubTabsFor(uiCurrentScreen()) ? uiSubTabsBot() : gInsetTop;
   *bot = gPanelH - gInsetBot - uiStackNavH() - STACK_FOOT;
 }
 
@@ -22475,6 +22608,7 @@ bool uiScrollAnimating() { return gScroll.engaged || gScroll.vel != 0; }
 
 void uiScrollTap(int16_t x, int16_t y) {
   if (uiTabBarTap(x, y)) return;   // below every band, and it never scrolls
+  if (uiSubTabTap(x, y)) return;   // ANDROID FORK: above every band, likewise
   if (uiBackArrowTap(x, y)) return;  // above a scrolled band: it floats, and wins
   int top, bot;
   if (!scrollBand(&top, &bot)) { onTap(x, y); return; }

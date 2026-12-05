@@ -255,6 +255,10 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   FS_MENU_SWIPE_UP,     // under the card shortcut: the gesture that does the same (at most 26)
   FS_MENU_RET_FREE,     // above RETIRE when it is free: the creature is banked
   FS_MENU_RET_EARLY,    // ...when it is early: gone for good, and the next one waits a day
+  // The phone's five tabs (REDESIGN_PLAN.md step 4): the second pill of the
+  // two merged tabs. At most 12, two share a 466 px row at size 2.
+  FS_SUB_MEDALS,        // Trainer tab: the medals screen
+  FS_SUB_WILD,          // Explore tab: explore / expedition / adventure, beside GYMS
   FS_COUNT
 };
 

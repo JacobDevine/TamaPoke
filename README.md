@@ -74,8 +74,10 @@ All screenshots come straight from the game at phone size
 |---|---|---|---|
 | <img src="docs/screens/phone/gympick.png" width="180"> | <img src="docs/screens/phone/btlmenu.png" width="180"> | <img src="docs/screens/phone/gallery.png" width="180"> | <img src="docs/screens/phone/standby.png" width="180"> |
 
-A tab bar along the bottom moves between your trainer card, medals, party, the
-creature, exploring, gyms and the Pokédex. Swipe up on the creature for its
+Five tabs along the bottom: your trainer card, your party, the creature,
+exploring and the Pokédex. Medals sit beside the trainer card, and the gyms
+beside exploring, behind a second button at the top of those screens; a
+sideways swipe still walks through all seven. Swipe up on the creature for its
 card, whose tabs (stats, moves, growth, style) also change with a sideways
 swipe. Drag down on the home screen for the menu, where HELP explains the
 gestures on every tab.

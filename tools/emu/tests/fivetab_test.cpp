@@ -1,0 +1,264 @@
+// The phone's five tabs (android/REDESIGN_PLAN.md step 4), driven through the
+// REAL sketch at the phone's canvas with the fork's features on: the bar is
+// five cells over the seven stops, MEDALS and GYMS are reached by the second
+// pill at the top of their tab's screen, the swipe still walks all seven, and
+// with the switch off the bar is upstream's seven cells with no pills.
+#include "Arduino.h"
+#include "Arduino_GFX_Library.h"
+#include "Preferences.h"
+#include "pet.h"
+#include "dex.h"
+#include "fork.h"
+#include "fork_adv.h"
+#include <string.h>
+
+uint32_t g_seed = 0x5AB5;
+FakeSerial Serial;
+FakeESP ESP;
+FakeWire Wire;
+volatile int g_touchX = 0, g_touchY = 0;
+volatile bool g_touchDown = false;
+void FakeESP::restart() { exit(0); }
+int FakeSerial::available() { return 0; }
+String FakeSerial::readStringUntil(char) { return String(""); }
+
+void setup();
+void loop();
+extern Pet pet;
+extern Arduino_Canvas *gfx;
+extern int16_t gPanelH, gInsetTop, gInsetBot, gGfxOriginY, gFrameSquareY;
+extern bool gPanelRound, gymOpen, gymPick, medalsOpen, playerOpen, exploreOpen;
+extern uint8_t gymRegion;
+extern bool forkAdvMode;
+extern uint64_t confirmUntil;
+extern void (*gHostSaveBackup)();
+extern void (*gHostSaveRestore)();
+uint8_t uiCurrentScreen();
+extern const char *const SCREEN_NAME[];
+void emuAdvanceMs(uint32_t ms);
+void emuSetClockPaused(bool paused);
+int uiTabBarTop();
+bool uiTabBarOn();
+int uiTileCount();
+int uiTileNamed(const char *n);
+int uiTileIndex();
+void uiTileGo(int i);
+void uiTabCellRect(int i, int *x, int *y, int *w, int *h);
+bool uiSubTabsFor(uint8_t scr);
+int uiSubTabsBot();
+void uiSubTabRect(int k, int *x, int *y, int *w, int *h);
+void uiExploreTabRect(int i, int *x, int *y, int *w, int *h);
+bool uiScrollBandRect(int *top, int *bot);
+void onSwipe(int dir);
+
+static const int H = 1010;
+static int fails = 0;
+#define CHECK(c, ...) do { if (c) { printf("ok   "); printf(__VA_ARGS__); printf("\n"); } \
+                           else { printf("FAIL "); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
+
+static void step(int n, uint32_t ms = 20) {
+  for (int i = 0; i < n; i++) { emuAdvanceMs(ms); loop(); }
+}
+static void down(int x, int y) { g_touchX = x; g_touchY = y; g_touchDown = true; emuFireInterrupt(); step(3); }
+static void up() { g_touchDown = false; emuFireInterrupt(); step(3); }
+static void tap(int x, int y) { down(x, y); up(); }
+static void fakeBackup() {}
+static const char *scr() { return SCREEN_NAME[uiCurrentScreen()]; }
+static void go(const char *tile) { uiTileGo(uiTileNamed(tile)); step(4); }
+static void tapPill(int k) {
+  int x, y, w, h;
+  uiSubTabRect(k, &x, &y, &w, &h);
+  tap(x + w / 2, y + h / 2);
+}
+static const uint16_t WHITE = 0xFFFF;
+static uint16_t px(int x, int y) { return gfx->buffer()[(size_t)y * 466 + x]; }
+
+int main() {
+  forkSetFeatures(true);
+  gHostSaveBackup = fakeBackup;
+  gHostSaveRestore = fakeBackup;
+  gfx->resize(466, H);
+  gPanelH = H;
+  gPanelRound = false;
+  gInsetTop = 42;
+  gInsetBot = 0;
+  gGfxOriginY = gFrameSquareY = (H - 466) / 2;
+  setup();
+  emuSetClockPaused(true);
+  step(3);
+  if (pet.awaitingStarter()) pet.chooseStarter(4);
+  pet.dbgHatchAs(25, false);   // PIKACHU
+  while (pet.hasLearnOffer()) pet.declineLearn();
+  pet.sleeping = false;
+  pet.fullness = pet.joy = pet.energy = pet.hygiene = 80;
+  go("pet");
+
+  const int T_PLAYER = uiTileNamed("player"), T_MEDALS = uiTileNamed("medals");
+  const int T_EXPLORE = uiTileNamed("explore"), T_GYM = uiTileNamed("gym");
+
+  // ===================== the bar: five cells =====================
+  {
+    CHECK(uiTabBarOn() && !strcmp(scr(), "main"), "the pet screen has the bar (%s)", scr());
+    // the cells, one per tab, in TILE order, tiling the width
+    const char *tabs[] = { "player", "party", "pet", "explore", "dex" };
+    const char *lands[] = { "player", "party", "main", "explore", "dexpick" };
+    int prevEnd = 0;
+    bool tiles = true;
+    for (int c = 0; c < 5; c++) {
+      int x, y, w, h;
+      uiTabCellRect(uiTileNamed(tabs[c]), &x, &y, &w, &h);
+      if (x != prevEnd || w < 466 / 5 - 1 || y != uiTabBarTop()) { tiles = false; printf("  %s at %d+%d\n", tabs[c], x, w); }
+      prevEnd = x + w;
+    }
+    CHECK(tiles && prevEnd == 466, "five cells span the width with no dead pixel (%d)", prevEnd);
+    int a[4], b[4];
+    uiTabCellRect(T_MEDALS, &a[0], &a[1], &a[2], &a[3]);
+    uiTabCellRect(T_PLAYER, &b[0], &b[1], &b[2], &b[3]);
+    CHECK(a[0] == b[0] && a[2] == b[2], "MEDALS lives in the trainer's cell");
+    uiTabCellRect(T_GYM, &a[0], &a[1], &a[2], &a[3]);
+    uiTabCellRect(T_EXPLORE, &b[0], &b[1], &b[2], &b[3]);
+    CHECK(a[0] == b[0] && a[2] == b[2], "GYMS lives in Explore's cell");
+
+    // every cell answers a tap at both of its corners, through the real touch path
+    bool corners = true;
+    for (int c = 0; c < 5; c++) {
+      int x, y, w, h;
+      uiTabCellRect(uiTileNamed(tabs[c]), &x, &y, &w, &h);
+      for (int k = 0; k < 2; k++) {
+        go("pet");
+        if (k == 0) tap(x + 1, y + 1);
+        else tap(x + w - 2, y + h - 2);
+        if (strcmp(scr(), lands[c])) { corners = false; printf("  cell %s corner %d -> %s\n", tabs[c], k, scr()); }
+      }
+    }
+    CHECK(corners, "each of the five opens its tab at both corners");
+  }
+
+  // ===================== the swipe still walks all seven =====================
+  {
+    go("player");
+    int seen = 1, last = uiTileIndex();
+    bool inOrder = true;
+    for (int i = 0; i < uiTileCount() + 2; i++) {
+      onSwipe(-1);
+      step(3);
+      const int t = uiTileIndex();
+      if (t == last) continue;   // the bump at the far end
+      if (t != last + 1) inOrder = false;
+      last = t;
+      seen++;
+    }
+    CHECK(inOrder && seen == uiTileCount(), "a swipe still visits all %d stops in order (%d)", uiTileCount(), seen);
+  }
+
+  // ===================== the Trainer tab's pills =====================
+  {
+    go("player");
+    CHECK(uiSubTabsFor(uiCurrentScreen()), "the trainer card has the pills");
+    tapPill(1);
+    CHECK(medalsOpen && !strcmp(scr(), "medals"), "MEDALS opens the medals screen (%s)", scr());
+    // the lifted disc stays on the trainer's cell: its white ring, beside the
+    // icon (after the slide from wherever the last section left it has settled)
+    step(30);
+    int x, y, w, h;
+    uiTabCellRect(T_PLAYER, &x, &y, &w, &h);
+    const bool ring = px(x + w / 2 - 21, y + 28) == WHITE;
+    uiTabCellRect(uiTileNamed("party"), &x, &y, &w, &h);
+    const bool notParty = px(x + w / 2 - 21, y + 28) != WHITE;
+    CHECK(ring && notParty, "on MEDALS the bar still lights the trainer's tab");
+    int t, b;
+    CHECK(uiScrollBandRect(&t, &b) && t >= uiSubTabsBot(), "the medals column scrolls under the pills (%d >= %d)", t, uiSubTabsBot());
+    // a tap on the pill that is already lit stays put: it is not a dead spot
+    // that backs out, the way the rest of the medals screen's blank is
+    tapPill(1);
+    CHECK(medalsOpen, "tapping the lit MEDALS pill keeps the screen");
+    tapPill(0);
+    CHECK(playerOpen && !strcmp(scr(), "player"), "the trainer pill goes back (%s)", scr());
+    CHECK(uiScrollBandRect(&t, &b) && t >= uiSubTabsBot(), "the trainer column scrolls under the pills too (%d)", t);
+    // the gap between the pills is split, no dead pixel
+    int x0, y0, w0, h0, x1, y1, w1, h1;
+    uiSubTabRect(0, &x0, &y0, &w0, &h0);
+    uiSubTabRect(1, &x1, &y1, &w1, &h1);
+    tap(x1 - 1, y1 + h1 / 2);
+    const bool split = medalsOpen;
+    go("player");
+    tap(x0 + w0, y0 + h0 / 2);
+    CHECK(split && playerOpen, "the gap between the pills goes to the nearer one");
+    // refused while something waits for an answer
+    go("player");
+    confirmUntil = deadlineIn(10000);
+    tapPill(1);
+    CHECK(playerOpen, "a pill is refused under a confirm");
+    confirmUntil = 0;
+  }
+
+  // ===================== the Explore tab's pills =====================
+  {
+    go("explore");
+    CHECK(uiSubTabsFor(uiCurrentScreen()), "explore has the pills");
+    int x, y, w, h;
+    uiExploreTabRect(0, &x, &y, &w, &h);
+    CHECK(y >= uiSubTabsBot(), "explore's own EXPLORE/EXPEDITION/ADVENTURE row sits under them (%d >= %d)", y, uiSubTabsBot());
+    tapPill(1);
+    CHECK(gymOpen && gymPick && !strcmp(scr(), "gympick"), "GYMS opens the gym chooser (%s)", scr());
+    int t, b;
+    if (uiScrollBandRect(&t, &b)) CHECK(t >= uiSubTabsBot(), "the region rows start under the pills (%d)", t);
+    tapPill(0);
+    CHECK(exploreOpen && !strcmp(scr(), "explore"), "WILD goes back to explore (%s)", scr());
+    // a ladder is a level deeper: no pills, its back arrow; the bar's Explore
+    // cell leaves it for explore
+    go("gym");
+    gymPick = false; gymRegion = 0;
+    step(4);
+    CHECK(!strcmp(scr(), "gym") && !uiSubTabsFor(uiCurrentScreen()), "a gym ladder has no pills (%s)", scr());
+    uiTabCellRect(T_GYM, &x, &y, &w, &h);
+    tap(x + w / 2, y + h / 2);
+    CHECK(exploreOpen && !strcmp(scr(), "explore"), "the Explore cell on a ladder goes to explore (%s)", scr());
+  }
+
+  // ===================== not during an adventure run =====================
+  // the fight needs the rows: the pills squeezed its move buttons to half height
+  {
+    go("explore");
+    forkAdvMode = true;
+    CHECK(uiSubTabsFor(uiCurrentScreen()), "the ADVENTURE tab, before a run, has the pills");
+    const uint8_t keep = gAdv.phase;
+    gAdv.phase = ADV_FIGHT;
+    CHECK(!uiSubTabsFor(uiCurrentScreen()), "an adventure run has none");
+    gAdv.phase = keep;
+    forkAdvMode = false;
+    step(2);
+  }
+
+  // ===================== other tabs have none =====================
+  {
+    bool none = true;
+    for (const char *t : { "party", "pet", "dex" }) {
+      go(t);
+      if (uiSubTabsFor(uiCurrentScreen())) { none = false; printf("  %s has pills\n", t); }
+    }
+    CHECK(none, "the single-stop tabs have no pills");
+  }
+
+  // ===================== switch off: upstream's bar =====================
+  {
+    forkSetFeatures(false);
+    go("pet");
+    int x, y, w, h;
+    uiTabCellRect(T_MEDALS, &x, &y, &w, &h);
+    int px0, py0, pw0, ph0;
+    uiTabCellRect(T_PLAYER, &px0, &py0, &pw0, &ph0);
+    CHECK(w < 466 / 6 && x != px0, "switch off, MEDALS has its own cell of seven (%d+%d)", x, w);
+    go("player");
+    CHECK(!uiSubTabsFor(uiCurrentScreen()), "switch off, the trainer card has no pills");
+    go("explore");
+    int ex, ey, ew, eh;
+    uiExploreTabRect(0, &ex, &ey, &ew, &eh);
+    CHECK(ey < uiSubTabsBot(), "switch off, explore's row is back at the top (%d)", ey);
+    forkSetFeatures(true);
+    go("pet");
+  }
+
+  printf("%s (%d failed)\n", fails ? "FAILED" : "PASSED", fails);
+  return fails ? 1 : 0;
+}

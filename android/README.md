@@ -66,12 +66,17 @@ one at a time; `uiScreenTall()` is the one table of which:
   flat fill and outline on the board and on square screens, so board shots do
   not change. A move button in a fight is filled with its type's colour, with
   its power and an x2 / x4 / x0 tag against the creature in front of you.
-- **A tab bar** replaces the board's six tile dots on every screen of the
-  tile axis: PLAYER, PARTY, HOME, EXPLORE, GYMS, POKEDEX, each with an icon
-  (your avatar, the creature you are raising) on a dark disc across a red
-  bar, the current one lifted onto a white disc and named. A tap goes to that screen, and tapping the one you are on goes to its
-  root (a gym ladder back to its region chooser). The horizontal swipe still
-  works. It is refused under a confirm, an evolution or a party-replacement
+- **A tab bar** replaces the board's tile dots on every screen of the
+  tile axis: five tabs, PLAYER, PARTY, HOME, EXPLORE, POKEDEX, each with an
+  icon (your avatar, the creature you are raising) on a dark disc across a red
+  bar, the current one lifted onto a white disc and named. The seven stops
+  are still there: MEDALS shares the PLAYER tab and GYMS the EXPLORE tab, each
+  the second of two pills at the top of its screen (`uiDrawSubTabs()`; a gym
+  ladder, a level deeper, keeps its back arrow instead). `TILE[]` and the
+  swipe are upstream's, so a sideways swipe still walks all seven. A tap goes
+  to the tab's first screen, and tapping the one you are on goes back to it
+  (a gym ladder back to explore). With the fork's switch off the bar is
+  upstream's seven cells. It is refused under a confirm, an evolution or a party-replacement
   choice, and absent under a creature's sheet or a Pokedex entry.
 - **The minigames** spread the board's layout down the canvas (`gameY()`),
   bigger, with the physics and their timing unchanged. A hit lands at
