@@ -10,6 +10,9 @@
 #include "inventory.h"
 #include "wild.h"
 #include "link.h"
+#include "fork_forms.h"   // MYTHICAL_DEX: section 21
+#include "noart.h"
+#include "trainers.h"   // TRAINER_COUNT: section 21's Champion
 #include <string.h>
 #include <math.h>
 #include <initializer_list>
@@ -157,6 +160,11 @@ uint16_t Fork::encode(const ForkState &s, uint8_t *buf, size_t cap,
   b[FORK_OFF_RIT_BEST + 1] = (uint8_t)(s.ritBest >> 8);
   ckptWr32(b + FORK_OFF_RIT_KEY, s.ritKey);
   ckptWr32(b + FORK_OFF_ACC_OWNED_HI, s.accOwnedHi);
+  memcpy(b + FORK_OFF_RIT_RUN, s.ritRun, sizeof(s.ritRun));
+  ckptWr32(b + FORK_OFF_RIT_SEVEN, s.ritSeven);
+  b[FORK_OFF_MYTH_FLAGS] = s.mythFlags;
+  ckptWr32(b + FORK_OFF_MELTAN_KEY, s.meltanKey);
+  ckptWr32(b + FORK_OFF_MELTAN_STEPS, s.meltanSteps);
   return ckptSeal(buf, bodyEnd, FORK_MAGIC, FORK_VERSION, generation);
 }
 
@@ -265,6 +273,18 @@ bool Fork::decode(const uint8_t *buf, uint16_t n, ForkState &out) {
     s.ritBest = (uint16_t)(body[FORK_OFF_RIT_BEST] | body[FORK_OFF_RIT_BEST + 1] << 8);
     s.ritKey = ckptRd32(body + FORK_OFF_RIT_KEY);
     if (s.ritBest < s.ritStreak) s.ritBest = s.ritStreak;
+  }
+  // The runs ride on RIT_DAY like the streak: whole or absent.
+  if (stored >= FORK_OFF_RIT_RUN + sizeof(s.ritRun) && stored >= FORK_OFF_RIT_KEY + 4)
+    memcpy(s.ritRun, body + FORK_OFF_RIT_RUN, sizeof(s.ritRun));
+  // The latches: only the bits this build knows, so a later build's are not
+  // read as earned here.
+  if (stored >= FORK_OFF_RIT_SEVEN + 4) s.ritSeven = ckptRd32(body + FORK_OFF_RIT_SEVEN) & ((1u << 18) - 1);
+  if (stored >= FORK_OFF_MYTH_FLAGS + 1) s.mythFlags = body[FORK_OFF_MYTH_FLAGS] & FORK_MYTH_KNOWN;
+  // The walking MELTAN is whole or absent: a key with no start is nobody's.
+  if (stored >= FORK_OFF_MELTAN_STEPS + 4) {
+    s.meltanKey = ckptRd32(body + FORK_OFF_MELTAN_KEY);
+    s.meltanSteps = ckptRd32(body + FORK_OFF_MELTAN_STEPS);
   }
   out = s;
   return true;
@@ -415,6 +435,19 @@ bool forkEvoRuled(int16_t from) {
   return forkFeatures() && hasRule(from);
 }
 
+bool forkEvoWalks(int16_t from) {
+  if (!forkFeatures()) return false;
+  for (uint16_t i = 0; i < EVO_RULE_COUNT; i++)
+    if (EVO_RULES[i].from == from && EVO_RULES[i].cond == EVC_STEPS) return true;
+  return false;
+}
+
+uint32_t forkEvoWalked(const Pet &p) {
+  const ForkState &s = forkData.st;
+  if (p.isEgg() || !forkEvoWalks(p.speciesId) || !s.meltanKey || s.meltanKey != forkCreatureKey(p)) return 0;
+  return s.stepsTotal >= s.meltanSteps ? s.stepsTotal - s.meltanSteps : 0;
+}
+
 bool forkEggBarred(int16_t dex) {
   if (!forkFeatures()) return false;
   for (uint16_t i = 0; i < EVO_RULE_COUNT; i++) {
@@ -455,6 +488,7 @@ uint8_t Pet::forkEvoBranches(ForkEvo *out) const {
       case EVC_ATK_GT_DEF: met = trAtk > trDef; break;
       case EVC_DEF_GT_ATK: met = trDef > trAtk; break;
       case EVC_ATK_EQ_DEF: met = trAtk == trDef; break;
+      case EVC_STEPS:      met = forkEvoWalked(*this) >= (uint32_t)r.arg * 1000u; break;
       case EVC_NATURE:
         met = nat < NATURE_COUNT && (r.arg >> nat) & 1;
         if (firstNature < 0) firstNature = (int8_t)n;
@@ -484,6 +518,9 @@ const char *Pet::forkEvoWaitText() const {
   ForkEvo b[FORK_EVO_MAX];
   const uint8_t n = forkEvoBranches(b);
   if (!n || forkEvoPick()) return nullptr;
+  // Walking is its own wait: no bond or clock will do it.
+  for (uint8_t i = 0; i < n; i++)
+    if (b[i].cond == EVC_STEPS) return FT(FS_EVO_WAIT_WALK);
   // Nothing holds. Only bond rules can leave a creature with nowhere to go (a
   // branch always has its nature or its stats), so say which part of the bond
   // rule is missing: the bond itself first, then the time of day.
@@ -728,6 +765,13 @@ void forkStepsApply(Pet &p, const ForkStepBucket &b, uint32_t nowEpoch) {
   if (!forkFeatures() || !b.steps) return;
   ForkState &s = forkData.st;
   gForkEpoch = nowEpoch;
+  // A creature that evolves by walking (EVC_STEPS, today MELTAN) counts from
+  // the first steps that arrive while it is the live pet. Stamped by its key,
+  // so a swap away and back keeps its count and another one starts afresh.
+  if (!p.isEgg() && forkEvoWalks(p.speciesId) && s.meltanKey != forkCreatureKey(p)) {
+    s.meltanKey = forkCreatureKey(p);
+    s.meltanSteps = s.stepsTotal;
+  }
   s.stepsTotal = satAdd(s.stepsTotal, b.steps);
   forkData.markDirty();
 
@@ -2589,4 +2633,200 @@ uint16_t forkSpdLife(uint8_t tier, uint16_t hits, int life0, int lifeMin) {
 int forkSpdRadius(uint8_t tier, int r0) {
   if (tier >= FORK_TRAIN_TIERS) tier = FORK_TRAIN_TIERS - 1;
   return r0 - 4 * tier;   // 46 -> 34 px on the board's scale at tier 3
+}
+
+// --- 21. mythicals: earned, never rolled ---------------------------------------
+
+// How each mythical is earned (fork.h section 21). The order is the order of
+// precedence when two are due at once. ZARUDE has no art and is not here.
+struct ForkMythEarn { int16_t dex; uint8_t kind; uint16_t arg; };
+static const ForkMythEarn FORK_MYTH_EARN[] = {
+  { 151, FORK_EARN_DEX, 0 },                  // MEW, KANTO
+  { 251, FORK_EARN_DEX, 1 },                  // CELEBI, JOHTO
+  { 385, FORK_EARN_DEX, 2 },                  // JIRACHI, HOENN
+  { 386, FORK_EARN_DEX, 2 },                  // DEOXYS, HOENN
+  { 490, FORK_EARN_DEX, 3 },                  // MANAPHY, SINNOH
+  { 649, FORK_EARN_DEX, 4 },                  // GENESECT, UNOVA
+  { 719, FORK_EARN_DEX, 5 },                  // DIANCIE, KALOS
+  { 801, FORK_EARN_DEX, 6 },                  // MAGEARNA, ALOLA
+  { 1025, FORK_EARN_DEX, 8 },                 // PECHARUNT, PALDEA
+  { 493, FORK_EARN_DEX, REGION_ALL },         // ARCEUS: every other entry in the dex
+  { 491, FORK_EARN_NIGHT, 0 },                // DARKRAI, who brings nightmares
+  { 492, FORK_EARN_RITUAL, T_GRASS },         // SHAYMIN, the gratitude flower
+  { 494, FORK_EARN_RITUAL, T_FIRE },          // VICTINI, victory's flame
+  { 802, FORK_EARN_RITUAL, T_GHOST },         // MARSHADOW, in the shadows
+  { 807, FORK_EARN_RITUAL, T_ELECTRIC },      // ZERAORA
+  { 808, FORK_EARN_STEPS, 50 },               // MELTAN: 50,000 steps, the second trail rank
+  { 809, FORK_EARN_EVOLVE, 808 },             // MELMETAL: MELTAN walks into it
+  { 647, FORK_EARN_CHAMP, 4 },                // KELDEO, UNOVA's Champion on Hard
+  { 721, FORK_EARN_CHAMP, 5 },                // VOLCANION, KALOS's
+  { 648, FORK_EARN_COOP, 0 },                 // MELOETTA sings for company
+  { 720, FORK_EARN_COOP, 1 },                 // HOOPA, through the rings, on Hard
+  { 489, FORK_EARN_EGG, 490 },                // PHIONE: MANAPHY's egg, as in the games
+};
+#define FORK_MYTH_EARN_COUNT (sizeof(FORK_MYTH_EARN) / sizeof(FORK_MYTH_EARN[0]))
+
+bool forkMythEarnAt(uint8_t i, int16_t *dex, uint8_t *kind, uint16_t *arg) {
+  if (i >= FORK_MYTH_EARN_COUNT) return false;
+  if (dex) *dex = FORK_MYTH_EARN[i].dex;
+  if (kind) *kind = FORK_MYTH_EARN[i].kind;
+  if (arg) *arg = FORK_MYTH_EARN[i].arg;
+  return true;
+}
+
+static const ForkMythEarn *mythEarnOf(int16_t dex) {
+  for (const ForkMythEarn &m : FORK_MYTH_EARN)
+    if (m.dex == dex) return &m;
+  return nullptr;
+}
+
+bool forkIsMythical(int16_t dex) {
+  for (uint8_t i = 0; i < MYTHICAL_COUNT; i++)
+    if (MYTHICAL_DEX[i] == dex) return true;
+  return false;
+}
+
+bool forkMythicalBarred(int16_t dex) {
+  return forkFeatures() && forkIsMythical(dex);
+}
+
+bool forkDexComplete(const Pet &p, uint8_t region) {
+  if (region >= REGION_COUNT) return false;
+  uint16_t lo = REGIONS[region].lo, hi = REGIONS[region].hi;
+  if (hi > DEX_COUNT) hi = DEX_COUNT;
+  bool any = false;
+  for (uint16_t d = lo; d <= hi; d++) {
+    if (!speciesHasArt((int16_t)d) || forkIsMythical((int16_t)d)) continue;
+    if (!p.inDex(DEXV_COMPLETE, false, (int16_t)d)) return false;
+    any = true;
+  }
+  return any;
+}
+
+// THE one place a condition is read: due, hint and the tests all ask it.
+static bool earnMet(const Pet &p, const ForkMythEarn &m) {
+  const ForkState &s = forkData.st;
+  switch (m.kind) {
+    case FORK_EARN_DEX:    return forkDexComplete(p, (uint8_t)m.arg);
+    case FORK_EARN_NIGHT:  return p.isNightHour();
+    case FORK_EARN_RITUAL: return m.arg < 32 && (s.ritSeven >> m.arg) & 1;
+    case FORK_EARN_STEPS:  return s.stepsTotal >= (uint32_t)m.arg * 1000u;
+    case FORK_EARN_CHAMP:  return p.hasBadge((uint8_t)m.arg, TRAINER_COUNT - 1, true);
+    case FORK_EARN_COOP:   return (s.mythFlags & (m.arg ? FORK_MYTH_COOP_HARD : FORK_MYTH_COOP)) != 0;
+    default:               return false;   // EVOLVE and EGG are not offered in Explore
+  }
+}
+
+bool forkMythicalEarned(const Pet &p, int16_t dex) {
+  if (!forkFeatures()) return false;
+  const ForkMythEarn *m = mythEarnOf(dex);
+  return m && earnMet(p, *m);
+}
+
+// Earnable at all: it can be drawn, and its own region's pack is installed.
+static bool forkMythFightable(int16_t dex) {
+  return dex >= 1 && dex <= DEX_COUNT && speciesHasArt(dex) &&
+         regionAvailable(regionOfDex(dex));
+}
+
+int16_t forkMythicalDue(const Pet &p) {
+  if (!forkFeatures()) return 0;
+  for (const ForkMythEarn &m : FORK_MYTH_EARN) {
+    if (p.inDex(DEXV_COMPLETE, false, m.dex) || !forkMythFightable(m.dex)) continue;
+    if (earnMet(p, m)) return m.dex;
+  }
+  return 0;
+}
+
+// RAM only: the mythical last met, so its first appearance is certain and the
+// ones after are a chance. A restart makes the next one certain again, which
+// is the harmless direction.
+static int16_t gMythMet = 0;
+
+bool forkMythicalMeet(int16_t dex, uint8_t roll) {
+  if (dex != gMythMet) { gMythMet = dex; return true; }
+  return roll < FORK_MYTH_AGAIN_PCT;
+}
+
+void forkMythicalIvs(uint8_t iv[4]) {
+  uint8_t idx[4] = { 0, 1, 2, 3 };
+  for (int k = 3; k > 0; k--) {   // shuffle to choose which three
+    const int j = (int)random(k + 1);
+    const uint8_t t = idx[k]; idx[k] = idx[j]; idx[j] = t;
+  }
+  for (int k = 0; k < 3; k++) iv[idx[k]] = 31;
+}
+
+bool forkMythicalHint(const Pet &p, int16_t dex, char *buf, size_t n) {
+  if (!forkFeatures() || !buf || !n || !forkIsMythical(dex) || !speciesHasArt(dex)) return false;
+  if (p.inDex(DEXV_COMPLETE, false, dex)) return false;
+  const ForkMythEarn *m = mythEarnOf(dex);
+  if (!m) {
+    // Not in the table (mythical_test fails if a drawable one is missing):
+    // the Hard adventure is the honest answer, though it asks to have met one.
+    snprintf(buf, n, "%s", FT(FS_MYTH_HINT_RAID));
+    return true;
+  }
+  if (earnMet(p, *m)) { snprintf(buf, n, "%s", FT(FS_MYTH_HINT_ROAM)); return true; }
+  const ForkState &s = forkData.st;
+  switch (m->kind) {
+    case FORK_EARN_DEX:
+      if (m->arg == REGION_ALL) snprintf(buf, n, "%s", FT(FS_MYTH_HINT_ALL));
+      else snprintf(buf, n, FT(FS_MYTH_HINT_REGION), REGIONS[m->arg].name);
+      break;
+    case FORK_EARN_NIGHT:
+      snprintf(buf, n, "%s", FT(FS_MYTH_HINT_NIGHT));
+      break;
+    case FORK_EARN_RITUAL:
+      snprintf(buf, n, FT(FS_MYTH_HINT_RITUAL), typeName((uint8_t)m->arg),
+               (unsigned)forkRitualRun(p, (uint8_t)m->arg), (unsigned)FORK_MYTH_RIT_DAYS);
+      break;
+    case FORK_EARN_STEPS:
+      snprintf(buf, n, FT(FS_MYTH_HINT_STEPS), (unsigned long)s.stepsTotal,
+               (unsigned long)m->arg * 1000ul);
+      break;
+    case FORK_EARN_EVOLVE:
+      snprintf(buf, n, FT(FS_MYTH_HINT_EVOLVE), DEX_TBL[m->arg].name);
+      break;
+    case FORK_EARN_CHAMP:
+      snprintf(buf, n, FT(FS_MYTH_HINT_CHAMP), REGIONS[m->arg].name);
+      break;
+    case FORK_EARN_COOP:
+      snprintf(buf, n, "%s", FT(m->arg ? FS_MYTH_HINT_COOP_HARD : FS_MYTH_HINT_COOP));
+      break;
+    case FORK_EARN_EGG:
+      snprintf(buf, n, FT(FS_MYTH_HINT_EGG), DEX_TBL[m->arg].name);
+      break;
+  }
+  return true;
+}
+
+int16_t forkMythicalEgg(const Pet &p, int16_t endedDex, uint8_t lastEnd) {
+  if (!forkFeatures() || lastEnd != CER_FAREWELL) return 0;
+  for (const ForkMythEarn &m : FORK_MYTH_EARN) {
+    if (m.kind != FORK_EARN_EGG || (int16_t)m.arg != endedDex) continue;
+    if (p.inDex(DEXV_COMPLETE, false, m.dex) || !forkMythFightable(m.dex)) continue;
+    return m.dex;
+  }
+  return 0;
+}
+
+void forkMythicalCoopWon(bool hard) {
+  if (!forkFeatures()) return;
+  ForkState &s = forkData.st;
+  const uint8_t was = s.mythFlags;
+  s.mythFlags |= FORK_MYTH_COOP | (hard ? FORK_MYTH_COOP_HARD : 0);
+  if (s.mythFlags != was) {
+    forkData.markDirty();
+    forkFlush();
+  }
+}
+
+static const Pet *gMythOwner = nullptr;
+
+void forkMythicalBind(const Pet *p) { gMythOwner = p; }
+
+bool forkMythicalBossOk(int16_t dex) {
+  if (!forkFeatures() || !forkIsMythical(dex)) return true;
+  return gMythOwner && gMythOwner->inDex(DEXV_COMPLETE, false, dex);
 }

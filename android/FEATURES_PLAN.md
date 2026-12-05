@@ -1733,6 +1733,107 @@ the SANTA HAT, past the sixteen bits of `accOwned`, in a second record word; no
 back arrow on the pet screen (the care streak's badge has that corner), a close
 button at the end of the progress bar instead.
 
+## Phase 14: mythicals are earned, never rolled
+
+**Part 1 built (2026-12-05, branch `feat/mythicals`).** Asked for by the
+owner: mythicals used to come out of Explore (~1 in 200-800 encounters) and
+legendary eggs like any legendary, because upstream's `dex.h` puts them in the
+legendary tier. What landed, all in `fork.h` section 21 and documented in
+`android/README.md` § "Mythicals":
+
+- **The gate.** `forkMythicalBarred()` is the one question every random pool
+  asks: `wildPickSpecies()`, `Pet::pickEggSpecies()`, `Pet::rollInRegion()`.
+  Raid bosses deliberately do not ask it.
+- **The first way to earn one: a completed regional Pokedex.** `FORK_DEX_MYTHS`
+  in `fork.cpp`: MEW, CELEBI, JIRACHI then DEOXYS, MANAPHY, VICTINI, DIANCIE,
+  MAGEARNA, PECHARUNT, and ARCEUS for the whole dex. An earned mythical takes
+  the next Explore encounter (any region), then 25% of encounters until it
+  is caught. Being in the Pokedex is the only record: no save field.
+- **Pokedex hints** on the phone for a mythical not yet had.
+- **PHIONE no longer evolves into MANAPHY** (upstream data had it backwards;
+  fixed in `tools/dex_data.py`, `dex.h` regenerated).
+- `mythical_test`, with every gate negative-checked.
+
+### Part 2: a way of its own for each of the rest
+
+**Built (2026-12-05, same branch, PR #59).** The owner's answers to the four
+decisions below: MELTAN evolves into MELMETAL by walking (25,000 steps as the
+live pet, `EVC_STEPS`); VICTINI moves to the FIRE ritual and Unova's dex reward
+is GENESECT; Hard bosses include a mythical only once the player has it; a
+ritual run is 7 days of rituals done by a creature of that type (per type,
+latched). Co-op: MELOETTA for any win with another player, HOOPA for a Hard
+one. Champions: KELDEO Unova, VOLCANION Kalos. PHIONE: the egg after a MANAPHY's
+earned farewell. MELTAN: 50,000 lifetime steps. All in `FORK_MYTH_EARN`;
+documented in `android/README.md` § "Mythicals".
+
+**Checked on the S24 (2026-12-05):** the save (a level 100 TERAPAGOS) loaded
+intact on this build. The Pokedex detail pages read COMPLETE THE KANTO POKEDEX
+(MEW), APPEARS DEEP IN THE NIGHT (DARKRAI), GRASS RITUALS 0/7 DAYS (SHAYMIN)
+and SAY FAREWELL TO A MANAPHY (PHIONE), and a non-mythical (CRESSELIA) shows no
+hint. Actually earning one on the phone (a finished dex, a 7-day ritual run, a
+Hard champion) is too long to stage there: `mythical_test` covers those.
+
+The proposal as it was written, before it was built:
+
+Thirteen mythicals are still only Hard adventure bosses (PHIONE, DARKRAI,
+SHAYMIN, KELDEO, MELOETTA, GENESECT, HOOPA, VOLCANION, MARSHADOW, ZERAORA,
+MELTAN, MELMETAL; ZARUDE has no art and stays out). The proposal the owner
+liked, to be built in a later session:
+
+| Mythical | How it is earned | What already tracks it |
+|---|---|---|
+| DARKRAI | appears in Explore only between 00:00 and 06:00 | `isNightHour()`, the RTC |
+| SHAYMIN | a 7-day GRASS ritual streak | `fork_ritual` streak (`ritStreak`, the day-7 charm) |
+| MARSHADOW | a 7-day GHOST ritual streak | same |
+| ZERAORA | a 7-day ELECTRIC ritual streak | same |
+| VICTINI | a 7-day FIRE ritual streak (then Unova's dex reward becomes GENESECT) | same |
+| MELTAN | a step total over several days | `ForkState::stepsTotal` |
+| MELMETAL | evolves from MELTAN (see decisions) | evolution data / `EVO_RULES` |
+| KELDEO, GENESECT, VOLCANION | beat a region's Champion on HARD | `Pet::badgeMask(rg, true)`; find how the champion is recorded |
+| MELOETTA, HOOPA | clear an adventure with other players | `fork_raidnet`; needs a new record bit |
+| PHIONE | a rare egg after raising a MANAPHY (the games' lore: MANAPHY breeds PHIONE) | eggs: the forced-target path `dbgHatchAs()` uses |
+
+**How to build it, so it stays one system:**
+
+- **Generalise `FORK_DEX_MYTHS` into one table of earn conditions**:
+  `{ dex, kind, arg }` with kinds like `EARN_DEX_REGION`, `EARN_NIGHT`,
+  `EARN_RITUAL_STREAK(type)`, `EARN_STEPS(total)`, `EARN_HARD_CHAMPION(region)`,
+  `EARN_COOP_CLEAR`, `EARN_EGG_AFTER(dex)`. `forkMythicalDue()` and
+  `forkMythicalHint()` both walk that one table; adding a mythical stays a
+  one-line edit. Do not give each path its own "is it due" function (CLAUDE.md
+  trap 1).
+- **Delivery stays the Explore encounter** (certain first time, then
+  `FORK_MYTH_AGAIN_PCT`), except PHIONE, which arrives as an egg.
+- **Prefer conditions the save already holds.** Dex, badges, the ritual streak
+  and the step total exist. "Cleared a co-op adventure" and "a ritual streak
+  of type X reached 7" (the streak is not per type) need state: append it to
+  the fork record (`FORK_OFF_*`, append-only, `fork.h`'s record rules), and
+  make it a latch ("has ever happened"), so a broken streak cannot un-earn a
+  mythical already due.
+- **DARKRAI is a WINDOW, not a latch**: due only while `isNightHour()`, so its
+  hint is the clue ("APPEARS DEEP IN THE NIGHT"). Once caught, never again.
+- Each condition gets a hint string (all 7 rows of `fork_i18n.cpp`, ASCII only,
+  under ~30 characters to fit the phone's detail page at text size 2).
+- **Tests**, extending `mythical_test`: per kind, not due before the condition
+  and due after it, through the real state (ritual completions, steps fed to the
+  counter, a Hard champion actually beaten if a harness allows), with each
+  guard broken on purpose. For DARKRAI, both sides of 06:00. For PHIONE, the egg
+  hatches it and nothing else does.
+
+**Open decisions for the owner** (ask before building):
+
+1. Should MELTAN evolve into MELMETAL? Today both are standalone legendary-tier
+   entries (`dex.h` 808/809), so MELMETAL needs either its own path or a data
+   change like PHIONE's (an evolution level, or a fork `EVO_RULES` condition
+   such as a step total, which would be the lore-friendly one).
+2. Move VICTINI to the fire ritual and give Unova's dex reward to GENESECT?
+3. Once every mythical has a path, should Hard adventure bosses still include
+   mythicals the player has not earned yet, or only ones already met?
+4. Ritual streak: the 7 days of ONE type (the creature's type changes with the
+   creature), or any ritual for 7 days while a creature of that type is live?
+
+---
+
 ## Playtest notes (2026-11-26)
 
 A tester's first session, seven notes. Six are fixed (branch
@@ -1827,6 +1928,7 @@ A tester's first session, seven notes. Six are fixed (branch
       (the LAN battle, the raid protocol, the screens). Known gap: NSD discovery
       between two REAL phones is unchecked; typed addresses are checked.
 - [x] 13 the type ritual (18 rituals, the glow, the streak and its gifts, 18 type charms)
+- [x] 14 mythicals are earned, never rolled (the gate, dex rewards, and a way of its own for each)
 
 Each feature is done only when the host suites pass, the 466x466 board shots
 are byte-identical, and it has been checked on the S24.

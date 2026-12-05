@@ -1028,6 +1028,106 @@ with the ritual, Back, the close button, a tap on the care buttons, one ritual
 played to the end, every ritual drawing its scene, and the charms page.
 Eight guards were broken on purpose (the glow, the streak's reset, once a day, the finger routing, the charm's type, the record's second word, ELECTRIC finishing, Back) and each failed it.
 
+### Mythicals
+
+Upstream's dex puts the 23 mythicals (`MYTHICAL_DEX` in `fork_forms.h`) in the
+legendary tier (and had PHIONE evolve into MANAPHY at 30, the wrong way round:
+in the games MANAPHY breeds PHIONE, which never evolves -- `dex_data.py` drops
+it, so both are plain legendary-tier mythicals), so Explore offered one in roughly every 200-800 encounters and
+a legendary egg could be one. The fork takes them out of **every random pool**:
+the wild picker, the egg roll and the egg's region swap all ask the one
+`forkMythicalBarred()` (`fork.h` section 21). Legendary eggs and wild
+legendaries still come; only the mythicals are gone from them.
+
+Each is earned instead, by a way of its own. One table in `fork.cpp`
+(`FORK_MYTH_EARN`) holds them all, and the Explore encounter, the Pokedex hint
+and the egg all read it through the same "is it met" function:
+
+| How | Mythical |
+|---|---|
+| complete Kanto's Pokedex | MEW |
+| ...Johto's | CELEBI |
+| ...Hoenn's | JIRACHI, then DEOXYS |
+| ...Sinnoh's | MANAPHY |
+| ...Unova's | GENESECT |
+| ...Kalos's | DIANCIE |
+| ...Alola's | MAGEARNA |
+| ...Paldea's | PECHARUNT |
+| ...the whole dex | ARCEUS |
+| be out between 00:00 and 06:00 | DARKRAI |
+| 7 days running of rituals done by a GRASS creature | SHAYMIN |
+| ...a FIRE creature | VICTINI |
+| ...a GHOST creature | MARSHADOW |
+| ...an ELECTRIC creature | ZERAORA |
+| walk 50,000 steps in all | MELTAN |
+| walk 25,000 steps with a MELTAN as your pet, at level 30+ | MELMETAL (it evolves) |
+| beat Unova's Champion on Hard | KELDEO |
+| beat Kalos's Champion on Hard | VOLCANION |
+| win an adventure with another player in it | MELOETTA |
+| ...a Hard one | HOOPA |
+| say farewell to a MANAPHY | PHIONE (the next egg) |
+
+"Complete" means every species in the region that can be drawn, apart from the
+mythicals themselves, is in the Pokedex's ALL view. So Kanto asks for 150, not
+151. Every one of those can be met in Explore, and `mythical_test` proves it
+against the real wild picker. ZARUDE has no art and so no way.
+
+**DARKRAI is a window, not a latch**: it is due only while the clock reads the
+night window (`isNightHour()`, the auto-sleep hours). Everything else, once met,
+stays met:
+
+- **A ritual run counts the creature, not the ritual.** Each type has its own
+  run: a day's ritual, whichever one it was, adds a day to the run of each of
+  the creature's types and ends the others. A GRASS/POISON creature's ritual
+  alternates between its two types but both runs grow. A missed day ends every
+  run, as it ends the streak. Reaching 7 latches that type for good, so a run
+  broken later never takes back a mythical already due.
+- **MELTAN's walk** counts steps that arrive while it is the live pet, stamped
+  by the creature (`FORK_OFF_MELTAN_*`): swapping it out and back keeps its
+  count, and another MELTAN starts its own. It is a fork evolution rule
+  (`EVC_STEPS`, from `gen_evo_rules.py`'s `OVERRIDE`), so the card shows
+  WALK n/25000 and the hint says it is the walk that is missing. MELTAN's
+  dex.h row now evolves at 30, changed in `dex_data.py` like PHIONE's.
+- **A co-op win** is any adventure won that someone else played in: a guest's
+  run, or a host's with a seat a person owns (AI companions do not count). It
+  is latched when the run ends, on every phone in it.
+- **PHIONE** replaces the egg after a MANAPHY's earned farewell. Releasing it
+  or retiring it early does not count.
+
+An earned mythical takes the **next Explore encounter in any region**, with
+three perfect IVs (as a legendary hatches) and a line saying what it is. If it
+gets away, or you run, nothing is lost: it comes back in 25% of encounters
+(`FORK_MYTH_AGAIN_PCT`) until it is caught, so Explore stays usable while you
+gather balls. Catching it puts it in the Pokedex, which is what ends it. The
+"certain first time" is RAM only, so a restart makes the next one certain
+again. The catch rate is the legendary tier's as before.
+
+**Hard adventure bosses include a mythical only once you have it**
+(`forkMythicalBossOk()`), so the first meeting is always its own way. The
+record keeps only what nothing else in the save holds: the runs per type, the
+types latched, the two co-op latches and the walking MELTAN.
+
+On the phone, a mythical's Pokedex entry that you don't have yet shows how to
+get it, with your progress where there is a count: COMPLETE THE KANTO POKEDEX,
+GRASS RITUALS 3/7 DAYS, WALK 12345/50000 STEPS, BEAT UNOVA CHAMPION ON HARD,
+and IT ROAMS IN EXPLORE once earned.
+
+`mythical_test` covers the gate for all ten regions at every tier, eggs and the
+region swap, each with a companion proving the pool did reach a mythical with
+the switch off; completion with and without the last species, and without the
+region's pack; a whole Pokedex earning each dex mythical once; every drawable
+mythical having exactly one way; the 25%; and the real `startWildBattle()`.
+Part 2 adds, each through the real state: DARKRAI on both sides of 06:00 and
+00:00; seven real rituals by a GRASS/POISON creature, a missed day, and a FIRE
+creature's day; the 49,999th and 50,000th step; a MELTAN that has not walked,
+another MELTAN's count, and `Pet::evolve()` into MELMETAL; the Champion on easy,
+the last Elite 4 on Hard and the Champion on Hard; solo, AI-only, lost, hosted
+and guest runs through `advFinish()`; release, another creature's farewell and
+MANAPHY's, hatching PHIONE, and the next MANAPHY once it is had; the boss pool;
+the record's prefix rule; and every hint in all seven languages at 30
+characters or fewer. Every one of those guards was broken on purpose and failed
+it.
+
 ### LAN battle, phone to phone
 
 Upstream's LAN BATTLE (the button on the gym chooser) pairs two boards over

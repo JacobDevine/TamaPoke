@@ -91,8 +91,13 @@ NATURE_BRANCHES = {
 # Sylveon needs a known Fairy move, and Eevee can learn none of the moves in
 # this game's move table, so it would be unreachable. The games also ask for
 # affection, which is more than friendship: HIGH bond stands in for both.
+#
+# MELTAN gathers candy by walking in the games (the "meltan-candies" trigger),
+# which this game cannot track; the step counter can. Its arg is thousands of
+# steps walked while that MELTAN is the live pet (fork.h, FORK_OFF_MELTAN_*).
 OVERRIDE = {
-    (133, 700): 'EVC_BOND_HIGH',
+    (133, 700): ('EVC_BOND_HIGH', 0),
+    (808, 809): ('EVC_STEPS', 25),
 }
 
 # Friendship evolutions that also need an item or a form are not plain bond.
@@ -177,7 +182,8 @@ def build():
             c = clean(b)
             if (src, dst) in OVERRIDE:
                 need_table_level(src)
-                rules.append((src, dst, OVERRIDE[(src, dst)], 0, 'override'))
+                cond, arg = OVERRIDE[(src, dst)]
+                rules.append((src, dst, cond, arg, 'override'))
                 continue
             if stats:
                 rel = b.get('relative_physical_stats')
@@ -218,7 +224,8 @@ def build():
     # taken, so the nature -- which always holds for exactly one branch -- is the
     # floor every creature with a branch can count on.
     order = ['EVC_BOND_HIGH', 'EVC_BOND_DAY', 'EVC_BOND_NIGHT', 'EVC_BOND',
-             'EVC_ATK_GT_DEF', 'EVC_DEF_GT_ATK', 'EVC_ATK_EQ_DEF', 'EVC_NATURE']
+             'EVC_ATK_GT_DEF', 'EVC_DEF_GT_ATK', 'EVC_ATK_EQ_DEF', 'EVC_NATURE',
+             'EVC_STEPS']
     rules.sort(key=lambda r: (r[0], order.index(r[2]), r[1]))
 
     # A rule set where the table's own target is not offered would hide what
@@ -250,6 +257,7 @@ def render(rules, name):
          '  EVC_DEF_GT_ATK,   // Defence training above Attack',
          '  EVC_ATK_EQ_DEF,   // the two equal',
          '  EVC_NATURE,       // arg: bitmask of natures (1 << NATURE_*)',
+         '  EVC_STEPS,        // arg: thousands of steps walked as the live pet',
          '};',
          '',
          'struct EvoRule { uint16_t from, to; uint8_t cond, arg; };',

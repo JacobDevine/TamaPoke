@@ -118,7 +118,15 @@ void forkSetFeatures(bool on);
 #define FORK_OFF_RIT_KEY    103    // u32: forkCreatureKey() of the creature that did it (the glow)
 // Accessories past the 16 bits of ACC_OWNED (section 14): bit (a - 17).
 #define FORK_OFF_ACC_OWNED_HI 107  // u32
-#define FORK_BODY_LEN     111
+// Section 21, the mythicals' earn conditions the rest of the save does not hold.
+// The run per type is TYPE_COUNT bytes; the 18 types are the games' fixed set,
+// so no dimension rides beside it.
+#define FORK_OFF_RIT_RUN    111    // u8[18]: days in a row ending on RIT_DAY a creature of that type did it
+#define FORK_OFF_RIT_SEVEN  129    // u32: types whose run has ever reached FORK_MYTH_RIT_DAYS, bit t
+#define FORK_OFF_MYTH_FLAGS 133    // u8:  FORK_MYTH_* latches
+#define FORK_OFF_MELTAN_KEY 134    // u32: forkCreatureKey() of the MELTAN walking towards MELMETAL
+#define FORK_OFF_MELTAN_STEPS 138  // u32: stepsTotal when it started
+#define FORK_BODY_LEN     142
 
 // FORK_OFF_FLAGS bits. A save that predates a bit reads it as 0, so a bit
 // that turns something OFF is how a setting defaults to on.
@@ -180,6 +188,11 @@ struct ForkState {
   uint16_t ritBest = 0;
   uint32_t ritKey = 0;
   uint32_t accOwnedHi = 0;
+  uint8_t ritRun[18] = { 0 };   // TYPE_COUNT; types.h is not included here
+  uint32_t ritSeven = 0;
+  uint8_t mythFlags = 0;
+  uint32_t meltanKey = 0;
+  uint32_t meltanSteps = 0;
 };
 
 // Is accessory a owned in s: bit (a - 1) of accOwned for the first sixteen,
@@ -327,6 +340,12 @@ bool forkEvoRuled(int16_t from);
 // bond evolutions (Pichu -> Pikachu) leave upstream's rarity alone. False with
 // the switch off.
 bool forkEggBarred(int16_t dex);
+class Pet;
+// Does this species evolve by walking (an EVC_STEPS rule)? False with the switch off.
+bool forkEvoWalks(int16_t from);
+// Steps walked since this creature first had steps arrive as the live pet
+// (FORK_OFF_MELTAN_*); 0 for anything that does not evolve by walking.
+uint32_t forkEvoWalked(const Pet &p);
 // Is the time of day "day" for EVC_BOND_DAY? From the RTC epoch; no clock is day.
 bool forkEvoIsDay(uint32_t epoch);
 
@@ -1443,3 +1462,105 @@ int forkSackSwayX(uint8_t tier, uint32_t elapsedMs);
 uint16_t forkSpdLife(uint8_t tier, uint16_t hits, int life0, int lifeMin);
 // The reaction target's radius, board pixels. `r0` at tier 0.
 int forkSpdRadius(uint8_t tier, int r0);
+
+// --- 21. mythicals: earned, never rolled ---------------------------------------
+//
+// Upstream's dex puts the mythicals (MEW, CELEBI... MYTHICAL_DEX in
+// fork_forms.h) in the LEGENDARY tier, so they dropped out of Explore and eggs
+// like any legendary. Here they never come out of a random pool; each is
+// EARNED, by a way of its own, all in ONE TABLE (FORK_MYTH_EARN in fork.cpp):
+//
+//   a completed regional Pokedex  MEW CELEBI JIRACHI DEOXYS MANAPHY GENESECT
+//                                 DIANCIE MAGEARNA PECHARUNT, ARCEUS for all
+//   the night window (00-06)      DARKRAI -- a window, not a latch
+//   a 7-day ritual run of a type  SHAYMIN grass, VICTINI fire, MARSHADOW ghost,
+//                                 ZERAORA electric
+//   lifetime steps                MELTAN, which evolves into MELMETAL by
+//                                 walking (section 5, EVC_STEPS)
+//   a region's Champion on Hard   KELDEO Unova, VOLCANION Kalos
+//   an adventure won with others  MELOETTA any, HOOPA on Hard
+//   a MANAPHY's farewell          PHIONE, as the next egg
+//
+// forkMythicalDue(), forkMythicalHint() and forkMythicalEgg() all walk that
+// table through one "is its condition met" function; adding a mythical is one
+// line there plus, for a new kind, one case. No path has its own copy of a
+// condition (CLAUDE.md trap 1).
+//
+// THE GATE IS ONE FUNCTION, forkMythicalBarred(), and every random pool asks
+// it: wildPickSpecies(), Pet::pickEggSpecies() and Pet::rollInRegion(). The
+// Hard adventure boss pool asks forkMythicalBossOk() instead: a mythical is a
+// boss only once the player has it, so the first meeting is always its own way.
+//
+// "Complete" means every species in the region that can be drawn, apart from
+// the mythicals themselves, is in the ALL view of the Pokedex (Pet::inDex) --
+// the same test the screen's counts use, so the dex and this never disagree.
+// Every such species can be met in Explore (mythical_test proves it), so the
+// requirement can always be met.
+//
+// WHAT IS SAVED: only what nothing else holds. The Pokedex, the badges and the
+// step total are already in the save; the per-type ritual runs, a latch of the
+// types that reached FORK_MYTH_RIT_DAYS, and the co-op latches are appended to
+// the fork record (FORK_OFF_RIT_RUN..MYTH_FLAGS). The latches mean a streak
+// broken later never un-earns a mythical already due. An earned mythical is
+// offered until it is in the Pokedex, and catching it puts it there; running
+// from it, or it running, loses nothing.
+//
+// Delivery is the Explore encounter: the first after one is due is always it
+// (per app session); after that, FORK_MYTH_AGAIN_PCT of encounters are, so
+// Explore stays usable while the player gathers balls. PHIONE comes as an egg,
+// MELMETAL by evolving. All inert with the switch off.
+#define FORK_MYTH_AGAIN_PCT 25
+#define FORK_MYTH_RIT_DAYS   7    // a type's ritual run that earns its mythical
+#define FORK_MYTH_COOP       0x01 // FORK_OFF_MYTH_FLAGS: an adventure won with another player
+#define FORK_MYTH_COOP_HARD  0x02 // ...on Hard
+#define FORK_MYTH_KNOWN      0x03 // every bit this build knows
+
+// How a table entry is earned; `arg` is per kind.
+enum : uint8_t {
+  FORK_EARN_DEX = 0,  // arg: a REGIONS index, or REGION_ALL
+  FORK_EARN_NIGHT,    // the night window, Pet::isNightHour()
+  FORK_EARN_RITUAL,   // arg: the type whose run must reach FORK_MYTH_RIT_DAYS
+  FORK_EARN_STEPS,    // arg: thousands of lifetime steps
+  FORK_EARN_EVOLVE,   // arg: the species that evolves into it (never "due")
+  FORK_EARN_CHAMP,    // arg: the gym region whose Champion is beaten on Hard
+  FORK_EARN_COOP,     // arg: 1 for Hard
+  FORK_EARN_EGG,      // arg: the species whose farewell brings its egg
+};
+
+// Mythical (MEW, MANAPHY...), from MYTHICAL_DEX in fork_forms.h: a fact about
+// the species, whatever the switch.
+bool forkIsMythical(int16_t dex);
+// Is this species kept out of every random pool? False with the switch off.
+bool forkMythicalBarred(int16_t dex);
+// Is every drawable, non-mythical species in `region` (a REGIONS index, or
+// REGION_ALL for the whole dex) in the Pokedex? False for an empty span.
+bool forkDexComplete(const Pet &p, uint8_t region);
+// Does this mythical's condition hold right now (had or not)? False for
+// anything not in the table, for FORK_EARN_EVOLVE and FORK_EARN_EGG (they are
+// not offered in Explore), and with the switch off.
+bool forkMythicalEarned(const Pet &p, int16_t dex);
+// The earned mythical not yet in the Pokedex that Explore should offer, or 0:
+// the first in the table whose condition holds and whose own region is
+// installed. 0 with the switch off.
+int16_t forkMythicalDue(const Pet &p);
+// Given a due mythical and a 0..99 roll: does it take this encounter? True the
+// first time it is asked about this species, then for rolls under
+// FORK_MYTH_AGAIN_PCT.
+bool forkMythicalMeet(int16_t dex, uint8_t roll);
+// Three of four IVs perfect, as a legendary hatches (Pet::rollIVs()).
+void forkMythicalIvs(uint8_t iv[4]);
+// What the Pokedex says about a mythical not yet had: how to earn it, with the
+// player's progress where there is a count. False (and buf untouched) for
+// anything else, or with the switch off.
+bool forkMythicalHint(const Pet &p, int16_t dex, char *buf, size_t n);
+// The egg a creature's ending brings instead of a rolled one, or 0: PHIONE
+// after a MANAPHY's farewell, until PHIONE is had. Asked by Pet::newEgg().
+int16_t forkMythicalEgg(const Pet &p, int16_t endedDex, uint8_t lastEnd);
+// An adventure was won with at least one other player in it.
+void forkMythicalCoopWon(bool hard);
+// The Hard adventure boss pool: a mythical only once the bound player has it.
+// True for anything that is not a mythical, and with the switch off.
+void forkMythicalBind(const Pet *p);
+bool forkMythicalBossOk(int16_t dex);
+// The table, for the tests: entry i; false past the end.
+bool forkMythEarnAt(uint8_t i, int16_t *dex, uint8_t *kind, uint16_t *arg);

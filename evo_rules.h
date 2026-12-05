@@ -17,11 +17,12 @@ enum : uint8_t {
   EVC_DEF_GT_ATK,   // Defence training above Attack
   EVC_ATK_EQ_DEF,   // the two equal
   EVC_NATURE,       // arg: bitmask of natures (1 << NATURE_*)
+  EVC_STEPS,        // arg: thousands of steps walked as the live pet
 };
 
 struct EvoRule { uint16_t from, to; uint8_t cond, arg; };
 
-#define EVO_RULE_COUNT 39
+#define EVO_RULE_COUNT 40
 static const EvoRule EVO_RULES[EVO_RULE_COUNT] = {
   {   42,  169, EVC_BOND,        0 },  // GOLBAT -> CROBAT (games: friendship)
   {   79,   80, EVC_NATURE,     19 },  // SLOWPOKE -> SLOWBRO (EASYGOING/GLUTTON/LAZY)
@@ -61,5 +62,6 @@ static const EvoRule EVO_RULES[EVO_RULE_COUNT] = {
   {  772,  773, EVC_BOND,        0 },  // TYPE NULL -> SILVALLY (games: friendship)
   {  790,  791, EVC_NATURE,      7 },  // COSMOEM -> SOLGALEO (EASYGOING/GLUTTON/PLAYFUL)
   {  790,  792, EVC_NATURE,     24 },  // COSMOEM -> LUNALA (TIDY/LAZY)
+  {  808,  809, EVC_STEPS,      25 },  // MELTAN -> MELMETAL (override)
   {  872,  873, EVC_BOND_NIGHT,  0 },  // SNOM -> FROSMOTH (games: friendship)
 };

@@ -134,6 +134,10 @@ void forkRitualGlowTick(Pet &p);
 // Streak, and the best one.
 uint16_t forkRitualStreak(const Pet &p);   // 0 once a day has been missed
 uint16_t forkRitualBest();
+// Days in a row, ending today or yesterday, the ritual was done by a creature
+// of `type` (either of its types). 0 once a day has been missed. Section 21's
+// ritual mythicals latch at FORK_MYTH_RIT_DAYS, so a run broken later keeps them.
+uint8_t forkRitualRun(const Pet &p, uint8_t type);
 
 // Names and the line the pet screen shows while it runs.
 const char *forkRitualName(uint8_t type);

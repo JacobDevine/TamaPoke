@@ -66,6 +66,7 @@
     "swipe_test": "Synthetic swipe/rim gestures and framebuffer-backed paged UI",
     "tall_test": "Phone-shaped canvas: synthetic touch through the real sketch at 466x1010",
     "polish_test": "The Android app's polish (60 fps while active, eased bars and tab pill, pressed and asleep buttons, the haptics switch), driven through the real sketch at 466x1010 with a paused clock",
+    "mythical_test": "The Android fork's mythical gate and Pokedex-earned encounters, driven through the real sketch's startWildBattle()",
     "motion_test": "The Android app's screen transitions, classified from the real sketch's screens at 466x1010",
     "world_test": "The Android app's world from the clock (sun, moon, seasons, holidays, gifts, birthdays) and its standby clock, driven through the real sketch at 466x1010",
     "ritual_test": "The Android app's type ritual (Phase 13): all 18 rituals finished by a player following each rule and failed by one who idles or breaks it, what finishing pays (joy, bond, the glow through the real tick, the streak and its gifts, the charms), the record, and real fingers through the sketch at 466x1010 (the sparkle, Back, a tap off the scene, the charms page)",

@@ -643,7 +643,17 @@ static void tick(uint32_t ms, float dt) {
 static void pay(Pet &p) {
   ForkState &s = forkData.st;
   const uint32_t day = dayOf(p);
-  s.ritStreak = (s.ritDay && s.ritDay + 1 == day && s.ritStreak < 0xFFFF) ? s.ritStreak + 1 : 1;
+  const bool onward = s.ritDay && s.ritDay + 1 == day;
+  // A run per TYPE (fork.h section 21): days in a row the ritual was done by a
+  // creature of that type, whichever ritual it was that day -- so both types of
+  // a dual-typed creature count, though its ritual alternates between them.
+  const DexEntry &de = DEX_TBL[p.speciesId];
+  for (uint8_t t = 0; t < TYPE_COUNT; t++) {
+    const bool has = de.type1 == t || de.type2 == t;
+    s.ritRun[t] = has ? (uint8_t)(onward && s.ritRun[t] < 0xFF ? s.ritRun[t] + 1 : 1) : 0;
+    if (s.ritRun[t] >= FORK_MYTH_RIT_DAYS) s.ritSeven |= 1u << t;
+  }
+  s.ritStreak = (onward && s.ritStreak < 0xFFFF) ? s.ritStreak + 1 : 1;
   if (s.ritStreak > s.ritBest) s.ritBest = s.ritStreak;
   s.ritDay = day;
   s.ritKey = forkCreatureKey(p);
@@ -732,6 +742,11 @@ uint16_t forkRitualStreak(const Pet &p) {
 }
 
 uint16_t forkRitualBest() { return forkData.st.ritBest; }
+
+uint8_t forkRitualRun(const Pet &p, uint8_t type) {
+  if (type >= TYPE_COUNT || !forkRitualStreak(p)) return 0;   // the streak broke, and every run with it
+  return forkData.st.ritRun[type];
+}
 
 const char *forkRitualName(uint8_t type) {
   return type < TYPE_COUNT ? FT((FStrId)(FS_RIT_NAME_0 + type)) : "";

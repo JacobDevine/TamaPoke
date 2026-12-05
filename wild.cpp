@@ -1,6 +1,7 @@
 #include "wild.h"
 #include "pet.h"     // regionAvailable(), regionOfDex()
 #include "noart.h"   // speciesHasArt()
+#include "fork.h"    // ANDROID FORK: forkMythicalBarred()
 
 static uint8_t shinyBonus(uint8_t bonus) {
   return bonus > WILD_SHINY_BONUS_MAX ? WILD_SHINY_BONUS_MAX : bonus;
@@ -164,6 +165,7 @@ int16_t wildPickSpecies(uint8_t region, uint8_t tier, uint32_t roll, uint8_t lev
     if (!speciesHasArt((int16_t)d)) continue;
     if (!regionAvailable(regionOfDex((int16_t)d))) continue;
     if (speciesMinLevel((int16_t)d) > level) continue;
+    if (forkMythicalBarred((int16_t)d)) continue;   // ANDROID FORK: earned, never rolled (fork.h section 21)
     n++;
   }
   if (!n) return 0;
@@ -173,6 +175,7 @@ int16_t wildPickSpecies(uint8_t region, uint8_t tier, uint32_t roll, uint8_t lev
     if (!speciesHasArt((int16_t)d)) continue;
     if (!regionAvailable(regionOfDex((int16_t)d))) continue;
     if (speciesMinLevel((int16_t)d) > level) continue;
+    if (forkMythicalBarred((int16_t)d)) continue;   // ANDROID FORK: earned, never rolled (fork.h section 21)
     if (!want) return (int16_t)d;
     want--;
   }

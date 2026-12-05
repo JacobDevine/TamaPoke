@@ -42,11 +42,7 @@ bool forkFormIsState(uint8_t kind) {
   return kind == FK_MEGA || kind == FK_PRIMAL || kind == FK_GMAX || kind == FK_ULTRA;
 }
 
-bool forkIsMythical(int16_t dex) {
-  for (uint8_t i = 0; i < MYTHICAL_COUNT; i++)
-    if (MYTHICAL_DEX[i] == dex) return true;
-  return false;
-}
+// forkIsMythical() is in fork.cpp (fork.h section 21), beside the gate it feeds.
 
 // --- 12a. kept forms --------------------------------------------------------
 
@@ -829,6 +825,9 @@ static bool advSubLegend(int16_t dex) {
 // are hard's.
 bool advBossOk(uint8_t diff, int16_t dex, uint8_t form) {
   if (!advDrawable(dex)) return false;
+  // A mythical only once the player has it (fork.h section 21): the first
+  // meeting is always its own way of being earned.
+  if (!forkMythicalBossOk(dex)) return false;
   if (form && (!forkFormUsable(form) || FORM_TBL[form].dex != dex)) return false;
   const uint8_t kind = form ? FORM_TBL[form].kind : FK_NONE;
   const bool top = advIsBoxLegend(dex) || forkIsMythical(dex);
@@ -1194,9 +1193,21 @@ AdvReward advReward(uint8_t keep) {
   return w;
 }
 
+bool advWithOthers(const AdvRun &r) {
+  if (r.net.role == ADV_GUEST) return true;
+  if (r.net.role != ADV_HOSTED) return false;
+  for (uint8_t i = 1; i < RAID_SEATS; i++)
+    if (r.net.player[i]) return true;
+  return false;
+}
+
 bool advFinish() {
   AdvRun &r = gAdv;
   if (r.phase != ADV_KEEP) return false;
+  // A win with another player in it earns MELOETTA, and on Hard HOOPA (fork.h
+  // section 21). A guest's mirror is in somebody else's run by definition; a
+  // host's has a seat a person owns. Every phone in the run reaches this.
+  if (r.won && advWithOthers(r)) forkMythicalCoopWon(r.diff == RAID_HARD);
   const uint32_t day = r.freeDay;
   r = AdvRun();
   r.freeDay = day;
