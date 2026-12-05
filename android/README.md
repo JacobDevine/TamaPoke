@@ -640,7 +640,7 @@ emulator takes `--place LAT LON ZONE_HOURS`, `--date YYYY-MM-DD` and
 The app updates itself from this fork's GitHub Releases (`Updater.java`).
 
 **The check.** At most once a day, when the app comes to the front, it makes
-one GET of `api.github.com/repos/JacobDevine/TamaPoke/releases`, with a generic
+one GET of `api.github.com/repos/JacobDevine/TamaPoke-releases/releases`, with a generic
 user agent and nothing about the player or the save. It is the app's one
 network call that is not switched on in settings, and it sends nothing GitHub
 could tie to a person beyond the IP any request has. A failure is silent.
@@ -674,6 +674,15 @@ digest for the uploaded APK. **The certificate is the debug key on the owner's
 machine** (`~/.android/debug.keystore`): Android takes an update only from the
 same certificate, so releases are built there, and losing that keystore means
 every phone has to uninstall once (back up the save first).
+
+**Releases are published to `JacobDevine/TamaPoke-releases`**, a public repo
+holding nothing but them, so that this one can go private: GitHub answers an
+unauthenticated request for a private repo's releases with a 404, and a token
+inside the APK would be readable by anyone holding it. The tag `android-<N>`
+goes on this repo's `main` as before; the release repo gets one of the same
+name. Android 7 and older check this repo, so android-8, the build that moved,
+was also published here -- this repo must stay public until the phones in use
+have taken it.
 
 A release build is not debuggable, so `adb run-as` cannot reach its save.
 Installing a debug build of the same or a higher `versionCode` over it (same

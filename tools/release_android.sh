@@ -17,7 +17,11 @@
 # and takes the release's single .apk, checked against GitHub's SHA-256 digest.
 set -euo pipefail
 
-REPO=JacobDevine/TamaPoke
+# Releases are published to their own public repo, not this one, so this one
+# can be private (see "WHERE" in Updater.java). The tag still goes on this
+# repo's main, which is what the checks below are about; the release repo
+# gets a tag of the same name on its own (empty) main.
+REPO=JacobDevine/TamaPoke-releases
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 
@@ -77,7 +81,7 @@ echo "release: $TAG, versionName $VNAME, $(du -h "$OUT" | cut -f1), sha256 $SHA"
 # --- publish ---
 git tag -a "$TAG" -m "TamaPoke for Android $N ($VNAME)"
 git push -q origin "$TAG"
-gh release create "$TAG" --repo "$REPO" --verify-tag \
+gh release create "$TAG" --repo "$REPO" --target main \
   --title "TamaPoke for Android $N" --notes-file "$NOTES" "$OUT"
 
 # The updater refuses a release without a digest to check against, so make
