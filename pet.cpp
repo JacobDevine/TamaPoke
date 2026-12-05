@@ -2097,8 +2097,11 @@ uint8_t Pet::rewardTraining(uint8_t amount, uint8_t &which) {
 
 uint8_t Pet::trainSpeed(uint16_t hits) {
   if (ceremony != CER_NONE || isEgg()) return 0;
-  uint8_t gain = hits / 2;          // ~2 reactions = 1 point
-  if (gain > 18) gain = 18;         // same per-session ceiling as the bag
+  // ANDROID FORK: scaled by tier like the bag (forkTrainTier()).
+  const uint8_t tier = forkTrainTier(level());
+  uint16_t g16 = forkTrainPay(hits / 2, tier);   // ~2 reactions = 1 point
+  const uint16_t cap = forkTrainPay(18, tier);   // same per-session ceiling as the bag
+  uint8_t gain = (uint8_t)(g16 > cap ? cap : g16);
   uint8_t before = trSpe;
   uint8_t v = trSpe + gain;
   trSpe = v > trMaxSpe() ? trMaxSpe() : v;   // el IV pone el techo
@@ -2121,8 +2124,12 @@ uint8_t Pet::trainSpeed(uint16_t hits) {
 
 uint8_t Pet::trainStrength(uint16_t hits) {
   if (ceremony != CER_NONE || isEgg()) return 0;
-  uint8_t gain = hits / 4;          // ~4 golpes = 1 punto de entrenamiento
-  if (gain > 18) gain = 18;         // tope por sesion: la FUE se forja a fuego lento
+  // ANDROID FORK: the gain and the session cap scale with the tier the bag
+  // was played at (forkTrainTier(), 100% with the switch off).
+  const uint8_t tier = forkTrainTier(level());
+  uint16_t g16 = forkTrainPay(hits / 4, tier);   // ~4 golpes = 1 punto de entrenamiento
+  const uint16_t cap = forkTrainPay(18, tier);   // tope por sesion: la FUE se forja a fuego lento
+  uint8_t gain = (uint8_t)(g16 > cap ? cap : g16);
   uint8_t before = trAtk;
   uint8_t v = trAtk + gain;
   trAtk = v > trMaxAtk() ? trMaxAtk() : v;  // el IV pone el techo

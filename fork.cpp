@@ -2548,3 +2548,45 @@ const char *forkHelpLine(uint8_t page, uint8_t line) {
   if (page >= FORK_HELP_PAGES || line >= FORK_HELP_LINES) return "";
   return FT((FStrId)(FS_HELP_0_0 + page * FORK_HELP_LINES + line));
 }
+
+// --- 20. training that hardens with level ------------------------------------
+
+uint8_t forkTrainTier(uint8_t level) {
+  if (!forkFeatures()) return 0;
+  const uint8_t t = (uint8_t)(level / FORK_TRAIN_TIER_LEVELS);
+  return t < FORK_TRAIN_TIERS ? t : (uint8_t)(FORK_TRAIN_TIERS - 1);
+}
+
+uint16_t forkTrainPayPct(uint8_t tier) {
+  if (tier >= FORK_TRAIN_TIERS) tier = FORK_TRAIN_TIERS - 1;
+  return (uint16_t)(100 + 25 * tier);
+}
+
+uint16_t forkTrainPay(uint16_t v, uint8_t tier) {
+  return (uint16_t)((uint32_t)v * forkTrainPayPct(tier) / 100);
+}
+
+int forkSackSwayX(uint8_t tier, uint32_t elapsedMs) {
+  // Amplitude in board pixels and the period of one full swing. The bag is
+  // 84 px wide, so tier 1 still overlaps where it hung; tier 3 leaves it.
+  static const int AMP[FORK_TRAIN_TIERS] = { 0, 40, 70, 100 };
+  static const uint32_t PERIOD[FORK_TRAIN_TIERS] = { 1, 2600, 2000, 1500 };
+  if (tier >= FORK_TRAIN_TIERS) tier = FORK_TRAIN_TIERS - 1;
+  if (!tier) return 0;
+  const float ph = (float)(elapsedMs % PERIOD[tier]) / (float)PERIOD[tier];
+  return (int)lroundf(AMP[tier] * sinf(ph * 6.2831853f));
+}
+
+uint16_t forkSpdLife(uint8_t tier, uint16_t hits, int life0, int lifeMin) {
+  if (tier >= FORK_TRAIN_TIERS) tier = FORK_TRAIN_TIERS - 1;
+  // A shorter first window and a lower floor. The floor stays above a human
+  // reaction plus a reach across the screen (~290 ms at tier 3).
+  const int first = life0 - 120 * tier, floor = lifeMin - 30 * tier;
+  const int life = first - (int)hits * 32;
+  return (uint16_t)(life < floor ? floor : life);
+}
+
+int forkSpdRadius(uint8_t tier, int r0) {
+  if (tier >= FORK_TRAIN_TIERS) tier = FORK_TRAIN_TIERS - 1;
+  return r0 - 4 * tier;   // 46 -> 34 px on the board's scale at tier 3
+}

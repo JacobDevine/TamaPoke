@@ -1787,10 +1787,20 @@ A tester's first session, seven notes. Six are fixed (branch
   left. The board keeps its own layouts and its shots are byte-identical.
   `smaller_test` compares the HUD's rows against the ball game's.
 
-Still open, planned:
-
-- **Training games that harden with level.** Needs a call on whether rewards
-  scale with it.
+- **Training games that harden with level** (branch `feat/training-scaling`,
+  2026-12-04). Settled with the owner: the rewards scale with it. One tier
+  from the level (25 levels each) makes the bag swing and the reaction test
+  quicker and smaller, and pays x1.25 / x1.5 / x1.75, the per-session cap
+  included. The numbers are in `android/README.md` § "Training by level".
+  `trainlevel_test` (one of 103 host suites, all passing); six guards broken
+  on purpose, all caught, and all 81 board shots are
+  byte-identical to `main` (`main`, `dance`, `steps` and `stepsoff` with the
+  clock frozen in both trees; `battleanim` gives its common frame in both).
+  **Checked on the S24** (2026-12-04): the save loaded intact (TERAPAGOS
+  L100, so tier 3). The bag swung on its rail under an amber x1.75, 12 of 30
+  taps at the centre landed as the bag passed, and 12 hits paid STR +5
+  (3 x 1.75). The reaction test showed x1.75 and its smaller target. The
+  rail replaced a slanted rope that read as a flat line on the phone.
 
 ## Checklist
 

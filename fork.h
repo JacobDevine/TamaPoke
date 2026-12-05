@@ -1410,3 +1410,36 @@ const char *forkHelpLine(uint8_t page, uint8_t line);
 // Its own file because it is the size of a few sections together: 18 small
 // rituals, one per type. Its record fields are FORK_OFF_RIT_* above, and its
 // charms are the FORK_ACC_CHARM_* accessories of section 14.
+
+// --- 20. training that hardens with level (FEATURES_PLAN.md, playtest) -------
+//
+// The two stat trainers get harder as the live creature levels, and pay more
+// in step (owner, 2026-12-03: a harder game paying the same would only punish
+// levelling). ONE tier answers both, so the difficulty and the pay can never
+// disagree. The numbers are in android/README.md § "Training by level".
+//
+// - The bag: from tier 1 it swings side to side, wider and faster each tier,
+//   and only a tap landing on it is a hit (forkSackSwayX()).
+// - The reaction test: each target's window and the target itself shrink by
+//   tier (forkSpdLife(), forkSpdRadius()).
+// - The pay: the stat gain AND the per-session cap are scaled by
+//   forkTrainPayPct(), still under the IV-bound ceiling.
+//
+// Every answer is the board's with the switch off (tier 0), so the board's
+// games, shots and numbers are untouched.
+#define FORK_TRAIN_TIERS 4
+#define FORK_TRAIN_TIER_LEVELS 25   // levels 1-24 tier 0, 25-49 1, 50-74 2, 75+ 3
+// The tier for a creature at `level`. 0 with the switch off.
+uint8_t forkTrainTier(uint8_t level);
+// The pay at `tier`, in percent: 100 / 125 / 150 / 175.
+uint16_t forkTrainPayPct(uint8_t tier);
+// `v` scaled by the tier's pay, rounded down.
+uint16_t forkTrainPay(uint16_t v, uint8_t tier);
+// The bag's swing at `elapsedMs` into a session, in board pixels from the
+// centre (signed). 0 at tier 0.
+int forkSackSwayX(uint8_t tier, uint32_t elapsedMs);
+// The reaction test's target window after `hits`, ms. `life0`/`lifeMin` are
+// the board's; tier 0 returns exactly what the board computes.
+uint16_t forkSpdLife(uint8_t tier, uint16_t hits, int life0, int lifeMin);
+// The reaction target's radius, board pixels. `r0` at tier 0.
+int forkSpdRadius(uint8_t tier, int r0);
