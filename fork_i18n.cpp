@@ -70,6 +70,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "SIGAN CAMINANDO JUNTOS", "CAMINA %lu/%lu",
     // the tabbed card (REDESIGN_PLAN.md step 1)
     "DATOS", "ATAQUES", "CRECER", "ESTILO", "RENOMBRAR", "NATURAL", "ENTRENADO", "POTENCIAL", "RACHA", "EDAD", "%lu DIAS", "MEJOR %u", "SIGUIENTE NIVEL",
+    // the menu (REDESIGN_PLAN.md step 2)
+    "o desliza hacia arriba", "Se une a tu equipo y llega un huevo nuevo.", "Se va para siempre, y el proximo evoluciona un dia mas tarde.",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -137,6 +139,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "KEEP WALKING TOGETHER", "WALK %lu/%lu",
     // the tabbed card (REDESIGN_PLAN.md step 1)
     "STATS", "MOVES", "GROWTH", "STYLE", "RENAME", "NATURAL", "TRAINED", "POTENTIAL", "STREAK", "AGE", "%lu DAYS", "BEST %u", "NEXT LEVEL",
+    // the menu (REDESIGN_PLAN.md step 2)
+    "or swipe up", "It joins your team, and a new egg arrives.", "It leaves for good, and the next one evolves a day later.",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -204,6 +208,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "CONTINUEZ A MARCHER", "MARCHE %lu/%lu",
     // the tabbed card (REDESIGN_PLAN.md step 1)
     "STATS", "ATTAQUES", "PROGRES", "STYLE", "RENOMMER", "NATUREL", "ENTRAINE", "POTENTIEL", "SERIE", "AGE", "%lu JOURS", "RECORD %u", "NIVEAU SUIVANT",
+    // the menu (REDESIGN_PLAN.md step 2)
+    "ou glisse vers le haut", "Il rejoint ton equipe et un nouvel oeuf arrive.", "Il part pour de bon, et le suivant evolue un jour plus tard.",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -271,6 +277,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "WEITER ZUSAMMEN LAUFEN", "LAUFE %lu/%lu",
     // the tabbed card (REDESIGN_PLAN.md step 1)
     "WERTE", "ATTACKEN", "WACHSEN", "STIL", "UMBENENNEN", "NATUR", "TRAINIERT", "POTENZIAL", "SERIE", "ALTER", "%lu TAGE", "BESTE %u", "NAECHSTES LEVEL",
+    // the menu (REDESIGN_PLAN.md step 2)
+    "oder nach oben wischen", "Es kommt in dein Team, und ein neues Ei kommt.", "Es geht fuer immer, und das naechste entwickelt sich einen Tag spaeter.",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -338,6 +346,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "CONTINUATE A CAMMINARE", "CAMMINA %lu/%lu",
     // the tabbed card (REDESIGN_PLAN.md step 1)
     "VALORI", "MOSSE", "CRESCITA", "STILE", "RINOMINA", "NATURALE", "ALLENATO", "POTENZIALE", "SERIE", "ETA", "%lu GIORNI", "RECORD %u", "PROSSIMO LIV.",
+    // the menu (REDESIGN_PLAN.md step 2)
+    "o scorri verso l'alto", "Si unisce alla squadra e arriva un nuovo uovo.", "Se ne va per sempre, e il prossimo evolve un giorno dopo.",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -405,6 +415,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "CONTINUEM ANDANDO", "ANDE %lu/%lu",
     // the tabbed card (REDESIGN_PLAN.md step 1)
     "STATUS", "GOLPES", "CRESCER", "ESTILO", "RENOMEAR", "NATURAL", "TREINADO", "POTENCIAL", "SEQUENCIA", "IDADE", "%lu DIAS", "RECORDE %u", "PROXIMO NIVEL",
+    // the menu (REDESIGN_PLAN.md step 2)
+    "ou deslize para cima", "Entra na sua equipe e chega um ovo novo.", "Vai embora para sempre, e o proximo evolui um dia depois.",
   },
   { // NL
     "MEER BAND NODIG",
@@ -472,6 +484,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "BLIJF SAMEN LOPEN", "LOOP %lu/%lu",
     // the tabbed card (REDESIGN_PLAN.md step 1)
     "WAARDEN", "AANVAL", "GROEI", "STIJL", "HERNOEM", "NATUUR", "GETRAIND", "POTENTIE", "REEKS", "LEEFTIJD", "%lu DAGEN", "BESTE %u", "VOLGEND LEVEL",
+    // the menu (REDESIGN_PLAN.md step 2)
+    "of veeg omhoog", "Het komt in je team, en er komt een nieuw ei.", "Het vertrekt voorgoed, en de volgende evolueert een dag later.",
   },
 };
 

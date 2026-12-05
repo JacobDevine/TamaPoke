@@ -251,6 +251,10 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   FS_CARD_DAYS_FMT,     // "%lu DAYS" (at most 12 filled)
   FS_CARD_BEST_FMT,     // "BEST %u", under the streak (at most 12 filled)
   FS_CARD_NEXT_LVL,     // the growth tab's first box (at most 16)
+  // The phone's menu (REDESIGN_PLAN.md step 2). Wrapped to the menu's width.
+  FS_MENU_SWIPE_UP,     // under the card shortcut: the gesture that does the same (at most 26)
+  FS_MENU_RET_FREE,     // above RETIRE when it is free: the creature is banked
+  FS_MENU_RET_EARLY,    // ...when it is early: gone for good, and the next one waits a day
   FS_COUNT
 };
 

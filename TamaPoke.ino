@@ -852,6 +852,7 @@ bool forkPartyTap(int16_t x, int16_t y);   // ANDROID FORK: the farm tab (fork.h
 static void renderBoxTall();
 void renderMedals();
 void drawSaveWarning();
+void drawPetPlate();   // ANDROID FORK: the phone's name plate
 // The bag and wild encounters are defined ~3000 lines below render() and the
 // touch handler that reach them. arduino-cli does not always auto-prototype,
 // and the emulator's generated proto.h would hide that -- see the note above.
@@ -1089,6 +1090,12 @@ uint8_t btlMyAct = 0;        // host: our own action, latched until theirs lands
 // 9 mm -- what watchOS and Wear OS both land on -- in this panel's pixels.
 // Every control laid out from here on is held to THIS by hit_test.
 #define UI_TAP_FINGER 94
+// ANDROID FORK: the phone's chunky boxes (uiChunkyBox(), further down). Here
+// because the menu's layout reserves room for the shadow.
+#define UI_CHUNK_SHADOW 5          // how far the shadow sits under the box
+#define UI_CHUNK_LINE 3            // the outline's thickness
+#define UI_PHONE_RED C565(204, 47, 11)   // the tab bar
+#define UI_PHONE_NAVY C565(27, 34, 56)   // its unselected circles
 
 // THE MENU, both shapes. On the board it is the panel the bezel allows
 // (MENU_*). On a rectangle it is a sheet across the width, its rows at the
@@ -1102,11 +1109,18 @@ struct MenuLayout {
   // along the shade's bottom edge.
   bool shade;
   int tileW, tileH, gap, retY, retH, hdlY, hdlH;
+  // ANDROID FORK (REDESIGN_PLAN.md step 2): the switch-on shade puts the card
+  // across the top (cardH), the other tiles in a grid under it (gridTop), and
+  // a line saying what RETIRE does above its button (retTextY, retTextH).
+  bool sheet;
+  int cardH, gridTop, retTextY, retTextH;
 };
 #define MENU_TALL_X 20
 static MenuLayout menuLayout() {
   MenuLayout L;
   L.shade = false;
+  L.sheet = false;
+  L.cardH = L.gridTop = L.retTextY = L.retTextH = 0;
   L.tileW = L.tileH = L.gap = L.retY = L.retH = L.hdlY = L.hdlH = 0;
   if (!uiTallFor(SCR_MENU)) {
     L.x = MENU_X; L.y = MENU_Y; L.w = MENU_W; L.h = MENU_H;
@@ -1124,6 +1138,31 @@ static MenuLayout menuLayout() {
   L.tileW = (L.rowW - L.gap) / 2;
   L.tileH = 120;
   L.row0 = gInsetTop + 16;
+  if (forkFeatures()) {
+    // ANDROID FORK: the card, then BAG / POKEDEX / JUKEBOX / SETTINGS / HELP
+    // two to a line, then RETIRE apart from them under what it will do.
+    L.sheet = true;
+    // Roomy where the phone is tall; tighter where the sheet would otherwise
+    // reach the tab bar, which stays drawn over it (a 16:9 phone is 828 tall).
+    const int limit = gPanelH - gInsetBot - UI_TAB_H - 8;
+    for (int compact = 0; compact < 2; compact++) {
+      L.cardH = compact ? 88 : 104;
+      L.tileH = compact ? 100 : 116;
+      L.gridTop = L.row0 + L.cardH + UI_CHUNK_SHADOW + L.gap;
+      const int gridN = MENU_RETIRE;   // BAG..SETTINGS (MENU_STATS is the card), plus HELP
+      L.retTextY = L.gridTop + (gridN + 1) / 2 * (L.tileH + UI_CHUNK_SHADOW + L.gap) + 10;
+      L.retTextH = compact ? 52 : 76;   // two lines, or three
+      L.retY = L.retTextY + L.retTextH;
+      L.retH = UI_TAP_FINGER;
+      L.hdlY = L.retY + L.retH + UI_CHUNK_SHADOW + 4;
+      L.hdlH = 48;
+      L.h = L.hdlY + L.hdlH;
+      if (L.h <= limit) break;
+    }
+    L.rowH = L.tileH; L.pitch = L.tileH + L.gap;
+    L.textSize = 3;
+    return L;
+  }
   // MENU_RETIRE tiles, plus the fork's HELP tile beside the odd one out
   const int tiles = MENU_RETIRE + (forkFeatures() ? 1 : 0);
   L.retY = L.row0 + (tiles + 1) / 2 * (L.tileH + L.gap);
@@ -1150,6 +1189,28 @@ int uiMenuRowNamed(const char *n) {
 }
 void uiMenuRowRect(int i, int *x, int *y, int *w, int *h) {
   const MenuLayout L = menuLayout();
+  if (L.sheet) {   // ANDROID FORK: see menuLayout()
+    int rx = L.rowX, ry = 0, rw = L.rowW, rh = 0;
+    if (i == MENU_STATS) {
+      ry = L.row0; rh = L.cardH;
+    } else if ((i > MENU_STATS && i < MENU_RETIRE) || i == MENU_HELP) {
+      const int g = i == MENU_HELP ? MENU_RETIRE - 1 : i - 1;   // its place in the grid
+      const int n = MENU_RETIRE;                                 // how many share it
+      rx = L.rowX + (g % 2) * (L.tileW + L.gap);
+      ry = L.gridTop + (g / 2) * (L.tileH + UI_CHUNK_SHADOW + L.gap);
+      rw = (g % 2 == 0 && g + 1 >= n) ? L.rowW : L.tileW;       // alone on its line: the width
+      rh = L.tileH;
+    } else if (i == MENU_RETIRE) {
+      ry = L.retY; rh = L.retH;
+    } else {   // CLOSE: the handle strip
+      rx = 0; rw = 466; ry = L.hdlY; rh = L.hdlH;
+    }
+    if (x) *x = rx;
+    if (y) *y = ry;
+    if (w) *w = rw;
+    if (h) *h = rh;
+    return;
+  }
   if (L.shade) {
     int rx = L.rowX, ry, rw = L.rowW, rh;
     // ANDROID FORK: HELP is the tile after the last one (fork.h section 18)
@@ -2212,8 +2273,8 @@ uint8_t uiCtaAt(int x, int sy) {
 // coordinates. It reaches down round the menu's chevron (uiMenuChevronRect()).
 #define PT_PLATE_X 20
 #define PT_PLATE_Y 40
-#define PT_PLATE_H 100
-bool gHdrPlate = false;   // drawHeader() is drawing onto the plate: ink, not the sky's colour
+#define PT_PLATE_H 152   // the name and typing, the mood, the level bar, the minutes to the next
+#define PT_PLATE_MENU 58 // the plate's menu button, top right
 struct PetTallLayout {
   int hdrOy;     // translation of the square's header block (below the cutout)
   int sceneOy;   // translation of the square's scene
@@ -2260,6 +2321,13 @@ int uiFeedMenuY() {
 // The name/status band that opens the menu, in main-screen coordinates.
 void uiHeaderBand(int *top, int *bot) {
   int oy = uiPetTall() ? petTall().hdrOy : 0;
+  // ANDROID FORK: on the phone's plate the band is the whole plate, which
+  // grew to hold the level bar (REDESIGN_PLAN.md step 3).
+  if (uiPetPlate()) {
+    if (top) *top = PT_PLATE_Y + oy;
+    if (bot) *bot = PT_PLATE_Y + PT_PLATE_H + oy;
+    return;
+  }
   if (top) *top = 28 + oy;
   if (bot) *bot = 94 + oy;
 }
@@ -2269,6 +2337,15 @@ void uiHeaderBand(int *top, int *bot) {
 // from this rect, a finger wide and tall, hanging from the band's bottom edge.
 // Only meaningful while uiMenuCanPull(); the board never draws or asks it.
 void uiMenuChevronRect(int *x, int *y, int *w, int *h) {
+  // ANDROID FORK: on the plate the chevron is a menu BUTTON in its top right
+  // corner, the one thing on the screen that looks like a menu (step 3). The
+  // whole plate still opens it.
+  if (uiPetPlate()) {
+    *w = PT_PLATE_MENU; *h = PT_PLATE_MENU;
+    *x = 466 - PT_PLATE_X - 16 - PT_PLATE_MENU;
+    *y = petTall().hdrOy + PT_PLATE_Y + 14;
+    return;
+  }
   int bot;
   uiHeaderBand(nullptr, &bot);
   *w = UI_TAP_FINGER; *h = 52;
@@ -4870,10 +4947,7 @@ uint16_t lerp565(uint16_t a, uint16_t b, int i, int n) {
 // with a dark outline and a solid shadow under it, so a button reads as raised
 // without a blur the panel cannot draw. Pressed, it drops onto its shadow.
 // Phone layouts only: no board path calls these.
-#define UI_CHUNK_SHADOW 5          // how far the shadow sits under the box
-#define UI_CHUNK_LINE 3            // the outline's thickness
-#define UI_PHONE_RED C565(204, 47, 11)   // the tab bar
-#define UI_PHONE_NAVY C565(27, 34, 56)   // its unselected circles
+// (UI_CHUNK_SHADOW, UI_CHUNK_LINE and the two phone colours are with UI_TAP_FINGER.)
 void uiChunkyBox(int x, int y, int w, int h, int r, uint16_t fill, bool pressed) {
   if (pressed) y += UI_CHUNK_SHADOW - 1;
   else gfx->fillRoundRect(x, y + UI_CHUNK_SHADOW, w, h, r, UI_INK);
@@ -10392,10 +10466,7 @@ void renderMainTall() {
       // ANDROID FORK (2026-12 redesign): the name and mood on a raised white
       // plate, the menu's chevron inside it. The name keeps its species colour,
       // darkened enough to read on white.
-      uiChunkyBox(PT_PLATE_X, PT_PLATE_Y, 466 - 2 * PT_PLATE_X, PT_PLATE_H, 22, UI_WHITE, false);
-      gHdrPlate = true;
-      drawHeader(name, lerp565(d.accent, UI_INK, 2, 5), statusMsg());
-      gHdrPlate = false;
+      drawPetPlate();
     } else {
       drawHeader(name, gNight ? UI_INK_NIGHT : d.accent, statusMsg());
     }
@@ -10441,7 +10512,7 @@ void renderMainTall() {
     const int h = menuLayout().h, px = uiMenuPullPx();
     drawMenuShade(px - h, MENU_DIM * px / h);
     uiChrome();   // the tab bar stays on top, undimmed
-  } else if (uiMenuCanPull()) {
+  } else if (uiMenuCanPull() && !uiPetPlate()) {   // the plate draws its own button
     // A chevron under the status line says there is something above: the
     // menu pulls down from here, or opens on a tap of the header.
     int rx, ry, rw, rh;
@@ -17758,6 +17829,118 @@ static void uiDimRows(int y0, int y1, int a) {
     }
   }
 }
+// ANDROID FORK: text wrapped to w at size s, each line centred on cx, from y
+// down; at most maxLines. Returns the lines drawn.
+static int menuWrapped(const char *t, int cx, int y, int w, int s, int maxLines, uint16_t c) {
+  char line[64];
+  int n = 0;
+  const char *p = t;
+  gfx->setTextColor(c);
+  while (*p && n < maxLines) {
+    while (*p == ' ') p++;
+    int len = 0, fit = 0;
+    while (p[len] && len < (int)sizeof(line) - 1) {
+      len++;
+      if (p[len] == ' ' || !p[len]) {
+        memcpy(line, p, len);
+        line[len] = 0;
+        if (uiTextW(s, line) > w && fit) break;
+        fit = len;
+      }
+    }
+    if (!fit) fit = len;
+    memcpy(line, p, fit);
+    line[fit] = 0;
+    btlTextAt(cx - uiTextW(s, line) / 2, y + n * (8 * s + 8), s, line);
+    p += fit;
+    n++;
+  }
+  return n;
+}
+// ANDROID FORK: a disc in a tile's colour behind its icon.
+static uint16_t menuTileTint(int i) {
+  switch (i) {
+    case MENU_BAG:      return C565(0xf6, 0xe0, 0xc8);
+    case MENU_DEX:      return C565(0xf8, 0xd4, 0xd0);
+    case MENU_JUKE:     return C565(0xdc, 0xe4, 0xf8);
+    case MENU_SETTINGS: return C565(0xe2, 0xe2, 0xe2);
+    default:            return C565(0xd8, 0xf0, 0xdc);   // HELP
+  }
+}
+// ANDROID FORK (REDESIGN_PLAN.md step 2): the switch-on shade's content.
+static void drawMenuSheet(const MenuLayout &L, int dy) {
+  {   // the card: the creature, its name, the gesture that does the same
+    int x, y, w, h;
+    uiMenuRowRect(MENU_STATS, &x, &y, &w, &h);
+    y += dy;
+    const DexEntry &d = DEX_TBL[pet.speciesId];
+    uiChunkyBox(x, y, w, h, 18, UI_WHITE, false);
+    gfx->fillCircle(x + 54, y + h / 2 - 2, 36, lerp565(UI_WHITE, typeColor(d.type1), 2, 7));
+    if (const uint8_t *th = petThumb()) drawThumbFit(th, x + 54, y + h / 2 - 2, 60);
+    char nm[24];
+    snprintf(nm, sizeof(nm), "%s%s", pet.shiny ? "*" : "", pet.nick[0] ? pet.nick : d.name);
+    const int tx = x + 108, avail = w - 108 - 48;
+    gfx->setTextColor(UI_INK);
+    btlTextAt(tx, y + 22, uiTextW(3, nm) <= avail ? 3 : 2, nm);
+    gfx->setTextColor(UI_INK_SOFT);
+    const char *hint = FT(FS_MENU_SWIPE_UP);
+    btlTextAt(tx, y + 60, uiTextW(2, hint) <= avail ? 2 : 1, hint);
+    const int ax = x + w - 34, ay = y + h / 2 - 2;   // a chevron: it goes somewhere
+    for (int k = 0; k < 4; k++) {
+      gfx->drawLine(ax - 6 + k, ay - 12, ax + 6 + k, ay, UI_INK);
+      gfx->drawLine(ax + 6 + k, ay, ax - 6 + k, ay + 12, UI_INK);
+    }
+  }
+  const int grid[] = { MENU_BAG, MENU_DEX, MENU_JUKE, MENU_SETTINGS, MENU_HELP };
+  for (int i : grid) {
+    int x, y, w, h;
+    uiMenuRowRect(i, &x, &y, &w, &h);
+    y += dy;
+    if (y + h < 0) continue;
+    uiChunkyBox(x, y, w, h, 18, UI_WHITE, false);
+    const bool roomy = h > 108;   // icon, then the name, then its line
+    const int icx = x + w / 2, icy = y + (roomy ? 30 : 23);
+    gfx->fillCircle(icx, icy, roomy ? 24 : 19, menuTileTint(i));
+    if (i == MENU_HELP) menuCentred("?", icx, icy - 12, 3, w, UI_BAR_OK);
+    else menuTileIcon(i, icx, icy);
+    const char *lbl = i == MENU_BAG ? T(S_BAG) : i == MENU_DEX ? T(S_TAB_DEX)
+                    : i == MENU_JUKE ? T(S_JUKEBOX) : i == MENU_SETTINGS ? T(S_SETTINGS) : FT(FS_HELP);
+    char sub[16];
+    menuTileSub(i, sub, sizeof(sub));
+    const int ly = sub[0] ? y + h - (roomy ? 56 : 52) : y + h - 48;
+    gfx->setTextColor(UI_INK);
+    const int ls = uiTextW(3, lbl) <= w - 20 ? 3 : 2;
+    btlTextAt(icx - uiTextW(ls, lbl) / 2, ly - (ls == 3 ? 2 : 0), ls, lbl);
+    if (sub[0]) {
+      gfx->setTextColor(UI_INK_SOFT);
+      btlTextAt(icx - uiTextW(2, sub) / 2, y + h - 24, 2, sub);
+    }
+  }
+  {   // RETIRE, apart, under a line saying what it will do
+    int x, y, w, h;
+    uiMenuRowRect(MENU_RETIRE, &x, &y, &w, &h);
+    y += dy;
+    const bool can = pet.canRetireNow();
+    gfx->drawFastHLine(x + 30, L.retTextY + dy - 6, w - 60, UI_TRACK);
+    if (can) {
+      // the same question startRetire() asks: free once its farewell is earned
+      // or spent, early otherwise (Pet::retireIsFree())
+      const bool free = pet.retireIsFree();
+      const char *t = FT(free ? FS_MENU_RET_FREE : FS_MENU_RET_EARLY);
+      menuWrapped(t, CX, L.retTextY + dy + 6, w - 20, 2, L.retTextH / 24, free ? UI_INK : UI_BAR_BAD);
+    }
+    if (can) {
+      uiChunkyBox(x, y, w, h - UI_CHUNK_SHADOW, 18, UI_BAR_BAD, false);
+      gfx->fillRoundRect(x + 8, y + 8, w - 16, h - UI_CHUNK_SHADOW - 16, 12, UI_WHITE);
+    } else {
+      uiChunkyBox(x, y, w, h - UI_CHUNK_SHADOW, 18, UI_TRACK, false);
+    }
+    menuCentred(T(S_RETIRE), x + w / 2, y + (h - UI_CHUNK_SHADOW) / 2 - 12, 3, w - 24,
+                can ? UI_BAR_BAD : UI_INK_SOFT);
+  }
+  gfx->fillRoundRect(CX - 32, L.hdlY + dy + L.hdlH / 2 - 3, 64, 7, 3, UI_INK_SOFT);
+}
+
 void drawMenuShade(int dy, int dim) {
   const MenuLayout L = menuLayout();
   const int bot = L.y + L.h + dy;
@@ -17768,6 +17951,7 @@ void drawMenuShade(int dy, int dim) {
   uiDimRows(bot, bot + 3, 70);
   uiDimRows(bot + 3, bot + 7, 35);
   gfx->fillRoundRect(0, -40, 466, bot + 40, 24, UI_BG_DAY);
+  if (L.sheet) { drawMenuSheet(L, dy); return; }   // ANDROID FORK
   for (int i = 0; i < MENU_RETIRE; i++) {   // the tiles: every row above RETIRE
     int x, y, w, h;
     uiMenuRowRect(i, &x, &y, &w, &h);
@@ -19935,6 +20119,82 @@ void drawSaveWarning() {
   gfx->fillRect(x + w / 2, y + 10, 2, 2, RGB565_BLACK);
 }
 
+// ANDROID FORK (2026-12 redesign, REDESIGN_PLAN.md step 3): the phone's name
+// plate, in header coordinates. The name in its species colour (darkened to
+// read on white) and its typing; the mood; a level pill and the bar to the
+// next level, then how long that is; a menu button top right. The board and
+// the switch-off phone keep drawHeader() on the sky.
+// The plate's level bar, in canvas coordinates: after the level pill, to the
+// plate's right margin. Draw and tests both ask this.
+void uiPlateBarRect(int *x, int *y, int *w, int *h) {
+  char lv[12];
+  snprintf(lv, sizeof(lv), T(S_LVL_FMT), pet.level());
+  const int lx = PT_PLATE_X + 22, lw = uiTextW(2, lv) + 18;
+  *x = lx + lw + 12;
+  *y = petTall().hdrOy + PT_PLATE_Y + 84 + 5;
+  *w = 466 - PT_PLATE_X - 22 - *x;
+  *h = 18;
+}
+void drawPetPlate() {
+  const DexEntry &d = DEX_TBL[pet.speciesId];
+  const int px = PT_PLATE_X, pw = 466 - 2 * PT_PLATE_X, py = PT_PLATE_Y;
+  drawBattery();
+  drawSaveWarning();
+  uiChunkyBox(px, py, pw, PT_PLATE_H, 22, UI_WHITE, false);
+  const int lx = px + 22;
+
+  // the menu button: three bars on a dark square
+  int mx, my, mw, mh;
+  uiMenuChevronRect(&mx, &my, &mw, &mh);
+  my -= petTall().hdrOy;   // drawn in header coordinates, as the plate is
+  uiChunkyBox(mx, my, mw, mh - UI_CHUNK_SHADOW, 14, UI_PHONE_NAVY, false);
+  for (int k = 0; k < 3; k++)
+    gfx->fillRoundRect(mx + 15, my + 13 + k * 11, mw - 30, 5, 2, UI_WHITE);
+
+  // name and typing (a kept fusion's, as it fights: 12f)
+  Combatant fv;
+  combatantFromPet(fv, pet);
+  forkSquadForm(fv, forkCreatureKey(pet));
+  const uint8_t ty1 = fv.typed ? fv.type1 : d.type1, ty2 = fv.typed ? fv.type2 : d.type2;
+  char nm[24];
+  snprintf(nm, sizeof(nm), "%s%s", pet.shiny ? "*" : "", pet.nick[0] ? pet.nick : d.name);
+  const int nameMax = mx - 12 - lx;
+  const int ns = uiTextW(3, nm) <= nameMax - 90 ? 3 : 2;
+  const int ny = py + 18;
+  gfx->setTextColor(lerp565(d.accent, UI_INK, 2, 5));
+  btlTextAt(lx, ny + (ns == 3 ? 0 : 4), ns, nm);
+  int cx = lx + uiTextW(ns, nm) + 12;
+  if (cx + uiTextW(2, typeName(ty1)) + 10 <= mx - 8) {
+    cx += drawTypeChip(cx, ny - 3, ty1, 2) + 6;
+    if (ty2 != T_NONE && cx + uiTextW(2, typeName(ty2)) + 10 <= mx - 8) drawTypeChip(cx, ny - 3, ty2, 2);
+  }
+
+  // the mood
+  gfx->setTextColor(UI_INK);
+  btlTextAt(lx, py + 54, 2, statusMsg());
+
+  // the level and the way to the next one
+  char lv[12];
+  snprintf(lv, sizeof(lv), T(S_LVL_FMT), pet.level());
+  const int lw = uiTextW(2, lv) + 18, ly = py + 84;
+  gfx->fillRoundRect(lx, ly, lw, 28, 8, UI_PHONE_NAVY);
+  gfx->setTextColor(UI_WHITE);
+  btlTextAt(lx + 9, ly + 7, 2, lv);
+  // a companion never levels again, and 100 is the last level: a full bar,
+  // and no minutes to count
+  const bool still = pet.frozen || pet.level() >= MAX_LEVEL;
+  const float pct = still ? 100.0f : 100.0f * (pet.ageMinutes % MINUTES_PER_LEVEL) / MINUTES_PER_LEVEL;
+  int bx, by, bw, bh;
+  uiPlateBarRect(&bx, &by, &bw, &bh);
+  uiChunkyBar(bx, by - petTall().hdrOy, bw, bh, pct, UI_BAR_OK);
+  if (!still) {
+    char nx[28];
+    snprintf(nx, sizeof(nx), T(S_NEXT_LVL_FMT), (unsigned)pet.realMinutesToNextLevel(), pet.level() + 1);
+    gfx->setTextColor(UI_INK_SOFT);
+    btlTextAt(lx, py + 122, 2, nx);
+  }
+}
+
 void drawHeader(const char *name, uint16_t nameColor, const char *msg) {
   drawBattery();
   drawSaveWarning();
@@ -19942,7 +20202,7 @@ void drawHeader(const char *name, uint16_t nameColor, const char *msg) {
   gfx->setTextSize(3);
   gfx->setCursor(CX - strlen(name) * 9, HEADER_NAME_Y);
   gfx->print(name);
-  gfx->setTextColor(gHdrPlate ? UI_INK : inkColor());   // ANDROID FORK: on the phone's plate
+  gfx->setTextColor(inkColor());
   gfx->setTextSize(2);
   gfx->setCursor(CX - strlen(msg) * 6, 90);
   gfx->print(msg);

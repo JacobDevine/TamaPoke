@@ -66,17 +66,28 @@ sprites stay crisp. Care bars carry no numbers.
 - Switch off, the phone keeps the old stacked column, which `tall_test` still
   checks; `cardtab_test` covers the tabbed card.
 
+## Done (part 3: the menu and the name plate)
+
+- **Menu (step 2).** Still the pull-down shade -- swipe up is the card, so a
+  bottom sheet would have needed a new gesture -- with the mockup's content:
+  the card as a full-width row (the creature, "or swipe up", a chevron), BAG /
+  POKEDEX / JUKEBOX / SETTINGS / HELP as tiles with their icons on tinted
+  discs, and RETIRE apart at the bottom, red-outlined, under a line saying
+  what it will do. That line asks `Pet::retireIsFree()`, the rule
+  `startRetire()` uses: red "it leaves for good, and the next one evolves a
+  day later" while early, "it joins your team" once the farewell is earned or
+  spent. The mockup's single line ("joins your team") was wrong for an early
+  retire. Short phones (16:9) get a compact sheet that still clears the tab
+  bar. `menuLayout().sheet`, `drawMenuSheet()`.
+- **Name plate (step 3).** Taller: name and type chips with a menu button
+  (three bars) top right, the mood, a level pill and the bar to the next
+  level, then the minutes to it (hidden for a companion or at 100). The whole
+  plate is the band that opens the menu; `uiMenuChevronRect()` is the button
+  while the plate is up. `drawPetPlate()`, `uiPlateBarRect()`.
+- `menuplate_test` covers both, switch off unchanged.
+
 ## Next steps, roughly in order
 
-2. **Menu as a bottom sheet** (mockup "Menu"). Today it is a pull-down shade
-   (`drawMenuShade`). Mockup: 2x2 tiles (Bag, Jukebox, Settings, Help) with a
-   one-line description each, a shortcut to the card, and RETIRE moved apart at
-   the bottom as a red outlined button with a line saying what it does. Check
-   what RETIRE actually does before writing that line. Pokedex leaves the menu
-   only if step 4 happens.
-3. **Name plate extras**: a type pill and a "next level in N min" bar on the
-   plate (mockup "Home"), and a visible menu button. Needs the plate taller or
-   the status line moved; mind the streak and step chips above it.
 4. **Five tabs instead of seven** (Trainer, Team, Home, Explore, Dex: Medals
    into Trainer, Gyms into Explore). This changes the tile axis (`TILE[]`),
    swipes and several tests -- a design decision for the owner first. Until

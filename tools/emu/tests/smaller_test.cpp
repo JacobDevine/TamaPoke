@@ -311,8 +311,10 @@ int main() {
     int rx, ry, rw, rh, hx, hy, hw, hh;
     uiMenuRowRect(uiMenuRowNamed("settings"), &rx, &ry, &rw, &rh);
     uiMenuRowRect(uiMenuRowNamed("help"), &hx, &hy, &hw, &hh);
-    CHECK(hy == ry && hh == rh && hx > rx + rw && hh >= uiTapFinger(),
-          "HELP is the tile beside SETTINGS, apart from it, finger-sized (%dx%d)", hw, hh);
+    // The redesigned sheet (REDESIGN_PLAN.md step 2) gives HELP the line under
+    // the grid to itself; before it, HELP sat beside SETTINGS.
+    CHECK(hy > ry + rh && hh == rh && hw > rw && hh >= uiTapFinger(),
+          "HELP is its own tile under SETTINGS, apart from it, finger-sized (%dx%d)", hw, hh);
     tap(hx + hw / 2, hy + hh / 2);
     CHECK(helpOpen && !menuOpen && helpPage == uiHelpPageForTile(uiTileNamed("pet")),
           "tapping it opens the help on the pet's page (%u)", helpPage);
