@@ -1764,7 +1764,14 @@ ritual run is 7 days of rituals done by a creature of that type (per type,
 latched). Co-op: MELOETTA for any win with another player, HOOPA for a Hard
 one. Champions: KELDEO Unova, VOLCANION Kalos. PHIONE: the egg after a MANAPHY's
 earned farewell. MELTAN: 50,000 lifetime steps. All in `FORK_MYTH_EARN`;
-documented in `android/README.md` § "Mythicals". Not yet tried on the S24.
+documented in `android/README.md` § "Mythicals".
+
+**Checked on the S24 (2026-12-05):** the save (a level 100 TERAPAGOS) loaded
+intact on this build. The Pokedex detail pages read COMPLETE THE KANTO POKEDEX
+(MEW), APPEARS DEEP IN THE NIGHT (DARKRAI), GRASS RITUALS 0/7 DAYS (SHAYMIN)
+and SAY FAREWELL TO A MANAPHY (PHIONE), and a non-mythical (CRESSELIA) shows no
+hint. Actually earning one on the phone (a finished dex, a 7-day ritual run, a
+Hard champion) is too long to stage there: `mythical_test` covers those.
 
 The proposal as it was written, before it was built:
 
@@ -1911,6 +1918,7 @@ Still open, planned:
       (the LAN battle, the raid protocol, the screens). Known gap: NSD discovery
       between two REAL phones is unchecked; typed addresses are checked.
 - [x] 13 the type ritual (18 rituals, the glow, the streak and its gifts, 18 type charms)
+- [x] 14 mythicals are earned, never rolled (the gate, dex rewards, and a way of its own for each)
 
 Each feature is done only when the host suites pass, the 466x466 board shots
 are byte-identical, and it has been checked on the S24.
