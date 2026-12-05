@@ -910,6 +910,48 @@ RETIRE still being RETIRE. Nine guards were broken on purpose and each failed
 it. The type minigame the plan listed was already upstream's: the training
 sheet's type quiz.
 
+### Training by level
+
+The two stat trainers get harder as the creature levels, and pay more in step:
+a harder game paying the same would only punish levelling (owner,
+2026-12-03). One tier, from the live creature's level when the game starts,
+answers both, so the difficulty and the pay can never disagree:
+
+| level | tier | the bag (ATK) | the reaction test (SPE) | pay |
+|---|---|---|---|---|
+| 1-24 | 0 | hangs still, any tap is a hit | first window 1100 ms, floor 380, target 46 px | x1 |
+| 25-49 | 1 | swings 40 px, one swing in 2.6 s | 980 ms, floor 350, 42 px | x1.25 |
+| 50-74 | 2 | swings 70 px, 2.0 s | 860 ms, floor 320, 38 px | x1.5 |
+| 75-100 | 3 | swings 100 px, 1.5 s | 740 ms, floor 290, 34 px | x1.75 |
+
+(Pixels are the board's scale; the phone draws them larger.)
+
+- **The bag**: from tier 1 only a tap on the swinging bag (chain to bottom,
+  with a 16 px margin) is a hit. A miss does nothing. It runs along a rail
+  under the HUD, its rope straight down: a rope slanting from a fixed hook
+  only 30 px above it read as a flat line on the phone.
+- **The reaction test**: each window still shortens by 32 ms a hit, down to
+  its tier's floor. 290 ms stays above a reaction plus a reach across the
+  screen.
+- **The pay**: the stat gain (hits / 4 on the bag, hits / 2 on the reaction
+  test) AND the per-session cap of 18 are both scaled, so a full tier-3
+  session can give 31. Rounded down. The IV-bound ceiling (`trMaxFor()`) is
+  unchanged, so the creature's ceiling is never higher, only the road to it
+  shorter. Bond follows the gain as before, inside its daily cap.
+- **The HUD** shows the multiplier ("x1.75") in amber where the ball game
+  shows its lives. Nothing at tier 0. It has no words, so no strings to
+  translate.
+
+Neither the type quiz nor the ball game changed: they pay joy and bond, not a
+stat. Gym rewards (`rewardTraining()`) are not a minigame and are unchanged.
+With the switch off every tier is 0, so the board's games are its own.
+
+`trainlevel_test` covers it: the tiers, the pay through the real `Pet` (with
+the switch off as well), the bag refusing a tap off it and counting every tap
+on it, a whole bag session paying x1.75, the reaction test's window and target
+and a tap that hits at level 10 and misses at 80, and the HUD. Six guards were
+broken on purpose and each failed it.
+
 ### The type ritual
 
 Once a day the creature wants a little ritual that belongs to its type. A
