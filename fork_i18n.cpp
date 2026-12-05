@@ -80,6 +80,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Que hara %s?",
     // the party list (REDESIGN_PLAN.md step 7): its first empty row
     "HUECOS LIBRES: %u", "Lo que retires o atrapes llega aqui.",
+    // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
+    "TOCA", "Anillo dorado: ganado en DIFICIL",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -157,6 +159,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "What will %s do?",
     // the party list (REDESIGN_PLAN.md step 7): its first empty row
     "FREE SLOTS: %u", "Retired and caught creatures join here.",
+    // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
+    "NEXT", "Gold ring: beaten on HARD",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -234,6 +238,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Que fera %s ?",
     // the party list (REDESIGN_PLAN.md step 7): its first empty row
     "PLACES LIBRES: %u", "Retraites et captures arrivent ici.",
+    // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
+    "SUIV", "Anneau dore: gagne en DIFFICILE",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -311,6 +317,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Was macht %s?",
     // the party list (REDESIGN_PLAN.md step 7): its first empty row
     "FREIE PLAETZE: %u", "Verabschiedete und Gefangene kommen her.",
+    // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
+    "DRAN", "Goldring: auf SCHWER besiegt",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -388,6 +396,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Cosa fara %s?",
     // the party list (REDESIGN_PLAN.md step 7): its first empty row
     "POSTI LIBERI: %u", "Ritirati e catturati arrivano qui.",
+    // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
+    "PROX", "Anello d'oro: vinto in DIFFICILE",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -465,6 +475,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "O que %s vai fazer?",
     // the party list (REDESIGN_PLAN.md step 7): its first empty row
     "VAGAS LIVRES: %u", "Aposentados e capturados chegam aqui.",
+    // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
+    "PROX", "Anel dourado: vencido no DIFICIL",
   },
   { // NL
     "MEER BAND NODIG",
@@ -542,6 +554,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Wat doet %s?",
     // the party list (REDESIGN_PLAN.md step 7): its first empty row
     "VRIJE PLEKKEN: %u", "Gepensioneerd en gevangen komt hier.",
+    // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
+    "VOLG", "Gouden ring: verslagen op MOEILIJK",
   },
 };
 

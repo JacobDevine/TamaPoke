@@ -67,6 +67,10 @@
 // its text with it, rows past 466 exist, and there is no bezel chord to fit.
 extern int16_t gPanelH, gGfxOriginY;
 extern bool gPanelRound;
+// ANDROID FORK: when > 0, the widest a string at size >= 2 may draw, so a
+// phone card can step a long name down a font. Set around one print, back to
+// 0 after; the board never sets it.
+int16_t gUiTextMaxW = 0;
 class UiCanvas : public Arduino_Canvas {
 public:
   using Arduino_Canvas::Arduino_Canvas;
@@ -103,6 +107,7 @@ public:
     if (!gPanelRound) maxChord = LCD_WIDTH - 16;   // a rectangle's rows are all full width
     int maxW = (len >= 11) ? (monoW + 18) : (monoW + 32);
     if (maxW > maxChord) maxW = maxChord;
+    if (gUiTextMaxW > 0 && maxW > gUiTextMaxW) maxW = gUiTextMaxW;   // ANDROID FORK
     while (idx > 0 && measureUi(*LADDER[idx], buf, len) > maxW) idx--;
     const UiFont &f = *LADDER[idx];
     const int propW = measureUi(f, buf, len);
@@ -649,6 +654,8 @@ void forkDrawWeather(uint8_t biome, uint32_t now, bool night);
 bool uiWeatherRect(int *x, int *y, int *w, int *h);
 #define UI_SPLIT_GAP 12   // between the sound and buzz halves of one settings row
 int8_t uiNextLeader(uint8_t region);
+int uiTinyW(const char *t);           // ANDROID FORK: the tiny proportional font
+int uiTinyAt(int x, int y, const char *t);
 // Whether a given screen is drawn full height on THIS canvas. A layout asks
 // this for its own screen rather than uiTall(), so a test (or a tap handler
 // running before the screen has changed) gets the same answer as the draw.
@@ -4509,6 +4516,9 @@ void onTap(int16_t x, int16_t y) {
       } else if (uiFrameChipRect(&fx, &fy, &fw, &fh) &&
                  x >= fx && x <= fx + fw && y >= fy && y <= fy + fh) {
         forkFrameCycle(pet.registeredCount());
+        sfxPlay(SFX_TAP);
+      } else if (const int dir = uiCaseArrowAt(x, y)) {   // ANDROID FORK (step 8)
+        uiCaseStep(dir);
         sfxPlay(SFX_TAP);
       } else if (playerTallNameHit(x, y)) {
         openKeyboardFor(KB_TRAINER);
@@ -14879,14 +14889,47 @@ static void drawBadgeAt(uint8_t region, int i, int bx, int by) {
 struct PlayerTallLayout {
   int avX, avY;            // the avatar (4x), tap to change it
   int nameX, nameY;        // the trainer name, tap to rename
-  int statsY;              // streak / pokedex / party, under the name
+  int statsX, statsY;      // streak / pokedex / party, under the name
   int rowsTop, rowPitch;   // the badge rows
+  // ANDROID FORK (REDESIGN_PLAN.md step 8): with the switch, an ID card --
+  // a red band with the name over a white body with the avatar on a tile and
+  // the three lines beside it -- then the frame chip, then ONE region's badge
+  // case behind a selector. rowsTop/rowPitch are unused there.
+  bool idCard;
+  int cardX, cardY, cardW, cardH, bandH;
+  int tileX, tileY, tileS;  // the avatar's tile
+  int chipY;                // the frame chip
+  int selY, selH, arrowW;   // the region selector: an arrow pill at each end
+  int caseY, caseH;         // the badge case
+  int keyY;                 // the gold ring's key under it
 };
+#define PT_CASE_PAD 16
+#define PT_CASE_PITCH 100    // a badge disc's row: the disc, then its leader
+#define PT_CASE_DISC 27
 static PlayerTallLayout playerTall() {
   PlayerTallLayout L;
   const int y0 = gInsetTop + 20;
+  L.idCard = false;
+  if (forkFeatures()) {
+    L.idCard = true;
+    L.cardX = 12; L.cardW = 466 - 12 - 26;   // clear of the scroll bar's lane
+    L.cardY = y0; L.bandH = 72; L.cardH = L.bandH + 132;
+    L.nameX = L.cardX + 20; L.nameY = L.cardY + 34;
+    L.tileS = 104; L.tileX = L.cardX + 18; L.tileY = L.cardY + L.bandH + 14;
+    L.avX = L.tileX + (L.tileS - AVATAR_PX * 4) / 2; L.avY = L.tileY + 10;
+    L.statsX = L.tileX + L.tileS + 18; L.statsY = L.cardY + L.bandH + 22;
+    L.chipY = L.cardY + L.cardH + UI_CHUNK_SHADOW + 18;
+    L.selY = L.chipY + PT_FRAME_CHIP_H + UI_CHUNK_SHADOW + 22;
+    L.selH = 56; L.arrowW = 72;
+    L.caseY = L.selY + L.selH + UI_CHUNK_SHADOW + 14;
+    L.caseH = 2 * PT_CASE_PAD + 2 * PT_CASE_PITCH;
+    L.keyY = L.caseY + L.caseH + 14;
+    L.rowsTop = L.caseY; L.rowPitch = 0;
+    return L;
+  }
   L.avX = 28; L.avY = y0;
   L.nameX = 28 + AVATAR_PX * 4 + 20; L.nameY = y0 + 2;
+  L.statsX = L.nameX;
   L.statsY = y0 + 34;
   L.rowsTop = y0 + 124;
   // ANDROID FORK: the card frame's chip under the header (fork.h section 16)
@@ -14900,12 +14943,55 @@ static PlayerTallLayout playerTall() {
 }
 bool playerTallNameHit(int16_t x, int16_t y) {
   const PlayerTallLayout L = playerTall();
+  if (L.idCard)   // the whole red band
+    return x >= L.cardX && x < L.cardX + L.cardW && y >= L.cardY && y < L.cardY + L.bandH;
   return x >= L.nameX - 8 && y >= L.nameY - 8 && y < L.nameY + 30;
 }
 bool playerTallAvatarHit(int16_t x, int16_t y) {
   const PlayerTallLayout L = playerTall();
+  if (L.idCard)   // the tile
+    return x >= L.tileX && x < L.tileX + L.tileS && y >= L.tileY && y < L.tileY + L.tileS;
   return x >= L.avX - 10 && x < L.avX + AVATAR_PX * 4 + 10 &&
          y >= L.avY - 10 && y < L.avY + AVATAR_PX * 4 + 26;
+}
+
+// ANDROID FORK (REDESIGN_PLAN.md step 8): the badge case shows one region.
+// Not the rim page (playerPage): the column resets that to the overview's
+// first page on every scroll. 0xFF until first drawn, then the first region
+// whose easy ladder is not cleared -- where a NEXT has something to point at.
+static uint8_t gCaseRegion = 0xFF;
+uint8_t uiCaseRegion() {
+  if (gCaseRegion >= GYM_REGIONS) {
+    gCaseRegion = 0;
+    for (uint8_t r = 0; r < GYM_REGIONS; r++)
+      if (uiNextLeader(r) >= 0) { gCaseRegion = r; break; }
+  }
+  return gCaseRegion;
+}
+// The selector's arrows, in the overview's own rows: -1 the left one, +1 the
+// right, 0 neither. False/0 on the board and with the switch off.
+int uiCaseArrowAt(int16_t x, int16_t y) {
+  if (!uiTallFor(SCR_PLAYER)) return 0;
+  const PlayerTallLayout L = playerTall();
+  if (!L.idCard || y < L.selY - 6 || y >= L.selY + L.selH + UI_CHUNK_SHADOW + 6) return 0;
+  if (x >= L.cardX - 6 && x < L.cardX + L.arrowW + 6) return -1;
+  if (x >= L.cardX + L.cardW - L.arrowW - 6 && x < L.cardX + L.cardW + 6) return 1;
+  return 0;
+}
+void uiCaseArrowRect(int dir, int *x, int *y, int *w, int *h) {
+  const PlayerTallLayout L = playerTall();
+  *x = dir < 0 ? L.cardX : L.cardX + L.cardW - L.arrowW;
+  *y = L.selY; *w = L.arrowW; *h = L.selH;
+}
+void uiCaseStep(int dir) {
+  const uint8_t r = uiCaseRegion();
+  gCaseRegion = (uint8_t)((r + GYM_REGIONS + (dir < 0 ? -1 : 1)) % GYM_REGIONS);
+}
+// Disc i of the case, its centre, in the overview's own rows.
+void uiCaseDisc(int i, int *cx, int *cy) {
+  const PlayerTallLayout L = playerTall();
+  *cx = L.cardX + L.cardW * (2 * (i % 4) + 1) / 8;
+  *cy = L.caseY + PT_CASE_PAD + PT_CASE_DISC + 4 + (i / 4) * PT_CASE_PITCH;
 }
 
 // ANDROID FORK: the card frame (fork.h section 16). The border goes round the
@@ -14914,6 +15000,13 @@ bool playerTallAvatarHit(int16_t x, int16_t y) {
 bool uiFrameChipRect(int *x, int *y, int *w, int *h) {
   if (!forkFeatures() || !uiTallFor(SCR_PLAYER)) return false;
   const PlayerTallLayout L = playerTall();
+  if (L.idCard) {   // ANDROID FORK (step 8): under the ID card, as wide
+    if (x) *x = L.cardX;
+    if (y) *y = L.chipY;
+    if (w) *w = L.cardW;
+    if (h) *h = PT_FRAME_CHIP_H;
+    return true;
+  }
   if (x) *x = 24;
   if (y) *y = L.avY + 124;
   if (w) *w = 466 - 48;
@@ -14922,6 +15015,10 @@ bool uiFrameChipRect(int *x, int *y, int *w, int *h) {
 }
 static void playerFrameBox(int *x, int *y, int *w, int *h) {
   const PlayerTallLayout L = playerTall();
+  if (L.idCard) {   // ANDROID FORK (step 8): round the ID card, shadow and all
+    *x = L.cardX - 6; *y = L.cardY - 6; *w = L.cardW + 12; *h = L.cardH + UI_CHUNK_SHADOW + 12;
+    return;
+  }
   // clear of the scrollbar at the right edge (x 449..455), which would sit on it
   *x = 8; *y = L.avY - 12; *w = 466 - 8 - 22; *h = 130;
 }
@@ -14935,7 +15032,7 @@ bool uiBdayChipRect(int *x, int *y, int *w, int *h) {
   const PlayerTallLayout L = playerTall();
   const int bw = 150, bh = UI_TAP_MIN;
   const int cy = L.statsY + 48 + 8;   // the PARTY line's middle
-  if (x) *x = 466 - 28 - bw;   // inside the card frame's ring (section 16)
+  if (x) *x = L.idCard ? L.cardX + L.cardW - 14 - bw : 466 - 28 - bw;   // inside the card frame's ring (section 16)
   if (y) *y = cy - bh / 2;
   if (w) *w = bw;
   if (h) *h = bh;
@@ -14953,8 +15050,10 @@ int uiMoveRowY(int i) { return MOVE_ROW_Y(i); }
 int uiGymRegions() { return GYM_REGIONS; }
 
 void drawForkFrame();   // ANDROID FORK: fork.h section 16
+static void renderPlayerIdCard(const PlayerTallLayout &L);
 static void renderPlayerOverviewTall() {
   const PlayerTallLayout L = playerTall();
+  if (L.idCard) { renderPlayerIdCard(L); return; }   // ANDROID FORK (step 8)
   drawForkFrame();   // ANDROID FORK: behind the header; nothing on the board
   drawAvatar(pet.avatar, L.avX, L.avY, 4);
   const char *an = AVATARS[pet.avatar % AVATAR_COUNT].name;
@@ -15011,6 +15110,116 @@ static void renderPlayerOverviewTall() {
     const int by = ry + 16 + (L.rowPitch - 16) / 2;
     for (int i = 0; i < TRAINER_GYMS; i++) drawBadgeAt(r, i, 52 + i * 52, by);
   }
+}
+
+// ANDROID FORK (REDESIGN_PLAN.md step 8): the overview as an ID card, then
+// one region's badge case. Positions from playerTall(), as the taps read them.
+static void renderPlayerIdCard(const PlayerTallLayout &L) {
+  drawForkFrame();   // the border round the card, and the chip under it
+  // the card: a red band, the white body
+  uiChunkyBox(L.cardX, L.cardY, L.cardW, L.cardH, 22, UI_WHITE, false);
+  {
+    const int in = UI_CHUNK_LINE, r = 22 - UI_CHUNK_LINE;
+    const int bx = L.cardX + in, bw = L.cardW - 2 * in;
+    gfx->fillRoundRect(bx, L.cardY + in, bw, L.bandH - in, r, UI_PHONE_RED);
+    gfx->fillRect(bx, L.cardY + L.bandH - r, bw, r, UI_PHONE_RED);   // square at the foot
+    gfx->fillRect(bx, L.cardY + L.bandH, bw, 3, UI_INK);
+    // a faint ring in the corner, the band's one ornament
+    const int rcx = L.cardX + L.cardW - 40, rcy = L.cardY + 18;
+    for (int k = 0; k < 10; k++) {
+      const int rr = 54 - k;
+      for (int a = 0; a < 360; a += 2) {
+        const float t = a * 3.14159f / 180;
+        const int px = rcx + (int)(rr * cosf(t)), py = rcy + (int)(rr * sinf(t));
+        if (px > bx + 2 && px < bx + bw - 2 && py > L.cardY + in && py < L.cardY + L.bandH - 1)
+          gfx->fillRect(px, py, 1, 1, lerp565(UI_PHONE_RED, UI_WHITE, 1, 5));
+      }
+    }
+  }
+  const bool named = pet.trainerName[0] != 0;
+  const char *tn = named ? pet.trainerName : T(S_TRAINER);
+  if (named) {   // the label over the name; with no name, the name IS the label
+    gfx->setTextColor(lerp565(UI_PHONE_RED, UI_WHITE, 3, 4));
+    uiTinyAt(L.nameX, L.cardY + 10, T(S_TRAINER));
+  }
+  gfx->setTextColor(UI_WHITE);
+  btlTextAt(L.nameX, L.nameY, uiTextW(3, tn) <= L.cardW - 120 ? 3 : 2, tn);
+
+  // the avatar on its tile, named under it
+  uiChunkyBox(L.tileX, L.tileY, L.tileS, L.tileS, 16, C565(0xfd, 0xf5, 0xd2), false);
+  drawAvatar(pet.avatar, L.avX, L.avY, 4);
+  const char *an = AVATARS[pet.avatar % AVATAR_COUNT].name;
+  gfx->setTextColor(UI_INK_SOFT);
+  uiTinyAt(L.tileX + (L.tileS - uiTinyW(an)) / 2, L.avY + AVATAR_PX * 4 + 2, an);
+
+  char l[32];
+  gfx->setTextColor(UI_INK);
+  gfx->setTextSize(2);
+  snprintf(l, sizeof(l), T(S_STREAK_FMT), pet.streak, pet.bestStreak);
+  gfx->setCursor(L.statsX, L.statsY);
+  gfx->print(l);
+  snprintf(l, sizeof(l), T(S_POKEDEX_FMT),
+           pet.dexCountIn(DEXV_COMPLETE, false, 1, DEX_COUNT), DEX_COUNT);
+  gfx->setCursor(L.statsX, L.statsY + 24);
+  gfx->print(l);
+  snprintf(l, sizeof(l), T(S_PARTY_FMT), party.count());
+  gfx->setCursor(L.statsX, L.statsY + 48);
+  gfx->print(l);
+  drawBdayChip();
+
+  // the selector: an arrow pill each end, the region and its count between
+  const uint8_t r = uiCaseRegion();
+  int got = 0;
+  for (int i = 0; i < TRAINER_GYMS; i++) got += pet.hasBadge(r, i, false) ? 1 : 0;
+  for (int d = -1; d <= 1; d += 2) {
+    int ax, ay, aw, ah;
+    uiCaseArrowRect(d, &ax, &ay, &aw, &ah);
+    uiChunkyBox(ax, ay, aw, ah, 16, UI_WHITE, false);
+    const int mx = ax + aw / 2, my = ay + ah / 2;
+    for (int k = 0; k < 4; k++) {   // a thick chevron
+      gfx->drawLine(mx - d * 6 + k * d, my - 12, mx + d * 6 + k * d, my, UI_INK);
+      gfx->drawLine(mx + d * 6 + k * d, my, mx - d * 6 + k * d, my + 12, UI_INK);
+    }
+  }
+  const char *rn = TRAINER_SETS[r].region;
+  gfx->setTextColor(UI_INK);
+  btlTextAt(CX - uiTextW(3, rn) / 2 - 4, L.selY + 2, 3, rn);
+  snprintf(l, sizeof(l), T(S_BADGES_FMT), got);
+  gfx->setTextColor(got == TRAINER_GYMS ? UI_BAR_OK : UI_INK_SOFT);
+  uiTinyAt(CX - uiTinyW(l) / 2 - 4, L.selY + 34, l);
+
+  // the case: dark, eight discs, each leader named under theirs
+  gfx->fillRoundRect(L.cardX, L.caseY, L.cardW, L.caseH, 22, UI_PHONE_NAVY);
+  const int8_t next = uiNextLeader(r);
+  const uint16_t disc = lerp565(UI_PHONE_NAVY, UI_WHITE, 1, 7);
+  const uint16_t gold = C565(0xff, 0xd8, 0x4d);
+  for (int i = 0; i < TRAINER_GYMS; i++) {
+    int cx, cy;
+    uiCaseDisc(i, &cx, &cy);
+    gfx->fillCircle(cx, cy, PT_CASE_DISC, disc);
+    const bool won = pet.hasBadge(r, i, false);
+    if (i == next) {
+      for (int k = 0; k < 3; k++) gfx->drawCircle(cx, cy, PT_CASE_DISC - k, gold);
+      gfx->setTextColor(gold);
+      const char *nx = FT(FS_BADGE_NEXT);
+      uiTinyAt(cx - uiTinyW(nx) / 2, cy - 8, nx);
+    } else {
+      drawBadgeAt(r, i, cx, cy);
+    }
+    const char *who = TRAINER_SETS[r].list[i].name;
+    gfx->setTextColor(i == next ? gold : won ? UI_WHITE : lerp565(disc, UI_WHITE, 2, 5));
+    const int ww = uiTinyW(who), slot = L.cardW / 4 - 6;
+    if (ww <= slot) uiTinyAt(cx - ww / 2, cy + PT_CASE_DISC + 8, who);
+    else btlTextAt(cx - uiTextW(1, who) / 2, cy + PT_CASE_DISC + 12, 1, who);
+  }
+
+  // the key: what the gold ring means
+  const char *key = FT(FS_BADGE_HARD_KEY);
+  const int ks = uiTextW(2, key) <= L.cardW - 40 ? 2 : 1;
+  const int kx = L.cardX + 8;
+  for (int k = 0; k < 3; k++) gfx->drawCircle(kx + 8, L.keyY + 8, 8 - k, 0xFEA0);
+  gfx->setTextColor(UI_INK_SOFT);
+  btlTextAt(kx + 26, L.keyY + (ks == 2 ? 0 : 4), ks, key);
 }
 
 static void renderPlayerBadges() {
@@ -19531,6 +19740,8 @@ void keyboardTap(int16_t x, int16_t y) {
 #define GAL_X 73
 #define GAL_Y 84
 #define GAL_CELL 80
+#define GAL_CARD_H 122   // ANDROID FORK: a phone card, shadow not included
+#define GAL_CARD_GAP 8
 
 // The grid in both shapes. The board's is 4x4 of 80 px under a tappable
 // filter strip; at full height the cells widen to the list width, the strip
@@ -19541,6 +19752,11 @@ struct GalLayout {
   int titleY, filtTop, filtBot;   // the view buttons' band
   int x, y, cell, cols, rows;
   int pgY;                        // the page number
+  // ANDROID FORK (REDESIGN_PLAN.md step 8): with the switch the cells are
+  // cards, taller than wide with a gap between. cell stays the width; the
+  // pitches are what a tap divides by. Board and switch off: square, no gap.
+  bool cards;
+  int cellH, pitchX, pitchY;
 };
 static GalLayout galLayout() {
   GalLayout L;
@@ -19548,6 +19764,7 @@ static GalLayout galLayout() {
     L.titleY = 36; L.filtTop = GAL_VBTN_Y; L.filtBot = GAL_VBTN_Y + GAL_VBTN_H;
     L.x = GAL_X; L.y = GAL_Y; L.cell = GAL_CELL; L.cols = 4; L.rows = 4;
     L.pgY = 410;
+    L.cards = false; L.cellH = L.pitchX = L.pitchY = L.cell;
     return L;
   }
   int navY, dotY;
@@ -19562,14 +19779,26 @@ static GalLayout galLayout() {
   L.pgY = dotY - 30 - 16;
   L.rows = (L.pgY - 12 - L.y) / L.cell;
   if (L.rows < 1) L.rows = 1;
+  L.cards = false; L.cellH = L.pitchX = L.pitchY = L.cell;
+  if (forkFeatures()) {
+    L.cards = true;
+    L.cols = 3;   // four left a name ~80 px, too narrow to read
+    L.cell = (TL_W - (L.cols - 1) * GAL_CARD_GAP) / L.cols;
+    L.cellH = GAL_CARD_H;
+    L.pitchX = L.cell + GAL_CARD_GAP;
+    L.pitchY = L.cellH + UI_CHUNK_SHADOW + GAL_CARD_GAP;
+    L.x = TL_X;
+    L.rows = (L.pgY - 12 - L.y + GAL_CARD_GAP) / L.pitchY;
+    if (L.rows < 1) L.rows = 1;
+  }
   return L;
 }
 // Cell i of the current view, and the view buttons' band (both shapes): what
 // the drawing, galleryViewAt() and tall_test read.
 void uiGalleryCellRect(int i, int *x, int *y, int *w, int *h) {
   const GalLayout L = galLayout();
-  *x = L.x + (i % L.cols) * L.cell; *y = L.y + (i / L.cols) * L.cell;
-  *w = *h = L.cell;
+  *x = L.x + (i % L.cols) * L.pitchX; *y = L.y + (i / L.cols) * L.pitchY;
+  *w = L.cell; *h = L.cellH;
 }
 void uiGalleryFilterBand(int *top, int *bot) {
   const GalLayout L = galLayout();
@@ -20240,6 +20469,57 @@ void galleryClampPage() {
   if (galleryPage >= n) galleryPage = n - 1;
 }
 
+// ANDROID FORK (REDESIGN_PLAN.md step 8): one Pokedex entry as a card. A
+// filled-in entry is raised and tinted by its first type, its number top left,
+// a gold star top right for a shiny, the creature, its name. One not filled in
+// is flat and grey with its silhouette and "???": the same line the detail
+// view draws, so the card never names what the entry withholds.
+// ANDROID FORK: text in the tiny proportional font (UIF_TINY), its left edge
+// at x: what a phone card uses for its small labels. Returns the width drawn.
+int uiTinyW(const char *t) {
+  return UiCanvas::measureUi(UIF_TINY, (const uint8_t *)t, strlen(t));
+}
+int uiTinyAt(int x, int y, const char *t) {
+  const int w = uiTinyW(t);
+  gUiTextMaxW = w;   // under the small font's width, so the canvas steps down to tiny
+  gfx->setTextSize(2);
+  gfx->setCursor(x - ((int)strlen(t) * 12 - w) / 2, y);
+  gfx->print(t);
+  gUiTextMaxW = 0;
+  return w;
+}
+static void drawGalleryCard(int x, int y, int w, int h, int16_t dex) {
+  const DexEntry &d = DEX_TBL[dex];
+  const bool member = galleryMember(dex);
+  if (member) uiChunkyBox(x, y, w, h, 16, lerp565(typeColor(d.type1), UI_WHITE, 4, 5), false);
+  else uiBoxDrawL(x, y, w, h, 16, lerp565(UI_TRACK, UI_WHITE, 1, 2), UI_INK_SOFT);
+  char num[8];
+  snprintf(num, sizeof(num), "#%03d", dex);
+  gfx->setTextColor(member ? UI_INK_SOFT : lerp565(UI_INK_SOFT, UI_WHITE, 1, 3));
+  uiTinyAt(x + 10, y + 6, num);
+  if (member && pet.inDex(gvWhich(), true, dex)) {
+    gfx->setTextColor(UI_BAR_WARN);
+    gfx->setTextSize(2);
+    gfx->setCursor(x + w - 20, y + 5);
+    gfx->print("*");
+  }
+  const char *nm = member ? d.name : "???";
+  const int nameY = y + h - 24;
+  const uint8_t *t = thumbs.get(dex);
+  if (t) {
+    drawThumb(t, x + (w - GAL_CELL) / 2, y + 18 + (nameY - y - 18 - GAL_CELL) / 2, 2, !member);
+  } else {
+    char n[6];
+    snprintf(n, sizeof(n), "%d", dex);
+    gfx->setTextColor(UI_INK_SOFT);
+    btlTextAt(x + (w - uiTextW(2, n)) / 2, y + h / 2 - 16, 2, n);
+  }
+  // the name in the tiny font; the board's 6 px one only if even that is too wide
+  gfx->setTextColor(member ? UI_INK : UI_INK_SOFT);
+  if (uiTinyW(nm) <= w - 10) uiTinyAt(x + (w - uiTinyW(nm)) / 2, nameY, nm);
+  else btlTextAt(x + (w - uiTextW(1, nm)) / 2, nameY + 4, 1, nm);
+}
+
 void renderGallery() {
   if (galleryDetail) {  // vista detalle: se redibuja siempre (animada)
     const DexEntryLayout L = dexEntryLayout();
@@ -20372,6 +20652,10 @@ void renderGallery() {
       const uint16_t visual = (uint16_t)galleryPage * per + r * GL.cols + c;
       const int16_t dex = galleryAt(visual);
       if (!dex) break;                 // past the end of the filtered list
+      if (GL.cards) {                  // ANDROID FORK (REDESIGN_PLAN.md step 8)
+        drawGalleryCard(GL.x + c * GL.pitchX, GL.y + r * GL.pitchY, GL.cell, GL.cellH, dex);
+        continue;
+      }
       // drawThumb() centres in a GAL_CELL box; a wider cell centres that box
       const int pad = (GL.cell - GAL_CELL) / 2;
       int x = GL.x + c * GL.cell + pad, y = GL.y + r * GL.cell + pad;
@@ -20429,7 +20713,8 @@ void galleryTap(int16_t x, int16_t y) {
   // Dead space does nothing. The title used to exit on tap, which a thumb aiming
   // for the view buttons below it hit by accident (issue #24). Swipe down goes back.
   if (y < GL.y) return;
-  int c = (x - GL.x) / GL.cell, r = (y - GL.y) / GL.cell;
+  // by the pitch: a tap in the gap after a card is that card's
+  int c = (x - GL.x) / GL.pitchX, r = (y - GL.y) / GL.pitchY;
   if (c < 0 || c >= GL.cols || r < 0 || r >= GL.rows) return;
   // The SAME function the grid was drawn from, so a tap cannot land on a
   // different creature than the one under the finger.
@@ -22743,7 +23028,7 @@ static bool scrollBand(int *top, int *bot) {
       case SCR_GYM:      { const TallList R = gymTall().rows;      t = R.top; h = R.rows * R.pitch; break; }
       case SCR_BAGSCR:   { const TallList R = bagTall().rows;      t = R.top; h = R.rows * R.pitch; break; }
       case SCR_MOVEPICK: { const TallList R = movePickTall().rows; t = R.top; h = R.rows * R.pitch; break; }
-      case SCR_GALLERY:  { const GalLayout L = galLayout(); t = L.y; h = L.rows * L.cell; break; }
+      case SCR_GALLERY:  { const GalLayout L = galLayout(); t = L.y; h = L.rows * L.pitchY; break; }
       case SCR_BOX:      { const PartyTallLayout L = partyTall(true); t = L.gridTop; h = L.rows * (L.cellH + L.gapY); break; }
       case SCR_PICK:     { const PickTallLayout L = pickTall(); t = L.gridTop; h = L.rows * (L.cellH + L.gapY); break; }
       default: return false;

@@ -270,6 +270,11 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // the count of free slots ("%u"), then what fills them. The second line is
   // drawn at size 2 when it fits the 422 px row, size 1 when not.
   FS_PARTY_FREE, FS_PARTY_FREE_WHY,
+  // The trainer card's badge case (REDESIGN_PLAN.md step 8). NEXT sits inside
+  // the next leader's empty 52 px disc in the tiny font: at most 5 letters.
+  // The key under the case explains the gold ring, at size 2 when it fits the
+  // 418 px case, size 1 when not.
+  FS_BADGE_NEXT, FS_BADGE_HARD_KEY,
   FS_COUNT
 };
 

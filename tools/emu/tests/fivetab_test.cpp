@@ -69,7 +69,25 @@ int uiTapFinger();
 int uiPartyFreeSpare();
 #include "types.h"
 #include "party.h"
+#include "fork_i18n.h"
 extern Party party;
+// step 8: the Pokedex cards and the trainer's ID card
+extern bool galleryOpen, galleryDirty, galleryPick, kbOpen;
+extern uint8_t galleryRegion, galleryPage, galleryFilter;
+extern int16_t galleryDetail;
+int16_t galleryAt(uint16_t visual);
+uint16_t galleryPerPage();
+void uiGalleryCellRect(int i, int *x, int *y, int *w, int *h);
+int uiTinyW(const char *t);
+uint16_t lerp565(uint16_t a, uint16_t b, int i, int n);
+uint8_t uiCaseRegion();
+int uiCaseArrowAt(int16_t x, int16_t y);
+void uiCaseArrowRect(int dir, int *x, int *y, int *w, int *h);
+void uiCaseDisc(int i, int *cx, int *cy);
+int8_t uiNextLeader(uint8_t region);
+int uiStackPageOy(uint8_t page);
+bool playerTallNameHit(int16_t x, int16_t y);
+int uiGymRegions();
 
 
 static const int H = 1010;
@@ -416,6 +434,117 @@ int main() {
     step(3);
     tap(cxp - 8, by);
     CHECK(!partyOpen, "CLOSE closes the party");
+  }
+
+  // ===================== the Pokedex as cards (step 8) =====================
+  {
+    pet.dexReg[0] |= 1;   // BULBASAUR, for its card's tint below
+    go("dex");
+    galleryPick = false; galleryRegion = 0; galleryFilter = 0; galleryPage = 0;
+    galleryDetail = 0; galleryDirty = true;
+    step(4);
+    CHECK(galleryOpen && !galleryPick, "the Kanto grid is open (%s)", scr());
+    const int per = galleryPerPage();
+    int x, y, w, h, x1, y1;
+    uiGalleryCellRect(0, &x, &y, &w, &h);
+    uiGalleryCellRect(1, &x1, &y1, &w, &h);
+    int cols = 1;
+    for (int i = 1; i < per; i++) { int a, b, c, d; uiGalleryCellRect(i, &a, &b, &c, &d); if (b == y) cols++; }
+    CHECK(cols == 3 && w >= 110 && h >= 110 && x1 > x + w, "three cards a row, %dx%d, with a gap (%d a view)", w, h, per);
+    int lx, ly, lw, lh;
+    uiGalleryCellRect(per - 1, &lx, &ly, &lw, &lh);
+    CHECK(ly + lh < uiTabBarTop() - 30 && lx + lw <= 466 - 44, "the last card clears the page number and the scroll lane");
+    // every corner of a card opens that card's entry -- the tap divides by the pitch
+    int wrong = 0;
+    for (int i : { 0, 4, per - 1 }) {
+      uiGalleryCellRect(i, &x, &y, &w, &h);
+      const int cx4[4] = { x + 2, x + w - 3, x + 2, x + w - 3 };
+      const int cy4[4] = { y + 2, y + 2, y + h - 3, y + h - 3 };
+      for (int c = 0; c < 4; c++) {
+        tap(cx4[c], cy4[c]);
+        if (galleryDetail != galleryAt((uint16_t)i)) { wrong++; printf("  card %d corner %d opened #%d\n", i, c, galleryDetail); }
+        tap(233, H / 2);   // back to the grid
+        step(2);
+      }
+    }
+    CHECK(wrong == 0, "each card answers at all four corners (%d wrong)", wrong);
+    // a filled-in card is tinted by its first type; one not filled in is not
+    const uint16_t grass = lerp565(typeColor(T_GRASS), WHITE, 4, 5);
+    auto tint = [&](int i) {
+      int n = 0;
+      uiGalleryCellRect(i, &x, &y, &w, &h);
+      for (int yy = y; yy < y + h; yy++) for (int xx = x; xx < x + w; xx++) n += px(xx, yy) == grass;
+      return n;
+    };
+    const bool ivy = pet.inDex(DEXV_COMPLETE, false, 2);
+    CHECK(tint(0) > 4000, "BULBASAUR's card is tinted GRASS (%d px)", tint(0));
+    if (!ivy) CHECK(tint(1) == 0, "IVYSAUR, not filled in, is untinted (%d px)", tint(1));
+    // every name in the dex fits a card in the tiny font
+    // every name fits a card: the tiny font, or the board's 6 px one for the
+    // few too long for it -- and those stay few, or the cards are too narrow
+    int over = 0, lost = 0;
+    for (int d = 1; d <= DEX_COUNT; d++) {
+      const char *nm = DEX_TBL[d].name;
+      if (uiTinyW(nm) <= w - 10) continue;
+      over++;
+      if ((int)strlen(nm) * 6 > w - 10) { lost++; printf("  #%d %s fits neither font\n", d, nm); }
+    }
+    CHECK(lost == 0 && over <= 16, "all %d names fit a %d px card, %d in the small fallback", DEX_COUNT, w, over);
+    galleryOpen = false;
+    step(3);
+  }
+
+  // ===================== the trainer's ID card (step 8) =====================
+  {
+    pet.badges = 0x7;   // Kanto: the first three leaders down
+    go("player");
+    CHECK(playerOpen, "the player card is open (%s)", scr());
+    step(6);
+    const int oy = uiStackPageOy(0);
+    CHECK(uiNextLeader(0) == 3 && uiCaseRegion() < uiGymRegions(), "the case opens on a region (%u)", uiCaseRegion());
+    // NEXT: a gold ring on the next leader's disc and on no other
+    const uint16_t gold = 0xFEC9;   // C565(0xff, 0xd8, 0x4d)
+    const uint8_t r0 = uiCaseRegion();
+    auto goldAt = [&](int i) {
+      int cx, cy, n = 0;
+      uiCaseDisc(i, &cx, &cy);
+      for (int yy = cy - 30; yy <= cy + 30; yy++) for (int xx = cx - 30; xx <= cx + 30; xx++) n += px(xx, yy + oy) == gold;
+      return n;
+    };
+    if (r0 == 0) {
+      CHECK(goldAt(3) > 100 && goldAt(2) == 0 && goldAt(4) == 0, "NEXT rings the fourth disc only (%d, %d, %d)",
+            goldAt(3), goldAt(2), goldAt(4));
+    } else {
+      CHECK(false, "with Kanto unfinished the case should open on it (%u)", r0);
+    }
+    // the arrows step the region, both ways, and wrap
+    int ax, ay, aw, ah;
+    uiCaseArrowRect(1, &ax, &ay, &aw, &ah);
+    tap(ax + aw / 2, ay + ah / 2 + oy);
+    CHECK(playerOpen && uiCaseRegion() == (r0 + 1) % uiGymRegions(), "the right arrow shows the next region (%u)", uiCaseRegion());
+    uiCaseArrowRect(-1, &ax, &ay, &aw, &ah);
+    tap(ax + 4, ay + 4 + oy);
+    tap(ax + aw - 4, ay + ah - 4 + oy);
+    CHECK(playerOpen && uiCaseRegion() == (r0 + uiGymRegions() - 1) % uiGymRegions(),
+          "the left arrow goes back, past the first to the last (%u)", uiCaseRegion());
+    CHECK(uiCaseArrowAt(233, ay + ah / 2) == 0, "the region's name between them is not an arrow");
+    // the red band renames, as the old name line did; the body under it does not
+    CHECK(playerTallNameHit(60, gInsetTop + 50) && !playerTallNameHit(60, gInsetTop + 200),
+          "the band is the rename target, the body is not");
+    // NEXT fits its disc in every language
+    int worst = 9999;
+    for (uint8_t lg = 0; lg < LANG_COUNT; lg++) {
+      setLang((Lang)lg);
+      // inside the gold ring (3 px), with 2 px either side
+      const int sp = 2 * (27 - 3) - 4 - uiTinyW(FT(FS_BADGE_NEXT));
+      if (sp < worst) worst = sp;
+      if (sp < 0) printf("  lang %u: %s is %d px over\n", lg, FT(FS_BADGE_NEXT), -sp);
+    }
+    setLang(LANG_EN);
+    CHECK(worst >= 0, "NEXT fits inside its disc in all seven languages (%d px spare)", worst);
+    pet.badges = 0;
+    playerOpen = false;
+    step(3);
   }
 
   // ===================== switch off: upstream's bar =====================

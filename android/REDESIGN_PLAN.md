@@ -157,10 +157,46 @@ sprites stay crisp. Care bars carry no numbers.
 - `fivetab_test` covers it; `farm_test` finds the hub anywhere across now.
   Switch off: the grid, unchanged.
 
-## Next steps, roughly in order
+## Done (part 8: Pokedex cards and the ID card)
 
-8. **Pokedex cards** tinted by type with the dex number; **Trainer card** as an
-   ID card with one region's badge case at a time and a NEXT marker.
+- **Pokedex cards** (`drawGalleryCard()`): three a row, 125x122 with a gap, in
+  place of bare thumbnails. A filled-in entry is raised and tinted by its first
+  type, with "#001" top left, the gold star for a shiny, the creature and its
+  name. One not filled in is flat and grey with its silhouette and "???", the
+  line the entry's detail already draws. 15 a view (Kanto is 11 views, not 6):
+  four a row left a name about 80 px, too narrow to read. `GalLayout` gained
+  `cards`, `cellH` and the pitches; a tap divides by the pitch, so a tap in a
+  gap counts for the card before it. Board and switch off: the grid as it was.
+- **Text in the tiny font** (`uiTinyAt()`, `uiTinyW()`): card labels use
+  `UIF_TINY`, which the canvas otherwise reaches only by stepping down from the
+  small font. `gUiTextMaxW` caps that step for one print, and the board never
+  sets it. 11 Gen 7-9 names (CRABOMINABLE, BRAMBLEGHAST...) are too wide even
+  then and fall back to the 6 px font.
+- **ID card** (`renderPlayerIdCard()`): a white card with a red band, holding
+  "TRAINER" (when a name is set) and the name. The band is the rename target.
+  Below it, the avatar on a cream tile (tap to change) beside streak, Pokedex
+  and party, plus the birthday chip. The frame ring (fork.h section 16) goes
+  round the card, with the frame chip under it.
+- **Badge case**: one region at a time, behind a selector with an arrow pill at
+  each end (wrapping), and the region's name and BADGES n/8 between them. Eight
+  discs sit on a navy case with each leader named under theirs, and the hard
+  halo is kept. The next leader's disc gets a gold ring with NEXT inside it.
+  The case's region (`uiCaseRegion()`) is its own variable rather than
+  `playerPage`, because the column resets that page on every scroll. It
+  starts on the first region whose easy ladder is not cleared. A key under the
+  case explains the gold ring. `FS_BADGE_NEXT` and `FS_BADGE_HARD_KEY` are in
+  seven languages; NEXT is at most 4 letters to fit inside the ring (ES TOCA,
+  DE DRAN).
+- `fivetab_test` covers both: three cards a row, all four corners of a card,
+  the tint, every name fitting, NEXT on the right disc only, the arrows both
+  ways, the band as the rename target, NEXT fitting in every language.
+  Negative-checked: the old tap division and a missing ring each fail it.
+
+## Next steps
+
+The mockup's screens are all done. Still open from it, never planned as a
+step: the Pokedex header as a red band with a progress bar and region pills
+(the region is still chosen on the chooser).
 
 Each step: build, phone shots, board compare, host tests, then install on the
 S24 and look at it there.
