@@ -240,6 +240,91 @@ The mockup's screens are all done. Still open from it, never planned as a
 step: the Pokedex header as a red band with a progress bar and region pills
 (the region is still chosen on the chooser).
 
+### Part 10: a cheaper frame, and a frame-rate setting
+
+**Why.** Part 9 made every frame 1440x3121. On the S24 a frame costs about
+7 ms to draw plus 5.4 ms to convert to ARGB and upload, with worsts around
+20 ms each, so the app manages 30-40 fps while touched rather than the 60
+`uiPhonePeriod()` asks for. The owner wants the option of a high frame rate
+for players who care more about smoothness than battery.
+
+**Budget.** 60 fps is 16.6 ms a frame, 120 fps is 8.3 ms. Today's draw time
+alone (~7 ms) nearly uses up 120's budget, so 120 needs the draw made cheaper
+too (10f), not only the upload. 60 is reachable with the upload work alone.
+
+**What SDL can and cannot do.** SDL 2.32's GLES2 renderer lists only 32-bit
+RGBA/RGB and YUV texture formats (`SDL_render_gles2.c`, `texture_formats`).
+An `SDL_PIXELFORMAT_RGB565` texture is still accepted, but SDL converts it in
+software on every update, which saves nothing. A real 16-bit upload has to
+go around SDL (10c).
+
+Steps, each landing on its own and measured on the S24:
+
+- **10a. Measure first.** Split the "convert+upload" figure in the 10 s
+  frame log into conversion (the LUT loop, the band fill) and
+  `SDL_UpdateTexture`, and log the frames actually shown per second. Measure
+  on the heaviest screens: home (scene and walking creature), battle,
+  Pokedex while scrolling, the creature card. The numbers decide whether 10c
+  is needed at all.
+- **10b. Upload only the rows that changed.** Keep a copy of the last
+  uploaded framebuffer. Find the first and last rows that differ (a `memcmp`
+  per 2880-byte row, ~1 ms for the whole frame), then convert and upload only
+  that band with `SDL_UpdateTexture(tex, &rect, ...)`. A creature walking on
+  the home screen changes perhaps a quarter of the rows, a blinking cursor a
+  few. Upload the whole frame on the first frame, after
+  `SDL_RENDER_TARGETS_RESET` / `DEVICE_RESET` (texture contents are lost),
+  and whenever the square-frame band colours change. A frame with no changed
+  rows skips the upload entirely. Portable and safe; do it before anything
+  clever. Keep the band finder a pure function (alongside `phone_motion.cpp`)
+  so a host test can drive it.
+- **10c. A 16-bit upload, only if 10a/10b leave it worth having.** Bind
+  SDL's own texture with `SDL_GL_BindTexture()`, give it RGB565 storage
+  once (`glTexImage2D(GL_RGB, GL_UNSIGNED_SHORT_5_6_5)`), then
+  `glTexSubImage2D` the framebuffer directly: no conversion, half the bytes.
+  SDL still draws it, transitions included. This leans on SDL internals, so:
+  only when `SDL_GetRendererInfo()` names `opengles2`, redo it after a
+  render-target or device reset, and fall back to today's ARGB path
+  otherwise. The square-frame disc corners and bands, which now write into
+  the ARGB buffer, move to a 16-bit copy. The alternative, drawing our own
+  GLES2 quad and leaving SDL's renderer out of the frame, is more code for
+  the same bytes; only take it if the bind trick misbehaves on a real device.
+- **10d. The setting.** A SETTINGS row, FRAME RATE: AUTO | 60 | 120.
+  - AUTO is today: 60 fps while touched, through a fight or while
+    something moves, and the board's 10 fps when idle.
+  - 60 draws every 16 ms whenever the screen is lit.
+  - 120 draws every 8 ms. It is offered only when the display has a mode
+    above 60 Hz, and MainActivity asks Android for it
+    (`Surface.setFrameRate()` / the window's `preferredDisplayModeId`):
+    Samsung's adaptive refresh otherwise holds an app at 60 whatever it
+    renders.
+  - Dimmed, standby, screen off and transfer mode still fall back to the
+    slow rate in every mode (the checks `uiPhonePeriod()` already makes
+    first), so the setting cannot keep a phone awake on a desk.
+  - A line under the row says it uses more battery.
+  - Stored in the fork's record. Recommended: a new u8 appended to the
+    record (append-only, defaulting to 0 = AUTO), rather than spending the
+    last two `FORK_FLAG_*` bits (0x40, 0x80) on one setting. Strings in
+    `fork_i18n`, seven languages, ASCII.
+  - `uiPhonePeriod()` is the only place that reads it. The board never
+    sees it.
+  - Audit first: anything still moving by a fixed step PER FRAME runs twice
+    as fast at 120 than at 60. The walk and the HP drain were moved onto the
+    clock in polish tier 2. Grep for any others before turning 120 on.
+- **10f. A cheaper draw, for 120.** Profile a frame on the S24 (simpleperf),
+  then fix what it shows. Likely candidates: `gDisc()` and `fillTriangle()`
+  evaluate every pixel of their bounding box with a sqrt or three edge
+  tests; the scene background and its decorations are redrawn every frame.
+  A frame where only the creature moved can redraw only that band, the same
+  rows 10b finds, if the sketch's renderers allow clipping. Measure before
+  and after each change. If 120 still cannot hold, offer AUTO and 60 only.
+
+**Tests.** The band finder: identical frames give no band; a one-pixel
+change gives that one row; changes at the top and bottom give the span
+between them. The setting: `uiPhonePeriod()` returns 16 or 8 in each mode
+while lit and the slow rate when dimmed or in standby in every mode; it
+survives a save and reload; the board's period is unchanged. Negative-check
+each one. Board shots stay byte-identical: nothing here runs at scale 1.
+
 ### Part 9: draw at the phone's own resolution (DONE, see above; the plan as written)
 
 **Why.** On the S24 the redesign looks blocky next to the mockups. The
