@@ -45,19 +45,29 @@ sprites stay crisp. Care bars carry no numbers.
 - Every outlined box on tall phone screens via `uiBoxDraw()`; difficulty pills
   via `uiPillDraw()`.
 
+## Done (part 2: the creature card as tabs)
+
+- A type-tinted header (the creature on a pale disc, name, a level pill and
+  type chips, temperament, nature and SICK, the berry, RENAME) over four tabs:
+  STATS, MOVES, GROWTH, STYLE (`drawCardHead()`, `cardHead()`).
+- **No tab variable.** The tab is the one holding `cardPage`
+  (`CARD_TAB_FIRST[]`, `uiCardTab()`), so the menu's STATS row and anything
+  else setting `cardPage` lands on the right tab. Under the tabs the stacked
+  column carries on, cut to the tab's pages (`stackSub()`), so measuring,
+  scrolling and tap location are unchanged.
+- STATS: bars split natural / trained, scaled to the creature's best stat, three
+  stars for the IV, then bond, weight, streak and age tiles. MOVES: the move
+  picker's big rows. GROWTH: next level as a bar, the evolution line
+  (`cardEvoStatus()`, shared with the board's progress page) and slip-ups,
+  then the fork's evolution page (hidden for a final form). STYLE: the wardrobe
+  and charms pages as they were.
+- A sideways swipe moves between tabs and bumps at both ends; it used to close
+  the card. A tap on the header or a miss below the content never closes it.
+- Switch off, the phone keeps the old stacked column, which `tall_test` still
+  checks; `cardtab_test` covers the tabbed card.
+
 ## Next steps, roughly in order
 
-1. **Creature card as tabs** (mockups "Card · Stats / Moves / Growth").
-   Today the card is the board's pages stacked into one scrolling column
-   (`renderStackColumn()`, `renderCardPage()`). The mockup is a type-tinted
-   header (big sprite, name, Lv, type, personality, nature, favourite berry,
-   Rename, close) over four tabs: Stats (ATK/DEF/SPE/HP bars split natural vs
-   trained, 1-3 potential stars, bond/weight/streak tiles), Moves (type stripe,
-   category, power, STAB, "Change moves"), Growth (next level timer, evolution
-   chain with progress, the 40% rule, care mistakes), Style (wardrobe +
-   charms). Keep the board's pages as they are; this is a new phone renderer
-   beside them. `tall_test` checks the stacked column -- decide whether tabs
-   replace it on the phone and move those checks, do not delete them.
 2. **Menu as a bottom sheet** (mockup "Menu"). Today it is a pull-down shade
    (`drawMenuShade`). Mockup: 2x2 tiles (Bag, Jukebox, Settings, Help) with a
    one-line description each, a shortcut to the card, and RETIRE moved apart at

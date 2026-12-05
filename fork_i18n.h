@@ -239,6 +239,18 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   FS_MYTH_HINT_EGG,     // ...PHIONE: "%s" is the creature whose farewell brings the egg
   FS_EVO_WAIT_WALK,     // section 5: the level is there, the walk is not
   FS_EVO_STEPS_FMT,     // the card's condition: walked, of
+  // The phone's tabbed creature card (android/REDESIGN_PLAN.md step 1). The four
+  // tab names are at most 8 characters: four share a 466 px row at size 2.
+  FS_CARD_TAB_STATS, FS_CARD_TAB_MOVES, FS_CARD_TAB_GROWTH, FS_CARD_TAB_STYLE,
+  FS_CARD_RENAME,       // the header's button (at most 10)
+  FS_CARD_NATURAL,      // the stat bars' key: the part from the IVs and level (at most 10)
+  FS_CARD_TRAINED,      // ...and the part from training (at most 10)
+  FS_CARD_POTENTIAL,    // ...and what the stars mean (at most 10)
+  FS_CARD_STREAK,       // a fact tile's label (at most 9)
+  FS_CARD_AGE,          // ...its age, in real days (at most 9)
+  FS_CARD_DAYS_FMT,     // "%lu DAYS" (at most 12 filled)
+  FS_CARD_BEST_FMT,     // "BEST %u", under the streak (at most 12 filled)
+  FS_CARD_NEXT_LVL,     // the growth tab's first box (at most 16)
   FS_COUNT
 };
 

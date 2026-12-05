@@ -705,6 +705,12 @@ void uiStackForget();
 bool uiStackBar(float *at, float *len);
 int uiStackPageOy(uint8_t page);
 int uiStackLocate(int y, int *ly);
+// ANDROID FORK: the phone's tabbed creature card (see uiCardTabs()).
+bool uiCardTabs();
+uint8_t uiCardTab();
+static bool cardHeadTap(int16_t x, int16_t y);
+static int cardMoveRowAt(int x, int y);
+static void cardTabSwipe(int dir);
 
 // A LIST AT FULL HEIGHT: the gym ladder and the region chooser. n items share
 // the rows between top and bot, in as few views as a pitch of at least
@@ -4277,7 +4283,11 @@ void onSwipe(int dir) {
     else sfxPlay(SFX_DENY);
     return;
   }
-  if (cardOpen) { cardOpen = false; return; }
+  if (cardOpen) {
+    if (uiCardTabs()) { cardTabSwipe(dir); return; }   // ANDROID FORK: between tabs
+    cardOpen = false;
+    return;
+  }
 }
 
 void onTap(int16_t x, int16_t y) {
@@ -4625,6 +4635,26 @@ void onTap(int16_t x, int16_t y) {
     // Full height: find which stacked page was hit and hand the rest of this
     // the page's own coordinates, so there is one tap rule per page.
     uint8_t pg = cardPage;
+    // ANDROID FORK: the tabbed card's header (tabs, RENAME) answers first, and
+    // its moves are the phone's own rows.
+    if (uiCardTabs()) {
+      if (cardHeadTap(x, y)) return;
+      int ly;
+      const int hit = uiStackLocate(y, &ly);
+      if (hit == 2) {
+        const int i = cardMoveRowAt(x, ly);
+        if (i >= 0) {
+          sfxPlay(SFX_TAP);
+          movePickParty = 0;
+          movePickSlot = i;
+          movePickPage = 0;
+          movePickOpen = true;
+        }
+        return;
+      }
+      // remade pages have nothing to tap, and a miss never closes the card
+      if (hit < 0 || hit == 0 || hit == 1 || hit == 3) return;
+    }
     if (uiStackColumn()) {
       int ly;
       const int hit = uiStackLocate(y, &ly);
@@ -16445,8 +16475,38 @@ void renderCardMedals() {
 
 // pagina 3: progreso (nivel, evolucion, descuidos) — saca a la luz mecanicas
 // que antes eran invisibles (cuanto falta para subir/evolucionar y por que)
-void renderCardProgress() {
+// The evolution line on the card: what it says and in which colour. One answer
+// for the board's progress page and the phone's growth tab (CLAUDE.md trap 1).
+static const char *cardEvoStatus(char *evoBuf, size_t evoBufN, uint16_t *col) {
   const DexEntry &d = DEX_TBL[pet.speciesId];
+  const char *evo;
+  uint16_t evoCol = UI_INK;
+  if (d.evolvesTo == 0) {
+    evo = T(S_FINAL_FORM);
+  } else {
+    // The SAME sum canEvolveNow() uses -- including the day owed for retiring
+    // the previous creature early. A card that left evoPenalty() out would
+    // promise an evolution that then does not happen.
+    int needed = d.evolveLevel + pet.careMistakes + pet.evoPenalty();
+    // ANDROID FORK: a rule can hold back a creature whose level is there --
+    // too little bond, or the wrong time of day -- and the card must say so
+    // rather than promise an evolution (fork.h section 5). Null off the switch.
+    const char *wait = pet.forkEvoWaitText();
+    if (pet.level() >= needed && wait && pet.lowestStat() >= 40) {
+      evo = wait; evoCol = UI_BAR_WARN;
+    } else if (pet.level() >= needed) {
+      if (pet.lowestStat() >= 40) { evo = T(S_EVO_READY); evoCol = UI_BAR_OK; }
+      else { evo = T(S_EVO_BLOCKED); evoCol = UI_BAR_BAD; }
+    } else {
+      snprintf(evoBuf, evoBufN, T(S_EVO_IN_FMT), needed - pet.level());
+      evo = evoBuf;
+    }
+  }
+  *col = evoCol;
+  return evo;
+}
+
+void renderCardProgress() {
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(3);
   gfx->setCursor(CX - strlen(T(S_PROGRESS)) * 9, 44);
@@ -16479,29 +16539,8 @@ void renderCardProgress() {
   gfx->setCursor(CX - strlen(T(S_EVO_LABEL)) * 6, 230);
   gfx->print(T(S_EVO_LABEL));
   char evoBuf[28];
-  const char *evo;
   uint16_t evoCol = UI_INK;
-  if (d.evolvesTo == 0) {
-    evo = T(S_FINAL_FORM);
-  } else {
-    // The SAME sum canEvolveNow() uses -- including the day owed for retiring
-    // the previous creature early. A card that left evoPenalty() out would
-    // promise an evolution that then does not happen.
-    int needed = d.evolveLevel + pet.careMistakes + pet.evoPenalty();
-    // ANDROID FORK: a rule can hold back a creature whose level is there --
-    // too little bond, or the wrong time of day -- and the card must say so
-    // rather than promise an evolution (fork.h section 5). Null off the switch.
-    const char *wait = pet.forkEvoWaitText();
-    if (pet.level() >= needed && wait && pet.lowestStat() >= 40) {
-      evo = wait; evoCol = UI_BAR_WARN;
-    } else if (pet.level() >= needed) {
-      if (pet.lowestStat() >= 40) { evo = T(S_EVO_READY); evoCol = UI_BAR_OK; }
-      else { evo = T(S_EVO_BLOCKED); evoCol = UI_BAR_BAD; }
-    } else {
-      snprintf(evoBuf, sizeof(evoBuf), T(S_EVO_IN_FMT), needed - pet.level());
-      evo = evoBuf;
-    }
-  }
+  const char *evo = cardEvoStatus(evoBuf, sizeof(evoBuf), &evoCol);
   gfx->setTextColor(evoCol);
   gfx->setCursor(CX - strlen(evo) * 6, 256);
   gfx->print(evo);
@@ -16872,6 +16911,415 @@ static void renderCardPage(uint8_t pg) {
 }
 
 // ---------------------------------------------------------------------------
+// ANDROID FORK: THE PHONE'S CREATURE CARD AS TABS (android/REDESIGN_PLAN.md,
+// step 1). A type-tinted header -- the creature, its name, level, typing,
+// temperament, nature and berry, a RENAME button -- over four tabs: STATS,
+// MOVES, GROWTH and STYLE. Below the tabs the board's stacked column carries on
+// unchanged, only cut to the tab's pages: it still measures, scrolls and
+// locates a tap the same way, so every page keeps its one tap rule.
+//
+// There is no tab variable. The tab is the one holding cardPage, which keeps
+// its board meaning, so the menu's STATS row (cardPage = 1) and a test setting
+// cardPage to the wardrobe both land on the right tab with no second state to
+// keep in step. Tapping a tab sets cardPage to its first page.
+//
+// Fork switch on and a tall phone screen only; the board's card, and the
+// switch-off phone column tall_test checks, are untouched.
+// ---------------------------------------------------------------------------
+#define CARD_TABS 4
+// The first page of each tab, and one past the last. Page 0 (the board's
+// profile) is in STATS and draws nothing here: the header carries all of it.
+static const uint8_t CARD_TAB_FIRST[CARD_TABS + 1] = {
+  0,                // STATS: the profile (blank), the stats
+  2,                // MOVES
+  3,                // GROWTH: the progress page, the evolution page
+  CARD_PAGES + 1,   // STYLE: the wardrobe, the charms
+  CARD_PAGES + 3,
+};
+static_assert(CARD_PAGES == 4, "CARD_TAB_FIRST assumes upstream's four card pages");
+
+bool uiCardTabs() {
+  return forkFeatures() && uiStackColumn() && uiCurrentScreen() == SCR_CARD;
+}
+uint8_t uiCardTab() {
+  uint8_t t = 0;
+  while (t + 1 < CARD_TABS && cardPage >= CARD_TAB_FIRST[t + 1]) t++;
+  return t;
+}
+static const FStrId CARD_TAB_NAME[CARD_TABS] = {
+  FS_CARD_TAB_STATS, FS_CARD_TAB_MOVES, FS_CARD_TAB_GROWTH, FS_CARD_TAB_STYLE,
+};
+
+// The header, in canvas rows. Draw and tap both read this.
+struct CardHead {
+  int top, heroY, heroH;         // the tinted hero box
+  int renX, renY, renW, renH;    // RENAME
+  int tabY, tabH, tabX0, tabW, tabGap;
+  int bot;                       // the column starts here
+};
+#define CARD_HERO_X 12
+#define CARD_HERO_W (466 - 2 * CARD_HERO_X)
+static CardHead cardHead() {
+  CardHead H;
+  H.top = gInsetTop;
+  H.heroY = H.top + 4;
+  H.heroH = 236;
+  H.renH = 52;
+  H.renW = (int)strlen(FT(FS_CARD_RENAME)) * 12 + 36;
+  H.renX = CARD_HERO_X + CARD_HERO_W - 14 - H.renW;
+  H.renY = H.heroY + 12;
+  H.tabY = H.heroY + H.heroH + UI_CHUNK_SHADOW + 12;
+  H.tabH = 60;
+  H.tabX0 = 12;
+  H.tabGap = 6;
+  H.tabW = (466 - 2 * H.tabX0 - (CARD_TABS - 1) * H.tabGap) / CARD_TABS;
+  H.bot = H.tabY + H.tabH + UI_CHUNK_SHADOW + 10;
+  return H;
+}
+void uiCardTabRect(uint8_t t, int *x, int *y, int *w, int *h) {
+  const CardHead H = cardHead();
+  *x = H.tabX0 + t * (H.tabW + H.tabGap); *y = H.tabY; *w = H.tabW; *h = H.tabH;
+}
+void uiCardRenameRect(int *x, int *y, int *w, int *h) {
+  const CardHead H = cardHead();
+  *x = H.renX; *y = H.renY; *w = H.renW; *h = H.renH;
+}
+
+// A five-pointed star, filled or as an outline, centred on (cx, cy).
+static void drawStar5(int cx, int cy, int r, uint16_t c, bool filled) {
+  int px[10], py[10];
+  for (int i = 0; i < 10; i++) {
+    const float a = -1.5707963f + i * 0.6283185f;
+    const float rr = (i & 1) ? r * 0.45f : (float)r;
+    px[i] = cx + (int)lroundf(cosf(a) * rr);
+    py[i] = cy + (int)lroundf(sinf(a) * rr);
+  }
+  for (int i = 0; i < 10; i++) {
+    const int j = (i + 1) % 10;
+    if (filled) gfx->fillTriangle(cx, cy, px[i], py[i], px[j], py[j], c);
+    else gfx->drawLine(px[i], py[i], px[j], py[j], c);
+  }
+}
+// How many of three stars an IV fills: the potential the stat was born with.
+static uint8_t ivStars(uint8_t iv) { return iv >= 23 ? 3 : iv >= 12 ? 2 : iv >= 1 ? 1 : 0; }
+
+// The header: drawn over the column's top, after it.
+static void drawCardHead() {
+  const CardHead H = cardHead();
+  const DexEntry &d = DEX_TBL[pet.speciesId];
+  Combatant fv;   // a kept fusion's typing, as the stats page shows it
+  combatantFromPet(fv, pet);
+  forkSquadForm(fv, forkCreatureKey(pet));
+  const uint8_t ty1 = fv.typed ? fv.type1 : d.type1, ty2 = fv.typed ? fv.type2 : d.type2;
+  const uint16_t tint = lerp565(UI_WHITE, typeColor(ty1), 2, 7);
+  uiChunkyBox(CARD_HERO_X, H.heroY, CARD_HERO_W, H.heroH, 24, tint, false);
+
+  // the creature, on the right, on a pale disc
+  const int sx = 356, sGround = H.heroY + H.heroH - 22;
+  gfx->fillCircle(sx, sGround - 74, 78, lerp565(UI_WHITE, typeColor(ty1), 1, 9));
+  if (pmd.loaded) {
+    forkHeadClear();
+    drawPmdActFit(pmd, PMD_IDLE, sx, sGround, millis(), true, false, 6, 190, 210);
+    drawForkAcc(forkAccWorn(pet));
+  } else if (const uint8_t *th = thumbs.get(pet.speciesId)) {
+    drawThumb(th, sx - 80, sGround - 142, 2, false);
+  }
+
+  // RENAME, top right
+  uiChunkyBox(H.renX, H.renY, H.renW, H.renH, 16, UI_WHITE, false);
+  gfx->setTextColor(UI_INK);
+  gfx->setTextSize(2);
+  gfx->setCursor(H.renX + (H.renW - (int)strlen(FT(FS_CARD_RENAME)) * 12) / 2, H.renY + (H.renH - 3 - 16) / 2);
+  gfx->print(FT(FS_CARD_RENAME));
+
+  // the name, then level and typing, then temperament and berry, down the left
+  const int lx = CARD_HERO_X + 22, maxW = sx - 78 - lx;
+  char nm[24];
+  snprintf(nm, sizeof(nm), "%s%s", pet.shiny ? "*" : "", pet.nick[0] ? pet.nick : d.name);
+  int y = H.heroY + 72;
+  const int ns = uiTextW(4, nm) <= maxW - 20 ? 4 : uiTextW(3, nm) <= maxW + 40 ? 3 : 2;
+  gfx->setTextColor(UI_INK);
+  btlTextAt(lx, y, ns, nm);
+  y += ns * 8 + 12;
+  if (pet.nick[0]) {   // the species under a nickname
+    gfx->setTextColor(UI_INK_SOFT);
+    btlTextAt(lx, y, 2, d.name);
+    y += 24;
+  }
+  char lv[12];
+  snprintf(lv, sizeof(lv), T(S_LVL_FMT), pet.level());
+  const int lw = (int)strlen(lv) * 12 + 16;
+  gfx->fillRoundRect(lx, y, lw, 30, 8, UI_PHONE_NAVY);
+  gfx->setTextColor(UI_WHITE);
+  gfx->setTextSize(2);
+  gfx->setCursor(lx + 8, y + 8);
+  gfx->print(lv);
+  int cx = lx + lw + 8;
+  cx += drawTypeChip(cx, y, ty1, 2) + 6;
+  if (ty2 != T_NONE && cx < sx - 40) drawTypeChip(cx, y, ty2, 2);
+  y += 42;
+  // temperament (in the species' accent), nature, and SICK while it is
+  const char *pers = personalityName(), *nat = natureName(pet.nature());
+  const char *sick = forkSick(pet) ? FT(FS_SICK) : "";
+  const int sp = 8;   // between two words, each placed at its visual width
+  const int pw = uiTextW(2, pers) + sp + uiTextW(2, nat) + (*sick ? sp + uiTextW(2, sick) : 0);
+  const int ts = pw <= maxW + 50 ? 2 : 1;
+  int px = lx;
+  gfx->setTextColor(d.accent);
+  btlTextAt(px, y, ts, pers);
+  px += uiTextW(ts, pers) + sp;
+  gfx->setTextColor(UI_INK);
+  btlTextAt(px, y, ts, nat);
+  px += uiTextW(ts, nat) + sp;
+  if (*sick) {
+    gfx->setTextColor(UI_BAR_BAD);
+    btlTextAt(px, y, ts, sick);
+  }
+  y += ts * 8 + 10;
+  const char *berry = !pet.berryKnown ? T(S_BERRY_UNK)
+                      : pet.lovesBerry(0) ? T(S_BERRY_RED)
+                      : pet.lovesBerry(1) ? T(S_BERRY_BLUE)
+                                          : T(S_BERRY_GREEN);
+  gfx->setTextColor(UI_INK_SOFT);
+  btlTextAt(lx, y, 2, berry);
+
+  // the tabs: the open one dark, the others white
+  const uint8_t cur = uiCardTab();
+  for (uint8_t t = 0; t < CARD_TABS; t++) {
+    int x, ty, w, h;
+    uiCardTabRect(t, &x, &ty, &w, &h);
+    const bool on = t == cur;
+    uiChunkyBox(x, ty, w, h, 16, on ? UI_PHONE_NAVY : UI_WHITE, on);
+    const char *lbl = FT(CARD_TAB_NAME[t]);
+    const int s = (int)strlen(lbl) * 12 <= w - 8 ? 2 : 1;
+    gfx->setTextSize(s);
+    gfx->setTextColor(on ? UI_WHITE : UI_INK);
+    const int oy = on ? UI_CHUNK_SHADOW - 1 : 0;
+    gfx->setCursor(x + (w - (int)strlen(lbl) * 6 * s) / 2, ty + oy + (h - 3 - 8 * s) / 2);
+    gfx->print(lbl);
+  }
+}
+
+// A tap on the header. True if it was the header's, whether or not it did
+// anything: the header never closes the card.
+static bool cardHeadTap(int16_t x, int16_t y) {
+  const CardHead H = cardHead();
+  if (y < H.top || y >= H.bot) return false;
+  if (x >= H.renX && x < H.renX + H.renW && y >= H.renY && y < H.renY + H.renH + UI_CHUNK_SHADOW) {
+    sfxPlay(SFX_TAP);
+    openKeyboard();
+    return true;
+  }
+  for (uint8_t t = 0; t < CARD_TABS; t++) {
+    int tx, ty, tw, th;
+    uiCardTabRect(t, &tx, &ty, &tw, &th);
+    // the gap between two tabs belongs to the nearer, so no tap there is dead
+    if (x < tx - H.tabGap / 2 || x >= tx + tw + H.tabGap / 2 || y < ty - 6 || y >= ty + th + UI_CHUNK_SHADOW + 4) continue;
+    if (t != uiCardTab()) { sfxPlay(SFX_TAP); uiHaptic(HAPTIC_TICK); cardPage = CARD_TAB_FIRST[t]; }
+    return true;
+  }
+  return true;
+}
+
+// A horizontal swipe on the tabbed card moves between tabs, the content
+// following the finger as on the tile axis, and bumps at both ends.
+static void cardTabSwipe(int dir) {
+  const int t = (int)uiCardTab() - dir;
+  if (t < 0 || t >= CARD_TABS) { sfxPlay(SFX_DENY); uiHaptic(HAPTIC_DENY); return; }
+  cardPage = CARD_TAB_FIRST[t];
+  sfxPlay(SFX_TAP);
+  uiHaptic(HAPTIC_TICK);
+}
+
+// ---- the tabs' own pages, in the page's coordinates (0 at its top) ----
+
+#define CARD_PX 16                 // the pages' side margin
+#define CARD_PW (466 - 2 * CARD_PX)
+
+// STATS: four bars, each the natural part in the stat's colour and the
+// trained part paler after it, the number, and three stars for the IV. Then
+// bond, weight, streak and age as four tiles.
+#define CARD_STAT_ROW 58
+static void cardStatRow(int y, const char *label, uint16_t total, uint16_t trained,
+                        uint16_t col, uint8_t iv, int maxBar) {
+  gfx->setTextColor(UI_INK);
+  btlTextAt(CARD_PX + 18, y + 18, 2, label);
+  const int bx = CARD_PX + 88, bw = 172, bh = 24, by = y + 14;
+  gfx->fillRoundRect(bx, by, bw, bh, bh / 2, UI_INK);
+  const int ix = bx + 3, iw = bw - 6, ih = bh - 6;
+  gfx->fillRoundRect(ix, by + 3, iw, ih, ih / 2, UI_TRACK);
+  if (trained > total) trained = total;
+  int fw = (int)total * iw / maxBar;
+  if (fw > iw) fw = iw;
+  int nw = (int)(total - trained) * iw / maxBar;
+  if (nw > fw) nw = fw;
+  if (fw > 4) gfx->fillRoundRect(ix, by + 3, fw, ih, ih / 2, lerp565(col, UI_WHITE, 1, 2));
+  if (nw > 4) gfx->fillRoundRect(ix, by + 3, nw, ih, ih / 2, col);
+  char num[8];
+  snprintf(num, sizeof(num), "%u", total);
+  gfx->setTextColor(UI_INK);
+  btlTextAt(bx + bw + 10, y + 18, 2, num);
+  const uint8_t st = ivStars(iv);
+  for (int i = 0; i < 3; i++) {
+    const int sx = CARD_PX + CARD_PW - 76 + i * 25, sy = y + 26;
+    if (i < st) drawStar5(sx, sy, 11, iv >= 31 ? UI_BAR_WARN : UI_PHONE_NAVY, true);
+    else drawStar5(sx, sy, 11, UI_INK_SOFT, false);
+  }
+}
+
+static void cardFactTile(int x, int y, int w, int h, const char *label, const char *value,
+                         const char *sub, int barPct, uint16_t barCol) {
+  uiChunkyBox(x, y, w, h, 18, UI_WHITE, false);
+  gfx->setTextColor(UI_INK_SOFT);
+  btlTextAt(x + 22, y + 16, 2, label);
+  gfx->setTextColor(UI_INK);
+  btlTextAt(x + 22, y + 42, 3, value);
+  if (barPct >= 0) {
+    uiChunkyBar(x + 22, y + h - 32, w - 44, 16, (float)barPct, barCol);
+  } else if (sub && *sub) {
+    gfx->setTextColor(UI_INK_SOFT);
+    btlTextAt(x + 22, y + h - 30, 2, sub);
+  }
+}
+
+static void renderCardStatsPhone() {
+  Combatant fv;   // a kept fusion's stats, as it fights (12f)
+  combatantFromPet(fv, pet);
+  forkSquadForm(fv, forkCreatureKey(pet));
+  // the key under the bars: natural, trained, and what a star is -- on one
+  // line if it fits, else POTENTIAL on a second, and the box grows to hold it
+  const char *kN = FT(FS_CARD_NATURAL), *kT = FT(FS_CARD_TRAINED), *kP = FT(FS_CARD_POTENTIAL);
+  const int keyW = 24 + uiTextW(2, kN) + 14 + 24 + uiTextW(2, kT) + 14 + 22 + uiTextW(2, kP);
+  const bool wrap = keyW > CARD_PW - 36;
+  const int boxH = 4 * CARD_STAT_ROW + 66 + (wrap ? 28 : 0);
+  uiChunkyBox(CARD_PX, 4, CARD_PW, boxH, 20, UI_WHITE, false);
+  // The bars are scaled to this creature's best stat, not to the board's fixed
+  // 360 (CHANSEY's vitality at 73): against that a young creature's bars were
+  // all but empty. The numbers beside them still compare across creatures.
+  int top = fv.base[SI_ATK];
+  if (fv.base[SI_DEF] > top) top = fv.base[SI_DEF];
+  if (fv.base[SI_SPE] > top) top = fv.base[SI_SPE];
+  if (fv.maxHp > top) top = fv.maxHp;
+  const int maxBar = top * 5 / 4 > 60 ? top * 5 / 4 : 60;
+  int y = 14;
+  cardStatRow(y, T(S_STAT_ATK), fv.base[SI_ATK], pet.trAtk, UI_BAR_BAD, pet.ivAtk, maxBar);  y += CARD_STAT_ROW;
+  cardStatRow(y, T(S_STAT_DEF), fv.base[SI_DEF], pet.trDef, 0x4C98, pet.ivDef, maxBar);      y += CARD_STAT_ROW;
+  cardStatRow(y, T(S_STAT_SPE), fv.base[SI_SPE], pet.trSpe, UI_BAR_WARN, pet.ivSpe, maxBar); y += CARD_STAT_ROW;
+  cardStatRow(y, T(S_STAT_VIT), fv.maxHp, 0, UI_BAR_OK, pet.ivHp, maxBar);                  y += CARD_STAT_ROW;
+  y += 10;
+  gfx->drawFastHLine(CARD_PX + 18, y - 4, CARD_PW - 36, UI_TRACK);
+  int kx = CARD_PX + 18;
+  gfx->fillRoundRect(kx, y + 10, 18, 14, 7, UI_BAR_BAD);
+  gfx->setTextColor(UI_INK);
+  btlTextAt(kx + 24, y + 10, 2, kN);
+  kx += 24 + uiTextW(2, kN) + 14;
+  gfx->fillRoundRect(kx, y + 10, 18, 14, 7, lerp565(UI_BAR_BAD, UI_WHITE, 1, 2));
+  btlTextAt(kx + 24, y + 10, 2, kT);
+  kx += 24 + uiTextW(2, kT) + 14;
+  if (wrap) { kx = CARD_PX + 18; y += 28; }
+  drawStar5(kx + 9, y + 16, 10, UI_PHONE_NAVY, true);
+  btlTextAt(kx + 22, y + 10, 2, kP);
+
+  // the four tiles
+  const int ty = 4 + boxH + UI_CHUNK_SHADOW + 14;
+  const int gap = 14, tw = (CARD_PW - gap) / 2, th = 104;
+  char v[16], sub[20];
+  snprintf(v, sizeof(v), "%u", pet.bond);
+  cardFactTile(CARD_PX, ty, tw, th, T(S_VIN), v, nullptr, pet.bond, C565(0xd4, 0x52, 0x7e));
+  snprintf(v, sizeof(v), "%u", pet.weight);
+  cardFactTile(CARD_PX + tw + gap, ty, tw, th, T(S_STAT_WGT), v, nullptr, pet.weight, 0xB3C8);
+  const int ty2 = ty + th + UI_CHUNK_SHADOW + 12;
+  snprintf(v, sizeof(v), FT(FS_CARD_DAYS_FMT), (unsigned long)pet.streak);
+  snprintf(sub, sizeof(sub), FT(FS_CARD_BEST_FMT), pet.bestStreak);
+  cardFactTile(CARD_PX, ty2, tw, th, FT(FS_CARD_STREAK), v, sub, -1, 0);
+  snprintf(v, sizeof(v), FT(FS_CARD_DAYS_FMT), (unsigned long)(pet.realAgeMin / 1440));   // REAL days
+  cardFactTile(CARD_PX + tw + gap, ty2, tw, th, FT(FS_CARD_AGE), v, nullptr, -1, 0);
+}
+
+// MOVES: the move picker's own big rows, so a move looks the same in both.
+#define CARD_MOVE_H 100
+#define CARD_MOVE_GAP 16
+void uiCardMoveRowRect(int i, int *x, int *y, int *w, int *h) {
+  *x = CARD_PX; *y = 4 + i * (CARD_MOVE_H + CARD_MOVE_GAP); *w = CARD_PW; *h = CARD_MOVE_H;
+}
+static void renderCardMovesPhone() {
+  int x, y, w, h;
+  for (int i = 0; i < MOVE_SLOTS; i++) {
+    uiCardMoveRowRect(i, &x, &y, &w, &h);
+    drawMoveRowAt(x, y, w, h, pet.moves[i], false, pet.speciesId, true);
+  }
+  uiCardMoveRowRect(MOVE_SLOTS, &x, &y, &w, &h);
+  gfx->setTextColor(UI_INK_SOFT);
+  gfx->setTextSize(2);
+  gfx->setCursor(CX - (int)strlen(T(S_MOVE_TAP)) * 6, y + 2);
+  gfx->print(T(S_MOVE_TAP));
+}
+static int cardMoveRowAt(int x, int y) {
+  for (int i = 0; i < MOVE_SLOTS; i++) {
+    int rx, ry, rw, rh;
+    uiCardMoveRowRect(i, &rx, &ry, &rw, &rh);
+    // the gap under a row is that row's: no dead strip between two moves
+    if (x >= rx && x < rx + rw && y >= ry && y < ry + rh + CARD_MOVE_GAP) return i;
+  }
+  return -1;
+}
+
+// GROWTH: the next level as a bar, then where evolution stands. The forms
+// themselves are the evolution page, which follows in the same tab.
+static void renderCardGrowthPhone() {
+  const int lvH = 150;
+  uiChunkyBox(CARD_PX, 4, CARD_PW, lvH, 20, UI_WHITE, false);
+  gfx->setTextColor(UI_INK_SOFT);
+  btlTextAt(CARD_PX + 22, 26, 2, FT(FS_CARD_NEXT_LVL));
+  char lv[12];
+  snprintf(lv, sizeof(lv), T(S_LVL_FMT), pet.level() + 1);
+  gfx->setTextColor(UI_INK);
+  btlTextAt(CARD_PX + CARD_PW - 22 - uiTextW(3, lv), 20, 3, lv);
+  const uint8_t into = pet.ageMinutes % MINUTES_PER_LEVEL;
+  uiChunkyBar(CARD_PX + 20, 62, CARD_PW - 40, 30, 100.0f * into / MINUTES_PER_LEVEL, UI_BAR_OK);
+  char nx[26];
+  snprintf(nx, sizeof(nx), T(S_NEXT_LVL_FMT), (unsigned)pet.realMinutesToNextLevel(), pet.level() + 1);
+  gfx->setTextColor(UI_INK);
+  btlTextAt(CARD_PX + 22, 112, 2, nx);
+
+  // evolution: the same line the board's progress page shows, then the day
+  // owed for an early retire, then the care mistakes that delay it
+  const int ey = 4 + lvH + UI_CHUNK_SHADOW + 14;
+  const bool slow = pet.evoPenalty() != 0;
+  const int eh = slow ? 140 : 110;
+  uiChunkyBox(CARD_PX, ey, CARD_PW, eh, 20, UI_WHITE, false);
+  char evoBuf[28];
+  uint16_t evoCol = UI_INK;
+  const char *evo = cardEvoStatus(evoBuf, sizeof(evoBuf), &evoCol);
+  gfx->setTextColor(evoCol);
+  btlTextAt(CARD_PX + 22, ey + 22, uiTextW(3, evo) <= CARD_PW - 44 ? 3 : 2, evo);
+  int ly = ey + 64;
+  gfx->setTextSize(2);
+  if (slow) {
+    gfx->setTextColor(UI_BAR_WARN);
+    btlTextAt(CARD_PX + 22, ly, 2, T(S_EVO_SLOW));
+    ly += 30;
+  }
+  char ms[24];
+  snprintf(ms, sizeof(ms), T(S_MISTAKES_FMT), pet.careMistakes);
+  gfx->setTextColor(pet.careMistakes > 0 ? UI_BAR_BAD : UI_INK);
+  btlTextAt(CARD_PX + 22, ly, 2, ms);
+}
+
+// A page of the tabbed card: the three the header and the tabs remade, and the
+// board's own for the rest (evolution, wardrobe, charms).
+static void renderCardPageTabbed(uint8_t pg) {
+  if (pg == 0) return;   // the profile: all of it is in the header now
+  if (pg == 1) renderCardStatsPhone();
+  else if (pg == 2) renderCardMovesPhone();
+  else if (pg == 3) renderCardGrowthPhone();
+  else if (pg == CARD_PAGES) {   // the forms; a final form has none, and the box above says so
+    ForkEvo b[FORK_EVO_MAX];
+    if (cardEvoForms(b)) renderCardEvolution();
+  } else renderCardPage(pg);
+}
+
+// ---------------------------------------------------------------------------
 // ANDROID FORK: THE STACKED SCREENS AS ONE COLUMN (the card, the medals, the
 // player card). See "STACKED SCREENS" near the top for why.
 //
@@ -16900,6 +17348,7 @@ struct StackCol {
   uint32_t probedAt = 0;
   float pos = 0;               // px of the column scrolled off the top of the band
   uint8_t seenPage = 0xFF;     // the page variable when pos was last set
+  uint8_t sub = 0;             // ANDROID FORK: the card's tab it was measured for
 };
 static StackCol gStack;
 
@@ -16913,10 +17362,16 @@ bool uiStackColumn() {
   return s == SCR_CARD || s == SCR_MEDALS || s == SCR_PLAYER || s == SCR_CLOCK;
 }
 
+// ANDROID FORK: the tabbed card's column is its tab's pages; 0 elsewhere.
+static uint8_t stackSub(uint8_t scr) { return scr == SCR_CARD && uiCardTabs() ? uiCardTab() : 0; }
+
 static uint8_t stackItems(uint8_t scr) {
   uint8_t n = 0;
   switch (scr) {
-    case SCR_CARD:   n = cardPageCount(); break;
+    case SCR_CARD:
+      if (uiCardTabs()) { const uint8_t t = uiCardTab(); n = CARD_TAB_FIRST[t + 1] - CARD_TAB_FIRST[t]; }
+      else n = cardPageCount();
+      break;
     case SCR_MEDALS: n = medalsPageCount(); break;
     case SCR_PLAYER: n = 3; break;   // the overview (every region's badges), medals, goals
     case SCR_CLOCK:  n = CLOCK_PAGES + (setPhoneItem() ? 1 : 0); break;   // + the phone's block
@@ -16926,10 +17381,15 @@ static uint8_t stackItems(uint8_t scr) {
 // The board page an item is, and back. Only the player card differs: its
 // overview stands for all GYM_REGIONS badge pages.
 static uint8_t stackItemPage(uint8_t scr, int i) {
+  if (scr == SCR_CARD && uiCardTabs()) return (uint8_t)(CARD_TAB_FIRST[uiCardTab()] + i);
   return scr == SCR_PLAYER && i > 0 ? (uint8_t)(GYM_REGIONS + i - 1) : (uint8_t)i;
 }
 static int stackItemOf(uint8_t scr, uint8_t page, uint8_t n) {
   int i = page;
+  if (scr == SCR_CARD && uiCardTabs()) {
+    i = page - CARD_TAB_FIRST[uiCardTab()];
+    if (i < 0) i = 0;
+  }
   if (scr == SCR_PLAYER) i = page < GYM_REGIONS ? 0 : page - GYM_REGIONS + 1;
   return i < n ? i : n - 1;
 }
@@ -16939,7 +17399,10 @@ static int stackItemRows(uint8_t scr, int i) {
 }
 static void stackItemDraw(uint8_t scr, int i) {
   switch (scr) {
-    case SCR_CARD:   renderCardPage((uint8_t)i); break;
+    case SCR_CARD:
+      if (uiCardTabs()) renderCardPageTabbed(stackItemPage(scr, i));
+      else renderCardPage((uint8_t)i);
+      break;
     case SCR_MEDALS: renderMedalsPage((uint8_t)i); break;
     case SCR_PLAYER:
       if (i == 0) renderPlayerOverviewTall();
@@ -16958,7 +17421,7 @@ static void stackItemDraw(uint8_t scr, int i) {
 // Draw each page alone on the blank canvas and keep the rows it touched. The
 // scroll bar's lane at the right edge is the frame's, never a page's.
 static void stackProbe(uint8_t scr, uint8_t n) {
-  const bool keep = gStack.scr == scr && gStack.n == n;
+  const bool keep = gStack.scr == scr && gStack.n == n && gStack.sub == stackSub(scr);
   uint16_t *fb = gfx->getFramebuffer();
   const int W = LCD_WIDTH, XS = W - 20;
   for (int i = 0; i < n; i++) {
@@ -16995,13 +17458,14 @@ static void stackProbe(uint8_t scr, uint8_t n) {
   if (!keep) { gStack.pos = 0; gStack.seenPage = 0xFF; }
   gStack.scr = scr;
   gStack.n = n;
+  gStack.sub = stackSub(scr);
   gStack.probedAt = millis();
 }
 
 // The rows the column scrolls in: from the cutout down to just above the tab
 // bar (or the bottom edge, off the tile axis).
 static void stackBandRows(int *top, int *bot) {
-  *top = gInsetTop;
+  *top = uiCardTabs() ? cardHead().bot : gInsetTop;   // ANDROID FORK: under the card's tabs
   *bot = gPanelH - gInsetBot - uiStackNavH() - STACK_FOOT;
 }
 
@@ -17012,7 +17476,7 @@ static bool stackLayout(bool mayProbe) {
   if (!uiStackColumn()) return false;
   const uint8_t scr = uiCurrentScreen(), n = stackItems(scr);
   if (!n) return false;
-  const bool fresh = gStack.scr == scr && gStack.n == n;
+  const bool fresh = gStack.scr == scr && gStack.n == n && gStack.sub == stackSub(scr);
   if (!fresh || (mayProbe && millis() - gStack.probedAt >= 1000)) stackProbe(scr, n);
   return true;
 }
@@ -17154,6 +17618,7 @@ void renderStackColumn() {
   gfx->fillRect(0, 0, LCD_WIDTH, top, UI_BG_DAY);
   gfx->fillRect(0, bot, LCD_WIDTH, gPanelH - bot, UI_BG_DAY);
   uiChrome();
+  if (scr == SCR_CARD && uiCardTabs()) drawCardHead();   // ANDROID FORK
   // settings' wipe confirm is modal, over everything (clockTap() checks it first)
   if (scr == SCR_CLOCK && resetConfirm) drawResetTall();
   gfx->flush();
