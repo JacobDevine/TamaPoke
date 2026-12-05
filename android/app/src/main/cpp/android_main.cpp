@@ -16,6 +16,7 @@
 // catch-up path with its floors -- exactly as a power cycle would. See
 // emuClockSkipGap() in clock.cpp for why the gap must not ALSO reach millis().
 #include <SDL.h>
+#include <GLES2/gl2.h>   // part 10c: the 16-bit upload into SDL's own texture
 #include <jni.h>
 #include <android/log.h>
 #include <pthread.h>
@@ -1091,9 +1092,59 @@ int main(int argc, char **argv) {
   };
   applyInsets();
 
-  SDL_Texture *tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888,
-                                       SDL_TEXTUREACCESS_STREAMING, GW, GH);
-  SDL_SetTextureScaleMode(tex, SDL_ScaleModeNearest);
+  // Part 10c: the framebuffer goes up as it is, 16 bits a pixel. SDL's GLES2
+  // renderer only offers 32-bit textures (and converts an RGB565 one in
+  // software on every update), so its own texture is bound and given RGB565
+  // storage behind its back; SDL still draws it, transitions included. Only
+  // on the opengles2 renderer; anything GL refuses drops back, for good, to
+  // converting each frame to 32 bits as before.
+  //
+  // ABGR8888 (RGBA in memory) is the format SDL's GLES2 renderer samples with
+  // no swizzle, so RGB565 storage reads back the right way round. The 32-bit
+  // fallback fills it in that same byte order.
+  bool gl565 = false;
+  {
+    SDL_RendererInfo ri;
+    gl565 = SDL_GetRendererInfo(ren, &ri) == 0 && ri.name && strcmp(ri.name, "opengles2") == 0;
+    printf("android: renderer %s\n", gl565 && ri.name ? ri.name : "not opengles2");
+  }
+  SDL_Texture *tex = nullptr;
+  auto makeTex = [&]() {
+    if (tex) SDL_DestroyTexture(tex);
+    tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, GW, GH);
+    SDL_SetTextureScaleMode(tex, SDL_ScaleModeNearest);
+    if (gl565) {
+      if (SDL_GL_BindTexture(tex, nullptr, nullptr) == 0) {
+        while (glGetError() != GL_NO_ERROR) {}
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, GW, GH, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, nullptr);
+        const GLenum err = glGetError();
+        SDL_GL_UnbindTexture(tex);
+        if (err != GL_NO_ERROR) {
+          printf("android: no RGB565 texture (GL error 0x%x)\n", err);
+          gl565 = false;
+          // SDL still believes the storage is RGBA: start again from a clean one
+          SDL_DestroyTexture(tex);
+          tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, GW, GH);
+          SDL_SetTextureScaleMode(tex, SDL_ScaleModeNearest);
+        }
+      } else {
+        printf("android: cannot bind the frame texture (%s)\n", SDL_GetError());
+        gl565 = false;
+      }
+    }
+    printf("android: frame upload %s\n", gl565 ? "16-bit (RGB565)" : "32-bit");
+  };
+  makeTex();
+  // Rows y..y+n of a 16-bit frame into the RGB565 texture; false if GL refused.
+  auto gl565Upload = [&](const uint16_t *rows, int y, int n) -> bool {
+    if (SDL_GL_BindTexture(tex, nullptr, nullptr) != 0) return false;
+    while (glGetError() != GL_NO_ERROR) {}
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y, GW, n, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, rows);
+    const GLenum err = glGetError();
+    SDL_GL_UnbindTexture(tex);
+    if (err != GL_NO_ERROR) printf("android: RGB565 upload failed (GL error 0x%x)\n", err);
+    return err == GL_NO_ERROR;
+  };
 
   gHostSaveBackup = hostSaveBackup;
   gHostSaveRestore = hostSaveRestore;
@@ -1142,7 +1193,9 @@ int main(int argc, char **argv) {
   // black wedges. A frame of that shape is recognised and its corners given the
   // disc's own colour. Only black pixels outside the disc change, so anything
   // the firmware draws out there (the rim scrollbar, the axis dots) survives.
-  std::vector<uint32_t> px((size_t)GW * GH);
+  // The square frame is composed here, still 16-bit: corners and bands added.
+  // A full-screen frame needs no copy and goes up straight from the canvas.
+  std::vector<uint16_t> px((size_t)GW * GH);
   // Grid pixel -> canvas pixel (part 9): canvas pixel centres on whole numbers.
   const float invS = (float)PANEL / GW;
   auto offDisc = [&](int gx, int gy) {   // gy counted from the square's top
@@ -1161,16 +1214,22 @@ int main(int argc, char **argv) {
         if (s[i] == s[j] && s[i] != 0) { *out = s[i]; return true; }
     return false;
   };
-  // RGB565 -> ARGB8888 by table: at the grid's size this runs over millions
-  // of pixels a frame.
-  std::vector<uint32_t> lut565(65536);
-  for (uint32_t c = 0; c < 65536; c++) {
-    uint32_t r = ((c >> 11) & 31) * 255 / 31;
-    uint32_t g = ((c >> 5) & 63) * 255 / 63;
-    uint32_t b = (c & 31) * 255 / 31;
-    lut565[c] = 0xFF000000 | (r << 16) | (g << 8) | b;
-  }
-  auto to8888 = [&](uint16_t c) -> uint32_t { return lut565[c]; };
+  // The 32-bit fallback (no RGB565 texture): RGB565 -> ABGR8888 by table,
+  // into px32, the band at a time. Allocated only if it is ever needed.
+  std::vector<uint32_t> lut565, px32;
+  auto to32 = [&](const uint16_t *src, int y, int n) {
+    if (lut565.empty()) {
+      lut565.resize(65536);
+      for (uint32_t c = 0; c < 65536; c++) {
+        uint32_t r = ((c >> 11) & 31) * 255 / 31;
+        uint32_t g = ((c >> 5) & 63) * 255 / 63;
+        uint32_t b = (c & 31) * 255 / 31;
+        lut565[c] = 0xFF000000 | (b << 16) | (g << 8) | r;
+      }
+      px32.resize((size_t)GW * GH);
+    }
+    for (size_t i = (size_t)y * GW, e = (size_t)(y + n) * GW; i < e; i++) px32[i] = lut565[src[i]];
+  };
 
   // Part 10b: only the rows that changed are converted and uploaded. `lastFb`
   // is the framebuffer as it was last uploaded; `fullNext` forces a whole
@@ -1183,7 +1242,7 @@ int main(int argc, char **argv) {
   int lastSq = -1;
   bool lastFill = false;
   uint16_t lastDisc = 0;
-  uint32_t lastTop = 0, lastBot = 0;
+  uint16_t lastTop = 0, lastBot = 0;
   // ...and the screen is only presented when something on it changed: a new
   // band, a transition running, the panel going dark or lit, a window event.
   // Presenting an unchanged frame at the display's 120 Hz was the GPU copying
@@ -1336,8 +1395,12 @@ int main(int argc, char **argv) {
           break;
         // A GL context lost behind the app's back takes texture contents with
         // it; the next present would show garbage until the screen changed.
-        case SDL_RENDER_TARGETS_RESET:
         case SDL_RENDER_DEVICE_RESET:
+          // the frame texture is gone with the context (and with it part
+          // 10c's RGB565 storage): a new one, set up the same way
+          makeTex();
+          // fall through
+        case SDL_RENDER_TARGETS_RESET:
           if (gfx) gfx->frameReady = true;
           fullNext = presentNext = true;
           break;
@@ -1451,14 +1514,14 @@ int main(int argc, char **argv) {
           for (int x = 0; x < GW; x++) {
             uint16_t c = sfb[(size_t)y * GW + x];
             if (fillCorners && c == 0 && offDisc(x, y)) c = disc;
-            px[(size_t)(g0 + y) * GW + x] = to8888(c);
+            px[(size_t)(g0 + y) * GW + x] = c;
           }
         // Each band is ONE colour, the commonest in that edge row. Stretching
         // the row itself turned any lone pixel on it -- a star, a cloud's
         // edge -- into a line running the height of the band.
-        auto dominant = [&](size_t row) -> uint32_t {
-          std::map<uint32_t, int> n;
-          uint32_t best = px[row * GW];
+        auto dominant = [&](size_t row) -> uint16_t {
+          std::map<uint16_t, int> n;
+          uint16_t best = px[row * GW];
           int bestN = 0;
           for (int x = 0; x < GW; x++) {
             int c = ++n[px[row * GW + x]];
@@ -1470,8 +1533,8 @@ int main(int argc, char **argv) {
         // A band that changes colour joins the upload; the band of changed
         // rows already reaches it, as its edge row is one of them.
         const bool any = hi > lo;
-        const uint32_t topC = (full || (any && lo == g0)) ? dominant((size_t)g0) : lastTop;
-        const uint32_t botC = (full || (any && hi == g1)) ? dominant((size_t)(g1 - 1)) : lastBot;
+        const uint16_t topC = (full || (any && lo == g0)) ? dominant((size_t)g0) : lastTop;
+        const uint16_t botC = (full || (any && hi == g1)) ? dominant((size_t)(g1 - 1)) : lastBot;
         if (full || topC != lastTop) {
           std::fill(px.begin(), px.begin() + (size_t)g0 * GW, topC);
           lo = 0;
@@ -1486,7 +1549,6 @@ int main(int argc, char **argv) {
         if (c1 > c0) memcpy(&lastFb[(size_t)c0 * GW], fb + (size_t)c0 * GW, (size_t)(c1 - c0) * GW * 2);
       } else {
         if (!full) frameChangedBand(lastFb.data(), fb, GW, 0, GH, &lo, &hi);
-        for (size_t i = (size_t)lo * GW, n = (size_t)hi * GW; i < n; i++) px[i] = lut565[fb[i]];
         if (hi > lo) memcpy(&lastFb[(size_t)lo * GW], fb + (size_t)lo * GW, (size_t)(hi - lo) * GW * 2);
       }
       lastSq = square ? sq : -1;
@@ -1506,8 +1568,20 @@ int main(int argc, char **argv) {
       haveShown = true;
       tConv = SDL_GetPerformanceCounter();
       if (bandHi > bandLo) {
-        const SDL_Rect band = { 0, bandLo, GW, bandHi - bandLo };
-        SDL_UpdateTexture(tex, &band, px.data() + (size_t)bandLo * GW, GW * 4);
+        const uint16_t *src = square ? px.data() : fb;
+        bool sent = gl565 && gl565Upload(src + (size_t)bandLo * GW, bandLo, bandHi - bandLo);
+        if (gl565 && !sent) {
+          // GL refused the 16-bit path: back to 32 bits for good, on a fresh
+          // texture, which starts empty -- so this frame goes up whole.
+          gl565 = false;
+          makeTex();
+          bandLo = 0; bandHi = GH;
+        }
+        if (!sent) {
+          to32(src, bandLo, bandHi - bandLo);
+          const SDL_Rect band = { 0, bandLo, GW, bandHi - bandLo };
+          SDL_UpdateTexture(tex, &band, px32.data() + (size_t)bandLo * GW, GW * 4);
+        }
         upStale = presentNext = true;
         lastFrameGap = SDL_GetTicks() - lastNewFrame;
         lastNewFrame = SDL_GetTicks();

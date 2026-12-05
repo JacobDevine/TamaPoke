@@ -355,6 +355,36 @@ Steps, each landing on its own and measured on the S24:
   the ARGB buffer, move to a 16-bit copy. The alternative, drawing our own
   GLES2 quad and leaving SDL's renderer out of the frame, is more code for
   the same bytes; only take it if the bind trick misbehaves on a real device.
+
+  **Done, measured on the S24 2026-12-06.** As planned, with one detail the
+  plan missed: the frame texture is now `SDL_PIXELFORMAT_ABGR8888`, because
+  that is the format SDL's GLES2 renderer samples with no swizzle. An ARGB
+  texture is drawn through a shader that swaps red and blue, so RGB565
+  storage under it would have shown every colour the wrong way round. The
+  32-bit fallback's table writes the same byte order. A full-screen frame
+  goes up straight from the canvas, with no copy; the square frame is
+  composed in a 16-bit buffer. Any GL error on the storage or an upload
+  drops to 32 bits for good, on a fresh texture; a device reset makes a new
+  texture the same way. The app links `GLESv2` now. Checked by eye on the
+  S24: home and the jukebox (corners and bands) on the 16-bit path, and
+  home on a temporary build forced onto the fallback.
+
+  Home, snow biome at night, against the 10f table:
+
+  | mode | state | fps | draw | convert | upload | present | frame pass |
+  |---|---|---|---|---|---|---|---|
+  | AUTO | dragging | 56.3-57.0 | 4.7-5.6 | 1.2-1.3 | 2.9-3.1 | 1.3-1.7 | 10.5-11.3 |
+  | 120 | idle and dragging | 97.0-99.5 | 3.8-3.9 | 1.0-1.1 | 2.1-2.2 | 1.4-1.5 | 8.5-8.6 |
+
+  "Convert" is now only the band finder and the copy into `lastFb`: it
+  halved (2.0 -> 1.0 ms at 120). **The upload hardly moved** (2.5 -> 2.2)
+  for half the bytes, the same lesson as 10b: the driver's cost is mostly
+  per call, not per byte. 120 went from ~94 to ~98 fps, gaps 940/32/0/0:
+  about one frame in thirty now waits an extra vsync, against one in five.
+  The frame pass is 8.5 ms against 8.3, so 120 is close but not held. Next,
+  as 10f said: fold the band search into one pass (or drop it for a
+  cheaper "dirty rows" signal from the canvas), which is now the larger
+  share of what is left outside the draw.
 - **10d. The setting.** A SETTINGS row, FRAME RATE: AUTO | 60 | 120.
   - AUTO is today: 60 fps while touched, through a fight or while
     something moves, and the board's 10 fps when idle.

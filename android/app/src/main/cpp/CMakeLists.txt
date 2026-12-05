@@ -106,4 +106,4 @@ target_compile_definitions(main PRIVATE
 if(TAMA_REMIND_NOW)
   target_compile_definitions(main PRIVATE TAMA_REMIND_NOW)
 endif()
-target_link_libraries(main PRIVATE SDL2::SDL2 android log)
+target_link_libraries(main PRIVATE SDL2::SDL2 android log GLESv2)
