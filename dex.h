@@ -895,8 +895,8 @@ static const DexEntry DEX_TBL[DEX_COUNT + 1] = {
   { "STAKATAKA", 0, 0, R_RARO, 0x9407, 61, 131, 211, 13, 53, 101, 4, T_ROCK, T_STEEL },  // 805 rock/steel
   { "BLACEPHALON", 0, 0, R_RARO, 0xEA87, 53, 127, 53, 107, 151, 79, 3, T_FIRE, T_GHOST },  // 806 fire/ghost
   { "ZERAORA", 0, 0, R_LEGENDARIO, 0xBCA1, 88, 112, 75, 143, 102, 80, 0, T_ELECTRIC, T_NONE },  // 807 electric
-  { "MELTAN", 0, 0, R_LEGENDARIO, 0x6BF1, 46, 65, 65, 34, 55, 35, 4, T_STEEL, T_NONE },  // 808 steel
-  { "MELMETAL", 0, 0, R_LEGENDARIO, 0x6BF1, 135, 143, 143, 34, 80, 65, 4, T_STEEL, T_NONE },  // 809 steel
+  { "MELTAN", 809, 30, R_LEGENDARIO, 0x6BF1, 46, 65, 65, 34, 55, 35, 4, T_STEEL, T_NONE },  // 808 steel
+  { "MELMETAL", 0, 0, R_EVO, 0x6BF1, 135, 143, 143, 34, 80, 65, 4, T_STEEL, T_NONE },  // 809 steel
   { "GROOKEY", 811, 16, R_RARO, 0x3C49, 50, 65, 50, 65, 40, 40, 2, T_GRASS, T_NONE },  // 810 grass
   { "THWACKEY", 812, 35, R_EVO, 0x3C49, 70, 85, 70, 80, 55, 60, 2, T_GRASS, T_NONE },  // 811 grass
   { "RILLABOOM", 0, 0, R_EVO, 0x3C49, 100, 125, 90, 85, 60, 70, 2, T_GRASS, T_NONE },  // 812 grass

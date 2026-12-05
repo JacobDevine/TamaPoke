@@ -1756,6 +1756,18 @@ legendary tier. What landed, all in `fork.h` section 21 and documented in
 
 ### Part 2: a way of its own for each of the rest
 
+**Built (2026-12-05, same branch, PR #59).** The owner's answers to the four
+decisions below: MELTAN evolves into MELMETAL by walking (25,000 steps as the
+live pet, `EVC_STEPS`); VICTINI moves to the FIRE ritual and Unova's dex reward
+is GENESECT; Hard bosses include a mythical only once the player has it; a
+ritual run is 7 days of rituals done by a creature of that type (per type,
+latched). Co-op: MELOETTA for any win with another player, HOOPA for a Hard
+one. Champions: KELDEO Unova, VOLCANION Kalos. PHIONE: the egg after a MANAPHY's
+earned farewell. MELTAN: 50,000 lifetime steps. All in `FORK_MYTH_EARN`;
+documented in `android/README.md` § "Mythicals". Not yet tried on the S24.
+
+The proposal as it was written, before it was built:
+
 Thirteen mythicals are still only Hard adventure bosses (PHIONE, DARKRAI,
 SHAYMIN, KELDEO, MELOETTA, GENESECT, HOOPA, VOLCANION, MARSHADOW, ZERAORA,
 MELTAN, MELMETAL; ZARUDE has no art and stays out). The proposal the owner

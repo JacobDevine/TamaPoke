@@ -443,6 +443,7 @@ void Pet::begin() {
 }
 
 void Pet::newEgg() {
+  const int16_t ended = speciesId;   // ANDROID FORK: forkMythicalEgg() asks who just left
   ceremony = CER_NONE;
   neglectTicks = 0;
   weight = 0;
@@ -450,6 +451,9 @@ void Pet::newEgg() {
   prevSpeciesId = -1;
   for (int i = 0; i < REGION_COUNT; i++) eggByRegion[i] = 0;
   eggTarget = pickEggSpecies();  // especie oculta segun rareza y pokedex
+  // ANDROID FORK: a MANAPHY's farewell brings PHIONE's egg (fork.h section 21).
+  // After the roll, so the board's random sequence is untouched.
+  if (const int16_t m = forkMythicalEgg(*this, ended, lastEnd)) eggTarget = m;
   eggByRegion[region % REGION_COUNT] = eggTarget;
   starterPick = (registeredCount() == 0);  // primera partida: el jugador elige inicial
   // sorteo shiny: 1/48 base, mejor con despedida y con racha/vinculo altos

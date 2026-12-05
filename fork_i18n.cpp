@@ -65,6 +65,9 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Busca las llamitas!", "Manten, suelta en verde!", "Donde se esconde?", "Frota en circulitos!", "Pinta el cielo!",
     // section 21: mythicals
     "Es una criatura MITICA!", "COMPLETA LA POKEDEX DE %s", "COMPLETA TODA LA POKEDEX", "ANDA POR EXPLORAR", "JEFE DE AVENTURA DIFICIL",
+    "APARECE DE MADRUGADA", "RITUAL %s %u/%u DIAS", "CAMINA %lu/%lu PASOS", "%s EVOLUCIONA CAMINANDO",
+    "CAMPEON DE %s EN DIFICIL", "GANA UNA AVENTURA EN EQUIPO", "AVENTURA DIFICIL EN EQUIPO", "DESPIDE A UN %s",
+    "SIGAN CAMINANDO JUNTOS", "CAMINA %lu/%lu",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -127,6 +130,9 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Find the hidden wisps!", "Hold, let go on green!", "Where is it hiding?", "Rub in little circles!", "Paint the sky!",
     // section 21: mythicals
     "It's a MYTHICAL creature!", "COMPLETE THE %s POKEDEX", "COMPLETE THE WHOLE POKEDEX", "IT ROAMS IN EXPLORE", "HARD ADVENTURE BOSS",
+    "APPEARS DEEP IN THE NIGHT", "%s RITUALS %u/%u DAYS", "WALK %lu/%lu STEPS", "%s EVOLVES BY WALKING",
+    "BEAT %s CHAMPION ON HARD", "WIN A CO-OP ADVENTURE", "WIN A HARD CO-OP ADVENTURE", "SAY FAREWELL TO A %s",
+    "KEEP WALKING TOGETHER", "WALK %lu/%lu",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -189,6 +195,9 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Trouve les feux follets", "Tiens, lache au vert!", "Ou se cache-t-il?", "Frotte en petits ronds!", "Peins le ciel!",
     // section 21: mythicals
     "Une creature FABULEUSE!", "COMPLETE LE POKEDEX %s", "COMPLETE TOUT LE POKEDEX", "IL ERRE DANS EXPLORER", "BOSS D'AVENTURE DIFFICILE",
+    "APPARAIT EN PLEINE NUIT", "RITUEL %s %u/%u JOURS", "MARCHE %lu/%lu PAS", "%s EVOLUE EN MARCHANT",
+    "MAITRE DE %s, DIFFICILE", "GAGNE UNE AVENTURE A PLUSIEURS", "AVENTURE DIFFICILE A PLUSIEURS", "DIS ADIEU A UN %s",
+    "CONTINUEZ A MARCHER", "MARCHE %lu/%lu",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -251,6 +260,9 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Finde die Irrlichter!", "Halten, bei Gruen los!", "Wo versteckt es sich?", "In kleinen Kreisen!", "Male den Himmel!",
     // section 21: mythicals
     "Ein MYSTISCHES Wesen!", "VOLLENDE DEN %s-POKEDEX", "VOLLENDE DEN GANZEN POKEDEX", "STREIFT DURCH ERKUNDEN", "BOSS IM SCHWEREN ABENTEUER",
+    "ERSCHEINT TIEF IN DER NACHT", "%s-RITUAL %u/%u TAGE", "LAUFE %lu/%lu SCHRITTE", "LAUFEN ENTWICKELT %s",
+    "BESIEGE %s-CHAMP (SCHWER)", "KOOP-ABENTEUER GEWINNEN", "SCHWERES KOOP-ABENTEUER", "VERABSCHIEDE EIN %s",
+    "WEITER ZUSAMMEN LAUFEN", "LAUFE %lu/%lu",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -313,6 +325,9 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Trova i fuochi fatui!", "Tieni, lascia sul verde", "Dove si nasconde?", "Strofina a cerchietti!", "Dipingi il cielo!",
     // section 21: mythicals
     "Una creatura MITICA!", "COMPLETA IL POKEDEX DI %s", "COMPLETA TUTTO IL POKEDEX", "VAGA IN ESPLORA", "BOSS DI AVVENTURA DIFFICILE",
+    "APPARE A NOTTE FONDA", "RITUALE %s %u/%u GIORNI", "CAMMINA %lu/%lu PASSI", "%s SI EVOLVE CAMMINANDO",
+    "CAMPIONE DI %s, DIFFICILE", "VINCI UN'AVVENTURA IN GRUPPO", "AVVENTURA DIFFICILE IN GRUPPO", "CONGEDA UN %s",
+    "CONTINUATE A CAMMINARE", "CAMMINA %lu/%lu",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -375,6 +390,9 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Ache as chamas!", "Segure, solte no verde!", "Onde ele se esconde?", "Esfregue em circulos!", "Pinte o ceu!",
     // section 21: mythicals
     "Uma criatura SINGULAR!", "COMPLETE A POKEDEX DE %s", "COMPLETE TODA A POKEDEX", "VAGA EM EXPLORAR", "CHEFE DE AVENTURA DIFICIL",
+    "APARECE NA CALADA DA NOITE", "RITUAL %s %u/%u DIAS", "ANDE %lu/%lu PASSOS", "%s EVOLUI ANDANDO",
+    "CAMPEAO DE %s NO DIFICIL", "VENCA UMA AVENTURA EM GRUPO", "AVENTURA DIFICIL EM GRUPO", "DESPECA-SE DE UM %s",
+    "CONTINUEM ANDANDO", "ANDE %lu/%lu",
   },
   { // NL
     "MEER BAND NODIG",
@@ -437,6 +455,9 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Vind de dwaallichtjes!", "Houd vast, los op groen", "Waar verstopt het zich?", "Wrijf in rondjes!", "Schilder de lucht!",
     // section 21: mythicals
     "Een MYTHISCH wezen!", "VOLTOOI DE %s-POKEDEX", "VOLTOOI DE HELE POKEDEX", "ZWERFT IN VERKEN", "BAAS IN MOEILIJK AVONTUUR",
+    "VERSCHIJNT DIEP IN DE NACHT", "%s-RITUEEL %u/%u DAGEN", "LOOP %lu/%lu STAPPEN", "LOPEN LAAT %s EVOLUEREN",
+    "%s-KAMPIOEN OP MOEILIJK", "WIN EEN SAMEN-AVONTUUR", "MOEILIJK SAMEN-AVONTUUR", "ZEG EEN %s VAARWEL",
+    "BLIJF SAMEN LOPEN", "LOOP %lu/%lu",
   },
 };
 

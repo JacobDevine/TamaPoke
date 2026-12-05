@@ -174,6 +174,19 @@ int main() {
   nvs().clear();
   gRegionArt = 0xFFFF;
   advBegin();
+  // Hard bosses include a mythical only once the player has it (fork.h
+  // section 21): with nobody's Pokedex bound there are none...
+  {
+    bool none = true;
+    for (int16_t d = 1; d <= DEX_COUNT; d++)
+      if (forkIsMythical(d) && advBossOk(RAID_HARD, d, 0)) none = false;
+    ck(none, "with no player bound, no mythical is a Hard boss");
+  }
+  // ...so the pool checks below run for a player who has every one.
+  static Pet owner;
+  for (int16_t d = 1; d <= DEX_COUNT; d++)
+    if (forkIsMythical(d)) owner.noteCaught(d, false);
+  forkMythicalBind(&owner);
 
   // --- the pools -----------------------------------------------------------
   {

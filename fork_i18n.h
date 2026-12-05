@@ -229,6 +229,16 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   FS_MYTH_HINT_ALL,     // ...ARCEUS: the whole dex
   FS_MYTH_HINT_ROAM,    // ...earned, not yet caught
   FS_MYTH_HINT_RAID,    // ...one only a Hard adventure boss gives
+  FS_MYTH_HINT_NIGHT,   // ...DARKRAI: only in the night window
+  FS_MYTH_HINT_RITUAL,  // ...a type's ritual run: type, days, of days
+  FS_MYTH_HINT_STEPS,   // ...a step total: walked, of
+  FS_MYTH_HINT_EVOLVE,  // ...MELMETAL: "%s" is what evolves into it
+  FS_MYTH_HINT_CHAMP,   // ...a region's Champion on Hard: "%s" is the region
+  FS_MYTH_HINT_COOP,    // ...an adventure won with another player
+  FS_MYTH_HINT_COOP_HARD, // ...a Hard one
+  FS_MYTH_HINT_EGG,     // ...PHIONE: "%s" is the creature whose farewell brings the egg
+  FS_EVO_WAIT_WALK,     // section 5: the level is there, the walk is not
+  FS_EVO_STEPS_FMT,     // the card's condition: walked, of
   FS_COUNT
 };
 

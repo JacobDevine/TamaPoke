@@ -842,7 +842,7 @@ DEX = [
     (805, 'stakataka', 'STAKATAKA', 'roca', 0, 0),
     (806, 'blacephalon', 'BLACEPHALON', 'fuego', 0, 0),
     (807, 'zeraora', 'ZERAORA', 'electrico', 0, 0),
-    (808, 'meltan', 'MELTAN', 'acero', 0, 0),
+    (808, 'meltan', 'MELTAN', 'acero', 809, 30),   # ANDROID FORK: evolves by walking (fork.h section 5, EVC_STEPS)
     (809, 'melmetal', 'MELMETAL', 'acero', 0, 0),
     (810, 'grookey', 'GROOKEY', 'planta', 811, 16),
     (811, 'thwackey', 'THWACKEY', 'planta', 812, 35),

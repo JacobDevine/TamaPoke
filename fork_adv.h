@@ -431,6 +431,9 @@ bool advForfeit();
 // creature.
 AdvReward advReward(uint8_t keep);
 bool advFinish();
+// Did anybody else play in this run: a guest's mirror, or a host with a seat a
+// person owns? (What earns section 21's co-op mythicals.)
+bool advWithOthers(const AdvRun &r);
 // The stages beaten so far.
 uint8_t advStagesWon();
 

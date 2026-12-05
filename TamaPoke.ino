@@ -2444,6 +2444,7 @@ void setup() {
   bag.begin();
   pet.begin();
   forkData.begin();   // fork.h: does nothing unless the phone switched it on
+  forkMythicalBind(&pet);   // fork.h section 21: whose Pokedex the boss pool asks
   forkKeptBegin();    // fork_adv.h: the adventures' kept forms; likewise phone-only
   advBegin();         // fork_adv.h: a run in progress resumes; likewise phone-only
   // AFTER pet.begin(), because it compares against the pet checkpoint's loaded
@@ -16398,6 +16399,10 @@ static void cardEvoCond(const ForkEvo &e, char *out, size_t n) {
       snprintf(out, n, "%s%s%s %u/%u", T(S_STAT_ATK), op, T(S_STAT_DEF), pet.trAtk, pet.trDef);
       break;
     }
+    case EVC_STEPS:
+      snprintf(out, n, FT(FS_EVO_STEPS_FMT), (unsigned long)forkEvoWalked(pet),
+               (unsigned long)e.arg * 1000ul);
+      break;
     case EVC_NATURE:
       for (uint8_t k = 0; k < NATURE_COUNT; k++) {
         if (!((e.arg >> k) & 1)) continue;
