@@ -5486,7 +5486,7 @@ static void drawBeach(uint32_t now, bool night, int h, uint16_t top, uint16_t bo
     }
 
   // sand, then the tide: per column the water reaches ye(x), wet sand just beyond
-  gfx->fillRect(0, SEA_TOP + ROWS * RH, 466, 466 - (SEA_TOP + ROWS * RH), soil);
+  gfx->fillRect(0, SEA_TOP + ROWS * RH, 466, uiCanvasBot() - (SEA_TOP + ROWS * RH), soil);   // ANDROID FORK: to the canvas foot, as every other biome does (466 on the board)
   uint16_t wet = lerp565(soil, night ? C565(0x08, 0x0c, 0x18) : C565(0x70, 0x5a, 0x3c), 1, 4);
   for (int x = 0; x < 466; x += 4) {
     int ye = 252 + (int)(sinf(now / 1100.0f + x / 46.0f) * 6);
