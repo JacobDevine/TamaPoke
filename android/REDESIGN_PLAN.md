@@ -411,6 +411,59 @@ Steps, each landing on its own and measured on the S24:
   rows 10b finds, if the sketch's renderers allow clipping. Measure before
   and after each change. If 120 still cannot hold, offer AUTO and 60 only.
 
+  **First pass done 2026-12-06** (`primitive_test`). The S24 has no
+  software perf events for the shell; `simpleperf` from `/system/bin` with
+  `--app org.tamapoke.app -e cpu-clock:u --call-graph fp` works on the debug
+  build (which is `-O2`, so the profile is the real one). Home while
+  dragging, before: `gRoundRect` 25% of the app's CPU, `fillTriangle` 13%,
+  `memcmp` (10b's band finder) 7%, `gDisc` 7%, `fillRect` 6.5%. The boxes
+  were the home screen's buttons and bars, not the scene: at x3.09 an 88 px
+  button's corner is a 68x68 block, and every pixel of it went through
+  `rrCov()` and a `sqrt`, about 18k per layer, three layers, four buttons.
+  The triangles were the icebergs, every pixel of each facet's bounding box
+  tested against three edges. (fp unwinding skips a leaf's own caller, so
+  the report credits `drawScene` for what the buttons cost; a temporary log
+  of each call's size found them.)
+
+  The fix asks the per-pixel coverage only where a row can be partial. A
+  filled box's row (`gRoundRow()`) is solid closer to each arc's centre
+  column than `sqrt((rad-0.5)^2 - dy^2)` and empty past
+  `sqrt((rad+0.5)^2 - dy^2)`; a triangle's row is one division per edge,
+  since each edge's distance is linear along it. Everything between is one
+  fill, everything past is skipped, with a pixel (boxes) or 0.02 of distance
+  (triangles) of margin left on the per-pixel side. The picture is
+  unchanged: `primitive_test` compares 1500 random boxes and 1500 random
+  triangles per width, on random backgrounds, at five phone widths, against
+  the brute-force definition, pixel for pixel; five deliberate breaks each
+  failed it at every width. Rings (`drawRoundRect`) and discs were left as
+  they were: rings are rare, and `gDisc` already filled its rows' middles.
+
+  Host draw time at 1440 (`TAMA_SHOT_BENCH=20 tools/emu/tamapoke-emu
+  --grid 1440 ... --shot X`, a new emulator switch): 20-50% off every screen,
+  mountain home 8.4 -> 4.2 ms, adventure 8.0 -> 4.0, battle 6.1 -> 4.3,
+  menu 13.0 -> 10.0. Every shot that is the same between two runs came out
+  byte-identical; the board's 31 shots are unchanged (`main`, `dance`,
+  `steps` and `egg` differ between runs of one build, as before).
+
+  Measured on the S24 (home, snow biome at night, aurora and cloud):
+
+  | mode | state | fps | draw | convert | upload | present | frame pass |
+  |---|---|---|---|---|---|---|---|
+  | AUTO | dragging | 55.6-57.7 | 3.7-4.8 | 2.2-2.7 | 2.6-3.7 | 1.1-1.6 | 10.2-12.2 |
+  | 120 | idle and dragging | 92.5-94.8 | 3.6-3.7 | 2.0-2.1 | 2.5-2.6 | 1.0 | 9.3-9.4 |
+
+  The draw fell from 7 ms (60) and 4.5 (120) to under 4, but **120 still
+  does not hold**: the frame pass is 9.3 ms against 8.3, and now the draw is
+  the smaller half of it. Profiled again at 120: the GPU driver's texture
+  copy 15%, the RGB565 -> ARGB loop (inlined in `SDL_main`) 12%, the band
+  finder's `memcmp` 9.5%, then `fillRect` 9%, the boxes 12%, `gDisc` 7.6%,
+  glyphs 5%, triangles 2.6%. **Moving pixels now costs more than drawing
+  them**, which reverses 10a's verdict on 10c: a 16-bit upload removes the
+  2 ms conversion and halves the bytes the driver copies. Do 10c next,
+  measured the same way. Folding the band search into the conversion (one
+  pass over the frame, not a compare and then a convert) is a smaller
+  second win; whatever 10c leaves, take that after it.
+
 **Tests.** The band finder: identical frames give no band; a one-pixel
 change gives that one row; changes at the top and bottom give the span
 between them. The setting: `uiPhonePeriod()` returns 16 or 8 in each mode

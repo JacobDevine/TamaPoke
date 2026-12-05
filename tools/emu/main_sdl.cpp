@@ -1,6 +1,7 @@
 // TamaPoke desktop emulator: runs the real sketch, draws the real framebuffer,
 // and feeds mouse clicks in as touch events. Serial commands come from stdin.
 #include <map>
+#include <chrono>
 #include <SDL.h>   // sdl2-config puts the SDL2 dir on the include path
 #include "Arduino.h"
 #include "Arduino_GFX_Library.h"
@@ -783,6 +784,17 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   }
   render();
   writePPM(out);
+  // ANDROID FORK (REDESIGN_PLAN part 10f): TAMA_SHOT_BENCH=N redraws the shot N
+  // more times after writing it and prints the mean draw time, so a change to
+  // the canvas primitives can be timed on the host at the phone's resolution.
+  // The picture written is the first frame, before any of this.
+  if (const char *b = getenv("TAMA_SHOT_BENCH")) {
+    const int n = atoi(b) > 0 ? atoi(b) : 50;
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < n; i++) { galleryDirty = true; render(); }
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    fprintf(stderr, "bench %s: %.2f ms a frame over %d\n", screen, ms / n, n);
+  }
   return 0;
 }
 

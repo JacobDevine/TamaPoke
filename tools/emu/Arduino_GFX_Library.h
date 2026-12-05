@@ -226,6 +226,37 @@ public:
     if (dx == 0 || dy == 0) return true;
     return dx * dx + dy * dy <= r * r;
   }
+  // One row of a filled rounded box, the pixels it covers [Xl, Xr). The same
+  // coverage as rrCov() pixel by pixel, which is the definition, but asked only
+  // where it can be partial: on this row each corner's arc is solid closer than
+  // `hi` to its centre column and empty past `ho`, so everything else is one
+  // fill or nothing. A pixel of margin each way keeps float rounding on the
+  // per-pixel side (REDESIGN_PLAN part 10f; primitive_test holds it to the
+  // pixel-by-pixel answer).
+  void gRoundRow(int Y_, int Xl, int Xr, float L, float T, float R, float B, float rad, uint16_t c) {
+    const float cy = Y_ + 0.5f;
+    if (cy < T || cy >= B) return;
+    float dy = 0.0f;
+    if (cy < T + rad) dy = T + rad - cy; else if (cy > B - rad) dy = cy - (B - rad);
+    if (rad <= 0.0f || dy <= 0.0f) { gspan(Xl, Xr, Y_, c); return; }
+    const float ho2 = (rad + 0.5f) * (rad + 0.5f) - dy * dy;
+    const float hi2 = (rad - 0.5f) * (rad - 0.5f) - dy * dy;
+    const float ho = ho2 > 0.0f ? sqrtf(ho2) : 0.0f;
+    const float hi = hi2 > 0.0f && rad > 0.5f ? sqrtf(hi2) : 0.0f;
+    const float ax = L + rad, bx = R - rad;   // the two arcs' centre columns
+    // pixels to ask: past them coverage is 0; solid: [f0, f1)
+    const int a = std::max({ Xl, (int)floorf(ax - ho - 1.5f), 0 });
+    const int b = std::min({ Xr, (int)ceilf(bx + ho + 1.5f), pw });
+    const int f0 = std::max((int)ceilf(ax - hi - 0.5f) + 1, a);
+    const int f1 = std::min((int)floorf(bx + hi - 1.5f) + 1, b);
+    auto ask = [&](int x0, int x1) {
+      for (int X_ = x0; X_ < x1; X_++) gpx(X_, Y_, c, rrCov(X_, Y_, L, T, R, B, rad));
+    };
+    if (f0 >= f1) { ask(a, b); return; }
+    ask(a, f0);
+    gspan(f0, f1, Y_, c);
+    ask(f1, b);
+  }
   // The scaled rounded box, filled (inner == false) or as a one-canvas-pixel
   // ring. Straight edges land on whole grid pixels; only the corners blend.
   void gRoundRect(int x, int y, int w, int h, int r, uint16_t c, bool ring) {
@@ -249,6 +280,7 @@ public:
         else { gspan(Xl, (int)Li, Y_, c); gspan((int)Ri, Xr, Y_, c); }
         continue;
       }
+      if (!hollow) { gRoundRow(Y_, Xl, Xr, L, T, R, B, rad, c); continue; }
       const bool band = hollow && (Y_ < (int)Ti || Y_ >= (int)Bi);
       for (int X_ = Xl < 0 ? 0 : Xl; X_ < Xr && X_ < pw; X_++) {
         if (X_ >= Xl + cz && X_ < Xr - cz) {   // between the corners: straight
@@ -345,13 +377,53 @@ public:
         drawLine(ax, ay, bx, by, c);
         return;
       }
-      for (int Y_ = std::max(GY0, 0); Y_ < GY1 && Y_ < ph; Y_++)
-        for (int X_ = std::max(GX0, 0); X_ < GX1 && X_ < pw; X_++) {
-          const float px_ = X_ + 0.5f, py_ = Y_ + 0.5f;
-          float d = 1e9f;
-          for (int i = 0; i < 3; i++) d = std::min(d, nx[i] * px_ + ny[i] * py_ + nc[i]);
-          gpx(X_, Y_, c, clamp01(d + grow + 0.5f));
+      // Each row asks the per-pixel coverage only where it can be partial
+      // (REDESIGN_PLAN part 10f). Edge i's distance is linear along a row, so
+      // where it clears the solid threshold, or falls past the empty one, is
+      // one division; the margin in distance (EPS, far above float rounding at
+      // this size) leaves anything close to either on the per-pixel side.
+      // primitive_test holds it to the pixel-by-pixel answer.
+      const double EPS = 0.02, tFull = 0.5 - grow, tNone = -(grow + 0.5);
+      const int RX0 = std::max(GX0, 0), RX1 = std::min(GX1, pw);
+      for (int Y_ = std::max(GY0, 0); Y_ < GY1 && Y_ < ph; Y_++) {
+        const float py_ = Y_ + 0.5f;
+        // solid [s0, s1] and any-coverage [z0, z1], in pixel columns
+        double s0 = RX0, s1 = RX1 - 1, z0 = RX0, z1 = RX1 - 1;
+        bool solid = true;   // false: no column of this row is surely solid
+        bool empty = false;  // true: every column of it is surely empty
+        for (int i = 0; i < 3; i++) {
+          const double k = (double)nx[i] * 0.5 + (double)ny[i] * py_ + nc[i];   // distance at column 0
+          const double n = nx[i];
+          if (n == 0.0) {
+            if (k < tFull + EPS) solid = false;
+            if (k <= tNone - EPS) empty = true;
+            continue;
+          }
+          const double xs = (tFull + EPS - k) / n, xz = (tNone - EPS - k) / n;
+          if (n > 0) { s0 = std::max(s0, std::ceil(xs)); z0 = std::max(z0, std::floor(xz)); }
+          else       { s1 = std::min(s1, std::floor(xs)); z1 = std::min(z1, std::ceil(xz)); }
         }
+        // A nearly level edge divides to any size: clamp before the casts, to a
+        // column past each side so that a run ending off the row stays empty.
+        auto cl = [&](double v) { return std::min(std::max(v, RX0 - 1.0), (double)RX1); };
+        s0 = cl(s0); s1 = cl(s1); z0 = cl(z0); z1 = cl(z1);
+        const int a = std::max(RX0, (int)z0), b = std::min(RX1, (int)z1 + 1);
+        auto ask = [&](int x0, int x1) {
+          for (int X_ = x0; X_ < x1; X_++) {
+            const float px_ = X_ + 0.5f;
+            float d = 1e9f;
+            for (int i = 0; i < 3; i++) d = std::min(d, nx[i] * px_ + ny[i] * py_ + nc[i]);
+            gpx(X_, Y_, c, clamp01(d + grow + 0.5f));
+          }
+        };
+        if (empty || a >= b) continue;
+        const int f0 = std::max(a, (int)s0), f1 = std::min(b, (int)s1 + 1);
+        if (!solid) { ask(a, b); continue; }
+        if (f0 >= f1) { ask(a, b); continue; }
+        ask(a, f0);
+        gspan(f0, f1, Y_, c);
+        ask(f1, b);
+      }
       return;
     }
     auto sign = [](int ax, int ay, int bx, int by, int cx_, int cy_) {
