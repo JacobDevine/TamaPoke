@@ -120,10 +120,24 @@ sprites stay crisp. Care bars carry no numbers.
   `fivetab_test` measures every label against its tile (80 px) in every
   language, both sleep states.
 
+## Done (part 6: battle plates and the prompt)
+
+- **Plates** (`btlPhonePlate()`): a white chunky card each, the name with
+  "Lv.N" beside it in a softer ink, the foe's typing as pills, an HP bar with
+  no ink outline (the hit's ghost still drawn into it), and under yours "HP"
+  and the numbers. A status is a red pill (in place of "HP" on yours, a row
+  of its own on the foe's). The board's plates (`btlSide()`) are untouched.
+- **Prompt** (`btlPhonePrompt()`): "What will X do?" on a dark strip between
+  the scene and the grid while the grid waits for you; it gives way to the
+  narration and to a LAN wait. `btlLayout().sceneBot` moves up 46 px to make
+  the band, with the switch on only. `FS_BTL_PROMPT` in seven languages.
+- **Care bars**: no ink outline and no dark line where the fill stops (the
+  owner's call). Only the home bars: `uiChunkyBar()` elsewhere is unchanged.
+- `fivetab_test` checks the strip is drawn, fits an 11-letter name in every
+  language, and that switch off there is none and the scene is as before.
+
 ## Next steps, roughly in order
 
-6. **Battle HP plates** in the chunky style, and the prompt strip ("What will
-   X do?") above the grid.
 7. **Team screen as a list** (mockup "Team"): nickname, species, type pills,
    level, LEAD and shiny marks, an empty-slot explanation.
 8. **Pokedex cards** tinted by type with the dex number; **Trainer card** as an

@@ -76,6 +76,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "MEDALLAS", "SALVAJE",
     // the home buttons (REDESIGN_PLAN.md step 5)
     "COMER", "DORMIR", "ARRIBA", "BANO", "PESAS",
+    // the battle prompt (REDESIGN_PLAN.md step 6), the creature's name
+    "Que hara %s?",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -149,6 +151,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "MEDALS", "WILD",
     // the home buttons (REDESIGN_PLAN.md step 5)
     "FEED", "SLEEP", "WAKE", "BATH", "TRAIN",
+    // the battle prompt (REDESIGN_PLAN.md step 6), the creature's name
+    "What will %s do?",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -222,6 +226,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "MEDAILLES", "NATURE",
     // the home buttons (REDESIGN_PLAN.md step 5)
     "REPAS", "DODO", "REVEIL", "BAIN", "SPORT",
+    // the battle prompt (REDESIGN_PLAN.md step 6), the creature's name
+    "Que fera %s ?",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -295,6 +301,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "MEDAILLEN", "WILDNIS",
     // the home buttons (REDESIGN_PLAN.md step 5)
     "ESSEN", "RUHE", "WACH", "BAD", "SPORT",
+    // the battle prompt (REDESIGN_PLAN.md step 6), the creature's name
+    "Was macht %s?",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -368,6 +376,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "MEDAGLIE", "NATURA",
     // the home buttons (REDESIGN_PLAN.md step 5)
     "CIBO", "NANNA", "DESTA", "BAGNO", "SPORT",
+    // the battle prompt (REDESIGN_PLAN.md step 6), the creature's name
+    "Cosa fara %s?",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -441,6 +451,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "MEDALHAS", "SELVAGEM",
     // the home buttons (REDESIGN_PLAN.md step 5)
     "COMER", "DORMIR", "DE PE", "BANHO", "TREINO",
+    // the battle prompt (REDESIGN_PLAN.md step 6), the creature's name
+    "O que %s vai fazer?",
   },
   { // NL
     "MEER BAND NODIG",
@@ -514,6 +526,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "MEDAILLES", "WILDERNIS",
     // the home buttons (REDESIGN_PLAN.md step 5)
     "ETEN", "SLAAP", "WEK", "BAD", "SPORT",
+    // the battle prompt (REDESIGN_PLAN.md step 6), the creature's name
+    "Wat doet %s?",
   },
 };
 

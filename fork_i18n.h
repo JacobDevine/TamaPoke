@@ -263,6 +263,9 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // size 2: at most 6 or 7 characters, fivetab_test measures them. The light
   // button says what a tap will do: SLEEP while awake, WAKE asleep.
   FS_BTN_FEED, FS_BTN_SLEEP, FS_BTN_WAKE, FS_BTN_BATH, FS_BTN_TRAIN,
+  // Above the phone's battle grid (REDESIGN_PLAN.md step 6): "%s" is the
+  // creature out, up to 11 characters; the whole line fits 426 px at size 2.
+  FS_BTL_PROMPT,
   FS_COUNT
 };
 

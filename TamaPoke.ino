@@ -1647,6 +1647,11 @@ uint8_t btlMsgCount = 0;   // queued lines; a tap shows the next
 // the bottom edge, within thumb reach, and the scene takes the height above it.
 // Drawing, hit-testing and the tests all read this one struct, so the two
 // shapes cannot disagree about where a cell is (CLAUDE.md trap 1).
+// ANDROID FORK (redesign step 6): the battle prompt strip and the plates.
+#define BTL_PROMPT_H 44
+#define BTL_PROMPT_GAP 14
+#define BTL_PLATE_W 290
+#define BTL_PILL_H 22
 struct BtlLayout {
   int cellW, cellH, gap, gridX, gridY;   // the 2x2 grid
   int backX, backY, backW, backH;        // the BACK bar under it
@@ -1670,6 +1675,9 @@ static BtlLayout btlLayout() {
   L.gridX = margin;
   L.gridY = L.backY - margin - (2 * L.cellH + L.gap);
   L.sceneBot = L.gridY - 24;
+  // ANDROID FORK (redesign step 6): the "What will X do?" strip between the
+  // scene and the grid (btlPhonePrompt()).
+  if (forkFeatures()) L.sceneBot = L.gridY - BTL_PROMPT_GAP - BTL_PROMPT_H - 12;
   return L;
 }
 #define BTL_CELL_W (btlLayout().cellW)
@@ -13988,6 +13996,78 @@ int uiBtlQuake() { return btlQuake(millis()); }
 bool uiBtlMonDrawn(uint8_t who) { return btlMonDrawn[who & 1]; }
 int uiBtlEvActor() { return btlPlayOn() && btlMsgCount && btlLineEv[0].kind == BEV_ACT ? btlLineEv[0].actor : -1; }
 
+// A battle plate in the redesign's look (REDESIGN_PLAN.md step 6): a white
+// chunky card, the name with its level beside it in a softer ink, the foe's
+// typing as pills, then an HP bar with no outline (the ghost of a hit drawn
+// into it, as before), and under yours the numbers. A status is a red pill.
+// Returns the card's height; draw = false only measures.
+static int uiTextW(int ts, const char *t);
+static void btlTextAt(int x, int y, int ts, const char *t);
+static void btlTypePill(int &cx, int y, uint8_t t) {
+  const char *tn = typeName(t);
+  const int pw = uiTextW(2, tn) + 16;
+  gfx->fillRoundRect(cx, y, pw, BTL_PILL_H, BTL_PILL_H / 2, typeColor(t));
+  gfx->setTextColor(typeColorIsLight(t) ? UI_INK : UI_WHITE);
+  btlTextAt(cx + 8, y + 3, 2, tn);
+  cx += pw + 6;
+}
+static int btlPhonePlate(int x, int y, const Combatant &c, uint8_t who, bool draw) {
+  static const StrId AIL_STR[] = { S_AIL_PARA, S_AIL_PARA, S_AIL_BURN, S_AIL_POISON,
+                                   S_AIL_SLEEP, S_AIL_FREEZE, S_AIL_CONFUSE };
+  const bool ail = c.ailment != AIL_NONE && c.ailment < sizeof(AIL_STR) / sizeof(AIL_STR[0]);
+  const int pad = 14, w = BTL_PLATE_W;
+  int row = 12 + 20;                         // under the name
+  if (who) row += 6 + BTL_PILL_H;            // the foe's typing
+  const int barY = row + 8;
+  int h = barY + 14 + pad;
+  if (who == 0) h = barY + 14 + 8 + BTL_PILL_H + 10;   // HP and the numbers
+  else if (ail) h += BTL_PILL_H + 8;
+  if (!draw) return h;
+  uiChunkyBox(x, y, w, h, 18, UI_WHITE, false);
+  char lv[12];
+  snprintf(lv, sizeof(lv), "Lv.%u", c.level);
+  gfx->setTextColor(UI_INK);
+  btlTextAt(x + pad, y + 12, 2, c.name);
+  gfx->setTextColor(UI_INK_SOFT);
+  btlTextAt(x + pad + uiTextW(2, c.name) + 10, y + 12, 2, lv);
+  if (who) {
+    const DexEntry &d = DEX_TBL[c.dex];
+    const uint8_t t1 = c.typed ? c.type1 : d.type1, t2 = c.typed ? c.type2 : d.type2;
+    int cx = x + pad;
+    btlTypePill(cx, y + 38, t1);
+    if (t2 != T_NONE && t2 != t1) btlTypePill(cx, y + 38, t2);
+  }
+  // the bar: a soft track, the fill inset in it, no ink edge
+  const int bx = x + pad, bw = w - 2 * pad, by = y + barY;
+  const uint16_t shown = btlHpShown[who];
+  const int fw = c.maxHp ? (bw - 4) * shown / c.maxHp : 0;
+  const uint16_t col = (shown * 2 > c.maxHp) ? UI_BAR_OK
+                       : (shown * 4 > c.maxHp) ? UI_BAR_WARN : UI_BAR_BAD;
+  gfx->fillRoundRect(bx, by, bw, 14, 7, UI_TRACK);
+  if (fw > 0) gfx->fillRoundRect(bx + 2, by + 2, fw < 10 ? 10 : fw, 10, 5, col);
+  btlGhostBar(bx, by, bw, c, who);
+  const int ry = by + 14 + 8;                // the row under the bar
+  int ax = x + pad;
+  if (who == 0) {
+    char hp[16];
+    snprintf(hp, sizeof(hp), "%u/%u", shown, c.maxHp);
+    gfx->setTextColor(UI_INK);
+    btlTextAt(x + w - pad - uiTextW(2, hp), ry + 3, 2, hp);
+    if (!ail) {
+      gfx->setTextColor(UI_INK_SOFT);
+      btlTextAt(ax, ry + 3, 2, "HP");
+    }
+  }
+  if (ail) {
+    const char *an = T(AIL_STR[c.ailment]);
+    const int pw = uiTextW(2, an) + 16;
+    gfx->fillRoundRect(ax, ry, pw, BTL_PILL_H, BTL_PILL_H / 2, UI_BAR_BAD);
+    gfx->setTextColor(UI_WHITE);
+    btlTextAt(ax + 8, ry + 3, 2, an);
+  }
+  return h;
+}
+
 // The scene above the grid: both creatures, what hits them, both plates.
 static void btlPhoneScene(const BtlLayout &BL) {
   const uint32_t now = millis();
@@ -14003,11 +14083,41 @@ static void btlPhoneScene(const BtlLayout &BL) {
     sf.hp = btlShowHp[1]; sf.ailment = btlShowAil[1];
     sy.hp = btlShowHp[0]; sy.ailment = btlShowAil[0];
   }
+  if (forkFeatures()) {   // the 2026-12 redesign's plates
+    const int fy = gInsetTop + 18;
+    const int fh = btlPhonePlate(20, fy, sf, 1, true);
+    btlFoePips(28, fy + fh + UI_CHUNK_SHADOW + 14);
+    btlPhonePlate(466 - 20 - BTL_PLATE_W, BL.sceneBot - 12 - btlPhonePlate(0, 0, sy, 0, false), sy, 0, true);
+    return;
+  }
   const int foeTy = gInsetTop + 26;
   btlSide(28, foeTy, 0, 0, sf, 1);
   btlFoePips(28, foeTy - 8 + (sf.ailment != AIL_NONE ? 74 : 50) + 16);
   btlSide(466 - 20 - 270 + 8, BL.sceneBot - 74 - 12 + 8, 0, 0, sy, 0);
 }
+
+// "What will X do?" over the grid while it waits for you (REDESIGN_PLAN.md
+// step 6): the band btlLayout() leaves between the scene and the grid.
+static bool gBtlPromptDrawn = false;
+static void btlPhonePrompt(const BtlLayout &BL) {
+  const int x = BL.gridX, w = 466 - 2 * BL.gridX;
+  const int h = BTL_PROMPT_H, y = BL.gridY - BTL_PROMPT_GAP - h;
+  gfx->fillRoundRect(x, y, w, h, 14, UI_INK);
+  char l[48];
+  snprintf(l, sizeof(l), FT(FS_BTL_PROMPT), btlYou.name);
+  gfx->setTextColor(UI_WHITE);
+  btlTextAt(x + 18, y + (h - 16) / 2, 2, l);
+  gBtlPromptDrawn = true;
+}
+// What fivetab_test reads: the room left in the strip for a name, whether it
+// was drawn this frame, and where the scene stops.
+int uiBtlPromptSpare(const char *name) {
+  char l[48];
+  snprintf(l, sizeof(l), FT(FS_BTL_PROMPT), name);
+  return 466 - 2 * btlLayout().gridX - 36 - uiTextW(2, l);
+}
+bool uiBtlPromptDrawn() { return gBtlPromptDrawn; }
+int uiBtlSceneBot() { return btlLayout().sceneBot; }
 // --- end ANDROID FORK --------------------------------------------------------
 
 // Bars drain rather than snap: a hit that removes half your health should be
@@ -14264,6 +14374,9 @@ void renderBattle() {
   bool lanWait = btlLink && !btlOver &&
                  (btlLinkHost ? (btlMyAct && !lan.hasPeerAct())
                               : (lan.state == LINK_WAITING));
+  // ANDROID FORK (redesign step 6): the prompt, while the grid waits for you
+  gBtlPromptDrawn = false;
+  if (forkFeatures() && uiBattleTall() && !btlMsgCount && !btlOver && !lanWait) btlPhonePrompt(BL);
   if (lanWait && !btlMsgCount) {
     uiBoxDraw(BTL_GRID_X, BTL_GRID_Y, BTL_GRID_W, BTL_GRID_H, 12, UI_WHITE);
     gfx->setTextColor(UI_INK_SOFT);
@@ -22311,7 +22424,12 @@ void drawBarsTall(int top) {
       const int pad = ((int)strlen(lb) * 12 - UiCanvas::measureUi(UIF_SMALL, (const uint8_t *)lb, strlen(lb))) / 2;
       gfx->setCursor(x + 20 - pad, y);
       gfx->print(lb);
-      uiChunkyBar(x, y + PT_BAR_ROW - PT_BAR_H - 4, w, PT_BAR_H + 4, shown[i], CARE_COL[i]);
+      // no ink outline and no dark line where the fill stops (owner's call)
+      const int bh = PT_BAR_H + 4, by = y + PT_BAR_ROW - bh;
+      gfx->fillRoundRect(x, by, w, bh, bh / 2, UI_TRACK);
+      const float pc = shown[i] < 0 ? 0 : shown[i] > 100 ? 100 : shown[i];
+      const int fw = (int)(w * pc / 100.0f + 0.5f);
+      if (fw > 0) gfx->fillRoundRect(x, by, fw < bh ? bh : fw, bh, bh / 2, CARE_COL[i]);
       continue;
     }
     gfx->setTextColor(val[i] < CARE_LOW ? UI_BAR_BAD : inkColor());

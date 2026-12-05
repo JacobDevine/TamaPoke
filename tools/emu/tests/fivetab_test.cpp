@@ -54,6 +54,11 @@ void onSwipe(int dir);
 const char *uiButtonLabel(int i);
 int uiButtonLabelW(int i);
 void uiButtonAt(int i, int *cx, int *cy, int *half);
+void startTrainerBattle(uint8_t idx, bool hard);
+int uiBtlPromptSpare(const char *name);
+bool uiBtlPromptDrawn();
+int uiBtlSceneBot();
+extern bool battleOpen;
 
 
 static const int H = 1010;
@@ -289,6 +294,32 @@ int main() {
     CHECK(inked, "each tile has its label drawn under the icon");
   }
 
+  // ===================== the battle plates and prompt (step 6) =====================
+  int onBot = 0;
+  {
+    gymRegion = 0;
+    startTrainerBattle(0, false);
+    step(200);
+    onBot = uiBtlSceneBot();
+    CHECK(battleOpen && uiBtlPromptDrawn(), "a fight waiting on you shows the prompt strip");
+    // the strip lies between the scene and the grid, and is dark ink
+    int inked = 0;
+    for (int y = onBot; y < onBot + 70; y++) inked += px(440, y) == 0x2946;   // UI_INK, right of the text
+    CHECK(inked >= 30, "it is drawn under the scene, in ink (%d rows from %d)", inked, onBot);
+    // an 11-letter name fits in every language
+    int worst = 9999;
+    for (uint8_t lg = 0; lg < LANG_COUNT; lg++) {
+      setLang((Lang)lg);
+      const int sp = uiBtlPromptSpare("WWWWWWWWWWW");
+      if (sp < worst) worst = sp;
+      if (sp < 0) printf("  lang %u: %d px over\n", lg, -sp);
+    }
+    setLang(LANG_EN);
+    CHECK(worst >= 0, "the prompt fits an 11-letter name in all seven languages (%d px spare)", worst);
+    battleOpen = false;
+    step(4);
+  }
+
   // ===================== switch off: upstream's bar =====================
   {
     forkSetFeatures(false);
@@ -305,6 +336,12 @@ int main() {
     uiExploreTabRect(0, &ex, &ey, &ew, &eh);
     CHECK(ey < uiSubTabsBot(), "switch off, explore's row is back at the top (%d)", ey);
     CHECK(uiButtonLabel(0) == nullptr, "switch off, the home buttons carry no labels");
+    startTrainerBattle(0, false);
+    step(200);
+    CHECK(battleOpen && !uiBtlPromptDrawn(), "switch off, a fight shows no prompt strip");
+    CHECK(uiBtlSceneBot() > onBot + 40, "switch off, the scene runs on to the grid as before (%d, on %d)",
+          uiBtlSceneBot(), onBot);
+    battleOpen = false;
     forkSetFeatures(true);
     go("pet");
   }
