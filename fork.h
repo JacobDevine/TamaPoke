@@ -129,7 +129,11 @@ void forkSetFeatures(bool on);
 // The phone's frame-rate setting (android/REDESIGN_PLAN.md part 10d). The
 // PLAYER's. A value this build does not know reads as AUTO.
 #define FORK_OFF_FPS        142    // u8:  FORK_FPS_*
-#define FORK_BODY_LEN     143
+// Section 22, the one-time tips already given: FORK_TIP_* bits. A save that
+// predates it reads 0, which is "nothing shown yet" -- the safe direction: an
+// existing player sees each tip once, never a missing one.
+#define FORK_OFF_TIPS       143    // u8:  FORK_TIP_*
+#define FORK_BODY_LEN     144
 
 // FORK_OFF_FLAGS bits. A save that predates a bit reads it as 0, so a bit
 // that turns something OFF is how a setting defaults to on.
@@ -197,6 +201,7 @@ struct ForkState {
   uint32_t meltanKey = 0;
   uint32_t meltanSteps = 0;
   uint8_t fps = 0;   // FORK_FPS_*, as chosen (forkFrameRate() is what applies)
+  uint8_t tips = 0;  // FORK_TIP_*, the one-time tips already given (section 22)
 };
 
 // Is accessory a owned in s: bit (a - 1) of accOwned for the first sixteen,
@@ -1431,7 +1436,7 @@ uint8_t forkScrubPartial(uint8_t hygiene0, uint16_t wiped, uint16_t total);
 // menu's shade has the room for its button), opened from the menu, and once by
 // itself when a new save picks its starter. An existing save is never shown it
 // unasked: the trigger is the starter, which it has already chosen.
-#define FORK_HELP_PAGES 8   // the gestures, then the seven tiles in axis order
+#define FORK_HELP_PAGES 9   // the gestures, the seven tiles in axis order, then items (section 22)
 // Should the help open by itself now (a starter just chosen)? True once per
 // save; marks it seen.
 bool forkHelpFirstRun();
@@ -1582,3 +1587,51 @@ void forkMythicalBind(const Pet *p);
 bool forkMythicalBossOk(int16_t dex);
 // The table, for the tests: entry i; false past the end.
 bool forkMythEarnAt(uint8_t i, int16_t *dex, uint8_t *kind, uint16_t *arg);
+
+// --- 22. the shop, and tips that say where items come from ------------------
+//
+// A friend playtesting did not know how to get more balls once the starting
+// five were gone. Every source existed (wild wins drop them, walking and
+// expeditions find them) but nothing on screen said so, and the only shop sold
+// medicine from the second row of the bag. So:
+//
+// THE SHOP sells the three ordinary balls and the medicine for coins, so there
+// is always a sure way to a ball however the drops go. It is the bag screen in
+// another mode (its rows, its purse, its toast), reached from its own tile in
+// the menu and from the bag's SHOP row. A MASTER BALL is never sold. Balls are
+// upstream's ItemKeys going into upstream's bag; only the coins are the fork's.
+//
+// THE TIPS are one-time, each a FORK_TIP_* bit in the record, said where the
+// player is when it matters: the battle's prompt strip in a wild fight until
+// the first ball is thrown, a banner when the last ball goes, and a banner the
+// first time coins are won. The wild prompt also says where to get balls
+// EVERY time the bag has none -- that one is a state, not a tip.
+//
+// All of it is the fork's: off on the board, so its bag, battle and menu are
+// exactly upstream's.
+#define FORK_SHOP_ROWS        4    // POKE, GREAT, ULTRA BALL, then the medicine
+#define FORK_PRICE_POKEBALL  10    // Gen 1's 200 / 600 / 1200, over 20 -- the
+#define FORK_PRICE_GREATBALL 30    // same scale that already put the medicine
+#define FORK_PRICE_ULTRABALL 60    // (a FULL HEAL's 600) at FORK_MED_PRICE 30
+#define FORK_TIP_THROW   0x01      // a ball has been thrown (the wild prompt stops saying how)
+#define FORK_TIP_NOBALLS 0x02      // the out-of-balls banner has been shown
+#define FORK_TIP_COINS   0x04      // the first-coins banner has been shown
+// Row r: its ItemKey, or 0 (ITEM_NONE) for the medicine; its price; how many
+// the player holds.
+uint8_t forkShopItem(uint8_t row);
+uint16_t forkShopPrice(uint8_t row);
+uint8_t forkShopOwned(uint8_t row);
+// Buys one of row r. FORK_BUY_OK and the coins are spent, or why not and
+// nothing changes. Writes the record.
+enum : uint8_t { FORK_BUY_OK = 0, FORK_BUY_COINS, FORK_BUY_FULL, FORK_BUY_OFF };
+uint8_t forkShopBuy(uint8_t row);
+bool forkTipSeen(uint8_t bit);
+void forkTipMark(uint8_t bit);
+// Any ball at all in the bag.
+bool forkHasBall();
+// After a ball is thrown: the throw tip is done, and if that was the last
+// ball the out-of-balls banner is queued, once. Nothing with the switch off.
+void forkOnBallThrown();
+// After a win paid coins: the first time, a banner says what they buy.
+void forkOnCoinsWon(uint32_t n);
+

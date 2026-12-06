@@ -166,6 +166,7 @@ uint16_t Fork::encode(const ForkState &s, uint8_t *buf, size_t cap,
   ckptWr32(b + FORK_OFF_MELTAN_KEY, s.meltanKey);
   ckptWr32(b + FORK_OFF_MELTAN_STEPS, s.meltanSteps);
   b[FORK_OFF_FPS] = s.fps;
+  b[FORK_OFF_TIPS] = s.tips;
   return ckptSeal(buf, bodyEnd, FORK_MAGIC, FORK_VERSION, generation);
 }
 
@@ -289,6 +290,7 @@ bool Fork::decode(const uint8_t *buf, uint16_t n, ForkState &out) {
   }
   // A later build's frame rate this one does not know is AUTO here.
   if (stored >= FORK_OFF_FPS + 1) s.fps = body[FORK_OFF_FPS] < FORK_FPS_COUNT ? body[FORK_OFF_FPS] : FORK_FPS_AUTO;
+  if (stored >= FORK_OFF_TIPS + 1) s.tips = body[FORK_OFF_TIPS];
   out = s;
   return true;
 }
@@ -2605,12 +2607,15 @@ const char *forkHelpTitle(uint8_t page) {
     case 5: return T(S_EXPLORE);
     case 6: return T(S_GYMS);
     case 7: return T(S_TAB_DEX);
+    case 8: return FT(FS_HELP_ITEMS);   // section 22: where items come from
     default: return "";
   }
 }
 
 const char *forkHelpLine(uint8_t page, uint8_t line) {
   if (page >= FORK_HELP_PAGES || line >= FORK_HELP_LINES) return "";
+  // The items page came later, so its lines sit at the end of the table.
+  if (page == 8) return FT((FStrId)(FS_HELP_8_0 + line));
   return FT((FStrId)(FS_HELP_0_0 + page * FORK_HELP_LINES + line));
 }
 
@@ -2850,4 +2855,66 @@ void forkMythicalBind(const Pet *p) { gMythOwner = p; }
 bool forkMythicalBossOk(int16_t dex) {
   if (!forkFeatures() || !forkIsMythical(dex)) return true;
   return gMythOwner && gMythOwner->inDex(DEXV_COMPLETE, false, dex);
+}
+
+// --- 22. the shop, and tips that say where items come from ------------------
+
+static const uint8_t SHOP_ITEM[FORK_SHOP_ROWS] = { IT_POKEBALL, IT_GREATBALL, IT_ULTRABALL, ITEM_NONE };
+static const uint16_t SHOP_PRICE[FORK_SHOP_ROWS] = {
+  FORK_PRICE_POKEBALL, FORK_PRICE_GREATBALL, FORK_PRICE_ULTRABALL, FORK_MED_PRICE };
+
+uint8_t forkShopItem(uint8_t row) { return row < FORK_SHOP_ROWS ? SHOP_ITEM[row] : ITEM_NONE; }
+uint16_t forkShopPrice(uint8_t row) { return row < FORK_SHOP_ROWS ? SHOP_PRICE[row] : 0; }
+
+uint8_t forkShopOwned(uint8_t row) {
+  if (row >= FORK_SHOP_ROWS) return 0;
+  const ItemKey k = (ItemKey)SHOP_ITEM[row];
+  return k == ITEM_NONE ? forkData.st.medicine : bag.count(k);
+}
+
+uint8_t forkShopBuy(uint8_t row) {
+  if (!forkFeatures() || row >= FORK_SHOP_ROWS) return FORK_BUY_OFF;
+  const ItemKey k = (ItemKey)SHOP_ITEM[row];
+  if (k == ITEM_NONE) {   // the medicine: the one path that has always sold it
+    if (forkData.st.medicine >= 99) return FORK_BUY_FULL;
+    return forkBuyMedicine() ? FORK_BUY_OK : FORK_BUY_COINS;
+  }
+  ForkState &s = forkData.st;
+  // Room first, then coins, so a full stack never costs anything.
+  if (bag.count(k) >= BAG_STACK_MAX) return FORK_BUY_FULL;
+  if (s.coins < SHOP_PRICE[row]) return FORK_BUY_COINS;
+  if (!bag.add(k)) return FORK_BUY_FULL;
+  s.coins -= SHOP_PRICE[row];
+  forkData.markDirty();
+  forkFlush();
+  return FORK_BUY_OK;
+}
+
+bool forkTipSeen(uint8_t bit) { return (forkData.st.tips & bit) != 0; }
+
+void forkTipMark(uint8_t bit) {
+  if (!forkFeatures() || forkTipSeen(bit)) return;
+  forkData.st.tips |= bit;
+  forkData.markDirty();
+  forkFlush();
+}
+
+bool forkHasBall() {
+  for (ItemKey k = IT_POKEBALL; k < ITEM_COUNT; k++)
+    if (itemIsBall(k) && bag.count(k)) return true;
+  return false;
+}
+
+void forkOnBallThrown() {
+  if (!forkFeatures()) return;
+  forkTipMark(FORK_TIP_THROW);
+  if (forkHasBall() || forkTipSeen(FORK_TIP_NOBALLS)) return;
+  forkTipMark(FORK_TIP_NOBALLS);
+  bannerPush(FT(FS_TIP_NOBALLS_1), FT(FS_TIP_NOBALLS_2));
+}
+
+void forkOnCoinsWon(uint32_t n) {
+  if (!forkFeatures() || !n || forkTipSeen(FORK_TIP_COINS)) return;
+  forkTipMark(FORK_TIP_COINS);
+  bannerPush(FT(FS_TIP_COINS_1), FT(FS_TIP_COINS_2));
 }

@@ -42,7 +42,7 @@ const char *statusMsg();
 uint8_t forkBagRows();
 extern Pet pet;
 extern bool bagOpen, battleOpen, btlOver, btlWon, btlWild;
-extern uint8_t bagPage, btlMenu, btlMsgCount;
+extern uint8_t bagPage, btlMenu, btlMsgCount, bagShop;
 extern uint16_t squadMask;
 extern Combatant btlSquad[], btlFoe, btlYou;
 extern uint32_t btlCoinGain;
@@ -85,6 +85,7 @@ static void refill() { pet.fullness = 40; pet.joy = pet.energy = pet.hygiene = 9
 
 static void tapBagRow(uint8_t row) {
   bagOpen = true;
+  bagShop = 0;
   bagPage = 0;
   render();
   onTap(233, uiBagRowCenterY(row));
@@ -253,14 +254,23 @@ int main() {
   tapBagRow(0);
   ck(forkSick(pet), "with no medicine, nothing is cured");
 
-  // the shop
+  // the shop: the bag's second row opens it, and its last row is the medicine
+  // (fork.h section 22; shop_test covers the rest of it)
   forkData.st.coins = FORK_MED_PRICE - 1;
   tapBagRow(1);
+  ck(bagOpen && bagShop == 1, "the bag's second row opens the shop");
+  const uint8_t medRow = FORK_SHOP_ROWS - 1;
+  ck(forkShopItem(medRow) == ITEM_NONE && forkShopPrice(medRow) == FORK_MED_PRICE,
+     "the shop's last row is the medicine, at its old price");
+  render();
+  onTap(233, uiBagRowCenterY(medRow));
   ck(forkData.st.medicine == 0 && forkData.st.coins == FORK_MED_PRICE - 1,
      "the shop refuses a player short of coins");
   forkData.st.coins = FORK_MED_PRICE + 5;
-  tapBagRow(1);
+  render();
+  onTap(233, uiBagRowCenterY(medRow));
   ck(forkData.st.medicine == 1 && forkData.st.coins == 5, "and sells one for 30");
+  bagShop = 0;
   {
     Fork reload; reload.begin();
     ck(reload.st.medicine == 1 && reload.st.coins == 5 && reload.st.sickKey == forkData.st.sickKey,

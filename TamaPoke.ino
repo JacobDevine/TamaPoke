@@ -327,6 +327,7 @@ bool helpOpen = false;
 uint8_t helpPage = 0;
 // The menu's HELP tile: an index after CLOSE, so upstream's rows keep theirs.
 #define MENU_HELP MENU_ROWS
+#define MENU_SHOP (MENU_ROWS + 1)   // ANDROID FORK: the shop's tile (fork.h section 22)
 #define MENU_W 280
 // menuLayout() (an ANDROID FORK addition) reads MENU_X above where CX is
 // defined; an identical redefinition there is allowed.
@@ -1258,7 +1259,7 @@ static MenuLayout menuLayout() {
       L.cardH = compact ? 88 : 104;
       L.tileH = compact ? 100 : 116;
       L.gridTop = L.row0 + L.cardH + UI_CHUNK_SHADOW + L.gap;
-      const int gridN = MENU_RETIRE;   // BAG..SETTINGS (MENU_STATS is the card), plus HELP
+      const int gridN = MENU_RETIRE + 1;   // BAG..SETTINGS (MENU_STATS is the card), plus HELP and SHOP
       L.retTextY = L.gridTop + (gridN + 1) / 2 * (L.tileH + UI_CHUNK_SHADOW + L.gap) + 10;
       L.retTextH = compact ? 52 : 76;   // two lines, or three
       L.retY = L.retTextY + L.retTextH;
@@ -1285,13 +1286,14 @@ static MenuLayout menuLayout() {
 }
 // How many rows the menu answers taps on: upstream's, and on the phone with
 // the switch on the shade's HELP tile (ANDROID FORK, fork.h section 18).
-int uiMenuRowCount() { return MENU_ROWS + (forkFeatures() && menuLayout().shade ? 1 : 0); }
+// ...and its SHOP tile (fork.h section 22).
+int uiMenuRowCount() { return MENU_ROWS + (forkFeatures() && menuLayout().shade ? 2 : 0); }
 // A row by name, for the tests: upstream inserts rows (JUKEBOX moved RETIRE
 // and CLOSE down one), so a test that types an index aims at the wrong one.
 int uiMenuRowNamed(const char *n) {
-  static const char *const NAMES[] = { "stats", "bag", "dex", "jukebox", "settings", "retire", "close", "help" };
+  static const char *const NAMES[] = { "stats", "bag", "dex", "jukebox", "settings", "retire", "close", "help", "shop" };
   static_assert(MENU_STATS == 0 && MENU_BAG == 1 && MENU_DEX == 2 && MENU_JUKE == 3 && MENU_SETTINGS == 4 &&
-                MENU_RETIRE == 5 && MENU_CLOSE == 6 && MENU_HELP == 7, "NAMES follows the menu's order");
+                MENU_RETIRE == 5 && MENU_CLOSE == 6 && MENU_HELP == 7 && MENU_SHOP == 8, "NAMES follows the menu's order");
   for (int i = 0; i < (int)(sizeof(NAMES) / sizeof(NAMES[0])); i++)
     if (!strcmp(NAMES[i], n)) return i;
   return -1;
@@ -1302,9 +1304,9 @@ void uiMenuRowRect(int i, int *x, int *y, int *w, int *h) {
     int rx = L.rowX, ry = 0, rw = L.rowW, rh = 0;
     if (i == MENU_STATS) {
       ry = L.row0; rh = L.cardH;
-    } else if ((i > MENU_STATS && i < MENU_RETIRE) || i == MENU_HELP) {
-      const int g = i == MENU_HELP ? MENU_RETIRE - 1 : i - 1;   // its place in the grid
-      const int n = MENU_RETIRE;                                 // how many share it
+    } else if ((i > MENU_STATS && i < MENU_RETIRE) || i == MENU_HELP || i == MENU_SHOP) {
+      const int g = i == MENU_HELP ? MENU_RETIRE - 1 : i == MENU_SHOP ? MENU_RETIRE : i - 1;   // its place in the grid
+      const int n = MENU_RETIRE + 1;                             // how many share it
       rx = L.rowX + (g % 2) * (L.tileW + L.gap);
       ry = L.gridTop + (g / 2) * (L.tileH + UI_CHUNK_SHADOW + L.gap);
       rw = (g % 2 == 0 && g + 1 >= n) ? L.rowW : L.tileW;       // alone on its line: the width
@@ -1692,6 +1694,16 @@ static ExploreLayout exploreLayout() {
   return L;
 }
 bool bagOpen = false;
+// ANDROID FORK (fork.h section 22): the bag screen as the shop. 0 the bag, 1 the
+// shop opened from the bag (back returns to it), 2 the shop opened from the
+// menu (back closes it). Always 0 on the board.
+uint8_t bagShop = 0;
+extern uint8_t bagPage;
+static void bagBack() {
+  if (bagShop == 1) { bagShop = 0; bagPage = 0; return; }
+  bagShop = 0;
+  bagOpen = false;
+}
 uint8_t bagPage = 0;
 #define BAG_PER_PAGE 5
 #define BAG_ROW_Y(i) (112 + (i) * 58)
@@ -3832,7 +3844,7 @@ void onSwipeV(int dir) {
   if (pickOpen)     { if (back) pickOpen = false; return; }
   if (lanOpen)      { if (back) { lanLeave(); lanOpen = false; } return; }
   if (trainOpen)    { if (back) trainOpen = false; return; }
-  if (bagOpen)      { if (back) bagOpen = false; return; }
+  if (bagOpen)      { if (back) bagBack(); return; }
   if (evoPickOpen)  { if (back) evoPickOpen = false; return; }
   if (movePickOpen) { if (back) movePickOpen = false; return; }
   if (boxOpen) {
@@ -4521,7 +4533,7 @@ void onSwipe(int dir) {
   // any more, so here horizontal simply backs out.
   if (pickOpen) { pickOpen = false; return; }
   if (trainOpen) { trainOpen = false; return; }
-  if (bagOpen) { bagOpen = false; return; }
+  if (bagOpen) { bagBack(); return; }
   if (evoPickOpen) return;
   if (movePickOpen) { movePickOpen = false; return; }
   if (boxOpen) {
@@ -4814,7 +4826,8 @@ void onTap(int16_t x, int16_t y) {
       sfxPlay(SFX_TAP);
       menuOpen = false;
       if (i == MENU_STATS) { cardOpen = true; cardPage = 1; }   // straight to the stats page
-      else if (i == MENU_BAG) { bagOpen = true; bagPage = 0; }
+      else if (i == MENU_BAG) { bagOpen = true; bagShop = 0; bagPage = 0; }
+      else if (i == MENU_SHOP) { bagOpen = true; bagShop = 2; bagPage = 0; }   // ANDROID FORK
       else if (i == MENU_DEX) { galleryOpen = true; galleryPick = !uiGalleryBand(); galleryPage = 0; rpickPage = 0; galleryDetail = 0; galleryDirty = true; galleryFixRegion(); }
       else if (i == MENU_JUKE) { openJukebox(); }
       else if (i == MENU_SETTINGS) { openClock(); }
@@ -10779,7 +10792,7 @@ static void advKeepConfirm() {
   } else {
     advNote[0] = 0;
   }
-  if (rw.coins) forkAddCoins(rw.coins);
+  if (rw.coins) forkOnCoinsWon(forkAddCoins(rw.coins));
   if (rw.item) bag.add(rw.item, rw.itemN);
   advFinish();
   advKeepPick = -1;
@@ -14244,6 +14257,7 @@ static void btlThrowBall(ItemKey k) {
     return;
   }
   if (!bag.consume(k)) { sfxPlay(SFX_DENY); return; }
+  forkOnBallThrown();   // ANDROID FORK: the tips (fork.h section 22); nothing on the board
   btlMenu = 0;
   btlSay(T(S_THREW), itemEntry(k).name);
   uint8_t chance = btlBallChance(k);
@@ -14427,6 +14441,7 @@ static void btlResolve(uint8_t yourMove) {
     // ANDROID FORK: a win pays coins (fork.h section 6); 0 on the board.
     if (btlWon && (btlWild || btlTrainer >= 0)) {
       btlCoinGain = forkAddCoins(forkWinCoins(btlWild, btlHard, btlTrainer));
+      forkOnCoinsWon(btlCoinGain);   // the first time: what coins buy (section 22)
     } else {
       btlCoinGain = 0;
     }
@@ -14930,12 +14945,21 @@ static void btlPhoneScene(const BtlLayout &BL) {
 // "What will X do?" over the grid while it waits for you (REDESIGN_PLAN.md
 // step 6): the band btlLayout() leaves between the scene and the grid.
 static bool gBtlPromptDrawn = false;
+// What the strip says. In a wild fight it teaches instead (fork.h section 22):
+// where balls come from whenever there are none, and how to throw one until
+// the first throw. shop_test reads it here rather than keeping its own copy.
+const char *uiBtlPromptText() {
+  static char l[48];
+  if (btlWild && !forkHasBall()) snprintf(l, sizeof(l), "%s", FT(FS_TIP_NOBALLS_BTL));
+  else if (btlWild && btlMenu == 0 && !forkTipSeen(FORK_TIP_THROW)) snprintf(l, sizeof(l), "%s", FT(FS_TIP_THROW));
+  else snprintf(l, sizeof(l), FT(FS_BTL_PROMPT), btlYou.name);
+  return l;
+}
 static void btlPhonePrompt(const BtlLayout &BL) {
   const int x = BL.gridX, w = 466 - 2 * BL.gridX;
   const int h = BTL_PROMPT_H, y = BL.gridY - BTL_PROMPT_GAP - h;
   gfx->fillRoundRect(x, y, w, h, 14, UI_INK);
-  char l[48];
-  snprintf(l, sizeof(l), FT(FS_BTL_PROMPT), btlYou.name);
+  const char *l = uiBtlPromptText();
   gfx->setTextColor(UI_WHITE);
   btlTextAt(x + 18, y + (h - 16) / 2, 2, l);
   gBtlPromptDrawn = true;
@@ -19069,6 +19093,18 @@ static void menuNoteIcon(int cx, int cy) {
   gfx->fillRect(cx + 18, cy - 20, 4, 28, c);
   for (int k = 0; k < 6; k++) gfx->drawLine(cx - 6, cy - 16 + k, cx + 21, cy - 20 + k, c);
 }
+// ANDROID FORK: a ball, for the shop's tile and its rows (fork.h section 22).
+static void menuBallIcon(int cx, int cy, int r) {
+  gfx->fillCircle(cx, cy, r, UI_WHITE);
+  for (int yy = -r; yy < 0; yy++) {   // the red top half, row by row
+    const int hw = (int)sqrtf((float)(r * r - yy * yy));
+    gfx->drawFastHLine(cx - hw, cy + yy, 2 * hw + 1, C565(0xe8, 0x40, 0x38));
+  }
+  gfx->fillRect(cx - r, cy - 2, 2 * r + 1, 4, UI_INK);
+  gfx->drawCircle(cx, cy, r, UI_INK);
+  gfx->fillCircle(cx, cy, r / 3 + 1, UI_INK);
+  gfx->fillCircle(cx, cy, r / 3 - 1, UI_WHITE);
+}
 static void menuTileIcon(int i, int cx, int cy) {
   switch (i) {
     case MENU_STATS: {   // the creature itself
@@ -19079,6 +19115,7 @@ static void menuTileIcon(int i, int cx, int cy) {
     case MENU_BAG: menuBagIcon(cx, cy); break;
     case MENU_DEX: tabIcon(TILE_COUNT - 1, cx, cy); break;   // the Pokedex tab's book
     case MENU_JUKE: menuNoteIcon(cx, cy); break;
+    case MENU_SHOP: menuBallIcon(cx, cy, 15); break;   // ANDROID FORK: what it sells
     default: menuGear(cx, cy, UI_INK_SOFT); break;
   }
 }
@@ -19101,6 +19138,7 @@ static void menuTileSub(int i, char *out, size_t n) {
       snprintf(out, n, "%02u:%02u", (unsigned)((e / 3600) % 24), (unsigned)((e / 60) % 60));
       break;
     }
+    case MENU_SHOP: snprintf(out, n, FT(FS_COINS_FMT), (unsigned long)forkData.st.coins); break;   // ANDROID FORK
   }
 }
 static void menuCentred(const char *t, int cx, int y, int size, int maxW, uint16_t c) {
@@ -19171,6 +19209,7 @@ static uint16_t menuTileTint(int i) {
     case MENU_DEX:      return C565(0xf8, 0xd4, 0xd0);
     case MENU_JUKE:     return C565(0xdc, 0xe4, 0xf8);
     case MENU_SETTINGS: return C565(0xe2, 0xe2, 0xe2);
+    case MENU_SHOP:     return C565(0xfa, 0xec, 0xb4);   // a coin's gold
     default:            return C565(0xd8, 0xf0, 0xdc);   // HELP
   }
 }
@@ -19198,7 +19237,7 @@ static void drawMenuSheet(const MenuLayout &L, int dy) {
       gfx->drawLine(ax + 6 + k, ay, ax - 6 + k, ay + 12, UI_INK);
     }
   }
-  const int grid[] = { MENU_BAG, MENU_DEX, MENU_JUKE, MENU_SETTINGS, MENU_HELP };
+  const int grid[] = { MENU_BAG, MENU_DEX, MENU_JUKE, MENU_SETTINGS, MENU_HELP, MENU_SHOP };
   for (int i : grid) {
     int x, y, w, h;
     uiMenuRowRect(i, &x, &y, &w, &h);
@@ -19211,7 +19250,8 @@ static void drawMenuSheet(const MenuLayout &L, int dy) {
     if (i == MENU_HELP) menuCentred("?", icx, icy - 12, 3, w, UI_BAR_OK);
     else menuTileIcon(i, icx, icy);
     const char *lbl = i == MENU_BAG ? T(S_BAG) : i == MENU_DEX ? T(S_TAB_DEX)
-                    : i == MENU_JUKE ? T(S_JUKEBOX) : i == MENU_SETTINGS ? T(S_SETTINGS) : FT(FS_HELP);
+                    : i == MENU_JUKE ? T(S_JUKEBOX) : i == MENU_SETTINGS ? T(S_SETTINGS)
+                    : i == MENU_SHOP ? FT(FS_SHOP) : FT(FS_HELP);
     char sub[16];
     menuTileSub(i, sub, sizeof(sub));
     const int ly = sub[0] ? y + h - (roomy ? 56 : 52) : y + h - 48;
@@ -19710,7 +19750,10 @@ void bagRowRect(int i, int *x, int *y, int *w, int *h) {
 // ItemKeys -- items.h is append-only and upstream appends to it (fork.h
 // section 6). Both are 0 on the board, so its list is exactly upstream's.
 uint8_t forkBagRows() { return forkFeatures() ? 2 : 0; }
-static uint8_t bagRowCount() { return (uint8_t)(bag.distinctCount() + forkBagRows()); }
+static uint8_t bagRowCount() {
+  if (bagShop) return FORK_SHOP_ROWS;   // ANDROID FORK: the shop's rows (fork.h section 22)
+  return (uint8_t)(bag.distinctCount() + forkBagRows());
+}
 
 uint8_t bagPages() {
   uint8_t n = bagRowCount();
@@ -19769,9 +19812,24 @@ static bool bagUseOnPet(ItemKey k) {
   return true;
 }
 
-// ANDROID FORK: row 0 is the medicine, row 1 the shop that sells it.
+// ANDROID FORK: row 0 is the medicine, row 1 opens the shop (fork.h section 22).
 static void drawForkBagRow(uint8_t row, int rx, int y, int rw, int rh, bool tall) {
   const bool med = row == 0;
+  if (!med) {   // the way into the shop: a ball, its name, and a chevron
+    uiBoxDraw(rx, y, rw, rh, 10, C565(0xfa, 0xec, 0xb4));
+    const int ts = tall ? 3 : 2;
+    menuBallIcon(rx + 16 + 4 * ts, y + rh / 2, 4 * ts);
+    gfx->setTextColor(UI_INK);
+    gfx->setTextSize(ts);
+    gfx->setCursor(rx + 16 + 8 * ts + 12, y + (rh - 8 * ts) / 2);
+    gfx->print(FT(FS_SHOP));
+    const int ax = rx + rw - 24, ay = y + rh / 2;
+    for (int k = 0; k < 3; k++) {
+      gfx->drawLine(ax - 6 + k, ay - 10, ax + 4 + k, ay, UI_INK);
+      gfx->drawLine(ax + 4 + k, ay, ax - 6 + k, ay + 10, UI_INK);
+    }
+    return;
+  }
   const bool usable = med ? forkData.st.medicine > 0 && forkSick(pet)
                           : forkData.st.coins >= FORK_MED_PRICE;
   uiBoxDraw(rx, y, rw, rh, 10, usable ? UI_WHITE : UI_TRACK);
@@ -19802,9 +19860,59 @@ static void forkBagTap(uint8_t row) {
     bagSay("%s", FT(FS_CURED));
     return;
   }
-  if (!forkBuyMedicine()) { sfxPlay(SFX_DENY); bagSay("%s", FT(FS_NO_COINS)); return; }
-  sfxPlay(SFX_TAP);
-  bagSay("%s", FT(FS_BOUGHT));
+  sfxPlay(SFX_TAP);   // row 1: the shop, whose back comes here
+  bagShop = 1;
+  bagPage = 0;
+}
+
+// ANDROID FORK (fork.h section 22): a row of the shop -- what it sells, how
+// many are already in the bag, and its price after a coin. Greyed when the
+// purse cannot pay for it.
+static void drawShopRow(uint8_t row, int rx, int y, int rw, int rh, bool tall) {
+  const uint16_t price = forkShopPrice(row);
+  const bool can = forkData.st.coins >= price;
+  uiBoxDraw(rx, y, rw, rh, 10, can ? UI_WHITE : UI_TRACK);
+  const int ts = tall ? 3 : 2;
+  const ItemKey k = (ItemKey)forkShopItem(row);
+  const char *nm = k == ITEM_NONE ? FT(FS_MEDICINE) : itemEntry(k).name;
+  gfx->setTextColor(can ? UI_INK : 0x8410);
+  gfx->setTextSize(ts);
+  gfx->setCursor(rx + 16, y + (rh - 8 * ts) / 2 - (tall ? 10 : 0));
+  gfx->print(nm);
+  char have[12];
+  snprintf(have, sizeof(have), "x%u", (unsigned)forkShopOwned(row));
+  if (tall) {   // what is already carried, small, under the name
+    gfx->setTextColor(UI_INK_SOFT);
+    gfx->setTextSize(2);
+    gfx->setCursor(rx + 16, y + rh / 2 + 10);
+    gfx->print(have);
+  }
+  char r[8];
+  snprintf(r, sizeof(r), "%u", (unsigned)price);
+  const int rw2 = (int)strlen(r) * 6 * ts;
+  gfx->setTextColor(can ? UI_INK : 0x8410);
+  gfx->setTextSize(ts);
+  gfx->setCursor(rx + rw - 16 - rw2, y + (rh - 8 * ts) / 2);
+  gfx->print(r);
+  const int cr = 4 * ts;
+  gfx->fillCircle(rx + rw - 16 - rw2 - cr - 6, y + rh / 2, cr, UI_BAR_WARN);
+  gfx->drawCircle(rx + rw - 16 - rw2 - cr - 6, y + rh / 2, cr, UI_INK);
+}
+
+static void shopTap(uint8_t row) {
+  const uint8_t r = forkShopBuy(row);
+  if (r == FORK_BUY_OK) {
+    sfxPlay(SFX_TAP);
+    // what was bought and how many are carried now: "POKE BALL x6"
+    const ItemKey k = (ItemKey)forkShopItem(row);
+    char b[32];
+    snprintf(b, sizeof(b), "%s x%u", k == ITEM_NONE ? FT(FS_MEDICINE) : itemEntry(k).name,
+             (unsigned)forkShopOwned(row));
+    bagSay("%s", b);
+    return;
+  }
+  sfxPlay(SFX_DENY);
+  bagSay("%s", FT(r == FORK_BUY_FULL ? FS_SHOP_FULL : FS_NO_COINS));
 }
 
 void renderBag() {
@@ -19816,8 +19924,9 @@ void renderBag() {
   uiPanelBg();
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(tall ? 3 : 2);
-  gfx->setCursor(CX - (int)strlen(T(S_BAG)) * (tall ? 9 : 6), tall ? TL.titleY : 40);
-  gfx->print(T(S_BAG));
+  const char *title = bagShop ? FT(FS_SHOP) : T(S_BAG);   // ANDROID FORK: the shop's title
+  gfx->setCursor(CX - (int)strlen(title) * (tall ? 9 : 6), tall ? TL.titleY : 40);
+  gfx->print(title);
 
   uint8_t n = bagRowCount();
   uint8_t pages = bagPages();
@@ -19844,6 +19953,7 @@ void renderBag() {
     if (idx >= n) break;
     int rx, y, rw, rh;
     bagRowRect(i, &rx, &y, &rw, &rh);
+    if (bagShop) { drawShopRow(idx, rx, y, rw, rh, tall); continue; }   // ANDROID FORK
     const uint8_t nFork = forkBagRows();
     if (idx < nFork) { drawForkBagRow(idx, rx, y, rw, rh, tall); continue; }
     ItemKey k = bag.keyAt(idx - nFork);
@@ -19859,6 +19969,18 @@ void renderBag() {
     snprintf(cnt, sizeof(cnt), "x%u", bag.count(k));
     gfx->setCursor(rx + rw - 16 - (int)strlen(cnt) * 6 * ts, ty);
     gfx->print(cnt);
+  }
+  // ANDROID FORK: under the shop's rows, where coins come from (section 22).
+  if (bagShop) {
+    int rx, ry, rw, rh;
+    bagRowRect(n - 1, &rx, &ry, &rw, &rh);
+    const int ly = ry + rh + (tall ? 36 : 14);
+    gfx->setTextColor(UI_INK_SOFT);
+    gfx->setTextSize(2);
+    gfx->setCursor(CX - (int)strlen(FT(FS_SHOP_EARN_1)) * 6, ly);
+    gfx->print(FT(FS_SHOP_EARN_1));
+    gfx->setCursor(CX - (int)strlen(FT(FS_SHOP_EARN_2)) * 6, ly + 26);
+    gfx->print(FT(FS_SHOP_EARN_2));
   }
   // A page NUMBER, not a dot row: the catalogue is append-only and a dot per
   // page stopped fitting the round panel once the Pokedex reached 25 of them.
@@ -19894,6 +20016,7 @@ void bagTap(int16_t x, int16_t y) {
     int rx, ry, rw, rh;
     bagRowRect(i, &rx, &ry, &rw, &rh);
     if (x < rx || x > rx + rw || y < ry || y > ry + rh) continue;
+    if (bagShop) { shopTap(idx); return; }   // ANDROID FORK (fork.h section 22)
     const uint8_t nFork = forkBagRows();
     if (idx < nFork) { forkBagTap(idx); return; }
     ItemKey k = bag.keyAt(idx - nFork);
@@ -19906,7 +20029,7 @@ void bagTap(int16_t x, int16_t y) {
     bagSay(T(S_ITEM_USED), itemEntry(k).name);
     return;
   }
-  if (y > 380) bagOpen = false;   // only the bottom BACK band, not a missed row (#24)
+  if (y > 380) bagBack();   // only the bottom BACK band, not a missed row (#24)
 }
 
 // ---------- wild encounters ----------
@@ -24813,6 +24936,7 @@ void renderForkHelp() {
   const int top = gInsetTop + 24;
   const int iconY = top + 70;
   if (pg == 0) helpGestureIcon(CX, iconY);
+  else if (pg == 8) menuBallIcon(CX, iconY, 40);   // items (section 22): no tab of its own
   else {
     gfx->fillCircle(CX, iconY, 50, UI_WHITE);
     gfx->drawCircle(CX, iconY, 50, UI_INK);

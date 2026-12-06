@@ -285,6 +285,19 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // or that none; at size 2 in a 199 px door when it fits, size 1 when not.
   // The tag is on each team chip at risk, size 1 in an ~95 px chip.
   FS_ADV_WEAK_FMT, FS_ADV_NONE_WEAK, FS_ADV_WEAK_TAG,
+  // Section 22, the shop and where items come from. SHOP is the menu tile, the
+  // bag's row and the shop's title (at most 10). FULL is the shop's toast (at
+  // most 26). The two EARN lines sit under the shop's rows (at most 30).
+  FS_SHOP, FS_SHOP_FULL, FS_SHOP_EARN_1, FS_SHOP_EARN_2,
+  // In the phone's battle prompt strip during a wild fight, instead of "What
+  // will X do?": how to throw, until the first throw; and where to get balls,
+  // whenever there are none (each at most 30).
+  FS_TIP_THROW, FS_TIP_NOBALLS_BTL,
+  // One-time banners: line 1 at size 3 (at most 17), line 2 at size 2 (26).
+  FS_TIP_NOBALLS_1, FS_TIP_NOBALLS_2, FS_TIP_COINS_1, FS_TIP_COINS_2,
+  // The help's items page: its title (at most 17) and FORK_HELP_LINES lines
+  // (each at most 30). After the rest because the table is positional.
+  FS_HELP_ITEMS, FS_HELP_8_0, FS_HELP_8_1, FS_HELP_8_2, FS_HELP_8_3, FS_HELP_8_4,
   FS_COUNT
 };
 

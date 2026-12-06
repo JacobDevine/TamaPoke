@@ -94,8 +94,12 @@ Everything in the board game is here. On top of it, only in the app:
   its own mess, and takes medicine from the bag when it's sick.
 - **Natures.** Every creature is EASYGOING, GLUTTON, PLAYFUL, TIDY or LAZY. A
   nature changes what it needs most and what it loves you for.
-- **Sickness, medicine and coins.** Neglect makes it ill. Coins from battles buy
-  medicine and items.
+- **Sickness, medicine and coins.** Neglect makes it ill. Coins from battles and
+  rituals buy Poke, Great and Ultra Balls and medicine in the **SHOP** (pull
+  down the menu, or open it from the bag), so you can always get more balls.
+- **Tips where you need them.** Your first wild fight shows how to throw a
+  ball. When you run out, the game tells you where to get more, and the help
+  has a page on where items come from.
 - **A scrubbable bath.** Rub the dirt off with your finger.
 - **A daily type ritual.** Once a day it wants a little ritual that belongs to
   its type: a sparkle by its side starts it.
