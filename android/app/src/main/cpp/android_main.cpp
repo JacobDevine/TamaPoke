@@ -21,6 +21,7 @@
 #include <android/log.h>
 #include <pthread.h>
 #include <unistd.h>
+#include <sys/resource.h>
 #include <cstdarg>
 #include <cmath>
 #include <cstdio>
@@ -32,6 +33,8 @@
 #include <algorithm>
 #include <map>
 #include <mutex>
+#include <condition_variable>
+#include <atomic>
 #include <string>
 #include <vector>
 #include "Arduino.h"
@@ -330,9 +333,12 @@ static void readInsets(int *top, int *bot) {
 #define TOUCH_HOLD_MS 45
 struct TouchEv { int x, y; int8_t press; uint16_t afterMs; };   // press: 1 down, 0 up, -1 move
 static std::deque<TouchEv> g_touchQ;
+// Part 10h: the main thread pushes, the sketch's thread applies.
+static std::mutex g_touchMu;
 
 static void touchApply() {
   static uint32_t lastApplied = 0;
+  std::lock_guard<std::mutex> lk(g_touchMu);
   while (!g_touchQ.empty()) {
     const TouchEv t = g_touchQ.front();
     if (millis() - lastApplied < t.afterMs) break;
@@ -377,6 +383,9 @@ struct FrameStat {
 };
 static std::map<std::string, FrameStat> gFrameStats;
 static uint32_t gFrameStatsSince = 0;
+// Part 10h: display passes the sketch's thread could not keep up with (it was
+// still busy when the next was asked for), and passes it skipped drawing.
+static std::atomic<int> gSkMissed{ 0 }, gSkNoDraw{ 0 };
 
 static void frameStatsAdd(const char *screen, bool frame, double wall, double draw,
                           double conv, double up, double pres, double rows, bool presented) {
@@ -415,14 +424,15 @@ static void frameStatsReport(int gw, int gh) {
     printf("android: frames %s %dx%d: %d in %.1fs (%.1f fps, %d passes) draw %.1f (worst %.1f) "
            "convert %.1f (worst %.1f) upload %.1f (worst %.1f) present %.1f (idle pass %.1f) "
            "frame pass %.1f ms, worst gap %.0f ms, gaps %d/%d/%d/%d (<=20/<=29/<=40/more), "
-           "rows uploaded %.0f%% (%d unchanged), %d passes not presented\n",
+           "rows uploaded %.0f%% (%d unchanged), %d passes not presented, sketch %d passes behind, %d undrawn\n",
            kv.first.c_str(), gw, gh, s.frames, secs, s.frames / secs, s.passes,
            s.draw / s.frames, s.maxDraw, s.conv / s.frames, s.maxConv,
            s.up / s.frames, s.maxUp, s.presFrame / s.frames,
            s.presIdle ? s.pres / s.presIdle : 0.0, s.wallFrame / s.frames, s.maxGap,
            s.gaps[0], s.gaps[1], s.gaps[2], s.gaps[3],
-           100.0 * s.rows / s.frames, s.still, s.skipped);
+           100.0 * s.rows / s.frames, s.still, s.skipped, gSkMissed.load(), gSkNoDraw.load());
   }
+  gSkMissed = 0; gSkNoDraw = 0;
   gFrameStats.clear();
   gFrameStatsSince = now;
 }
@@ -1369,20 +1379,208 @@ int main(int argc, char **argv) {
     return true;
   };
 
+  // --- part 10h: the sketch runs on its own thread ---
+  //
+  // A frame used to be one pass of this loop: the sketch's loop() drew it,
+  // then it was uploaded and presented, then vsync. At 120 Hz that is 8.3 ms
+  // for all of it, and the draw alone is 4-5 ms on a busy screen. Now the
+  // sketch -- input, the game's tick, the drawing -- runs on a thread of its
+  // own, one pass for every pass of this loop, and hands each finished frame
+  // over; this thread keeps SDL's events, the upload and the present. The two
+  // halves overlap: the next frame is drawn while this one is being shown.
+  //
+  // Everything that touches the game runs on the sketch's thread, so the
+  // sketch stays single-threaded exactly as on the board: the saves, the
+  // polls, the Back button, going to and coming back from the background.
+  // This thread only ever reads what the sketch PUBLISHES under `sk.mu`: the
+  // frame, its square offset, its view (for the transitions), its screen name
+  // and whether the panel is lit.
+  //
+  // Buffers: the sketch copies its canvas into `stage` (outside the lock),
+  // then swaps it into `sk.fb`. This thread swaps `sk.fb` with `cur`, works
+  // from `cur`, and then swaps `cur` with `lastFb` -- which is therefore the
+  // frame last uploaded, with no copy (part 10b's comparison needs exactly
+  // that). A frame published twice before this thread looks is simply the
+  // newer one.
+  struct Shared {
+    std::mutex mu;
+    std::condition_variable go, done, passDone;
+    uint64_t ticks = 0;        // passes asked of the sketch
+    uint64_t doneTicks = 0;    // ...and the last it finished
+    bool quit = false;
+    // asked of the sketch, applied at the top of its next pass
+    bool wantFrame = false;    // publish the canvas as it is (a lost texture)
+    int backs = 0;             // the system Back button
+    bool backWithFinger = false;
+    int bgCmd = 0;             // 1: going to the background, 2: back from it
+    bool bgDone = false;
+    bool accelNew = false;
+    float accel[3] = { 0, 0, 0 };
+    // published by the sketch
+    std::vector<uint16_t> fb;
+    uint64_t seq = 0;
+    int sq = -1;
+    MotionView view;
+    const char *scr = "main";
+    double draw = 0;           // ms: the loop() that drew it
+  } sk;
+  sk.fb.assign((size_t)GW * GH, 0);
+  std::atomic<const char *> skScreen{ "main" };   // for the stats between frames
+  std::atomic<bool> skLit{ true };
+
+  std::thread sketchThread([&]() {
+    // Android's own display threads run at URGENT_DISPLAY (-8); without it the
+    // scheduler sometimes parks this one on a slow core and a frame misses its
+    // vsync. Refused is harmless: it runs at the default.
+    const int pr = setpriority(PRIO_PROCESS, (id_t)gettid(), -8);
+    printf("android: sketch thread %d, priority %s\n", (int)gettid(), pr == 0 ? "-8" : "default");
+    std::vector<uint16_t> stage((size_t)GW * GH);
+    uint32_t lastSave = SDL_GetTicks();
+    uint32_t lastStepPoll = 0;
+    MotionView pubView;
+    bool havePub = false;
+    uint64_t seen = 0;
+    for (;;) {
+      int backs = 0, bg = 0;
+      bool backFinger = false, wantFrame = false, accelNew = false;
+      float a[3];
+      {
+        std::unique_lock<std::mutex> lk(sk.mu);
+        sk.go.wait(lk, [&] { return sk.quit || sk.ticks != seen || sk.bgCmd; });
+        if (sk.quit) break;
+        if (seen && sk.ticks - seen > 1) gSkMissed += (int)(sk.ticks - seen - 1);
+        seen = sk.ticks;
+        backs = sk.backs; sk.backs = 0; backFinger = sk.backWithFinger;
+        bg = sk.bgCmd; sk.bgCmd = 0;
+        wantFrame = sk.wantFrame; sk.wantFrame = false;
+        accelNew = sk.accelNew; sk.accelNew = false;
+        memcpy(a, sk.accel, sizeof(a));
+      }
+      if (bg == 1) {   // the main thread waits for this before Android pauses it
+        onBackground();
+        { std::lock_guard<std::mutex> lk(sk.mu); sk.bgDone = true; }
+        sk.done.notify_all();
+        continue;
+      }
+      if (bg == 2) onForeground();
+      if (wantFrame && gfx) gfx->frameReady = true;
+      for (; backs > 0; backs--) {
+        bool idle;
+        { std::lock_guard<std::mutex> lk(g_touchMu); idle = g_touchQ.empty(); }
+        if (!backFinger && !g_touchDown && idle) {
+          const bool root = onMainScreen();
+          printf("android: back (%s)\n", root ? "to background" : "leave screen");
+          if (root) moveTaskToBack();
+          else uiBackKey();
+        }
+      }
+      touchApply();
+      restorePoll();
+      frameRatePoll();
+      if (accelNew) forkMotionSample(a[0], a[1], a[2], millis());
+      // Frame cost at the grid's size (REDESIGN_PLAN parts 9e and 10a): the
+      // sketch's loop (where it draws), logged with the frame it drew.
+      const uint64_t tLoop0 = SDL_GetPerformanceCounter();
+      loop();
+      // A change of screen draws its first frame NOW rather than at the next
+      // 100 ms render tick, so the transition starts under the finger.
+      if (gfx && !gfx->frameReady && havePub && !motionSameView(motionViewNow(), pubView)) render();
+      const uint64_t tLoop1 = SDL_GetPerformanceCounter();
+
+      // The game saves on its own schedule into the in-memory store; this puts
+      // that store on disk. Android may kill a backgrounded process without
+      // another word, so do not rely on the background hook alone.
+      if (SDL_GetTicks() - lastSave > 30000) {
+        lastSave = SDL_GetTicks();
+        phoneClockAdopt(pet);   // a zone change with the app open (a landing, DST)
+        saveNow();
+      }
+      // The phone's steps (fork.h section 7), every 5 s. The sketch's loop also
+      // polls, every 30 s, which on its own left a player back from a walk
+      // looking at an unchanged count for up to half a minute. A JNI call that
+      // usually finds nothing is cheap.
+      birthdayPoll();     // the date picker's answer (fork.h section 11)
+      netJoinPoll();      // the address dialog's answer (section 15)
+      if (SDL_GetTicks() - lastStepPoll > 5000) {
+        lastStepPoll = SDL_GetTicks();
+        keepScreenPoll();   // the charger comes and goes (section 11)
+        weatherPoll();      // a fresh report, or a stale one dropped (section 12)
+        forkStepsPoll(pet, pet.lastSeenEpoch);
+        // An expedition due back (fork.h section 8). The game's clock is only
+        // refreshed every 30 s, so ask the phone's own: a 15 minute trip should
+        // not wait half a minute longer than its countdown says.
+        forkExpPoll(pet, rtcEpoch());
+      }
+      // The cutout's insets arrive once the window is laid out; keep asking for
+      // the first few seconds, then rarely.
+      if (SDL_GetTicks() - lastInsetPoll > (SDL_GetTicks() < 5000 ? 250u : 5000u)) {
+        lastInsetPoll = SDL_GetTicks();
+        applyInsets();
+      }
+
+      if (!(gfx && gfx->frameReady)) gSkNoDraw++;
+      skScreen.store(SCREEN_NAME[uiCurrentScreen()]);
+      skLit.store(!panel || panel->brightness);
+      if (gfx && gfx->frameReady) {
+        gfx->frameReady = false;
+        const MotionView v = motionViewNow();
+        memcpy(stage.data(), gfx->buffer(), stage.size() * sizeof(uint16_t));
+        {
+          std::lock_guard<std::mutex> lk(sk.mu);
+          std::swap(stage, sk.fb);
+          sk.seq++;
+          sk.sq = gFrameSquareY;
+          sk.view = v;
+          sk.scr = SCREEN_NAME[uiCurrentScreen()];
+          sk.draw = (tLoop1 - tLoop0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
+        }
+        pubView = v;
+        havePub = true;
+      }
+      { std::lock_guard<std::mutex> lk(sk.mu); sk.doneTicks = seen; }
+      sk.passDone.notify_all();
+    }
+  });
+
+  // Asks the sketch for one pass.
+  auto sketchPass = [&]() {
+    { std::lock_guard<std::mutex> lk(sk.mu); sk.ticks++; }
+    sk.go.notify_one();
+  };
+  // Waits, briefly, for the pass asked for last time to finish. A present does
+  // not block for the same time every pass, so a short pass used to look for
+  // the frame before the sketch had finished it -- shown a refresh late, while
+  // its successor replaced it: one frame in thirty. Normally there is no wait.
+  auto sketchCatchUp = [&]() {
+    std::unique_lock<std::mutex> lk(sk.mu);
+    sk.passDone.wait_for(lk, std::chrono::milliseconds(4), [&] { return sk.doneTicks >= sk.ticks; });
+  };
+  auto wantFrame = [&]() { std::lock_guard<std::mutex> lk(sk.mu); sk.wantFrame = true; };
+
+  std::vector<uint16_t> cur((size_t)GW * GH);
+  uint64_t seenSeq = 0;
   SDL_FingerID finger = 0;
   bool haveFinger = false;
-  uint32_t lastSave = SDL_GetTicks();
   bool run = true;
   while (run) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
       switch (e.type) {
         case SDL_QUIT: run = false; break;
-        case SDL_APP_WILLENTERBACKGROUND: onBackground(); break;
+        case SDL_APP_WILLENTERBACKGROUND: {
+          // The save has to be on disk before Android pauses this thread in
+          // SDL_PollEvent (and with it the sketch, which then gets no passes).
+          std::unique_lock<std::mutex> lk(sk.mu);
+          sk.bgCmd = 1; sk.bgDone = false;
+          sk.go.notify_one();
+          sk.done.wait_for(lk, std::chrono::seconds(3), [&] { return sk.bgDone; });
+          break;
+        }
         case SDL_APP_DIDENTERFOREGROUND:
-          onForeground(); layout(); fadeIn = true;
+          { std::lock_guard<std::mutex> lk(sk.mu); sk.bgCmd = 2; }
+          layout(); fadeIn = true;
           fullNext = presentNext = true;
-          if (gfx) gfx->frameReady = true;
+          wantFrame();
           break;
         case SDL_WINDOWEVENT:
           if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) layout();
@@ -1396,15 +1594,15 @@ int main(int argc, char **argv) {
           makeTex();
           // fall through
         case SDL_RENDER_TARGETS_RESET:
-          if (gfx) gfx->frameReady = true;
+          wantFrame();
           fullNext = presentNext = true;
           break;
         case SDL_KEYDOWN:
-          if (e.key.keysym.sym == SDLK_AC_BACK && !haveFinger && !g_touchDown && g_touchQ.empty()) {
-            const bool root = onMainScreen();
-            printf("android: back (%s)\n", root ? "to background" : "leave screen");
-            if (root) moveTaskToBack();
-            else uiBackKey();
+          if (e.key.keysym.sym == SDLK_AC_BACK) {
+            // judged on the sketch's thread, against its own touch state
+            std::lock_guard<std::mutex> lk(sk.mu);
+            sk.backs++;
+            sk.backWithFinger = haveFinger;
           }
           break;
         // One finger is the panel's one touch point. A second finger is
@@ -1426,69 +1624,45 @@ int main(int argc, char **argv) {
           int8_t press = -1;
           if (e.type == SDL_FINGERDOWN) { finger = e.tfinger.fingerId; haveFinger = true; press = 1; }
           else if (e.type == SDL_FINGERUP) { haveFinger = false; press = 0; }
+          std::lock_guard<std::mutex> lk(g_touchMu);
           g_touchQ.push_back({ px_, py_, press, (uint16_t)(press >= 0 ? TOUCH_HOLD_MS : 0) });
           break;
         }
       }
     }
-    touchApply();
-    restorePoll();
-    frameRatePoll();
     if (accel) {   // m/s^2 with gravity, z out of the screen: what fork.cpp expects
       float a[3];
       SDL_SensorUpdate();
-      if (SDL_SensorGetData(accel, a, 3) == 0) forkMotionSample(a[0], a[1], a[2], millis());
+      if (SDL_SensorGetData(accel, a, 3) == 0) {
+        std::lock_guard<std::mutex> lk(sk.mu);
+        memcpy(sk.accel, a, sizeof(a));
+        sk.accelNew = true;
+      }
     }
-    // Frame cost at the grid's size (REDESIGN_PLAN parts 9e and 10a): the
-    // sketch's loop (where it draws), the conversion, the upload and the
-    // present, logged per screen every 10 s -- see frameStatsReport().
-    const uint64_t tLoop0 = SDL_GetPerformanceCounter();
-    loop();
-    // A change of screen draws its first frame NOW rather than at the next
-    // 100 ms render tick, so the transition starts under the finger.
-    if (gfx && !gfx->frameReady && haveShown && !motionSameView(motionViewNow(), shown)) render();
+    sketchCatchUp();
+    // A frame the sketch finished since the last pass?
+    bool got = false;
+    int frameSq = -1;
+    MotionView frameView;
+    const char *frameScr = skScreen.load();
+    double frameDraw = 0;
+    {
+      std::lock_guard<std::mutex> lk(sk.mu);
+      if (sk.seq != seenSeq) {
+        seenSeq = sk.seq;
+        std::swap(sk.fb, cur);
+        frameSq = sk.sq; frameView = sk.view; frameScr = sk.scr; frameDraw = sk.draw;
+        got = true;
+      }
+    }
+    sketchPass();   // the sketch's next pass runs while this one shows a frame
     const uint64_t tLoop1 = SDL_GetPerformanceCounter();
     uint64_t tConv = 0, tUp = 0;   // set only when a new frame is uploaded
     int bandLo = 0, bandHi = 0;    // the grid rows that new frame uploaded
 
-    // The game saves on its own schedule into the in-memory store; this puts
-    // that store on disk. Android may kill a backgrounded process without
-    // another word, so do not rely on the background hook alone.
-    if (SDL_GetTicks() - lastSave > 30000) {
-      lastSave = SDL_GetTicks();
-      phoneClockAdopt(pet);   // a zone change with the app open (a landing, DST)
-      saveNow();
-    }
-
-    // The phone's steps (fork.h section 7), every 5 s. The sketch's loop also
-    // polls, every 30 s, which on its own left a player back from a walk
-    // looking at an unchanged count for up to half a minute. A JNI call that
-    // usually finds nothing is cheap.
-    birthdayPoll();     // the date picker's answer (fork.h section 11)
-    netJoinPoll();      // the address dialog's answer (section 15)
-    static uint32_t lastStepPoll = 0;
-    if (SDL_GetTicks() - lastStepPoll > 5000) {
-      lastStepPoll = SDL_GetTicks();
-      keepScreenPoll();   // the charger comes and goes (section 11)
-      weatherPoll();      // a fresh report, or a stale one dropped (section 12)
-      forkStepsPoll(pet, pet.lastSeenEpoch);
-      // An expedition due back (fork.h section 8). The game's clock is only
-      // refreshed every 30 s, so ask the phone's own: a 15 minute trip should
-      // not wait half a minute longer than its countdown says.
-      forkExpPoll(pet, rtcEpoch());
-    }
-
-    // The cutout's insets arrive once the window is laid out; keep asking for
-    // the first few seconds, then rarely.
-    if (SDL_GetTicks() - lastInsetPoll > (SDL_GetTicks() < 5000 ? 250u : 5000u)) {
-      lastInsetPoll = SDL_GetTicks();
-      applyInsets();
-    }
-
-    if (gfx && gfx->frameReady) {
-      gfx->frameReady = false;
-      const uint16_t *fb = gfx->buffer();
-      const int sq = gFrameSquareY;
+    if (got) {
+      const uint16_t *fb = cur.data();
+      const int sq = frameSq;
       const bool square = sq >= 0 && sq + PANEL <= canvasH;
       bool full = fullNext || (square ? sq : -1) != lastSq;
       int lo = 0, hi = GH;
@@ -1539,19 +1713,15 @@ int main(int argc, char **argv) {
           hi = GH;
         }
         lastTop = topC; lastBot = botC;
-        // only the square's rows are compared next time; the bands are not drawn
-        const int c0 = std::max(lo, g0), c1 = std::min(hi, g1);
-        if (c1 > c0) memcpy(&lastFb[(size_t)c0 * GW], fb + (size_t)c0 * GW, (size_t)(c1 - c0) * GW * 2);
       } else {
         if (!full) frameChangedBand(lastFb.data(), fb, GW, 0, GH, &lo, &hi);
-        if (hi > lo) memcpy(&lastFb[(size_t)lo * GW], fb + (size_t)lo * GW, (size_t)(hi - lo) * GW * 2);
       }
       lastSq = square ? sq : -1;
       fullNext = false;
       bandLo = lo; bandHi = hi;
       // A new view: keep the old frame for the transition before replacing it.
-      const MotionView v = motionViewNow();
-      const bool lit = !panel || panel->brightness;
+      const MotionView v = frameView;
+      const bool lit = skLit.load();
       if (fadeIn && lit) {
         motionBegin(Motion{ MOTION_FADE, 0 }, MotionView(), v);
         fadeIn = false;
@@ -1582,12 +1752,14 @@ int main(int argc, char **argv) {
         lastNewFrame = SDL_GetTicks();
       }
       tUp = SDL_GetPerformanceCounter();
+      // This frame is now the one on the texture: what the next is compared with.
+      std::swap(cur, lastFb);
     }
     const uint64_t tPres0 = SDL_GetPerformanceCounter();
     // The board's panel goes dark at brightness 0 (the PWR button; here, the
     // phone lying face down -- fork.h section 9). The dim steps above 0 are
     // left to the phone's own screen timeout. A touch turns it back on.
-    const bool lit = !panel || panel->brightness;
+    const bool lit = skLit.load();
     if (lit != lastLit) { lastLit = lit; presentNext = true; }
     const bool moving = motion.kind != MOTION_NONE;
     // While frames are flowing (60 fps: touched, a fight, a walk) every pass
@@ -1609,16 +1781,15 @@ int main(int argc, char **argv) {
       SDL_RenderPresent(ren);   // vsync paces the loop
     } else {
       // Resting: no vsync to wait on, so pace the loop by hand at about the
-      // display's 120 Hz. The sketch's loop and the finger still run every
-      // pass; only the GPU rests.
+      // display's 120 Hz. The sketch and the finger still get a pass each
+      // time; only the GPU rests.
       SDL_Delay(8);
     }
     {
       const double f = 1000.0 / (double)SDL_GetPerformanceFrequency();
       const uint64_t tEnd = SDL_GetPerformanceCounter();
-      static uint64_t tPrevEnd = tLoop0;
-      frameStatsAdd(SCREEN_NAME[uiCurrentScreen()], tUp != 0, (tEnd - tPrevEnd) * f,
-                    (tLoop1 - tLoop0) * f,
+      static uint64_t tPrevEnd = tLoop1;
+      frameStatsAdd(frameScr, tUp != 0, (tEnd - tPrevEnd) * f, frameDraw,
                     tUp ? (tConv - tLoop1) * f : 0, tUp ? (tUp - tConv) * f : 0,
                     (tEnd - tPres0) * f, (double)(bandHi - bandLo) / GH, presented);
       tPrevEnd = tEnd;
@@ -1626,6 +1797,10 @@ int main(int argc, char **argv) {
     }
   }
 
+  // The sketch stops before the last save, so nothing writes under it.
+  { std::lock_guard<std::mutex> lk(sk.mu); sk.quit = true; }
+  sk.go.notify_one();
+  sketchThread.join();
   flushBeforePowerLoss("app quit");
   saveNow();
   if (upPrev) SDL_DestroyTexture(upPrev);

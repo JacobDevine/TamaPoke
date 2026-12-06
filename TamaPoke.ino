@@ -3050,8 +3050,12 @@ void loop() {
   // ANDROID FORK: on a phone the loop is paced by the display, whose 8.33 or
   // 16.67 ms is not a whole number of millis(). A pass that ends a little early
   // read 7 or 15 ms, missed the 8 or 16, and that frame waited a whole extra
-  // refresh -- about one in twelve at 120. A fast frame is let in 1 ms early.
-  const uint32_t early = (uiPolishOn() && period <= 16) ? 1 : 0;
+  // refresh -- about one in twelve at 120. A fast frame is let in early: a
+  // quarter of the period (2 ms at 120, 4 at 60). Since part 10h the sketch's
+  // pass is woken by the display thread, and that wake-up's jitter put one pass
+  // in twenty under a 1 ms allowance. A quarter is still well short of half a
+  // refresh, so two frames can never fall in one.
+  const uint32_t early = (uiPolishOn() && period <= 16) ? period / 4 : 0;
   if (now - lastRender + early >= period) {
     lastRender = now;
     render();
