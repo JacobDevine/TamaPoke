@@ -534,6 +534,57 @@ Steps, each landing on its own and measured on the S24:
     five widths (negative-checked); a 125x132 card ring costs 29 us against
     the definition's 1065.
 
+- **10h. The sketch on its own thread.** One pass of the host loop was the
+  whole frame: the sketch's `loop()` drew it, then it was uploaded and
+  presented, then vsync, all inside 8.3 ms at 120. Now the sketch (input,
+  the game's tick, the drawing, the saves and polls, Back, going to and
+  from the background) runs on a thread of its own, one pass for each
+  display pass, and publishes each finished frame under a mutex; the main
+  thread keeps SDL's events, the upload and the present. The next frame is
+  drawn while this one is shown. The sketch stays single-threaded as on the
+  board: the main thread only reads what is published (the frame, its
+  square offset, its view, its screen, whether the panel is lit). Buffers
+  rotate by swap, so 10b's `lastFb` copy is gone; the sketch copies its
+  canvas once (~1 ms) on its own thread. Going to the background waits (up
+  to 3 s) for the sketch to save before SDL pauses the main thread, and the
+  sketch then gets no passes. Two details the first build needed:
+  - The sketch's pass is woken by the display thread, and that wake-up's
+    jitter put one pass in twenty under the render gate's 1 ms allowance.
+    The allowance is a quarter of the period now (2 ms at 120, 4 at 60),
+    still well short of half a refresh.
+  - A present does not block for the same time every pass, so a short pass
+    looked for the frame before the sketch had finished it: shown a refresh
+    late while its successor replaced it, one frame in thirty. The main
+    thread now waits for the previous pass (at most 4 ms; normally not at
+    all) before taking the frame. A display-level thread priority (-8) was
+    tried first and changed nothing; it is kept, as Android's own render
+    threads use it.
+  The log line gained "sketch N passes behind" (it was still busy when the
+  next pass was asked for: 0 in every window measured) and "M undrawn"
+  (passes where nothing changed, so the sketch drew nothing).
+  Measured on the S24 at 120:
+  | screen | state | fps | draw | frame pass | worst gap |
+  |---|---|---|---|---|---|
+  | main | finger held, dragging | 120.0-120.1 (was ~116) | 5.4-5.6 | 8.3 | 20 ms |
+  | main | the shade pulled and pushed | 118-120 (was ~103) | 5.6-6.0 | 8.3 | 20-26 ms |
+  | gallery | finger held, dragging | 119.2-119.5 (was 90-95) | 5.8-5.9 | 8.3 | 15-19 ms |
+  | gallery | paging by scripted swipes | 115 | 5.6-6.0 | 8.2 | idle between swipes |
+  The scripted paging's ~100 ms gaps are the grid not changing between one
+  `adb input swipe` and the next (the sketch draws nothing new), not stalls:
+  the main thread ran its full 1200 passes and the sketch was never behind.
+- **10i. The sprites cached.** After 10g the HD creature sprites were still
+  a quarter of the grid's frame: resampled from scratch every frame, though
+  a card's sprite at a given size never changes. `smoothResample()` now
+  works out each pixel's premultiplied colour and coverage once per (blob,
+  size, flip, silhouette colour, palette) into a cache (least recently used
+  past 24 MB), and a frame only blends that onto what is behind it, with the
+  same integer arithmetic, so the picture is identical: every phone shot at
+  1440 matched the 10g build, run one at a time (in parallel under load the
+  tab bar's slide and the scenes' particles shift between runs of either
+  build). Host bench: grid 5.95 -> 5.27 ms, party 5.25 -> 3.97. On the S24
+  the grid's draw went 7 -> 5.6-6.0 ms. The board keeps nothing: it never
+  draws HD sprites, and an unscaled grid resamples into a scratch entry.
+
 **Tests.** The band finder: identical frames give no band; a one-pixel
 change gives that one row; changes at the top and bottom give the span
 between them. The setting: `uiPhonePeriod()` returns 16 or 8 in each mode

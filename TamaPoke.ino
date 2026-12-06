@@ -24515,37 +24515,45 @@ static bool thumbBBox(const uint8_t *b, int *x0, int *y0, int *bw, int *bh) {
   return true;
 }
 
-// Paints an indexed image (W x H, 0xFF clear, `pal` RGB565) so it fills
-// (dx, dy, dw, dh) on the canvas. Area-averaged when shrinking, bilinear when
-// growing, both with premultiplied coverage so the edge blends into whatever
-// is behind it. `sil` >= 0 paints that colour instead (the silhouettes).
-// Integer maths, and a clear source pixel costs four byte reads: a float
-// version was slow enough per frame to show in raidscreen_test's real-time
-// deadline.
-static void blitSmooth(const uint8_t *d, int W, int H, const uint16_t *pal, bool flip, int32_t sil,
-                       int dx, int dy, int dw, int dh) {
-  uint16_t *fb = gfx->getFramebuffer();
-  if (!fb || W <= 0 || H <= 0 || dw <= 0 || dh <= 0) return;
-  {   // ANDROID FORK (part 9): the destination in grid pixels -- unchanged at scale 1
-    const int oy = gGfxOriginY, gx0 = toGrid(dx), gy0 = toGrid(dy + oy);
-    dw = toGrid(dx + dw) - gx0;
-    dh = toGrid(dy + oy + dh) - gy0;
-    dx = gx0;
-    dy = gy0 - oy;   // the loop adds the origin back
-    if (dw <= 0 || dh <= 0) return;
-  }
+// ANDROID FORK (REDESIGN_PLAN.md part 10i): a sprite at a given size is the
+// same picture every frame, so what the resampling decides for each pixel --
+// its premultiplied colour and coverage, or "leave it" -- is kept, and a frame
+// only blends that onto whatever is behind it. The blend is the same integer
+// arithmetic as before, so the picture is identical. Kept per (blob, size,
+// flip, silhouette colour, palette) and dropped least recently used past
+// SMOOTH_CACHE_BYTES. Only where the grid is scaled: the board never draws HD.
+struct SmoothEntry {
+  const uint8_t *d; int W, H, dw, dh; bool flip; int32_t sil; uint32_t palSum;
+  uint32_t used;
+  std::vector<uint16_t> v;   // per pixel: r, g, b (x256-scaled sums), a; a == 0xFFFF: leave it
+};
+#define SMOOTH_CACHE_BYTES (24u << 20)
+#define SMOOTH_SKIP 0xFFFF
+static std::vector<SmoothEntry> gSmooth;
+static uint32_t gSmoothClock = 0;
+static size_t gSmoothBytes = 0;
+
+// Resamples (W x H, 0xFF clear) to dw x dh into e.v. Area-averaged when
+// shrinking, bilinear when growing, both with premultiplied coverage so the
+// edge blends into whatever is behind it. `sil` >= 0 paints that colour
+// instead (the silhouettes). Integer maths, and a clear source pixel costs
+// four byte reads: a float version was slow enough per frame to show in
+// raidscreen_test's real-time deadline.
+static void smoothResample(SmoothEntry &e, const uint16_t *pal) {
+  const uint8_t *d = e.d;
+  const int W = e.W, H = e.H, dw = e.dw, dh = e.dh;
+  const bool flip = e.flip;
+  const int32_t sil = e.sil;
+  e.v.assign((size_t)dw * dh * 4, 0);
   const bool shrink = W > dw || H > dh;
-  // ANDROID FORK (REDESIGN_PLAN.md part 10g): what depends only on the column
-  // is worked out once per blit, not once per pixel per row. The Pokedex grid
-  // draws twelve of these a frame at ~250 px square, and the 64-bit divisions
-  // in the inner loop were 44% of its frame. The arithmetic is unchanged, term
-  // for term and in the same order, so the picture is identical.
+  // Part 10g: what depends only on the column is worked out once, not once
+  // per pixel per row; the arithmetic is unchanged, term for term.
   static std::vector<int32_t> colA, colB, colW;   // per column: see below
   colA.resize((size_t)dw); colB.resize((size_t)dw);
   if (shrink) {
-    // colA: the first source column under destination column i (flipped as
-    // the source is read); colB: the offset of its first weight in colW
-    // and the count, packed (offset << 8 | count); colW: each column's share.
+    // colA: the first source column under destination column i; colB: the
+    // offset of its first weight in colW and the count, packed
+    // (offset << 8 | count); colW: each column's share.
     colW.clear();
     for (int i = 0; i < dw; i++) {
       const int64_t u0 = (int64_t)i * W * 65536 / dw, u1 = (int64_t)(i + 1) * W * 65536 / dw;
@@ -24581,9 +24589,7 @@ static void blitSmooth(const uint8_t *d, int W, int H, const uint16_t *pal, bool
   };
   static std::vector<int32_t> rowW;   // a shrink's row shares for this destination row
   for (int j = 0; j < dh; j++) {
-    const int cy = dy + j + gGfxOriginY;
-    if (cy < 0 || cy >= gGridH) continue;
-    uint16_t *row = fb + (size_t)cy * gGridW;
+    uint16_t *out = e.v.data() + (size_t)j * dw * 4;
     // source rows, 16.16 fixed point
     const int64_t v0 = (int64_t)j * H * 65536 / dh, v1 = (int64_t)(j + 1) * H * 65536 / dh;
     int64_t vc = ((int64_t)(2 * j + 1) * H * 65536 / (2 * dh)) - 32768;
@@ -24600,11 +24606,9 @@ static void blitSmooth(const uint8_t *d, int W, int H, const uint16_t *pal, bool
       rN = (int)rowW.size();
     }
     const uint8_t *d0 = d + (size_t)r0 * W, *d1 = d + (size_t)r1 * W;
-    for (int i = 0; i < dw; i++) {
-      const int cx = dx + i;
-      if (cx < 0 || cx >= gGridW) continue;
+    for (int i = 0; i < dw; i++, out += 4) {
       pr = pg = pb = pa = 0;
-      uint16_t &p = row[cx];
+      out[3] = SMOOTH_SKIP;
       if (shrink) {                        // the source area under this pixel, in 1/256ths
         int32_t total = 0;
         const int first = colA[i], off = colB[i] >> 8, n = colB[i] & 255;
@@ -24619,11 +24623,10 @@ static void blitSmooth(const uint8_t *d, int W, int H, const uint16_t *pal, bool
           }
         }
         if (total <= 0 || pa * 32 < total) continue;   // under 1/32 covered: leave it
-        const int64_t a = (int64_t)pa * 256 / total, k = 256 - a;
-        const int r = (int)(((int64_t)pr * 256 / total + k * ((p >> 11) & 31) + 128) >> 8);
-        const int g = (int)(((int64_t)pg * 256 / total + k * ((p >> 5) & 63) + 128) >> 8);
-        const int b = (int)(((int64_t)pb * 256 / total + k * (p & 31) + 128) >> 8);
-        p = (uint16_t)(((r > 31 ? 31 : r) << 11) | ((g > 63 ? 63 : g) << 5) | (b > 31 ? 31 : b));
+        out[0] = (uint16_t)((int64_t)pr * 256 / total);
+        out[1] = (uint16_t)((int64_t)pg * 256 / total);
+        out[2] = (uint16_t)((int64_t)pb * 256 / total);
+        out[3] = (uint16_t)((int64_t)pa * 256 / total);
       } else {                             // bilinear between four
         const int s0 = colA[i], s1 = colB[i], fu = colW[i];
         const uint8_t i00 = d0[s0], i01 = d0[s1], i10 = d1[s0], i11 = d1[s1];
@@ -24635,12 +24638,76 @@ static void blitSmooth(const uint8_t *d, int W, int H, const uint16_t *pal, bool
         // the four weights sum to 65536, so x * 256 / total is x >> 8: the
         // same integer for every non-negative sum
         if (pa * 32 < 65536) continue;   // under 1/32 covered: leave it
-        const int32_t a = pa >> 8, k = 256 - a;
-        const int r = ((pr >> 8) + k * ((p >> 11) & 31) + 128) >> 8;
-        const int g = ((pg >> 8) + k * ((p >> 5) & 63) + 128) >> 8;
-        const int b = ((pb >> 8) + k * (p & 31) + 128) >> 8;
-        p = (uint16_t)(((r > 31 ? 31 : r) << 11) | ((g > 63 ? 63 : g) << 5) | (b > 31 ? 31 : b));
+        out[0] = (uint16_t)(pr >> 8);
+        out[1] = (uint16_t)(pg >> 8);
+        out[2] = (uint16_t)(pb >> 8);
+        out[3] = (uint16_t)(pa >> 8);
       }
+    }
+  }
+}
+
+// The cached resampling for these arguments, made if it is not kept yet.
+static const SmoothEntry &smoothFor(const uint8_t *d, int W, int H, const uint16_t *pal, int npal,
+                                    bool flip, int32_t sil, int dw, int dh) {
+  uint32_t palSum = 2166136261u;   // FNV-1a over the palette: a blob's colours
+  for (int i = 0; i < npal; i++) palSum = (palSum ^ pal[i]) * 16777619u;
+  const uint32_t now = ++gSmoothClock;
+  for (SmoothEntry &e : gSmooth)
+    if (e.d == d && e.W == W && e.H == H && e.dw == dw && e.dh == dh && e.flip == flip &&
+        e.sil == sil && e.palSum == palSum) { e.used = now; return e; }
+  const size_t bytes = (size_t)dw * dh * 4 * sizeof(uint16_t);
+  while (!gSmooth.empty() && gSmoothBytes + bytes > SMOOTH_CACHE_BYTES) {
+    size_t lru = 0;
+    for (size_t k = 1; k < gSmooth.size(); k++) if (gSmooth[k].used < gSmooth[lru].used) lru = k;
+    gSmoothBytes -= gSmooth[lru].v.size() * sizeof(uint16_t);
+    gSmooth.erase(gSmooth.begin() + (long)lru);
+  }
+  gSmooth.push_back(SmoothEntry{ d, W, H, dw, dh, flip, sil, palSum, now, {} });
+  SmoothEntry &e = gSmooth.back();
+  smoothResample(e, pal);
+  gSmoothBytes += e.v.size() * sizeof(uint16_t);
+  return e;
+}
+
+// Paints an indexed image (W x H, 0xFF clear, `pal` RGB565, npal colours) so
+// it fills (dx, dy, dw, dh) on the canvas: smoothResample()'s picture, blended
+// into what is there.
+static void blitSmooth(const uint8_t *d, int W, int H, const uint16_t *pal, int npal, bool flip,
+                       int32_t sil, int dx, int dy, int dw, int dh) {
+  uint16_t *fb = gfx->getFramebuffer();
+  if (!fb || W <= 0 || H <= 0 || dw <= 0 || dh <= 0) return;
+  {   // ANDROID FORK (part 9): the destination in grid pixels -- unchanged at scale 1
+    const int oy = gGfxOriginY, gx0 = toGrid(dx), gy0 = toGrid(dy + oy);
+    dw = toGrid(dx + dw) - gx0;
+    dh = toGrid(dy + oy + dh) - gy0;
+    dx = gx0;
+    dy = gy0 - oy;   // the loop adds the origin back
+    if (dw <= 0 || dh <= 0) return;
+  }
+  static SmoothEntry scratch;   // the board, which keeps nothing
+  const SmoothEntry *e;
+  if (gridScaled()) e = &smoothFor(d, W, H, pal, npal, flip, sil, dw, dh);
+  else {
+    scratch = SmoothEntry{ d, W, H, dw, dh, flip, sil, 0, 0, {} };
+    smoothResample(scratch, pal);
+    e = &scratch;
+  }
+  for (int j = 0; j < dh; j++) {
+    const int cy = dy + j + gGfxOriginY;
+    if (cy < 0 || cy >= gGridH) continue;
+    uint16_t *row = fb + (size_t)cy * gGridW;
+    const uint16_t *in = e->v.data() + (size_t)j * dw * 4;
+    for (int i = 0; i < dw; i++, in += 4) {
+      if (in[3] == SMOOTH_SKIP) continue;
+      const int cx = dx + i;
+      if (cx < 0 || cx >= gGridW) continue;
+      uint16_t &p = row[cx];
+      const int32_t k = 256 - in[3];
+      const int r = (in[0] + k * ((p >> 11) & 31) + 128) >> 8;
+      const int g = (in[1] + k * ((p >> 5) & 63) + 128) >> 8;
+      const int b = (in[2] + k * (p & 31) + 128) >> 8;
+      p = (uint16_t)(((r > 31 ? 31 : r) << 11) | ((g > 63 ? 63 : g) << 5) | (b > 31 ? 31 : b));
     }
   }
 }
@@ -24653,7 +24720,7 @@ bool drawThumbHd(const uint8_t *lo, int dx, int dy, int dw, int dh, bool flip, i
   if (!hd || dw <= 0 || dh <= 0 || !gfx->getFramebuffer()) return false;
   uint16_t pal[256];
   for (int i = 0; i < hd[2]; i++) pal[i] = (uint16_t)(hd[3 + i * 2] | (hd[4 + i * 2] << 8));
-  blitSmooth(hd + 3 + hd[2] * 2, hd[0], hd[1], pal, flip, sil, dx, dy, dw, dh);
+  blitSmooth(hd + 3 + hd[2] * 2, hd[0], hd[1], pal, hd[2], flip, sil, dx, dy, dw, dh);
   return true;
 }
 
