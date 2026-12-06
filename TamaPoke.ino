@@ -1158,6 +1158,8 @@ uint8_t rpickRegions(uint8_t mode);           // rows this mode lists (gyms: 3)
 uint8_t rpickPerPage(uint8_t mode);           // rows a view: 3, or more at full height
 int rpickBackTop(uint8_t mode);               // a tap below this backs out
 void rpickLanRect(int *x, int *y, int *w, int *h);   // tall_test taps it
+void rpickRandomRect(int *x, int *y, int *w, int *h);
+void uiStarterRandomRect(int *x, int *y, int *w, int *h);
 uint8_t rpickPageCount(uint8_t mode);
 uint8_t rpickModeNow();                       // which chooser is up, 0xFF for none
 uint8_t rpickModeNow();                       // which chooser is up, or 0xFF
@@ -2325,7 +2327,12 @@ struct StarterLayout {
   int titleY, titleSize;
   int rowX, rowW, rowH, pitch, row0;
   int thumbScale, nameX, nameSize;
+  int randX, randY, randW, randH;   // the RANDOM button
 };
+#define STARTER_RAND_X 110
+#define STARTER_RAND_W 246
+#define STARTER_RAND_Y 350
+#define STARTER_RAND_H 48
 static StarterLayout starterLayout() {
   StarterLayout L;
   L.tall = uiTallFor(SCR_STARTER);
@@ -2334,14 +2341,20 @@ static StarterLayout starterLayout() {
     L.rowX = 70; L.rowW = 326; L.rowH = STARTER_ROW_H;
     L.pitch = STARTER_ROW_H + STARTER_ROW_GAP; L.row0 = STARTER_ROW_Y;
     L.thumbScale = 3; L.nameX = 178; L.nameSize = 3;
+    L.randX = STARTER_RAND_X; L.randY = STARTER_RAND_Y; L.randW = STARTER_RAND_W; L.randH = STARTER_RAND_H;
     return L;
   }
   L.titleSize = 3;
   L.titleY = gInsetTop + 40;
   L.rowX = 20; L.rowW = 466 - 40;
   const int top = L.titleY + 8 * L.titleSize + 40;
-  const int bot = gPanelH - gInsetBot - 40;
   const int gap = 24;
+  // ANDROID FORK: RANDOM goes under the cards, at the gym chooser's LAN size.
+  // The board's coordinates (STARTER_RAND_*) land in the middle of the first
+  // card here, where its hit area took taps meant for that starter.
+  L.randW = 300; L.randH = 72;
+  L.randX = 233 - L.randW / 2;
+  const int bot = gPanelH - gInsetBot - 40 - L.randH - gap;
   L.rowH = (bot - top - (STARTER_SHOWN - 1) * gap) / STARTER_SHOWN;
   if (L.rowH > 200) L.rowH = 200;
   if (L.rowH < STARTER_ROW_H) L.rowH = STARTER_ROW_H;
@@ -2349,6 +2362,7 @@ static StarterLayout starterLayout() {
   // the block of cards sits centred in the space it was sized from
   const int block = STARTER_SHOWN * L.pitch - gap;
   L.row0 = top + (bot - top - block) / 2;
+  L.randY = L.row0 + block + gap;
   L.thumbScale = (L.rowH - 20) / 40;
   if (L.thumbScale > 4) L.thumbScale = 4;
   if (L.thumbScale < 2) L.thumbScale = 2;
@@ -2360,16 +2374,17 @@ void uiStarterRowRect(int i, int *x, int *y, int *w, int *h) {
   const StarterLayout L = starterLayout();
   *x = L.rowX; *y = L.row0 + i * L.pitch; *w = L.rowW; *h = L.rowH;
 }
+// The starter screen's RANDOM button. Drawing, onTap() and the tests ask this.
+void uiStarterRandomRect(int *x, int *y, int *w, int *h) {
+  const StarterLayout L = starterLayout();
+  *x = L.randX; *y = L.randY; *w = L.randW; *h = L.randH;
+}
 // Two random buttons, neither of which says which starter it chose: the egg
 // hatches as a surprise, the same as every egg after it.
 //  * Under the three rows of the starter screen: one of THAT region's three.
 //  * On the region screen, where the gyms' LAN button sits elsewhere: one of the
 //    canonical three of EVERY region whose sprites are on the card, all equally
 //    likely. No region was chosen, so the eggs after it come from all of them.
-#define STARTER_RAND_X 110
-#define STARTER_RAND_W 246
-#define STARTER_RAND_Y 350
-#define STARTER_RAND_H 48
 int16_t randomStarterIn(uint8_t region) {
   const uint8_t n = starterCountShown(region);
   return starterOf(region, n ? (uint8_t)random(n) : 0);
@@ -4551,8 +4566,9 @@ void onSwipe(int dir) {
 void onTap(int16_t x, int16_t y) {
   if (pet.awaitingStarter()) {  // primera partida: region y luego inicial
     if (!starterRegionDone) {
-      if (x >= LANBTN_X && x <= LANBTN_X + LANBTN_W &&
-          y >= LANBTN_Y && y <= LANBTN_Y + LANBTN_H) {      // random, any region
+      int qx, qy, qw, qh;
+      rpickRandomRect(&qx, &qy, &qw, &qh);
+      if (x >= qx && x <= qx + qw && y >= qy && y <= qy + qh) {      // random, any region
         pet.setRegion(REGION_ALL);   // first: setRegion re-rolls a waiting egg
         pet.chooseStarter(randomStarter());
         starterRegionDone = true;
@@ -4567,8 +4583,9 @@ void onTap(int16_t x, int16_t y) {
       }
       return;
     }
-    if (x >= STARTER_RAND_X && x <= STARTER_RAND_X + STARTER_RAND_W &&
-        y >= STARTER_RAND_Y && y <= STARTER_RAND_Y + STARTER_RAND_H) {
+    int qx, qy, qw, qh;
+    uiStarterRandomRect(&qx, &qy, &qw, &qh);
+    if (x >= qx && x <= qx + qw && y >= qy && y <= qy + qh) {
       pet.chooseStarter(randomStarterIn(pet.region));
       sfxPlay(SFX_TAP);
       return;
@@ -6806,10 +6823,12 @@ void renderStarterSelect() {
   }
   {
     const char *rl = T(S_STARTER_RANDOM);
-    uiBoxDraw(STARTER_RAND_X, STARTER_RAND_Y, STARTER_RAND_W, STARTER_RAND_H, 14, UI_WHITE);
+    int qx, qy, qw, qh;
+    uiStarterRandomRect(&qx, &qy, &qw, &qh);
+    uiBoxDraw(qx, qy, qw, qh, 14, UI_WHITE);
     gfx->setTextColor(UI_INK);
     gfx->setTextSize(2);
-    gfx->setCursor(CX - (int)strlen(rl) * 6, STARTER_RAND_Y + STARTER_RAND_H / 2 - 8);
+    gfx->setCursor(CX - (int)strlen(rl) * 6, qy + qh / 2 - 8);
     gfx->print(rl);
   }
   gfx->flush();
@@ -17515,7 +17534,9 @@ static RpickTallLayout rpickTallLayout(uint8_t mode) {
     L.backTop = L.backY - 24;
     above = L.backTop;
   }
-  if (mode == RPICK_FOR_GYMS) {
+  // ANDROID FORK: first boot's RANDOM takes the same slot. At the board's
+  // LANBTN_Y it straddled two of the phone's rows and took their taps.
+  if (mode == RPICK_FOR_GYMS || mode == RPICK_FOR_START) {
     L.lanW = 300; L.lanH = 72;
     L.lanX = 233 - L.lanW / 2;
     L.lanY = above - 8 - L.lanH;
@@ -17544,6 +17565,16 @@ static void rpickRowRect(uint8_t mode, int row, int *x, int *y, int *w, int *h) 
 void rpickLanRect(int *x, int *y, int *w, int *h) {
   if (rpickTall(RPICK_FOR_GYMS)) {
     const RpickTallLayout L = rpickTallLayout(RPICK_FOR_GYMS);
+    *x = L.lanX; *y = L.lanY; *w = L.lanW; *h = L.lanH;
+    return;
+  }
+  *x = LANBTN_X; *y = LANBTN_Y; *w = LANBTN_W; *h = LANBTN_H;
+}
+// RANDOM on the first-boot region chooser, in both shapes: where the gym
+// chooser keeps LAN BATTLE.
+void rpickRandomRect(int *x, int *y, int *w, int *h) {
+  if (rpickTall(RPICK_FOR_START)) {
+    const RpickTallLayout L = rpickTallLayout(RPICK_FOR_START);
     *x = L.lanX; *y = L.lanY; *w = L.lanW; *h = L.lanH;
     return;
   }
@@ -17668,10 +17699,12 @@ static void renderRegionPick(uint8_t mode) {
   }
   if (mode == RPICK_FOR_START) {          // the random starter from any region
     const char *rl = T(S_STARTER_RANDOM);
-    uiBoxDraw(LANBTN_X, LANBTN_Y, LANBTN_W, LANBTN_H, 11, UI_WHITE);
+    int qx, qy, qw, qh;
+    rpickRandomRect(&qx, &qy, &qw, &qh);
+    uiBoxDraw(qx, qy, qw, qh, 11, UI_WHITE);
     gfx->setTextColor(UI_INK);
     gfx->setTextSize(2);
-    gfx->setCursor(CX - (int)strlen(rl) * 6, LANBTN_Y + 14);
+    gfx->setCursor(CX - (int)strlen(rl) * 6, rpickTall(RPICK_FOR_START) ? qy + (qh - 16) / 2 : qy + 14);
     gfx->print(rl);
   }
   if (forGyms) {
