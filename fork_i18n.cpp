@@ -68,6 +68,22 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "APARECE DE MADRUGADA", "RITUAL %s %u/%u DIAS", "CAMINA %lu/%lu PASOS", "%s EVOLUCIONA CAMINANDO",
     "CAMPEON DE %s EN DIFICIL", "GANA UNA AVENTURA EN EQUIPO", "AVENTURA DIFICIL EN EQUIPO", "DESPIDE A UN %s",
     "SIGAN CAMINANDO JUNTOS", "CAMINA %lu/%lu",
+    // the tabbed card (REDESIGN_PLAN.md step 1)
+    "DATOS", "ATAQUES", "CRECER", "ESTILO", "RENOMBRAR", "NATURAL", "ENTRENADO", "POTENCIAL", "RACHA", "EDAD", "%lu DIAS", "MEJOR %u", "SIGUIENTE NIVEL",
+    // the menu (REDESIGN_PLAN.md step 2)
+    "o desliza hacia arriba", "Se une a tu equipo y llega un huevo nuevo.", "Se va para siempre, y el proximo evoluciona un dia mas tarde.",
+    // the five tabs (REDESIGN_PLAN.md step 4)
+    "MEDALLAS", "SALVAJE",
+    // the home buttons (REDESIGN_PLAN.md step 5)
+    "COMER", "DORMIR", "ARRIBA", "BANO", "PESAS",
+    // the battle prompt (REDESIGN_PLAN.md step 6), the creature's name
+    "Que hara %s?",
+    // the party list (REDESIGN_PLAN.md step 7): its first empty row
+    "HUECOS LIBRES: %u", "Lo que retires o atrapes llega aqui.",
+    // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
+    "TOCA", "Anillo dorado: ganado en DIFICIL",
+    "FOTOGRAMAS", "AUTO", "Mas alto gasta mas bateria",
+    "%u SON DEBILES", "NINGUNO DEBIL", "DEBIL",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -133,6 +149,22 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "APPEARS DEEP IN THE NIGHT", "%s RITUALS %u/%u DAYS", "WALK %lu/%lu STEPS", "%s EVOLVES BY WALKING",
     "BEAT %s CHAMPION ON HARD", "WIN A CO-OP ADVENTURE", "WIN A HARD CO-OP ADVENTURE", "SAY FAREWELL TO A %s",
     "KEEP WALKING TOGETHER", "WALK %lu/%lu",
+    // the tabbed card (REDESIGN_PLAN.md step 1)
+    "STATS", "MOVES", "GROWTH", "STYLE", "RENAME", "NATURAL", "TRAINED", "POTENTIAL", "STREAK", "AGE", "%lu DAYS", "BEST %u", "NEXT LEVEL",
+    // the menu (REDESIGN_PLAN.md step 2)
+    "or swipe up", "It joins your team, and a new egg arrives.", "It leaves for good, and the next one evolves a day later.",
+    // the five tabs (REDESIGN_PLAN.md step 4)
+    "MEDALS", "WILD",
+    // the home buttons (REDESIGN_PLAN.md step 5)
+    "FEED", "SLEEP", "WAKE", "BATH", "TRAIN",
+    // the battle prompt (REDESIGN_PLAN.md step 6), the creature's name
+    "What will %s do?",
+    // the party list (REDESIGN_PLAN.md step 7): its first empty row
+    "FREE SLOTS: %u", "Retired and caught creatures join here.",
+    // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
+    "NEXT", "Gold ring: beaten on HARD",
+    "FRAME RATE", "AUTO", "Higher uses more battery",
+    "%u ARE WEAK", "NONE WEAK", "WEAK",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -198,6 +230,22 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "APPARAIT EN PLEINE NUIT", "RITUEL %s %u/%u JOURS", "MARCHE %lu/%lu PAS", "%s EVOLUE EN MARCHANT",
     "MAITRE DE %s, DIFFICILE", "GAGNE UNE AVENTURE A PLUSIEURS", "AVENTURE DIFFICILE A PLUSIEURS", "DIS ADIEU A UN %s",
     "CONTINUEZ A MARCHER", "MARCHE %lu/%lu",
+    // the tabbed card (REDESIGN_PLAN.md step 1)
+    "STATS", "ATTAQUES", "PROGRES", "STYLE", "RENOMMER", "NATUREL", "ENTRAINE", "POTENTIEL", "SERIE", "AGE", "%lu JOURS", "RECORD %u", "NIVEAU SUIVANT",
+    // the menu (REDESIGN_PLAN.md step 2)
+    "ou glisse vers le haut", "Il rejoint ton equipe et un nouvel oeuf arrive.", "Il part pour de bon, et le suivant evolue un jour plus tard.",
+    // the five tabs (REDESIGN_PLAN.md step 4)
+    "MEDAILLES", "NATURE",
+    // the home buttons (REDESIGN_PLAN.md step 5)
+    "REPAS", "DODO", "REVEIL", "BAIN", "SPORT",
+    // the battle prompt (REDESIGN_PLAN.md step 6), the creature's name
+    "Que fera %s ?",
+    // the party list (REDESIGN_PLAN.md step 7): its first empty row
+    "PLACES LIBRES: %u", "Retraites et captures arrivent ici.",
+    // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
+    "SUIV", "Anneau dore: gagne en DIFFICILE",
+    "IMAGES PAR SECONDE", "AUTO", "Plus haut consomme plus de batterie",
+    "%u FAIBLES", "AUCUN FAIBLE", "FAIBLE",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -263,6 +311,22 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "ERSCHEINT TIEF IN DER NACHT", "%s-RITUAL %u/%u TAGE", "LAUFE %lu/%lu SCHRITTE", "LAUFEN ENTWICKELT %s",
     "BESIEGE %s-CHAMP (SCHWER)", "KOOP-ABENTEUER GEWINNEN", "SCHWERES KOOP-ABENTEUER", "VERABSCHIEDE EIN %s",
     "WEITER ZUSAMMEN LAUFEN", "LAUFE %lu/%lu",
+    // the tabbed card (REDESIGN_PLAN.md step 1)
+    "WERTE", "ATTACKEN", "WACHSEN", "STIL", "UMBENENNEN", "NATUR", "TRAINIERT", "POTENZIAL", "SERIE", "ALTER", "%lu TAGE", "BESTE %u", "NAECHSTES LEVEL",
+    // the menu (REDESIGN_PLAN.md step 2)
+    "oder nach oben wischen", "Es kommt in dein Team, und ein neues Ei kommt.", "Es geht fuer immer, und das naechste entwickelt sich einen Tag spaeter.",
+    // the five tabs (REDESIGN_PLAN.md step 4)
+    "MEDAILLEN", "WILDNIS",
+    // the home buttons (REDESIGN_PLAN.md step 5)
+    "ESSEN", "RUHE", "WACH", "BAD", "SPORT",
+    // the battle prompt (REDESIGN_PLAN.md step 6), the creature's name
+    "Was macht %s?",
+    // the party list (REDESIGN_PLAN.md step 7): its first empty row
+    "FREIE PLAETZE: %u", "Verabschiedete und Gefangene kommen her.",
+    // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
+    "DRAN", "Goldring: auf SCHWER besiegt",
+    "BILDRATE", "AUTO", "Hoeher braucht mehr Akku",
+    "%u SIND SCHWACH", "KEINER SCHWACH", "SCHWACH",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -328,6 +392,22 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "APPARE A NOTTE FONDA", "RITUALE %s %u/%u GIORNI", "CAMMINA %lu/%lu PASSI", "%s SI EVOLVE CAMMINANDO",
     "CAMPIONE DI %s, DIFFICILE", "VINCI UN'AVVENTURA IN GRUPPO", "AVVENTURA DIFFICILE IN GRUPPO", "CONGEDA UN %s",
     "CONTINUATE A CAMMINARE", "CAMMINA %lu/%lu",
+    // the tabbed card (REDESIGN_PLAN.md step 1)
+    "VALORI", "MOSSE", "CRESCITA", "STILE", "RINOMINA", "NATURALE", "ALLENATO", "POTENZIALE", "SERIE", "ETA", "%lu GIORNI", "RECORD %u", "PROSSIMO LIV.",
+    // the menu (REDESIGN_PLAN.md step 2)
+    "o scorri verso l'alto", "Si unisce alla squadra e arriva un nuovo uovo.", "Se ne va per sempre, e il prossimo evolve un giorno dopo.",
+    // the five tabs (REDESIGN_PLAN.md step 4)
+    "MEDAGLIE", "NATURA",
+    // the home buttons (REDESIGN_PLAN.md step 5)
+    "CIBO", "NANNA", "DESTA", "BAGNO", "SPORT",
+    // the battle prompt (REDESIGN_PLAN.md step 6), the creature's name
+    "Cosa fara %s?",
+    // the party list (REDESIGN_PLAN.md step 7): its first empty row
+    "POSTI LIBERI: %u", "Ritirati e catturati arrivano qui.",
+    // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
+    "PROX", "Anello d'oro: vinto in DIFFICILE",
+    "FOTOGRAMMI", "AUTO", "Piu alto consuma piu batteria",
+    "%u DEBOLI", "NESSUNO DEBOLE", "DEBOLE",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -393,6 +473,22 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "APARECE NA CALADA DA NOITE", "RITUAL %s %u/%u DIAS", "ANDE %lu/%lu PASSOS", "%s EVOLUI ANDANDO",
     "CAMPEAO DE %s NO DIFICIL", "VENCA UMA AVENTURA EM GRUPO", "AVENTURA DIFICIL EM GRUPO", "DESPECA-SE DE UM %s",
     "CONTINUEM ANDANDO", "ANDE %lu/%lu",
+    // the tabbed card (REDESIGN_PLAN.md step 1)
+    "STATUS", "GOLPES", "CRESCER", "ESTILO", "RENOMEAR", "NATURAL", "TREINADO", "POTENCIAL", "SEQUENCIA", "IDADE", "%lu DIAS", "RECORDE %u", "PROXIMO NIVEL",
+    // the menu (REDESIGN_PLAN.md step 2)
+    "ou deslize para cima", "Entra na sua equipe e chega um ovo novo.", "Vai embora para sempre, e o proximo evolui um dia depois.",
+    // the five tabs (REDESIGN_PLAN.md step 4)
+    "MEDALHAS", "SELVAGEM",
+    // the home buttons (REDESIGN_PLAN.md step 5)
+    "COMER", "DORMIR", "DE PE", "BANHO", "TREINO",
+    // the battle prompt (REDESIGN_PLAN.md step 6), the creature's name
+    "O que %s vai fazer?",
+    // the party list (REDESIGN_PLAN.md step 7): its first empty row
+    "VAGAS LIVRES: %u", "Aposentados e capturados chegam aqui.",
+    // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
+    "PROX", "Anel dourado: vencido no DIFICIL",
+    "QUADROS POR SEGUNDO", "AUTO", "Mais alto gasta mais bateria",
+    "%u FRACOS", "NENHUM FRACO", "FRACO",
   },
   { // NL
     "MEER BAND NODIG",
@@ -458,6 +554,22 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "VERSCHIJNT DIEP IN DE NACHT", "%s-RITUEEL %u/%u DAGEN", "LOOP %lu/%lu STAPPEN", "LOPEN LAAT %s EVOLUEREN",
     "%s-KAMPIOEN OP MOEILIJK", "WIN EEN SAMEN-AVONTUUR", "MOEILIJK SAMEN-AVONTUUR", "ZEG EEN %s VAARWEL",
     "BLIJF SAMEN LOPEN", "LOOP %lu/%lu",
+    // the tabbed card (REDESIGN_PLAN.md step 1)
+    "WAARDEN", "AANVAL", "GROEI", "STIJL", "HERNOEM", "NATUUR", "GETRAIND", "POTENTIE", "REEKS", "LEEFTIJD", "%lu DAGEN", "BESTE %u", "VOLGEND LEVEL",
+    // the menu (REDESIGN_PLAN.md step 2)
+    "of veeg omhoog", "Het komt in je team, en er komt een nieuw ei.", "Het vertrekt voorgoed, en de volgende evolueert een dag later.",
+    // the five tabs (REDESIGN_PLAN.md step 4)
+    "MEDAILLES", "WILDERNIS",
+    // the home buttons (REDESIGN_PLAN.md step 5)
+    "ETEN", "SLAAP", "WEK", "BAD", "SPORT",
+    // the battle prompt (REDESIGN_PLAN.md step 6), the creature's name
+    "Wat doet %s?",
+    // the party list (REDESIGN_PLAN.md step 7): its first empty row
+    "VRIJE PLEKKEN: %u", "Gepensioneerd en gevangen komt hier.",
+    // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
+    "VOLG", "Gouden ring: verslagen op MOEILIJK",
+    "BEELDSNELHEID", "AUTO", "Hoger kost meer batterij",
+    "%u ZWAK", "GEEN ZWAK", "ZWAK",
   },
 };
 

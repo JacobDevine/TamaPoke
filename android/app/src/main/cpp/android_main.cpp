@@ -16,10 +16,12 @@
 // catch-up path with its floors -- exactly as a power cycle would. See
 // emuClockSkipGap() in clock.cpp for why the gap must not ALSO reach millis().
 #include <SDL.h>
+#include <GLES2/gl2.h>   // part 10c: the 16-bit upload into SDL's own texture
 #include <jni.h>
 #include <android/log.h>
 #include <pthread.h>
 #include <unistd.h>
+#include <sys/resource.h>
 #include <cstdarg>
 #include <cmath>
 #include <cstdio>
@@ -31,6 +33,8 @@
 #include <algorithm>
 #include <map>
 #include <mutex>
+#include <condition_variable>
+#include <atomic>
 #include <string>
 #include <vector>
 #include "Arduino.h"
@@ -42,6 +46,7 @@
 #include "save.h"
 #include "i18n.h"
 #include "phone_save.h"
+#include "phone_frame.h"
 #include "phone_motion.h"
 #include "phone_remind.h"
 #include "phone_clock.h"
@@ -328,9 +333,12 @@ static void readInsets(int *top, int *bot) {
 #define TOUCH_HOLD_MS 45
 struct TouchEv { int x, y; int8_t press; uint16_t afterMs; };   // press: 1 down, 0 up, -1 move
 static std::deque<TouchEv> g_touchQ;
+// Part 10h: the main thread pushes, the sketch's thread applies.
+static std::mutex g_touchMu;
 
 static void touchApply() {
   static uint32_t lastApplied = 0;
+  std::lock_guard<std::mutex> lk(g_touchMu);
   while (!g_touchQ.empty()) {
     const TouchEv t = g_touchQ.front();
     if (millis() - lastApplied < t.afterMs) break;
@@ -352,6 +360,83 @@ static void touchApply() {
 // uiBackKey() is the down-swipe's BACK path with the finger's wake rules. On
 // the main screen there is nothing to back out of, so Back does what it does in
 // any Android app and sends the task to the background.
+// Frame timing per screen (REDESIGN_PLAN part 10a). Every loop pass is
+// counted; a pass that uploaded a new frame also counts as a FRAME and adds
+// its conversion and upload. "present" is RenderCopy..RenderPresent, which
+// includes waiting for vsync, so it is a ceiling on GPU cost, not a measure;
+// it is reported for frame passes and for the passes between them. "frame
+// pass" is the wall time from the end of the previous pass to the end of one
+// that showed a new frame.
+// "draw" is the sketch's loop() plus an early render(); on a pass with no new
+// frame it is mostly the game ticking, so it is averaged over frames only.
+struct FrameStat {
+  int passes = 0, frames = 0;
+  double ms = 0;   // wall time spent on this screen
+  double draw = 0, conv = 0, up = 0, pres = 0, presFrame = 0, wallFrame = 0;
+  double maxDraw = 0, maxConv = 0, maxUp = 0, maxGap = 0;
+  double rows = 0;          // share of the grid's rows uploaded, summed over frames (10b)
+  int still = 0;            // frames whose pixels had not changed: nothing uploaded
+  int skipped = 0;          // passes that did not present at all (10b)
+  int presIdle = 0;         // passes between frames that did present
+  uint64_t lastFrame = 0;   // ms of the previous new frame, for the gap
+  int gaps[4] = {};         // gaps <= 20 / <= 29 / <= 40 / longer (under 1 s)
+};
+static std::map<std::string, FrameStat> gFrameStats;
+static uint32_t gFrameStatsSince = 0;
+// Part 10h: display passes the sketch's thread could not keep up with (it was
+// still busy when the next was asked for), and passes it skipped drawing.
+static std::atomic<int> gSkMissed{ 0 }, gSkNoDraw{ 0 };
+
+static void frameStatsAdd(const char *screen, bool frame, double wall, double draw,
+                          double conv, double up, double pres, double rows, bool presented) {
+  FrameStat &s = gFrameStats[screen];
+  s.passes++;
+  s.ms += wall;
+  if (!presented) s.skipped++;
+  if (!frame) { if (presented) { s.pres += pres; s.presIdle++; } return; }
+  s.rows += rows;
+  if (rows <= 0) s.still++;
+  s.presFrame += pres;
+  s.wallFrame += wall;
+  const uint64_t now = SDL_GetTicks();
+  if (s.lastFrame && now - s.lastFrame < 1000)   // longer is idle, not a stall
+  {
+    const uint64_t g = now - s.lastFrame;
+    s.maxGap = std::max(s.maxGap, (double)g);
+    s.gaps[g <= 20 ? 0 : g <= 29 ? 1 : g <= 40 ? 2 : 3]++;
+  }
+  s.lastFrame = now;
+  s.frames++;
+  s.draw += draw; s.conv += conv; s.up += up;
+  s.maxDraw = std::max(s.maxDraw, draw);
+  s.maxConv = std::max(s.maxConv, conv);
+  s.maxUp = std::max(s.maxUp, up);
+}
+
+static void frameStatsReport(int gw, int gh) {
+  const uint32_t now = SDL_GetTicks();
+  if (!gFrameStatsSince) gFrameStatsSince = now;
+  if (now - gFrameStatsSince < 10000) return;
+  for (auto &kv : gFrameStats) {
+    const FrameStat &s = kv.second;
+    if (!s.frames) continue;
+    const double secs = s.ms / 1000.0;
+    printf("android: frames %s %dx%d: %d in %.1fs (%.1f fps, %d passes) draw %.1f (worst %.1f) "
+           "convert %.1f (worst %.1f) upload %.1f (worst %.1f) present %.1f (idle pass %.1f) "
+           "frame pass %.1f ms, worst gap %.0f ms, gaps %d/%d/%d/%d (<=20/<=29/<=40/more), "
+           "rows uploaded %.0f%% (%d unchanged), %d passes not presented, sketch %d passes behind, %d undrawn\n",
+           kv.first.c_str(), gw, gh, s.frames, secs, s.frames / secs, s.passes,
+           s.draw / s.frames, s.maxDraw, s.conv / s.frames, s.maxConv,
+           s.up / s.frames, s.maxUp, s.presFrame / s.frames,
+           s.presIdle ? s.pres / s.presIdle : 0.0, s.wallFrame / s.frames, s.maxGap,
+           s.gaps[0], s.gaps[1], s.gaps[2], s.gaps[3],
+           100.0 * s.rows / s.frames, s.still, s.skipped, gSkMissed.load(), gSkNoDraw.load());
+  }
+  gSkMissed = 0; gSkNoDraw = 0;
+  gFrameStats.clear();
+  gFrameStatsSince = now;
+}
+
 static bool onMainScreen() { return !strcmp(SCREEN_NAME[uiCurrentScreen()], "main"); }
 
 static void moveTaskToBack() {
@@ -878,6 +963,34 @@ static void keepScreenPoll() {
   callVoid("setKeepScreenOn", "(Z)V", (jboolean)(want ? JNI_TRUE : JNI_FALSE));
 }
 
+// The FRAME RATE setting (REDESIGN_PLAN part 10d). What the display can do,
+// asked once: the answer does not change while the app runs.
+static uint16_t hostMaxHz() {
+  static int cached = -1;
+  if (cached >= 0) return (uint16_t)cached;
+  cached = 60;
+  JNIEnv *env;
+  jobject act = activityRef(&env);
+  if (!act) return (uint16_t)cached;
+  if (jmethodID m = activityMethod(env, act, "maxRefreshHz", "()I")) {
+    const jint r = env->CallIntMethod(act, m);
+    if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); }
+    else if (r > 0) cached = r;
+  }
+  env->DeleteLocalRef(act);
+  printf("android: display up to %d Hz\n", cached);
+  return (uint16_t)cached;
+}
+// ...and the window asks Android for the fast mode while 120 is chosen.
+// Applied only on a change: each call is a hop to the UI thread.
+static void frameRatePoll() {
+  static int applied = -1;
+  const int want = forkFrameRate() == FORK_FPS_120 ? 120 : 0;
+  if (want == applied) return;
+  applied = want;
+  callVoid("setFrameRate", "(I)V", (jint)want);
+}
+
 // --- going to the background is switching the board off ---
 static void onBackground() {
   audioPause(true);
@@ -961,6 +1074,18 @@ int main(int argc, char **argv) {
   SDL_GetRendererOutputSize(ren, &outW, &outH);
   const int canvasH = outH > outW ? (outH * PANEL + outW / 2) / outW : PANEL;
   gfx->resize(PANEL, canvasH);
+  // ...and DRAWN at the screen's own width (android/REDESIGN_PLAN.md, part 9).
+  // The sketch keeps its 466-wide coordinates; the canvas fills a grid of
+  // outW pixels across, so curves and text get the screen's pixels instead
+  // of being stretched x3 afterwards. GW x GH is what gets uploaded.
+  gfx->setScale(outW);
+  {
+    extern bool (*gHiText)(int, const uint8_t *, size_t, int, int, uint16_t);
+    extern bool hiTextDraw(int, const uint8_t *, size_t, int, int, uint16_t);
+    gHiText = hiTextDraw;   // text from glyphs baked at this size (tools/emu/hitext.cpp)
+  }
+  const int GW = gfx->pw, GH = gfx->ph;
+  printf("android: drawing at %dx%d (x%.3f)\n", GW, GH, gfx->S());
   gPanelH = canvasH;
   gPanelRound = false;
   gGfxOriginY = gFrameSquareY = (canvasH - PANEL) / 2;
@@ -977,9 +1102,59 @@ int main(int argc, char **argv) {
   };
   applyInsets();
 
-  SDL_Texture *tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888,
-                                       SDL_TEXTUREACCESS_STREAMING, PANEL, canvasH);
-  SDL_SetTextureScaleMode(tex, SDL_ScaleModeNearest);
+  // Part 10c: the framebuffer goes up as it is, 16 bits a pixel. SDL's GLES2
+  // renderer only offers 32-bit textures (and converts an RGB565 one in
+  // software on every update), so its own texture is bound and given RGB565
+  // storage behind its back; SDL still draws it, transitions included. Only
+  // on the opengles2 renderer; anything GL refuses drops back, for good, to
+  // converting each frame to 32 bits as before.
+  //
+  // ABGR8888 (RGBA in memory) is the format SDL's GLES2 renderer samples with
+  // no swizzle, so RGB565 storage reads back the right way round. The 32-bit
+  // fallback fills it in that same byte order.
+  bool gl565 = false;
+  {
+    SDL_RendererInfo ri;
+    gl565 = SDL_GetRendererInfo(ren, &ri) == 0 && ri.name && strcmp(ri.name, "opengles2") == 0;
+    printf("android: renderer %s\n", gl565 && ri.name ? ri.name : "not opengles2");
+  }
+  SDL_Texture *tex = nullptr;
+  auto makeTex = [&]() {
+    if (tex) SDL_DestroyTexture(tex);
+    tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, GW, GH);
+    SDL_SetTextureScaleMode(tex, SDL_ScaleModeLinear); SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+    if (gl565) {
+      if (SDL_GL_BindTexture(tex, nullptr, nullptr) == 0) {
+        while (glGetError() != GL_NO_ERROR) {}
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, GW, GH, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, nullptr);
+        const GLenum err = glGetError();
+        SDL_GL_UnbindTexture(tex);
+        if (err != GL_NO_ERROR) {
+          printf("android: no RGB565 texture (GL error 0x%x)\n", err);
+          gl565 = false;
+          // SDL still believes the storage is RGBA: start again from a clean one
+          SDL_DestroyTexture(tex);
+          tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, GW, GH);
+          SDL_SetTextureScaleMode(tex, SDL_ScaleModeLinear); SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+        }
+      } else {
+        printf("android: cannot bind the frame texture (%s)\n", SDL_GetError());
+        gl565 = false;
+      }
+    }
+    printf("android: frame upload %s\n", gl565 ? "16-bit (RGB565)" : "32-bit");
+  };
+  makeTex();
+  // Rows y..y+n of a 16-bit frame into the RGB565 texture; false if GL refused.
+  auto gl565Upload = [&](const uint16_t *rows, int y, int n) -> bool {
+    if (SDL_GL_BindTexture(tex, nullptr, nullptr) != 0) return false;
+    while (glGetError() != GL_NO_ERROR) {}
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y, GW, n, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, rows);
+    const GLenum err = glGetError();
+    SDL_GL_UnbindTexture(tex);
+    if (err != GL_NO_ERROR) printf("android: RGB565 upload failed (GL error 0x%x)\n", err);
+    return err == GL_NO_ERROR;
+  };
 
   gHostSaveBackup = hostSaveBackup;
   gHostSaveRestore = hostSaveRestore;
@@ -1007,6 +1182,7 @@ int main(int argc, char **argv) {
   gForkHost.raidPoll = netRaidPoll;
   gForkHost.raidEnd = hostNetEnd;
   gForkHost.deviceId = hostDeviceId;
+  gForkHost.maxHz = hostMaxHz;               // the frame-rate setting (part 10d)
   setup();
   forkWeatherSync();   // a saved WEATHER setting starts the fetching; off tells the phone to forget
   phoneClockAdopt(pet);   // setup() has measured the absence; now today's zone
@@ -1027,75 +1203,100 @@ int main(int argc, char **argv) {
   // black wedges. A frame of that shape is recognised and its corners given the
   // disc's own colour. Only black pixels outside the disc change, so anything
   // the firmware draws out there (the rim scrollbar, the axis dots) survives.
-  std::vector<uint32_t> px(PANEL * canvasH);
-  std::vector<uint8_t> offDisc(PANEL * PANEL);
-  for (int y = 0; y < PANEL; y++)
-    for (int x = 0; x < PANEL; x++) {
-      int dx = x - 233, dy = y - 233;
-      offDisc[y * PANEL + x] = dx * dx + dy * dy > 231 * 231;
-    }
+  // The square frame is composed here, still 16-bit: corners and bands added.
+  // A full-screen frame needs no copy and goes up straight from the canvas.
+  std::vector<uint16_t> px((size_t)GW * GH);
+  // Grid pixel -> canvas pixel (part 9): canvas pixel centres on whole numbers.
+  const float invS = (float)PANEL / GW;
+  auto offDisc = [&](int gx, int gy) {   // gy counted from the square's top
+    const float dx = (gx + 0.5f) * invS - 0.5f - 233, dy = (gy + 0.5f) * invS - 0.5f - 233;
+    return dx * dx + dy * dy > 231.0f * 231.0f;
+  };
   // Four points just inside the disc's rim. Chrome can sit on one of them, so
   // the disc colour is whatever at least two agree on.
-  auto discColour = [](const uint16_t *fb, uint16_t *out) -> bool {
-    if (fb[0] != 0 || fb[PANEL * PANEL - 1] != 0) return false;   // corners not black
+  auto discColour = [&](const uint16_t *fb, int rows, uint16_t *out) -> bool {
+    if (fb[0] != 0 || fb[(size_t)GW * rows - 1] != 0) return false;   // corners not black
     const int r = 226;
-    const uint16_t s[4] = { fb[(233 - r) * PANEL + 233], fb[(233 + r) * PANEL + 233],
-                            fb[233 * PANEL + 233 - r],   fb[233 * PANEL + 233 + r] };
+    auto at = [&](int x, int y) { return fb[(size_t)gfx->X(y) * GW + gfx->X(x)]; };
+    const uint16_t s[4] = { at(233, 233 - r), at(233, 233 + r), at(233 - r, 233), at(233 + r, 233) };
     for (int i = 0; i < 4; i++)
       for (int j = i + 1; j < 4; j++)
         if (s[i] == s[j] && s[i] != 0) { *out = s[i]; return true; }
     return false;
   };
-  auto to8888 = [](uint16_t c) -> uint32_t {
-    uint32_t r = ((c >> 11) & 31) * 255 / 31;
-    uint32_t g = ((c >> 5) & 63) * 255 / 63;
-    uint32_t b = (c & 31) * 255 / 31;
-    return 0xFF000000 | (r << 16) | (g << 8) | b;
+  // The 32-bit fallback (no RGB565 texture): RGB565 -> ABGR8888 by table,
+  // into px32, the band at a time. Allocated only if it is ever needed.
+  std::vector<uint32_t> lut565, px32;
+  auto to32 = [&](const uint16_t *src, int y, int n) {
+    if (lut565.empty()) {
+      lut565.resize(65536);
+      for (uint32_t c = 0; c < 65536; c++) {
+        uint32_t r = ((c >> 11) & 31) * 255 / 31;
+        uint32_t g = ((c >> 5) & 63) * 255 / 63;
+        uint32_t b = (c & 31) * 255 / 31;
+        lut565[c] = 0xFF000000 | (b << 16) | (g << 8) | r;
+      }
+      px32.resize((size_t)GW * GH);
+    }
+    for (size_t i = (size_t)y * GW, e = (size_t)(y + n) * GW; i < e; i++) px32[i] = lut565[src[i]];
   };
 
-  // Sharp scaling. 466 -> 1440 is x3.09, and nearest-neighbour at a fractional
-  // ratio makes every third pixel a column wider: lines wobble and text looks
-  // chunky. Linear alone is blurry. So: nearest up to the next WHOLE multiple
-  // (x4, every pixel identical), then linear down the last fraction. Edges stay
-  // crisp and every pixel comes out the same size.
-  SDL_Texture *up = nullptr;
-  // The frame before a change of screen, kept at the same size as `up` so a
-  // transition moves two textures of one shape (phone_motion.h).
+  // Part 10b: only the rows that changed are converted and uploaded. `lastFb`
+  // is the framebuffer as it was last uploaded; `fullNext` forces a whole
+  // frame -- the first, and after a lost GL context, whose textures come back
+  // empty. The square frame's corner colour and band colours are remembered
+  // too: when one of those changes, rows the sketch did not touch change on
+  // the screen, so the whole frame goes up.
+  std::vector<uint16_t> lastFb((size_t)GW * GH);
+  bool fullNext = true;
+  int lastSq = -1;
+  bool lastFill = false;
+  uint16_t lastDisc = 0;
+  uint16_t lastTop = 0, lastBot = 0;
+  // ...and the screen is only presented when something on it changed: a new
+  // band, a transition running, the panel going dark or lit, a window event.
+  // Presenting an unchanged frame at the display's 120 Hz was the GPU copying
+  // the full-size texture for nothing (part 10a).
+  bool presentNext = true;
+  bool lastLit = true;
+  uint32_t lastNewFrame = 0, lastFrameGap = 1000;   // ms: the last uploaded band, and the gap before it
+
+  // The frame is drawn at the screen's width (part 9), so `tex` is shown 1:1,
+  // straight to the screen. It used to be copied into a render target first
+  // on every new frame, a second full-screen GPU pass, so that a transition
+  // had the old frame to hand; now the old frame is copied only when a
+  // transition begins (motionBegin), before the new one replaces it. `tex`
+  // blends and scales linearly for the transitions' alpha and offsets; at
+  // 1:1 neither changes a pixel. `upPrev` is that frame before a change of
+  // screen (phone_motion.h).
   SDL_Texture *upPrev = nullptr;
-  int upK = 0;
   SDL_Rect dst = { 0, 0, PANEL, canvasH };
   auto layout = [&]() {
     SDL_GetRendererOutputSize(ren, &outW, &outH);
     // the canvas at full width; its height was derived from this shape, so it
     // lands within a pixel of the screen's -- centred, in case of rounding
-    const int h = canvasH * outW / PANEL;
+    const int h = GH * outW / GW;
     dst = { 0, (outH - h) / 2, outW, h };
-    int k = (outW + PANEL - 1) / PANEL;
-    if (k < 1) k = 1;
-    if (!up || upK != k) {
-      if (up) SDL_DestroyTexture(up);
-      upK = k;
-      up = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, k * PANEL, k * canvasH);
-      if (up) SDL_SetTextureScaleMode(up, SDL_ScaleModeLinear);
-      else printf("android: no render target (%s), scaling nearest\n", SDL_GetError());
-      if (upPrev) SDL_DestroyTexture(upPrev);
-      upPrev = up ? SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, k * PANEL, k * canvasH)
-                  : nullptr;
-      if (upPrev) SDL_SetTextureScaleMode(upPrev, SDL_ScaleModeLinear);
-      // A target texture does not blend by default, and an alpha mod on one
-      // that does not blend is ignored: every fade drew as a cut.
-      if (up) SDL_SetTextureBlendMode(up, SDL_BLENDMODE_BLEND);
-      if (upPrev) SDL_SetTextureBlendMode(upPrev, SDL_BLENDMODE_BLEND);
+    if (!upPrev) {
+      upPrev = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, GW, GH);
+      if (upPrev) {
+        SDL_SetTextureScaleMode(upPrev, SDL_ScaleModeLinear);
+        // A target texture does not blend by default, and an alpha mod on one
+        // that does not blend is ignored: every fade drew as a cut.
+        SDL_SetTextureBlendMode(upPrev, SDL_BLENDMODE_BLEND);
+      } else {
+        printf("android: no render target (%s), no transitions\n", SDL_GetError());
+      }
     }
-    printf("android: screen %dx%d, canvas %dx%d, x%d then linear\n", outW, outH, PANEL, canvasH, k);
+    printf("android: screen %dx%d, canvas %dx%d, grid %dx%d\n", outW, outH, PANEL, canvasH, GW, GH);
   };
   layout();
   uint32_t lastInsetPoll = 0;
 
   // --- screen transitions (phone_motion.h) ---
   // `shown` is the view the frame in `tex` belongs to. When a frame arrives for
-  // a different view, `up` still holds the old one: it is copied to `upPrev`
-  // before the new frame replaces it, and the two are composited until the
+  // a different view, `tex` still holds the old one: it is copied to `upPrev`
+  // before the new frame is uploaded over it, and the two are composited until the
   // transition ends. Taps are not held back meanwhile; they already go to the
   // new screen, which is what the firmware is showing.
   MotionView shown, mFrom, mTo;
@@ -1104,10 +1305,10 @@ int main(int argc, char **argv) {
   uint32_t motionAt = 0;
   auto motionBegin = [&](const Motion &m, const MotionView &from, const MotionView &to) {
     printf("android: motion %d %s -> %s\n", (int)m.kind, from.scr ? from.scr : "-", to.scr);
-    if (!up || !upPrev) return;
+    if (!upPrev) return;
     if (SDL_SetRenderTarget(ren, upPrev) != 0) return;
     if (from.scr) {
-      SDL_RenderCopy(ren, up, nullptr, nullptr);
+      SDL_RenderCopy(ren, tex, nullptr, nullptr);   // same size: a copy
     } else {   // nothing before it: fade up from black
       SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
       SDL_RenderClear(ren);
@@ -1117,13 +1318,13 @@ int main(int argc, char **argv) {
     motionAt = SDL_GetTicks();
   };
   bool fadeIn = true;   // the first frame, and each return from the background
-  // Draws a canvas rectangle of `t` (an upscaled frame) at an offset in canvas
+  // Draws a canvas rectangle of `t` (a grid-sized frame) at an offset in canvas
   // px, with an alpha. Float destinations: a slide moves by fractions of a
   // canvas pixel, which is ~3 of the phone's.
   auto drawPart = [&](SDL_Texture *t, int sx, int sy, int sw, int sh, float dx, float dy, float a) {
     if (sw <= 0 || sh <= 0 || a <= 0.0f) return;
     const float S = (float)dst.w / PANEL;
-    const SDL_Rect sr = { sx * upK, sy * upK, sw * upK, sh * upK };
+    const SDL_Rect sr = { gfx->X(sx), gfx->X(sy), gfx->X(sx + sw) - gfx->X(sx), gfx->X(sy + sh) - gfx->X(sy) };
     const SDL_FRect dr = { dst.x + (sx + dx) * S, dst.y + (sy + dy) * S, sw * S, sh * S };
     SDL_SetTextureAlphaMod(t, (Uint8)(a >= 1.0f ? 255 : a * 255.0f));
     SDL_RenderCopyF(ren, t, &sr, &dr);
@@ -1139,7 +1340,7 @@ int main(int argc, char **argv) {
   };
   // One frame of the running transition; false once it has finished.
   auto drawMotion = [&]() -> bool {
-    if (motion.kind == MOTION_NONE || !up || !upPrev) return false;
+    if (motion.kind == MOTION_NONE || !upPrev) return false;
     const uint32_t dur = motionDurationMs(motion.kind);
     const float t = dur ? (float)(SDL_GetTicks() - motionAt) / dur : 1.0f;
     if (t >= 1.0f) { motion = Motion(); return false; }
@@ -1150,17 +1351,17 @@ int main(int argc, char **argv) {
         // the tab bar stays put; only what is above it moves
         const int ch = (mFrom.tabTop >= 0 && mTo.tabTop >= 0) ? mTo.tabTop : H;
         drawPart(upPrev, 0, 0, W, ch, P.oldX, 0, 1);
-        drawPart(up, 0, 0, W, ch, P.newX, 0, 1);
-        drawPart(up, 0, ch, W, H - ch, 0, 0, 1);
+        drawPart(tex, 0, 0, W, ch, P.newX, 0, 1);
+        drawPart(tex, 0, ch, W, H - ch, 0, 0, 1);
         break;
       }
       case MOTION_SHEET_IN:
         drawPart(upPrev, 0, 0, W, H, 0, 0, 1);
-        drawAroundSheet(up, mTo, P.dimA);
-        drawPart(up, mTo.sheetX, mTo.sheetY, mTo.sheetW, mTo.sheetH, 0, P.newY, 1);
+        drawAroundSheet(tex, mTo, P.dimA);
+        drawPart(tex, mTo.sheetX, mTo.sheetY, mTo.sheetW, mTo.sheetH, 0, P.newY, 1);
         break;
       case MOTION_SHEET_OUT:
-        drawPart(up, 0, 0, W, H, 0, 0, 1);
+        drawPart(tex, 0, 0, W, H, 0, 0, 1);
         drawAroundSheet(upPrev, mFrom, P.dimA);
         drawPart(upPrev, mFrom.sheetX, mFrom.sheetY, mFrom.sheetW, mFrom.sheetH, 0, P.oldY, 1);
         break;
@@ -1170,40 +1371,238 @@ int main(int argc, char **argv) {
         const bool pin = motion.kind != MOTION_FADE && mFrom.tabTop >= 0 && mFrom.tabTop == mTo.tabTop;
         const int ch = pin ? mTo.tabTop : H;
         drawPart(upPrev, 0, 0, W, ch, P.oldX, P.oldY, P.oldA);
-        drawPart(up, 0, 0, W, ch, P.newX, P.newY, P.newA);
-        if (pin) drawPart(up, 0, ch, W, H - ch, 0, 0, 1);
+        drawPart(tex, 0, 0, W, ch, P.newX, P.newY, P.newA);
+        if (pin) drawPart(tex, 0, ch, W, H - ch, 0, 0, 1);
         break;
       }
     }
     return true;
   };
 
+  // --- part 10h: the sketch runs on its own thread ---
+  //
+  // A frame used to be one pass of this loop: the sketch's loop() drew it,
+  // then it was uploaded and presented, then vsync. At 120 Hz that is 8.3 ms
+  // for all of it, and the draw alone is 4-5 ms on a busy screen. Now the
+  // sketch -- input, the game's tick, the drawing -- runs on a thread of its
+  // own, one pass for every pass of this loop, and hands each finished frame
+  // over; this thread keeps SDL's events, the upload and the present. The two
+  // halves overlap: the next frame is drawn while this one is being shown.
+  //
+  // Everything that touches the game runs on the sketch's thread, so the
+  // sketch stays single-threaded exactly as on the board: the saves, the
+  // polls, the Back button, going to and coming back from the background.
+  // This thread only ever reads what the sketch PUBLISHES under `sk.mu`: the
+  // frame, its square offset, its view (for the transitions), its screen name
+  // and whether the panel is lit.
+  //
+  // Buffers: the sketch copies its canvas into `stage` (outside the lock),
+  // then swaps it into `sk.fb`. This thread swaps `sk.fb` with `cur`, works
+  // from `cur`, and then swaps `cur` with `lastFb` -- which is therefore the
+  // frame last uploaded, with no copy (part 10b's comparison needs exactly
+  // that). A frame published twice before this thread looks is simply the
+  // newer one.
+  struct Shared {
+    std::mutex mu;
+    std::condition_variable go, done, passDone;
+    uint64_t ticks = 0;        // passes asked of the sketch
+    uint64_t doneTicks = 0;    // ...and the last it finished
+    bool quit = false;
+    // asked of the sketch, applied at the top of its next pass
+    bool wantFrame = false;    // publish the canvas as it is (a lost texture)
+    int backs = 0;             // the system Back button
+    bool backWithFinger = false;
+    int bgCmd = 0;             // 1: going to the background, 2: back from it
+    bool bgDone = false;
+    bool accelNew = false;
+    float accel[3] = { 0, 0, 0 };
+    // published by the sketch
+    std::vector<uint16_t> fb;
+    uint64_t seq = 0;
+    int sq = -1;
+    MotionView view;
+    const char *scr = "main";
+    double draw = 0;           // ms: the loop() that drew it
+  } sk;
+  sk.fb.assign((size_t)GW * GH, 0);
+  std::atomic<const char *> skScreen{ "main" };   // for the stats between frames
+  std::atomic<bool> skLit{ true };
+
+  std::thread sketchThread([&]() {
+    // Android's own display threads run at URGENT_DISPLAY (-8); without it the
+    // scheduler sometimes parks this one on a slow core and a frame misses its
+    // vsync. Refused is harmless: it runs at the default.
+    const int pr = setpriority(PRIO_PROCESS, (id_t)gettid(), -8);
+    printf("android: sketch thread %d, priority %s\n", (int)gettid(), pr == 0 ? "-8" : "default");
+    std::vector<uint16_t> stage((size_t)GW * GH);
+    uint32_t lastSave = SDL_GetTicks();
+    uint32_t lastStepPoll = 0;
+    MotionView pubView;
+    bool havePub = false;
+    uint64_t seen = 0;
+    for (;;) {
+      int backs = 0, bg = 0;
+      bool backFinger = false, wantFrame = false, accelNew = false;
+      float a[3];
+      {
+        std::unique_lock<std::mutex> lk(sk.mu);
+        sk.go.wait(lk, [&] { return sk.quit || sk.ticks != seen || sk.bgCmd; });
+        if (sk.quit) break;
+        if (seen && sk.ticks - seen > 1) gSkMissed += (int)(sk.ticks - seen - 1);
+        seen = sk.ticks;
+        backs = sk.backs; sk.backs = 0; backFinger = sk.backWithFinger;
+        bg = sk.bgCmd; sk.bgCmd = 0;
+        wantFrame = sk.wantFrame; sk.wantFrame = false;
+        accelNew = sk.accelNew; sk.accelNew = false;
+        memcpy(a, sk.accel, sizeof(a));
+      }
+      if (bg == 1) {   // the main thread waits for this before Android pauses it
+        onBackground();
+        { std::lock_guard<std::mutex> lk(sk.mu); sk.bgDone = true; }
+        sk.done.notify_all();
+        continue;
+      }
+      if (bg == 2) onForeground();
+      if (wantFrame && gfx) gfx->frameReady = true;
+      for (; backs > 0; backs--) {
+        bool idle;
+        { std::lock_guard<std::mutex> lk(g_touchMu); idle = g_touchQ.empty(); }
+        if (!backFinger && !g_touchDown && idle) {
+          const bool root = onMainScreen();
+          printf("android: back (%s)\n", root ? "to background" : "leave screen");
+          if (root) moveTaskToBack();
+          else uiBackKey();
+        }
+      }
+      touchApply();
+      restorePoll();
+      frameRatePoll();
+      if (accelNew) forkMotionSample(a[0], a[1], a[2], millis());
+      // Frame cost at the grid's size (REDESIGN_PLAN parts 9e and 10a): the
+      // sketch's loop (where it draws), logged with the frame it drew.
+      const uint64_t tLoop0 = SDL_GetPerformanceCounter();
+      loop();
+      // A change of screen draws its first frame NOW rather than at the next
+      // 100 ms render tick, so the transition starts under the finger.
+      if (gfx && !gfx->frameReady && havePub && !motionSameView(motionViewNow(), pubView)) render();
+      const uint64_t tLoop1 = SDL_GetPerformanceCounter();
+
+      // The game saves on its own schedule into the in-memory store; this puts
+      // that store on disk. Android may kill a backgrounded process without
+      // another word, so do not rely on the background hook alone.
+      if (SDL_GetTicks() - lastSave > 30000) {
+        lastSave = SDL_GetTicks();
+        phoneClockAdopt(pet);   // a zone change with the app open (a landing, DST)
+        saveNow();
+      }
+      // The phone's steps (fork.h section 7), every 5 s. The sketch's loop also
+      // polls, every 30 s, which on its own left a player back from a walk
+      // looking at an unchanged count for up to half a minute. A JNI call that
+      // usually finds nothing is cheap.
+      birthdayPoll();     // the date picker's answer (fork.h section 11)
+      netJoinPoll();      // the address dialog's answer (section 15)
+      if (SDL_GetTicks() - lastStepPoll > 5000) {
+        lastStepPoll = SDL_GetTicks();
+        keepScreenPoll();   // the charger comes and goes (section 11)
+        weatherPoll();      // a fresh report, or a stale one dropped (section 12)
+        forkStepsPoll(pet, pet.lastSeenEpoch);
+        // An expedition due back (fork.h section 8). The game's clock is only
+        // refreshed every 30 s, so ask the phone's own: a 15 minute trip should
+        // not wait half a minute longer than its countdown says.
+        forkExpPoll(pet, rtcEpoch());
+      }
+      // The cutout's insets arrive once the window is laid out; keep asking for
+      // the first few seconds, then rarely.
+      if (SDL_GetTicks() - lastInsetPoll > (SDL_GetTicks() < 5000 ? 250u : 5000u)) {
+        lastInsetPoll = SDL_GetTicks();
+        applyInsets();
+      }
+
+      if (!(gfx && gfx->frameReady)) gSkNoDraw++;
+      skScreen.store(SCREEN_NAME[uiCurrentScreen()]);
+      skLit.store(!panel || panel->brightness);
+      if (gfx && gfx->frameReady) {
+        gfx->frameReady = false;
+        const MotionView v = motionViewNow();
+        memcpy(stage.data(), gfx->buffer(), stage.size() * sizeof(uint16_t));
+        {
+          std::lock_guard<std::mutex> lk(sk.mu);
+          std::swap(stage, sk.fb);
+          sk.seq++;
+          sk.sq = gFrameSquareY;
+          sk.view = v;
+          sk.scr = SCREEN_NAME[uiCurrentScreen()];
+          sk.draw = (tLoop1 - tLoop0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
+        }
+        pubView = v;
+        havePub = true;
+      }
+      { std::lock_guard<std::mutex> lk(sk.mu); sk.doneTicks = seen; }
+      sk.passDone.notify_all();
+    }
+  });
+
+  // Asks the sketch for one pass.
+  auto sketchPass = [&]() {
+    { std::lock_guard<std::mutex> lk(sk.mu); sk.ticks++; }
+    sk.go.notify_one();
+  };
+  // Waits, briefly, for the pass asked for last time to finish. A present does
+  // not block for the same time every pass, so a short pass used to look for
+  // the frame before the sketch had finished it -- shown a refresh late, while
+  // its successor replaced it: one frame in thirty. Normally there is no wait.
+  auto sketchCatchUp = [&]() {
+    std::unique_lock<std::mutex> lk(sk.mu);
+    sk.passDone.wait_for(lk, std::chrono::milliseconds(4), [&] { return sk.doneTicks >= sk.ticks; });
+  };
+  auto wantFrame = [&]() { std::lock_guard<std::mutex> lk(sk.mu); sk.wantFrame = true; };
+
+  std::vector<uint16_t> cur((size_t)GW * GH);
+  uint64_t seenSeq = 0;
   SDL_FingerID finger = 0;
   bool haveFinger = false;
-  uint32_t lastSave = SDL_GetTicks();
   bool run = true;
   while (run) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
       switch (e.type) {
         case SDL_QUIT: run = false; break;
-        case SDL_APP_WILLENTERBACKGROUND: onBackground(); break;
-        case SDL_APP_DIDENTERFOREGROUND: onForeground(); layout(); fadeIn = true; break;
+        case SDL_APP_WILLENTERBACKGROUND: {
+          // The save has to be on disk before Android pauses this thread in
+          // SDL_PollEvent (and with it the sketch, which then gets no passes).
+          std::unique_lock<std::mutex> lk(sk.mu);
+          sk.bgCmd = 1; sk.bgDone = false;
+          sk.go.notify_one();
+          sk.done.wait_for(lk, std::chrono::seconds(3), [&] { return sk.bgDone; });
+          break;
+        }
+        case SDL_APP_DIDENTERFOREGROUND:
+          { std::lock_guard<std::mutex> lk(sk.mu); sk.bgCmd = 2; }
+          layout(); fadeIn = true;
+          fullNext = presentNext = true;
+          wantFrame();
+          break;
         case SDL_WINDOWEVENT:
           if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) layout();
+          presentNext = true;   // shown, exposed, resized: put the picture back
           break;
         // A GL context lost behind the app's back takes texture contents with
         // it; the next present would show garbage until the screen changed.
-        case SDL_RENDER_TARGETS_RESET:
         case SDL_RENDER_DEVICE_RESET:
-          if (gfx) gfx->frameReady = true;
+          // the frame texture is gone with the context (and with it part
+          // 10c's RGB565 storage): a new one, set up the same way
+          makeTex();
+          // fall through
+        case SDL_RENDER_TARGETS_RESET:
+          wantFrame();
+          fullNext = presentNext = true;
           break;
         case SDL_KEYDOWN:
-          if (e.key.keysym.sym == SDLK_AC_BACK && !haveFinger && !g_touchDown && g_touchQ.empty()) {
-            const bool root = onMainScreen();
-            printf("android: back (%s)\n", root ? "to background" : "leave screen");
-            if (root) moveTaskToBack();
-            else uiBackKey();
+          if (e.key.keysym.sym == SDLK_AC_BACK) {
+            // judged on the sketch's thread, against its own touch state
+            std::lock_guard<std::mutex> lk(sk.mu);
+            sk.backs++;
+            sk.backWithFinger = haveFinger;
           }
           break;
         // One finger is the panel's one touch point. A second finger is
@@ -1225,95 +1624,104 @@ int main(int argc, char **argv) {
           int8_t press = -1;
           if (e.type == SDL_FINGERDOWN) { finger = e.tfinger.fingerId; haveFinger = true; press = 1; }
           else if (e.type == SDL_FINGERUP) { haveFinger = false; press = 0; }
+          std::lock_guard<std::mutex> lk(g_touchMu);
           g_touchQ.push_back({ px_, py_, press, (uint16_t)(press >= 0 ? TOUCH_HOLD_MS : 0) });
           break;
         }
       }
     }
-    touchApply();
-    restorePoll();
     if (accel) {   // m/s^2 with gravity, z out of the screen: what fork.cpp expects
       float a[3];
       SDL_SensorUpdate();
-      if (SDL_SensorGetData(accel, a, 3) == 0) forkMotionSample(a[0], a[1], a[2], millis());
+      if (SDL_SensorGetData(accel, a, 3) == 0) {
+        std::lock_guard<std::mutex> lk(sk.mu);
+        memcpy(sk.accel, a, sizeof(a));
+        sk.accelNew = true;
+      }
     }
-    loop();
-    // A change of screen draws its first frame NOW rather than at the next
-    // 100 ms render tick, so the transition starts under the finger.
-    if (gfx && !gfx->frameReady && haveShown && !motionSameView(motionViewNow(), shown)) render();
-
-    // The game saves on its own schedule into the in-memory store; this puts
-    // that store on disk. Android may kill a backgrounded process without
-    // another word, so do not rely on the background hook alone.
-    if (SDL_GetTicks() - lastSave > 30000) {
-      lastSave = SDL_GetTicks();
-      phoneClockAdopt(pet);   // a zone change with the app open (a landing, DST)
-      saveNow();
+    sketchCatchUp();
+    // A frame the sketch finished since the last pass?
+    bool got = false;
+    int frameSq = -1;
+    MotionView frameView;
+    const char *frameScr = skScreen.load();
+    double frameDraw = 0;
+    {
+      std::lock_guard<std::mutex> lk(sk.mu);
+      if (sk.seq != seenSeq) {
+        seenSeq = sk.seq;
+        std::swap(sk.fb, cur);
+        frameSq = sk.sq; frameView = sk.view; frameScr = sk.scr; frameDraw = sk.draw;
+        got = true;
+      }
     }
+    sketchPass();   // the sketch's next pass runs while this one shows a frame
+    const uint64_t tLoop1 = SDL_GetPerformanceCounter();
+    uint64_t tConv = 0, tUp = 0;   // set only when a new frame is uploaded
+    int bandLo = 0, bandHi = 0;    // the grid rows that new frame uploaded
 
-    // The phone's steps (fork.h section 7), every 5 s. The sketch's loop also
-    // polls, every 30 s, which on its own left a player back from a walk
-    // looking at an unchanged count for up to half a minute. A JNI call that
-    // usually finds nothing is cheap.
-    birthdayPoll();     // the date picker's answer (fork.h section 11)
-    netJoinPoll();      // the address dialog's answer (section 15)
-    static uint32_t lastStepPoll = 0;
-    if (SDL_GetTicks() - lastStepPoll > 5000) {
-      lastStepPoll = SDL_GetTicks();
-      keepScreenPoll();   // the charger comes and goes (section 11)
-      weatherPoll();      // a fresh report, or a stale one dropped (section 12)
-      forkStepsPoll(pet, pet.lastSeenEpoch);
-      // An expedition due back (fork.h section 8). The game's clock is only
-      // refreshed every 30 s, so ask the phone's own: a 15 minute trip should
-      // not wait half a minute longer than its countdown says.
-      forkExpPoll(pet, rtcEpoch());
-    }
-
-    // The cutout's insets arrive once the window is laid out; keep asking for
-    // the first few seconds, then rarely.
-    if (SDL_GetTicks() - lastInsetPoll > (SDL_GetTicks() < 5000 ? 250u : 5000u)) {
-      lastInsetPoll = SDL_GetTicks();
-      applyInsets();
-    }
-
-    if (gfx && gfx->frameReady) {
-      gfx->frameReady = false;
-      const uint16_t *fb = gfx->buffer();
-      const int sq = gFrameSquareY;
-      if (sq >= 0 && sq + PANEL <= canvasH) {
+    if (got) {
+      const uint16_t *fb = cur.data();
+      const int sq = frameSq;
+      const bool square = sq >= 0 && sq + PANEL <= canvasH;
+      bool full = fullNext || (square ? sq : -1) != lastSq;
+      int lo = 0, hi = GH;
+      if (square) {
         // A SQUARE frame, centred. Fill a disc-shaped menu's corners in its
         // own colour, then continue the square's first and last rows into the
         // bands above and below: the sky runs up, the ground runs down.
-        const uint16_t *sfb = fb + (size_t)sq * PANEL;
+        // In grid rows (part 9): the square is rows g0..g1.
+        const int g0 = gfx->X(sq), g1 = gfx->X(sq + PANEL), rows = g1 - g0;
+        const uint16_t *sfb = fb + (size_t)g0 * GW;
         uint16_t disc = 0;
-        const bool fillCorners = discColour(sfb, &disc);
-        for (int i = 0; i < PANEL * PANEL; i++) {
-          uint16_t c = sfb[i];
-          if (fillCorners && c == 0 && offDisc[i]) c = disc;
-          px[(size_t)sq * PANEL + i] = to8888(c);
-        }
+        const bool fillCorners = discColour(sfb, rows, &disc);
+        full = full || fillCorners != lastFill || (fillCorners && disc != lastDisc);
+        lastFill = fillCorners; lastDisc = disc;
+        if (full) { lo = g0; hi = g1; }
+        else frameChangedBand(lastFb.data(), fb, GW, g0, g1, &lo, &hi);
+        for (int y = lo - g0; y < hi - g0; y++)
+          for (int x = 0; x < GW; x++) {
+            uint16_t c = sfb[(size_t)y * GW + x];
+            if (fillCorners && c == 0 && offDisc(x, y)) c = disc;
+            px[(size_t)(g0 + y) * GW + x] = c;
+          }
         // Each band is ONE colour, the commonest in that edge row. Stretching
         // the row itself turned any lone pixel on it -- a star, a cloud's
         // edge -- into a line running the height of the band.
-        auto dominant = [&](size_t row) -> uint32_t {
-          std::map<uint32_t, int> n;
-          uint32_t best = px[row * PANEL];
+        auto dominant = [&](size_t row) -> uint16_t {
+          std::map<uint16_t, int> n;
+          uint16_t best = px[row * GW];
           int bestN = 0;
-          for (int x = 0; x < PANEL; x++) {
-            int c = ++n[px[row * PANEL + x]];
-            if (c > bestN) { bestN = c; best = px[row * PANEL + x]; }
+          for (int x = 0; x < GW; x++) {
+            int c = ++n[px[row * GW + x]];
+            if (c > bestN) { bestN = c; best = px[row * GW + x]; }
           }
           return best;
         };
-        const uint32_t topC = dominant((size_t)sq), botC = dominant((size_t)(sq + PANEL - 1));
-        std::fill(px.begin(), px.begin() + (size_t)sq * PANEL, topC);
-        std::fill(px.begin() + (size_t)(sq + PANEL) * PANEL, px.end(), botC);
+        // An edge row outside the band kept its colour, so its band did too.
+        // A band that changes colour joins the upload; the band of changed
+        // rows already reaches it, as its edge row is one of them.
+        const bool any = hi > lo;
+        const uint16_t topC = (full || (any && lo == g0)) ? dominant((size_t)g0) : lastTop;
+        const uint16_t botC = (full || (any && hi == g1)) ? dominant((size_t)(g1 - 1)) : lastBot;
+        if (full || topC != lastTop) {
+          std::fill(px.begin(), px.begin() + (size_t)g0 * GW, topC);
+          lo = 0;
+        }
+        if (full || botC != lastBot) {
+          std::fill(px.begin() + (size_t)g1 * GW, px.end(), botC);
+          hi = GH;
+        }
+        lastTop = topC; lastBot = botC;
       } else {
-        for (int i = 0; i < PANEL * canvasH; i++) px[i] = to8888(fb[i]);
+        if (!full) frameChangedBand(lastFb.data(), fb, GW, 0, GH, &lo, &hi);
       }
+      lastSq = square ? sq : -1;
+      fullNext = false;
+      bandLo = lo; bandHi = hi;
       // A new view: keep the old frame for the transition before replacing it.
-      const MotionView v = motionViewNow();
-      const bool lit = !panel || panel->brightness;
+      const MotionView v = frameView;
+      const bool lit = skLit.load();
       if (fadeIn && lit) {
         motionBegin(Motion{ MOTION_FADE, 0 }, MotionView(), v);
         fadeIn = false;
@@ -1323,27 +1731,78 @@ int main(int argc, char **argv) {
       }
       shown = v;
       haveShown = true;
-      SDL_UpdateTexture(tex, nullptr, px.data(), PANEL * 4);
+      tConv = SDL_GetPerformanceCounter();
+      if (bandHi > bandLo) {
+        const uint16_t *src = square ? px.data() : fb;
+        bool sent = gl565 && gl565Upload(src + (size_t)bandLo * GW, bandLo, bandHi - bandLo);
+        if (gl565 && !sent) {
+          // GL refused the 16-bit path: back to 32 bits for good, on a fresh
+          // texture, which starts empty -- so this frame goes up whole.
+          gl565 = false;
+          makeTex();
+          bandLo = 0; bandHi = GH;
+        }
+        if (!sent) {
+          to32(src, bandLo, bandHi - bandLo);
+          const SDL_Rect band = { 0, bandLo, GW, bandHi - bandLo };
+          SDL_UpdateTexture(tex, &band, px32.data() + (size_t)bandLo * GW, GW * 4);
+        }
+        presentNext = true;
+        lastFrameGap = SDL_GetTicks() - lastNewFrame;
+        lastNewFrame = SDL_GetTicks();
+      }
+      tUp = SDL_GetPerformanceCounter();
+      // This frame is now the one on the texture: what the next is compared with.
+      std::swap(cur, lastFb);
     }
-    SDL_Texture *src = tex;
-    if (up && SDL_SetRenderTarget(ren, up) == 0) {
-      SDL_RenderCopy(ren, tex, nullptr, nullptr);   // nearest, whole multiple
-      SDL_SetRenderTarget(ren, nullptr);
-      src = up;
-    }
-    SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
-    SDL_RenderClear(ren);
+    const uint64_t tPres0 = SDL_GetPerformanceCounter();
     // The board's panel goes dark at brightness 0 (the PWR button; here, the
     // phone lying face down -- fork.h section 9). The dim steps above 0 are
     // left to the phone's own screen timeout. A touch turns it back on.
-    if ((!panel || panel->brightness) && !(src == up && drawMotion()))
-      SDL_RenderCopy(ren, src, nullptr, &dst);
-    SDL_RenderPresent(ren);   // vsync paces the loop
+    const bool lit = skLit.load();
+    if (lit != lastLit) { lastLit = lit; presentNext = true; }
+    const bool moving = motion.kind != MOTION_NONE;
+    // While frames are flowing (60 fps: touched, a fight, a walk) every pass
+    // presents, as before part 10b. Skipping the passes between them as well
+    // was tried: the display's buffer queue stops absorbing the frame passes'
+    // own jitter, and home while dragging fell from 57 to 52 fps. So every
+    // pass presents while frames arrive at a 60 fps pace (the last gap under
+    // 40 ms) and for 150 ms after the last; otherwise -- the idle 10 fps, the
+    // dark panel, standby -- only a new frame presents, which is where 10a
+    // found the waste.
+    const bool flowing = lastFrameGap < 40 && SDL_GetTicks() - lastNewFrame < 150;
+    const bool presented = presentNext || moving || flowing;
+    if (presented) {
+      presentNext = false;
+      SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+      SDL_RenderClear(ren);
+      if (lit && !drawMotion())
+        SDL_RenderCopy(ren, tex, nullptr, &dst);
+      SDL_RenderPresent(ren);   // vsync paces the loop
+    } else {
+      // Resting: no vsync to wait on, so pace the loop by hand at about the
+      // display's 120 Hz. The sketch and the finger still get a pass each
+      // time; only the GPU rests.
+      SDL_Delay(8);
+    }
+    {
+      const double f = 1000.0 / (double)SDL_GetPerformanceFrequency();
+      const uint64_t tEnd = SDL_GetPerformanceCounter();
+      static uint64_t tPrevEnd = tLoop1;
+      frameStatsAdd(frameScr, tUp != 0, (tEnd - tPrevEnd) * f, frameDraw,
+                    tUp ? (tConv - tLoop1) * f : 0, tUp ? (tUp - tConv) * f : 0,
+                    (tEnd - tPres0) * f, (double)(bandHi - bandLo) / GH, presented);
+      tPrevEnd = tEnd;
+      frameStatsReport(GW, GH);
+    }
   }
 
+  // The sketch stops before the last save, so nothing writes under it.
+  { std::lock_guard<std::mutex> lk(sk.mu); sk.quit = true; }
+  sk.go.notify_one();
+  sketchThread.join();
   flushBeforePowerLoss("app quit");
   saveNow();
-  if (up) SDL_DestroyTexture(up);
   if (upPrev) SDL_DestroyTexture(upPrev);
   SDL_DestroyTexture(tex);
   SDL_DestroyRenderer(ren);

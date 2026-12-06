@@ -165,6 +165,7 @@ uint16_t Fork::encode(const ForkState &s, uint8_t *buf, size_t cap,
   b[FORK_OFF_MYTH_FLAGS] = s.mythFlags;
   ckptWr32(b + FORK_OFF_MELTAN_KEY, s.meltanKey);
   ckptWr32(b + FORK_OFF_MELTAN_STEPS, s.meltanSteps);
+  b[FORK_OFF_FPS] = s.fps;
   return ckptSeal(buf, bodyEnd, FORK_MAGIC, FORK_VERSION, generation);
 }
 
@@ -286,6 +287,8 @@ bool Fork::decode(const uint8_t *buf, uint16_t n, ForkState &out) {
     s.meltanKey = ckptRd32(body + FORK_OFF_MELTAN_KEY);
     s.meltanSteps = ckptRd32(body + FORK_OFF_MELTAN_STEPS);
   }
+  // A later build's frame rate this one does not know is AUTO here.
+  if (stored >= FORK_OFF_FPS + 1) s.fps = body[FORK_OFF_FPS] < FORK_FPS_COUNT ? body[FORK_OFF_FPS] : FORK_FPS_AUTO;
   out = s;
   return true;
 }
@@ -1300,6 +1303,24 @@ void forkSetHaptics(bool on) {
   if (!forkFeatures() || forkHapticsOn() == on) return;
   if (on) forkData.st.flags &= (uint8_t)~FORK_FLAG_NO_HAPTICS;
   else forkData.st.flags |= FORK_FLAG_NO_HAPTICS;
+  forkData.markDirty();
+  forkFlush();
+}
+
+static bool forkFastDisplay() { return gForkHost.maxHz && gForkHost.maxHz() > 60; }
+
+uint8_t forkFrameRateChoices() { return forkFastDisplay() ? 3 : 2; }
+
+uint8_t forkFrameRate() {
+  if (!forkFeatures()) return FORK_FPS_AUTO;
+  const uint8_t f = forkData.st.fps;
+  if (f >= FORK_FPS_COUNT) return FORK_FPS_AUTO;
+  return f >= forkFrameRateChoices() ? FORK_FPS_60 : f;   // 120 chosen, no fast display
+}
+
+void forkSetFrameRate(uint8_t f) {
+  if (!forkFeatures() || f >= forkFrameRateChoices() || forkData.st.fps == f) return;
+  forkData.st.fps = f;
   forkData.markDirty();
   forkFlush();
 }

@@ -27,6 +27,7 @@ int FakeSerial::available() { return 0; }
 String FakeSerial::readStringUntil(char) { return String(""); }
 
 void setup();
+int uiStackPageOy(uint8_t page);
 void loop();
 void render();
 extern Pet pet;
@@ -311,8 +312,10 @@ int main() {
     int rx, ry, rw, rh, hx, hy, hw, hh;
     uiMenuRowRect(uiMenuRowNamed("settings"), &rx, &ry, &rw, &rh);
     uiMenuRowRect(uiMenuRowNamed("help"), &hx, &hy, &hw, &hh);
-    CHECK(hy == ry && hh == rh && hx > rx + rw && hh >= uiTapFinger(),
-          "HELP is the tile beside SETTINGS, apart from it, finger-sized (%dx%d)", hw, hh);
+    // The redesigned sheet (REDESIGN_PLAN.md step 2) gives HELP the line under
+    // the grid to itself; before it, HELP sat beside SETTINGS.
+    CHECK(hy > ry + rh && hh == rh && hw > rw && hh >= uiTapFinger(),
+          "HELP is its own tile under SETTINGS, apart from it, finger-sized (%dx%d)", hw, hh);
     tap(hx + hw / 2, hy + hh / 2);
     CHECK(helpOpen && !menuOpen && helpPage == uiHelpPageForTile(uiTileNamed("pet")),
           "tapping it opens the help on the pet's page (%u)", helpPage);
@@ -367,7 +370,11 @@ int main() {
     int fx, fy, fw, fh, bx, by, bw, bh;
     CHECK(uiFrameChipRect(&fx, &fy, &fw, &fh) && fh >= 44, "the frame chip is there, at least the 44 px floor tall");
     forkSetBirthday(0, 0);
-    if (uiBdayChipRect(&bx, &by, &bw, &bh))
+    // both rects are in the overview page's own rows; the column places that
+    // page below the phone's pills, so aim where it is drawn
+    const int oy = uiStackPageOy(0);
+    fy += oy;
+    if (uiBdayChipRect(&bx, &by, &bw, &bh) && (by += oy, true))
       CHECK(by + bh <= fy, "and below the birthday chip, never over it (%d..%d vs %d)", by, by + bh, fy);
     const std::vector<uint16_t> plain = frame();
     tap(fx + fw / 2, fy + fh / 2);

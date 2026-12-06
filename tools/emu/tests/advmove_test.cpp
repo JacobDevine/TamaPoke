@@ -30,6 +30,8 @@ void emuAdvanceMs(uint32_t ms);
 void setup();
 void loop();
 void render();
+int uiAdvLabels();
+int uiAdvOverlaps(bool dump);
 void onTap(int16_t x, int16_t y);
 uint8_t uiCurrentScreen();
 void uiExploreRects(int *regY, int *regH, int *difY, int *difH, int *btnY, int *btnH);
@@ -222,6 +224,7 @@ int main() {
     render();
     ck(mx && !uiAdvFormLoaded(), "(premise: a CHARIZARD with MEGA X, nothing streamed yet)");
     const int restWhite = whiteInBox();
+    ck(uiAdvLabels() > 6 && uiAdvOverlaps(true) == 0, "the TRANSFORM row and the moves overlap nothing (part 12e)");
     tapRect(R_MEGA, 0);
     int seen = 0, early = 0, flips = 0, flipsA = 0, flipsB = 0, white = 0, flash = 0, colour = 0, after = 0;
     int loaded = 0;

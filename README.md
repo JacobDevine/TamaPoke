@@ -62,6 +62,10 @@ All screenshots come straight from the game at phone size
 |---|---|---|---|
 | <img src="docs/screens/phone/main.png" width="180"> | <img src="docs/screens/phone/menu.png" width="180"> | <img src="docs/screens/phone/party.png" width="180"> | <img src="docs/screens/phone/player.png" width="180"> |
 
+| Its card: stats | Its card: moves | Its card: growth |
+|---|---|---|
+| <img src="docs/screens/phone/profile.png" width="180"> | <img src="docs/screens/phone/moves.png" width="180"> | <img src="docs/screens/phone/progress.png" width="180"> |
+
 | Exploring | Expeditions | Adventures | An adventure's fight |
 |---|---|---|---|
 | <img src="docs/screens/phone/explore.png" width="180"> | <img src="docs/screens/phone/expedition.png" width="180"> | <img src="docs/screens/phone/adventure.png" width="180"> | <img src="docs/screens/phone/advfight.png" width="180"> |
@@ -70,9 +74,13 @@ All screenshots come straight from the game at phone size
 |---|---|---|---|
 | <img src="docs/screens/phone/gympick.png" width="180"> | <img src="docs/screens/phone/btlmenu.png" width="180"> | <img src="docs/screens/phone/gallery.png" width="180"> | <img src="docs/screens/phone/standby.png" width="180"> |
 
-A tab bar along the bottom moves between your trainer card, medals, party, the
-creature, exploring, gyms and the Pokédex. Drag down on the home screen for the
-menu, where HELP explains the gestures on every tab.
+Five tabs along the bottom: your trainer card, your party, the creature,
+exploring and the Pokédex. Medals sit beside the trainer card, and the gyms
+beside exploring, behind a second button at the top of those screens; a
+sideways swipe still walks through all seven. Swipe up on the creature for its
+card, whose tabs (stats, moves, growth, style) also change with a sideways
+swipe. Drag down on the home screen for the menu, where HELP explains the
+gestures on every tab.
 
 ## What's new on Android
 
@@ -134,6 +142,8 @@ Everything in the board game is here. On top of it, only in the app:
   it, with your progress.
 
 **Your save is safe**
+- **A frame-rate setting**: AUTO saves battery, 60 or 120 for smoothness on a
+  phone whose screen can do it.
 - **Back up and restore** from Settings, as a `.tpsave` file the board's web
   installer reads too.
 - **Updates itself** from this repo's releases.

@@ -239,6 +239,52 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   FS_MYTH_HINT_EGG,     // ...PHIONE: "%s" is the creature whose farewell brings the egg
   FS_EVO_WAIT_WALK,     // section 5: the level is there, the walk is not
   FS_EVO_STEPS_FMT,     // the card's condition: walked, of
+  // The phone's tabbed creature card (android/REDESIGN_PLAN.md step 1). The four
+  // tab names are at most 8 characters: four share a 466 px row at size 2.
+  FS_CARD_TAB_STATS, FS_CARD_TAB_MOVES, FS_CARD_TAB_GROWTH, FS_CARD_TAB_STYLE,
+  FS_CARD_RENAME,       // the header's button (at most 10)
+  FS_CARD_NATURAL,      // the stat bars' key: the part from the IVs and level (at most 10)
+  FS_CARD_TRAINED,      // ...and the part from training (at most 10)
+  FS_CARD_POTENTIAL,    // ...and what the stars mean (at most 10)
+  FS_CARD_STREAK,       // a fact tile's label (at most 9)
+  FS_CARD_AGE,          // ...its age, in real days (at most 9)
+  FS_CARD_DAYS_FMT,     // "%lu DAYS" (at most 12 filled)
+  FS_CARD_BEST_FMT,     // "BEST %u", under the streak (at most 12 filled)
+  FS_CARD_NEXT_LVL,     // the growth tab's first box (at most 16)
+  // The phone's menu (REDESIGN_PLAN.md step 2). Wrapped to the menu's width.
+  FS_MENU_SWIPE_UP,     // under the card shortcut: the gesture that does the same (at most 26)
+  FS_MENU_RET_FREE,     // above RETIRE when it is free: the creature is banked
+  FS_MENU_RET_EARLY,    // ...when it is early: gone for good, and the next one waits a day
+  // The phone's five tabs (REDESIGN_PLAN.md step 4): the second pill of the
+  // two merged tabs. At most 12, two share a 466 px row at size 2.
+  FS_SUB_MEDALS,        // Trainer tab: the medals screen
+  FS_SUB_WILD,          // Explore tab: explore / expedition / adventure, beside GYMS
+  // The home buttons' labels (REDESIGN_PLAN.md step 5), inside an 88 px tile at
+  // size 2: at most 6 or 7 characters, fivetab_test measures them. The light
+  // button says what a tap will do: SLEEP while awake, WAKE asleep.
+  FS_BTN_FEED, FS_BTN_SLEEP, FS_BTN_WAKE, FS_BTN_BATH, FS_BTN_TRAIN,
+  // Above the phone's battle grid (REDESIGN_PLAN.md step 6): "%s" is the
+  // creature out, up to 11 characters; the whole line fits 426 px at size 2.
+  FS_BTL_PROMPT,
+  // The phone's party list (REDESIGN_PLAN.md step 7), on its first empty row:
+  // the count of free slots ("%u"), then what fills them. The second line is
+  // drawn at size 2 when it fits the 422 px row, size 1 when not.
+  FS_PARTY_FREE, FS_PARTY_FREE_WHY,
+  // The trainer card's badge case (REDESIGN_PLAN.md step 8). NEXT sits inside
+  // the next leader's empty 52 px disc in the tiny font: at most 5 letters.
+  // The key under the case explains the gold ring, at size 2 when it fits the
+  // 418 px case, size 1 when not.
+  FS_BADGE_NEXT, FS_BADGE_HARD_KEY,
+  // The phone's FRAME RATE row in settings (REDESIGN_PLAN.md part 10d): the
+  // caption above it and the line under it, both in the size-1 font across a
+  // 380 px row (at most 63 characters); AUTO sits in a segment a third of the
+  // row wide, at size 2 (at most 9). The 60 and 120 beside it are numbers.
+  FS_FPS_LABEL, FS_FPS_AUTO, FS_FPS_NOTE,
+  // The adventure's doors on a phone (REDESIGN_PLAN.md part 12c): under each
+  // door, how many of the team its type hits super-effectively ("%u", 1-4),
+  // or that none; at size 2 in a 199 px door when it fits, size 1 when not.
+  // The tag is on each team chip at risk, size 1 in an ~95 px chip.
+  FS_ADV_WEAK_FMT, FS_ADV_NONE_WEAK, FS_ADV_WEAK_TAG,
   FS_COUNT
 };
 

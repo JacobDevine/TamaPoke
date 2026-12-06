@@ -1,6 +1,7 @@
 // TamaPoke desktop emulator: runs the real sketch, draws the real framebuffer,
 // and feeds mouse clicks in as touch events. Serial commands come from stdin.
 #include <map>
+#include <chrono>
 #include <SDL.h>   // sdl2-config puts the SDL2 dir on the include path
 #include "Arduino.h"
 #include "Arduino_GFX_Library.h"
@@ -382,7 +383,48 @@ static uint16_t tallPixel(const uint16_t *fb, int x, int y) {
 
 // Headless capture, so the layout can be checked without a display. Writes a
 // PPM (no image library needed); convert with `sips -s format png`.
+// ANDROID FORK (android/REDESIGN_PLAN.md, part 9): a canvas drawing at a
+// phone's own size (--grid W) is written at that size. A square frame's bands
+// are continued from its edge rows as above, in grid rows.
+static void writePPMGrid(const char *path) {
+  const uint16_t *fb = gfx->buffer();
+  const int W = gfx->pw, H = gfx->ph;
+  FILE *f = fopen(path, "wb");
+  if (!f) { fprintf(stderr, "cannot write %s\n", path); return; }
+  fprintf(f, "P6\n%d %d\n255\n", W, H);
+  int g0 = -1, g1 = -1;
+  uint16_t top = 0, bot = 0;
+  const int sq = gFrameSquareY;
+  if (gPanelH > PANEL && sq >= 0) {
+    g0 = gfx->X(sq);
+    g1 = gfx->X(sq + PANEL);
+    auto dom = [&](int y) {
+      std::map<uint16_t, int> n;
+      uint16_t best = fb[(size_t)y * W];
+      int bestN = 0;
+      for (int x = 0; x < W; x++) {
+        int c = ++n[fb[(size_t)y * W + x]];
+        if (c > bestN) { bestN = c; best = fb[(size_t)y * W + x]; }
+      }
+      return best;
+    };
+    top = dom(g0);
+    bot = dom(g1 - 1);
+  }
+  for (int y = 0; y < H; y++)
+    for (int x = 0; x < W; x++) {
+      uint16_t c = fb[(size_t)y * W + x];
+      if (g0 >= 0 && y < g0) c = top;
+      if (g1 >= 0 && y >= g1) c = bot;
+      fputc(((c >> 11) & 31) * 255 / 31, f);
+      fputc(((c >> 5) & 63) * 255 / 63, f);
+      fputc((c & 31) * 255 / 31, f);
+    }
+  fclose(f);
+}
+
 static void writePPM(const char *path) {
+  if (gfx->scaled()) { writePPMGrid(path); return; }
   const uint16_t *fb = gfx->buffer();
   FILE *f = fopen(path, "wb");
   if (!f) { fprintf(stderr, "cannot write %s\n", path); return; }
@@ -742,6 +784,17 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   }
   render();
   writePPM(out);
+  // ANDROID FORK (REDESIGN_PLAN part 10f): TAMA_SHOT_BENCH=N redraws the shot N
+  // more times after writing it and prints the mean draw time, so a change to
+  // the canvas primitives can be timed on the host at the phone's resolution.
+  // The picture written is the first frame, before any of this.
+  if (const char *b = getenv("TAMA_SHOT_BENCH")) {
+    const int n = atoi(b) > 0 ? atoi(b) : 50;
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < n; i++) { galleryDirty = true; render(); }
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    fprintf(stderr, "bench %s: %.2f ms a frame over %d\n", screen, ms / n, n);
+  }
   return 0;
 }
 
@@ -752,7 +805,7 @@ int main(int argc, char **argv) {
   const char *shot = nullptr, *shotOut = "shot.ppm";
   const char *wav = nullptr, *demo = nullptr;
   int shotLvl = 0, shotIv = -1, shotDex = 6;
-  int tallH = 0, insetTop = 0, insetBot = 0;
+  int tallH = 0, insetTop = 0, insetBot = 0, gridW = 0;
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--scale") && i + 1 < argc) scale = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--fast") && i + 1 < argc) emuSetTimeScale(atoi(argv[++i]));
@@ -768,6 +821,9 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "--sprites") && i + 1 < argc) emuSetSpriteDir(argv[++i]);
     else if (!strcmp(argv[i], "--wipe")) { remove(save); }
     else if (!strcmp(argv[i], "--tall") && i + 1 < argc) tallH = atoi(argv[++i]);
+    // ANDROID FORK (REDESIGN_PLAN part 9): draw at a phone's own width, as the
+    // app does. Headless shots only; with --tall.
+    else if (!strcmp(argv[i], "--grid") && i + 1 < argc) gridW = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--hour") && i + 1 < argc) g_shotHour = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--inset") && i + 2 < argc) { insetTop = atoi(argv[++i]); insetBot = atoi(argv[++i]); }
     // The Android fork's features (fork.h), which only the phone app turns on.
@@ -807,6 +863,13 @@ int main(int argc, char **argv) {
     }
   }
   setTall(tallH, insetTop, insetBot);
+  if (gridW > PANEL) {
+    if (!shot || tallH <= PANEL) { fprintf(stderr, "--grid needs --shot and --tall\n"); return 2; }
+    gfx->setScale(gridW);
+    extern bool (*gHiText)(int, const uint8_t *, size_t, int, int, uint16_t);
+    extern bool hiTextDraw(int, const uint8_t *, size_t, int, int, uint16_t);
+    gHiText = hiTextDraw;   // text from glyphs baked at the grid's size (part 9c)
+  }
   // This is the emulator, so the emulator-only console commands are available.
   // Set HERE and nowhere else -- the firmware compiles them and leaves the flag
   // false, which is what keeps both builds compiling the same sources.

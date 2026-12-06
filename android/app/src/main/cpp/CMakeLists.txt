@@ -81,6 +81,7 @@ add_library(main SHARED
   phone_remind.cpp        # the hunger reminder's forecast (the same test)
   phone_clock.cpp         # the clock across time zones (the same test)
   phone_motion.cpp        # screen transitions (tools/emu/tests/motion_test.cpp)
+  phone_frame.cpp         # which rows changed (tools/emu/tests/frameband_test.cpp)
   phone_net.cpp           # the LAN battle's UDP link (tools/emu/tests/net_test.cpp)
   android_main.cpp)
 
@@ -105,4 +106,4 @@ target_compile_definitions(main PRIVATE
 if(TAMA_REMIND_NOW)
   target_compile_definitions(main PRIVATE TAMA_REMIND_NOW)
 endif()
-target_link_libraries(main PRIVATE SDL2::SDL2 android log)
+target_link_libraries(main PRIVATE SDL2::SDL2 android log GLESv2)
