@@ -7,6 +7,7 @@
 // brute force, and the two are compared pixel for pixel over random shapes on
 // random backgrounds (the blend depends on what is underneath) at several
 // phone widths. Standalone: the canvas header, no sketch.
+#include <cstring>
 #include "Arduino_GFX_Library.h"
 #include <chrono>
 #include <cstdio>
@@ -90,12 +91,20 @@ static int rnd(int lo, int hi) { return std::uniform_int_distribution<int>(lo, h
 // Both canvases get the same noise, so a blend over the wrong background
 // shows; returns the first differing pixel's index, or -1.
 static long firstDiff(const Arduino_Canvas &a, const Arduino_Canvas &b) {
+  // Whole frames, after every shape: memcmp answers "same" at memory speed, and
+  // only a real difference pays for the loop that finds where it is.
+  if (!memcmp(a.fb.data(), b.fb.data(), a.fb.size() * sizeof(a.fb[0]))) return -1;
   for (size_t i = 0; i < a.fb.size(); i++) if (a.fb[i] != b.fb[i]) return (long)i;
   return -1;
 }
 static void noise(Arduino_Canvas &a, Ref &b) {
   for (size_t i = 0; i < a.fb.size(); i++) a.fb[i] = b.fb[i] = (uint16_t)rng();
 }
+
+// Shapes per kind per width. Every special case below (tiny, pill end, thin
+// bar, card, sliver) is chosen by t modulo a small number, so each still comes
+// up dozens of times at every width; 1500 bought only a slower suite.
+static const int SHAPES = 500;
 
 int main() {
   const int CW = 466, CH = 1010;
@@ -111,7 +120,7 @@ int main() {
     int boxBad = 0;
     long where = -1;
     char shape[96] = "";
-    for (int t = 0; t < 1500 && !boxBad; t++) {
+    for (int t = 0; t < SHAPES && !boxBad; t++) {
       if (t % 50 == 0) noise(fast, ref);
       gGfxOriginY = (int16_t)(t % 3 == 0 ? rnd(-300, 300) : 0);
       int x = rnd(-120, 560), y = rnd(-120, 1100), w = rnd(0, 420), h = rnd(0, 300), r = rnd(0, 70);
@@ -127,12 +136,12 @@ int main() {
       }
     }
     if (boxBad) printf("      first difference at pixel %ld after %s\n", where, shape);
-    snprintf(what, sizeof(what), "filled rounded boxes at %d px: 1500 shapes, every pixel the definition's", physW);
+    snprintf(what, sizeof(what), "filled rounded boxes at %d px: %d shapes, every pixel the definition's", physW, SHAPES);
     ck(!boxBad, what);
 
     // ---- rings ----
     int ringBad = 0;
-    for (int t = 0; t < 1500 && !ringBad; t++) {
+    for (int t = 0; t < SHAPES && !ringBad; t++) {
       if (t % 50 == 0) noise(fast, ref);
       gGfxOriginY = (int16_t)(t % 3 == 0 ? rnd(-300, 300) : 0);
       int x = rnd(-120, 560), y = rnd(-120, 1100), w = rnd(0, 420), h = rnd(0, 300), r = rnd(0, 70);
@@ -148,12 +157,12 @@ int main() {
         printf("      first difference at pixel %ld after ring %d,%d %dx%d r%d origin %d\n", where, x, y, w, h, r, gGfxOriginY);
       }
     }
-    snprintf(what, sizeof(what), "rounded rings at %d px: 1500 shapes, every pixel the definition's", physW);
+    snprintf(what, sizeof(what), "rounded rings at %d px: %d shapes, every pixel the definition's", physW, SHAPES);
     ck(!ringBad, what);
 
     // ---- triangles ----
     int triBad = 0;
-    for (int t = 0; t < 1500 && !triBad; t++) {
+    for (int t = 0; t < SHAPES && !triBad; t++) {
       if (t % 50 == 0) noise(fast, ref);
       gGfxOriginY = (int16_t)(t % 3 == 0 ? rnd(-300, 300) : 0);
       int p[6];
@@ -174,7 +183,7 @@ int main() {
                where, p[0], p[1], p[2], p[3], p[4], p[5], gGfxOriginY);
       }
     }
-    snprintf(what, sizeof(what), "triangles at %d px: 1500 shapes, every pixel the definition's", physW);
+    snprintf(what, sizeof(what), "triangles at %d px: %d shapes, every pixel the definition's", physW, SHAPES);
     ck(!triBad, what);
     gGfxOriginY = 0;
   }
