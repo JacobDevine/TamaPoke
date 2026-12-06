@@ -127,7 +127,7 @@ final class Updater {
 
     static final class Release {
         long code;
-        String name, url, sha256;
+        String url, sha256;
         long size;
     }
 
@@ -154,7 +154,6 @@ final class Updater {
             if (!digest.startsWith("sha256:")) continue;   // nothing to check it against
             Release r = new Release();
             r.code = code;
-            r.name = o.optString("name", o.optString("tag_name"));
             r.url = apk.optString("browser_download_url");
             r.size = apk.optLong("size");
             r.sha256 = digest.substring(7).toLowerCase(Locale.ROOT);
@@ -202,7 +201,7 @@ final class Updater {
         long mb = (r.size + 512 * 1024) / (1024 * 1024);
         new AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(c.getString(R.string.update_title))
-            .setMessage(c.getString(R.string.update_message, r.name, mb))
+            .setMessage(c.getString(R.string.update_message, r.code, mb))
             .setPositiveButton(c.getString(R.string.update_yes), (d, w) -> start(r, lang))
             .setNegativeButton(c.getString(R.string.update_no),
                 (d, w) -> prefs().edit().putLong("skipped", r.code).apply())

@@ -75,10 +75,10 @@ SHA=$(sha256sum "$OUT" | cut -d' ' -f1)
 echo "release: $TAG, versionName $VNAME, $(du -h "$OUT" | cut -f1), sha256 $SHA"
 
 # --- publish ---
-git tag -a "$TAG" -m "TamaPoke for Android $N ($VNAME)"
+git tag -a "$TAG" -m "TamaPoke version $N ($VNAME)"
 git push -q origin "$TAG"
 gh release create "$TAG" --repo "$REPO" --verify-tag \
-  --title "TamaPoke for Android $N" --notes-file "$NOTES" "$OUT"
+  --title "TamaPoke version $N" --notes-file "$NOTES" "$OUT"
 
 # The updater refuses a release without a digest to check against, so make
 # sure GitHub published one and that it is ours.

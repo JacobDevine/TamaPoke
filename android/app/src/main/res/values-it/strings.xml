@@ -14,7 +14,7 @@
     <string name="exped_channel">Promemoria di spedizione</string>
     <!-- the app updating itself (Updater.java) -->
     <string name="update_title">È pronto un aggiornamento di TamaPoke</string>
-    <string name="update_message">È uscita %1$s. Scaricarla ora? Sono circa %2$d MB, meglio con il Wi-Fi. Il salvataggio resta.</string>
+    <string name="update_message">È uscita la versione %1$d del gioco. Scaricarla ora? Sono circa %2$d MB, meglio con il Wi-Fi. Il salvataggio resta.</string>
     <string name="update_yes">Scarica</string>
     <string name="update_no">Non ora</string>
     <string name="update_downloading">Download dell\'aggiornamento in corso. Al termine Android ti chiederà di installarlo.</string>
