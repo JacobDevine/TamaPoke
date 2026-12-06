@@ -8271,10 +8271,292 @@ static void advFxObserve() {
   }
 }
 
+// What the last frame drew, for advteam_test.
+static uint8_t advGreyMask = 0, advHeartsDrawn = 0;
+static int advFlyingN = 0, advBreakingN = 0, advSparkN = 0, advSinkPx = 0;
+static bool advReviveFlashOn = false;
+
+// --- Part 12 (REDESIGN_PLAN.md): the den ---------------------------------------
+//
+// On a phone's full-height Explore screen the adventure is drawn in a cave of
+// its own: banded walls, a ceiling of stalactites and crystals at the floor,
+// all flat fills. The crystals take the colour of the type behind the door
+// picked, so each run is tinted by its path. Everywhere else (the square fork
+// layout most tests draw) the pages are exactly what they were.
+static bool advDen() { return forkFeatures() && uiTallFor(SCR_EXPLORE); }
+
+#define ADV_DEN_BASE  C565(30, 22, 64)     // #1E1640
+#define ADV_DEN_WALL1 C565(37, 27, 78)
+#define ADV_DEN_WALL2 C565(45, 33, 96)
+#define ADV_DEN_WALL3 C565(54, 40, 112)
+#define ADV_DEN_ROOF  C565(20, 14, 48)
+#define ADV_DEN_SOFT  C565(201, 191, 245)  // the secondary line on the den
+#define ADV_DEN_TEAL  C565(73, 214, 200)
+#define ADV_DEN_PINK  C565(224, 92, 192)
+
+// Every label and pill a den page draws this frame, so advden_test can fail a
+// page where two collide (the owner's "no overlap on any of those pills").
+#define ADV_LBL_MAX 96
+struct AdvLbl { int16_t x, y, w, h; };
+static AdvLbl advLbl[ADV_LBL_MAX];
+static uint8_t advLblN = 0;
+static bool advLblOver = false;   // more than ADV_LBL_MAX: the test fails on it too
+static void advLblAdd(int x, int y, int w, int h) {
+  if (!advDen()) return;
+  for (uint8_t i = 0; i < advLblN; i++)   // the same label drawn again (the header over a dropping boss)
+    if (advLbl[i].x == x && advLbl[i].y == y && advLbl[i].w == w && advLbl[i].h == h) return;
+  if (advLblN >= ADV_LBL_MAX) { advLblOver = true; return; }
+  advLbl[advLblN++] = { (int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h };
+}
+static void advThumb(int16_t dex, int cx, int cy, int box);
+static int uiTextW(int ts, const char *t);
+static void btlTextAt(int x, int y, int ts, const char *t);
+// Text at its visual left edge, recorded. Returns its width.
+static int advText(int x, int y, int ts, const char *t) {
+  btlTextAt(x, y, ts, t);
+  const int w = uiTextW(ts, t);
+  advLblAdd(x, y, w, 8 * ts);
+  return w;
+}
+// Centred on cx, dropping a size while wider than maxW; recorded.
+static void advTextC(int cx, int y, int ts, const char *t, int maxW) {
+  while (ts > 1 && uiTextW(ts, t) > maxW) ts--;
+  advText(cx - uiTextW(ts, t) / 2, y, ts, t);
+}
+// A type chip, recorded. Returns its width.
+static int advChip(int x, int y, uint8_t type, int s) {
+  const int w = drawTypeChip(x, y, type, s);
+  advLblAdd(x, y, w, 15 * s);
+  return w;
+}
+// A rounded pill with a centred label, recorded as one.
+static void advPill(int x, int y, int w, int h, uint16_t fill, uint16_t fg, const char *t, int ts) {
+  gfx->fillRoundRect(x, y, w, h, h / 2, fill);
+  gfx->setTextColor(fg);
+  while (ts > 1 && uiTextW(ts, t) > w - 12) ts--;
+  btlTextAt(x + (w - uiTextW(ts, t)) / 2, y + (h - 8 * ts) / 2, ts, t);
+  advLblAdd(x, y, w, h);
+}
+
+// The crystals' two colours: teal and pink before a path is chosen, the type's
+// own (and a shade of it) after.
+static int advDenType() {
+  if (gAdv.phase == ADV_FIGHT || gAdv.phase == ADV_CATCH || gAdv.phase == ADV_KEEP ||
+      (gAdv.phase == ADV_DOOR && advFx == ADV_FX_INTRO)) {
+    const int16_t d = gAdv.battle.boss.mon.dex;
+    if (d > 0 && d <= DEX_COUNT) return DEX_TBL[d].type1;
+  }
+  return -1;
+}
+static void advCrystal(int x, int base, int w, int h, uint16_t c, uint16_t shade) {
+  gfx->fillTriangle(x, base, x + w / 2, base - h, x + w, base, c);
+  gfx->fillTriangle(x + w / 2, base - h, x + w, base, x + w * 3 / 5, base, shade);
+}
+// A cluster at the floor line `base`, its left edge at x; `flip` mirrors it.
+static void advCrystals(int x, int base, int s, bool flip, uint16_t a, uint16_t b) {
+  const uint16_t as = lerp565(a, UI_INK, 2, 5), bs = lerp565(b, UI_INK, 2, 5);
+  static const int8_t K[5][4] = {   // x, w, h (in 1/10 of s), which colour
+    { 0, 8, 16, 1 }, { 4, 9, 24, 0 }, { 10, 8, 14, 1 }, { 14, 6, 9, 0 }, { -3, 5, 8, 0 } };
+  for (const auto &k : K) {
+    const int w = k[1] * s / 10, h = k[2] * s / 10;
+    int cx = k[0] * s / 10;
+    if (flip) cx = -cx - w;
+    advCrystal(x + cx, base, w, h, k[3] ? b : a, k[3] ? bs : as);
+  }
+}
+
+// The cave behind a den page. `floorY` is where the crystals stand.
+static void advDenBg(int floorY) {
+  const int top = uiCanvasTop(), bot = uiCanvasBot(), H = bot - top;
+  // Each band painted once, top to bottom: no row is filled twice, so the
+  // page costs what the plain cream one did (a frame is drawn 120 times a
+  // second on the phone, and raidscreen_test's 45 s deadline runs on a clock
+  // that counts the host's real drawing time).
+  const int roof = gInsetTop + 46;
+  int ys[7] = { top, roof, top + H * 18 / 100, top + H * 32 / 100, top + H * 50 / 100, floorY, bot };
+  for (int i = 1; i < 7; i++) if (ys[i] < ys[i - 1]) ys[i] = ys[i - 1];
+  static const uint16_t BAND[6] = { ADV_DEN_ROOF, ADV_DEN_BASE, ADV_DEN_WALL1, ADV_DEN_WALL2, ADV_DEN_WALL3, ADV_DEN_BASE };
+  for (int i = 0; i < 6; i++) if (ys[i + 1] > ys[i]) gfx->fillRect(0, ys[i], 466, ys[i + 1] - ys[i], BAND[i]);
+  // stalactites of a few lengths hanging from the ceiling
+  static const int16_t S[][3] = { { 18, 28, 40 }, { 70, 40, 110 }, { 150, 26, 58 }, { 236, 36, 132 },
+                                  { 300, 24, 50 }, { 352, 34, 96 }, { 420, 30, 64 } };
+  for (const auto &s : S) gfx->fillTriangle(s[0], roof - 1, s[0] + s[1], roof - 1, s[0] + s[1] / 2, roof + s[2], ADV_DEN_ROOF);
+  // a few motes of light in the dark
+  static const int16_t M[][2] = { { 26, 27 }, { 372, 20 }, { 312, 32 }, { 48, 38 }, { 196, 30 } };
+  for (const auto &m : M) gfx->fillCircle(m[0], top + H * m[1] / 100, 2, ADV_DEN_SOFT);
+  // the floor (its band above) has a ridge, then the crystals at each side
+  for (int i = 0; i < 6; i++) {
+    const int x = i * 466 / 5 - 46;
+    gfx->fillTriangle(x, floorY + 1, x + 94, floorY + 1, x + 47, floorY - 10 - (i % 2) * 6, ADV_DEN_BASE);
+  }
+  const int t = advDenType();
+  const uint16_t a = t >= 0 ? typeColor((uint8_t)t) : ADV_DEN_TEAL;
+  const uint16_t b = t >= 0 ? lerp565(typeColor((uint8_t)t), UI_WHITE, 2, 5) : ADV_DEN_PINK;
+  advCrystals(16, floorY, 60, false, a, b);
+  advCrystals(466 - 16, floorY, 70, true, b, a);
+}
+
+// The portal the lobby shows where the scene was: rings in the den's colours,
+// a dashed rim and the boss to come as a "?".
+static void advDenPortal(int cx, int cy, int r) {
+  gfx->fillCircle(cx, cy, r, C565(62, 42, 134));
+  gfx->fillCircle(cx, cy, r * 81 / 100, C565(87, 55, 159));
+  gfx->fillCircle(cx, cy, r * 62 / 100, C565(122, 69, 184));
+  for (int k = 0; k < 48; k++) {
+    if (k % 3 == 2) continue;
+    const float a = k * 6.2831853f / 48 + millis() * 0.0003f;
+    gfx->fillCircle(cx + (int)(cosf(a) * r), cy + (int)(sinf(a) * r), 3, ADV_DEN_TEAL);
+  }
+  gfx->setTextColor(ADV_DEN_TEAL);
+  btlTextAt(cx - uiTextW(8, "?") / 2, cy - 32, 8, "?");
+}
+
+// A seat as a chip in the team strip: the creature over an outlined HP bar.
+// `ring` is the colour round the chip (0: none), YOU's and whose turn it is.
+static void advSeatChip(const Combatant &c, int x, int y, int w, int h, uint16_t ring, int sink,
+                        const char *owner, uint8_t weakMask) {
+  const bool down = c.dex > 0 && !c.hp;
+  if (ring) gfx->fillRoundRect(x - 4, y - 4, w + 8, h + 8 + UI_CHUNK_SHADOW, 18, ring);
+  if (down) uiBoxDrawL(x, y, w, h, 14, lerp565(UI_TRACK, UI_INK_SOFT, 2, 5), UI_INK_SOFT);
+  else uiChunkyBox(x, y, w, h - UI_CHUNK_SHADOW, 14, UI_WHITE, false);
+  if (c.dex <= 0) return;
+  int top = y + 6;
+  if (owner && owner[0]) {
+    gfx->setTextColor(UI_INK_SOFT);
+    char o[16];
+    snprintf(o, sizeof(o), "%s", owner);
+    while (strlen(o) > 1 && uiTextW(1, o) > w - 12) o[strlen(o) - 1] = 0;
+    advText(x + 6, top, 1, o);
+    top += 10;
+  }
+  const int barH = 12, barY = y + h - UI_CHUNK_SHADOW - barH - 8;
+  const int box = barY - 4 - top;
+  const uint8_t *th = thumbs.get(c.dex);
+  const uint16_t ink = lerp565(UI_INK_SOFT, UI_INK, 1, 3);
+  if (th && box > 8) drawThumbFit(th, x + w / 2, top + box / 2 + (down ? 5 * sink / 255 : 0),
+                                  down ? box - 8 * sink / 255 : box, down ? (int32_t)ink : -1);
+  if (down) advSinkPx = 5 * sink / 255;
+  const float pct = c.maxHp ? 100.0f * c.hp / c.maxHp : 0;
+  const uint16_t col = c.hp * 4 > c.maxHp * 2 ? UI_BAR_OK : (c.hp * 4 > c.maxHp ? UI_BAR_WARN : UI_BAR_BAD);
+  uiChunkyBar(x + 8, barY, w - 16, barH, pct, col, false);
+  // The doors' warning: WEAK on a pill in each door's colour whose type hits
+  // this one super-effectively, stacked down its right side.
+  int py = y + 4 + (owner && owner[0] ? 10 : 0);
+  for (uint8_t k = 0; k < ADV_DOORS && !down; k++) {
+    if (!((weakMask >> k) & 1)) continue;
+    const uint8_t t = DEX_TBL[gAdv.door[k].dex].type1;
+    const char *tag = FT(FS_ADV_WEAK_TAG);
+    const int pw = uiTextW(1, tag) + 12, ph = 14;
+    advPill(x + w - pw - 4, py, pw, ph, typeColor(t), typeColorIsLight(t) ? UI_INK : UI_WHITE, tag, 1);
+    py += ph + 3;
+  }
+}
+
+// Which doors' types hit a seat super-effectively, as a mask.
+static uint8_t advWeakMask(const Combatant &c) {
+  uint8_t m = 0;
+  if (c.dex <= 0 || !c.hp) return 0;
+  for (uint8_t k = 0; k < ADV_DOORS; k++) {
+    const int16_t d = gAdv.door[k].dex;
+    if (d > 0 && d <= DEX_COUNT && battleEffVs(DEX_TBL[d].type1, c) > 100) m |= 1 << k;
+  }
+  return m;
+}
+
+// A creature as a card on the den: on a tile tinted by its type, its name and
+// level, its type chips and (with `moves`) its first two moves as coloured
+// pills; with `hpBar` its HP instead. `ring` circles a picked card.
+static void advMonCard(const Combatant &c, uint8_t form, int x, int y, int w, int h, uint16_t ring,
+                       bool moves, bool hpBar) {
+  if (ring) gfx->fillRoundRect(x - 5, y - 5, w + 10, h + 10 + UI_CHUNK_SHADOW, 20, ring);
+  uiChunkyBox(x, y, w, h - UI_CHUNK_SHADOW, 16, UI_WHITE, false);
+  const int ih = h - UI_CHUNK_SHADOW, tile = ih - 20;
+  const DexEntry &d = DEX_TBL[c.dex];
+  const uint8_t t1 = c.typed ? c.type1 : d.type1, t2 = c.typed ? c.type2 : d.type2;
+  gfx->fillRoundRect(x + 10, y + 10, tile, tile, 12, lerp565(typeColor(t1), UI_WHITE, 4, 5));
+  advThumb(c.dex, x + 10 + tile / 2, y + 10 + tile / 2, tile - 10);
+  const int tx = x + 10 + tile + 12, tw = x + w - 12 - tx;
+  // the level at the right, the name in what is left of the row
+  char lv[12];
+  snprintf(lv, sizeof(lv), "LV %u", (unsigned)c.level);
+  gfx->setTextColor(UI_INK_SOFT);
+  const int lw = uiTextW(2, lv);
+  const bool tall = ih >= 110;
+  const int ny = y + (tall ? 14 : 10);
+  advText(x + w - 12 - lw, ny + (tall ? 6 : 0), 2, lv);
+  char nm[24];
+  const FormEntry *f = form ? forkForm(form) : nullptr;
+  snprintf(nm, sizeof(nm), "%s", c.name);
+  int ts = tall ? 3 : 2;
+  while (ts > 1 && uiTextW(ts, nm) > tw - lw - 10) ts--;
+  while (strlen(nm) > 1 && uiTextW(ts, nm) > tw - lw - 10) nm[strlen(nm) - 1] = 0;
+  gfx->setTextColor(UI_INK);
+  advText(tx, ny, ts, nm);
+  // the chips, and a form's label beside them when it has one
+  const int cy = ny + 8 * ts + 8, cs = tall ? 2 : 1;
+  int cx = tx;
+  cx += advChip(cx, cy, t1, cs) + 6;
+  if (t2 != T_NONE && t2 != t1 && cx + 70 * cs < x + w) cx += advChip(cx, cy, t2, cs) + 6;
+  if (f && cx + uiTextW(1, f->label) < x + w - 12) {
+    gfx->setTextColor(UI_BAR_BAD);
+    advText(cx, cy + 4 * cs - 4, 1, f->label);
+  }
+  if (moves && tall) {   // two moves, coloured as the fight will show them
+    const int my = cy + 15 * cs + 10, mh = 30, mw = (tw - 8) / 2;
+    if (my + mh <= y + ih - 8)
+      for (uint8_t i = 0; i < 2 && i < MOVE_SLOTS; i++) {
+        const uint8_t mv = c.moves[i];
+        if (!mv) continue;
+        const uint8_t mt = MOVE_TBL[mv].type;
+        gfx->fillRoundRect(tx + i * (mw + 8), my, mw, mh, 10, typeColor(mt));
+        gfx->setTextColor(typeColorIsLight(mt) ? UI_INK : UI_WHITE);
+        const char *mn = moveName(mv);
+        int ms = 2;
+        if (uiTextW(2, mn) > mw - 12) ms = 1;
+        advText(tx + i * (mw + 8) + 8, my + (mh - 8 * ms) / 2, ms, mn);
+      }
+  }
+  if (hpBar) {
+    const int by = y + ih - 26;
+    const float pct = c.maxHp ? 100.0f * c.hp / c.maxHp : 0;
+    const uint16_t col = c.hp * 4 > c.maxHp * 2 ? UI_BAR_OK : (c.hp * 4 > c.maxHp ? UI_BAR_WARN : UI_BAR_BAD);
+    char hp[16];
+    snprintf(hp, sizeof(hp), "%u/%u", c.hp, c.maxHp);
+    gfx->setTextColor(UI_INK_SOFT);
+    const int hw = uiTextW(2, hp);
+    advText(x + w - 12 - hw, by - 2, 2, hp);
+    uiChunkyBar(tx, by, x + w - 12 - hw - 10 - tx, 14, pct, col, false);
+  }
+}
+
+// An arched door: a round top and small bottom corners, outlined and raised
+// like the chunky boxes.
+static void advArch(int x, int y, int w, int h, uint16_t fill, bool chunky) {
+  const int r = w / 2 < h / 3 ? w / 2 : h / 3;
+  auto shape = [&](int ox, int oy, int ow, int oh, int orr, uint16_t c) {
+    gfx->fillRoundRect(ox, oy, ow, oh * 2 / 3, orr, c);
+    gfx->fillRoundRect(ox, oy + oh / 3, ow, oh - oh / 3, 16, c);
+  };
+  if (chunky) shape(x, y + UI_CHUNK_SHADOW, w, h, r, UI_INK);
+  shape(x, y, w, h, r, UI_INK);
+  shape(x + UI_CHUNK_LINE, y + UI_CHUNK_LINE, w - 2 * UI_CHUNK_LINE, h - 2 * UI_CHUNK_LINE, r - UI_CHUNK_LINE, fill);
+}
+
+// The strip of four seat chips under a fight or the doors.
+static void advStripRect(uint8_t i, int y, int h, int *x, int *w) {
+  const AdvLayout L = advLayout();
+  *w = (L.w - (RAID_SEATS - 1) * 10) / RAID_SEATS;
+  *x = L.x + i * (*w + 10);
+  (void)y; (void)h;
+}
+
 // What the header drew last frame, for advround_test.
 static int advStageOldDy = -1, advStageNewDy = 0, advHeartsBumped = 0;
 static bool advHdrFlash = false, advBossBadge = false;
 static void advSpeedRect(int *x, int *y, int *w, int *h);
+
+// The run bar's fill: white on the den, the page's cream elsewhere.
+static uint16_t advHdrFill() { return advDen() ? UI_WHITE : UI_BG_DAY; }
 
 // The header every phase of a run shares: hearts, the stage, and the boss as
 // a silhouette (in the fight it is drawn in full instead). Returns its bottom.
@@ -8292,7 +8574,8 @@ static int advDrawHeader(bool bossShown, uint8_t hearts, uint8_t stage) {
   advHeartsBumped = 0;
   advHdrFlash = false;
   advBossBadge = false;
-  uiBoxDraw(L.x, y, L.w, h, 14, UI_BG_DAY);
+  const uint16_t bg = advHdrFill();
+  uiBoxDraw(L.x, y, L.w, h, 14, bg);
   if (moving && sT < 320) {   // the bump: a ring leaving the header
     const int g = (int)sT / 40;
     gfx->drawRoundRect(L.x - 1 - g, y - 1 - g, L.w + 2 + 2 * g, h + 2 + 2 * g, 15 + g, UI_BAR_WARN);
@@ -8312,7 +8595,6 @@ static int advDrawHeader(bool bossShown, uint8_t hearts, uint8_t stage) {
   }
   char b[24];
   gfx->setTextSize(2);
-  const uint16_t bg = UI_BG_DAY;
   if (moving) {
     // The old number slides up and fades, the new one slides up into place.
     const int u1 = sT < 350 ? (int)sT * 255 / 350 : 255;
@@ -8335,7 +8617,25 @@ static int advDrawHeader(bool bossShown, uint8_t hearts, uint8_t stage) {
     gfx->setCursor(L.x + 14, y + h - 26);
     gfx->print(b);
   }
-  if (bossShown && stage == ADV_STAGES - 1) {
+  advLblAdd(L.x + 14, y + h - 26, uiTextW(2, b), 16);
+  const bool finalFight = bossShown && stage == ADV_STAGES - 1;
+  if (advDen() && !finalFight) {
+    // the run as a trail: stages behind green, this one dark, the boss red
+    const int x0 = L.x + 186, x1 = L.x + L.w - 118, cy = y + h / 2;
+    const int step = (x1 - x0) / (ADV_STAGES - 1);
+    gfx->fillRect(x0, cy - 2, x1 - x0, 4, UI_TRACK);
+    if (stage) gfx->fillRect(x0, cy - 2, step * stage, 4, UI_BAR_OK);
+    for (uint8_t i = 0; i < ADV_STAGES; i++) {
+      const int dx = x0 + i * step;
+      if (i == ADV_STAGES - 1) {
+        gfx->fillRoundRect(dx - 9, cy - 9, 18, 18, 5, i == stage ? UI_INK : UI_BAR_BAD);
+        if (i == stage) gfx->fillRoundRect(dx - 6, cy - 6, 12, 12, 3, UI_BAR_BAD);
+      } else if (i < stage) gfx->fillCircle(dx, cy, 7, UI_BAR_OK);
+      else if (i == stage) gfx->fillCircle(dx, cy, 10, UI_INK);
+      else gfx->fillCircle(dx, cy, 7, UI_TRACK);
+    }
+  }
+  if (finalFight) {
     // The final fight: the boss is below in full, and a badge says this is it,
     // where the silhouette waited (left of 2X when that is there).
     const char *lab = FT(FS_ADV_BOSS);
@@ -8353,6 +8653,7 @@ static int advDrawHeader(bool bossShown, uint8_t hearts, uint8_t stage) {
     gfx->setTextColor(UI_WHITE);
     gfx->setCursor(bx + 34, by + (bh - 16) / 2);
     gfx->print(lab);
+    advLblAdd(bx, by, bw, bh);
     advBossBadge = true;
   }
   if (!bossShown) {   // the boss, waiting at the end
@@ -8363,6 +8664,7 @@ static int advDrawHeader(bool bossShown, uint8_t hearts, uint8_t stage) {
     gfx->setTextColor(UI_INK);
     gfx->setCursor(bx - (int)strlen(FT(FS_ADV_BOSS)) * 3, y + h - 14);
     gfx->print(FT(FS_ADV_BOSS));
+    advLblAdd(bx - (int)strlen(FT(FS_ADV_BOSS)) * 3, y + h - 14, (int)strlen(FT(FS_ADV_BOSS)) * 6, 8);
   }
   return y + h;
 }
@@ -8373,7 +8675,8 @@ static void advDrawGiveUp() {
   const bool sure = deadlinePending(advSureUntil);
   uiBoxDraw(x, y, w, h, 12, sure ? UI_BAR_BAD : UI_TRACK);
   gfx->setTextColor(sure ? UI_WHITE : UI_INK);
-  forkExpLine(sure ? FT(FS_ADV_SURE) : FT(FS_ADV_GIVEUP), y + (h - 16) / 2, 2, w - 12);
+  if (advDen()) advTextC(CX, y + (h - 16) / 2, 2, sure ? FT(FS_ADV_SURE) : FT(FS_ADV_GIVEUP), w - 12);
+  else forkExpLine(sure ? FT(FS_ADV_SURE) : FT(FS_ADV_GIVEUP), y + (h - 16) / 2, 2, w - 12);
 }
 
 // A creature's thumbnail fitted to a box, or its silhouette.
@@ -8439,10 +8742,28 @@ static void renderAdvIdle() {
   const ExploreLayout E = exploreLayout();
   const AdvLayout L = advLayout();
   const uint16_t ink = UI_INK;
-  uiBoxDraw(L.x, L.top + 20, L.w, advNote[0] ? 136 : 100, 14, UI_BG_DAY);
-  gfx->setTextColor(ink);
-  forkExpLine(FT(FS_ADV_BLURB1), L.top + 40, 3, L.w - 20);
-  forkExpLine(FT(FS_ADV_BLURB2), L.top + 84, 2, L.w - 20);
+  const bool den = advDen();
+  if (den) {
+    // On the den: the two lines as a heading, and the portal under them where
+    // the mountains were, the boss to come a "?" inside it.
+    gfx->setTextColor(UI_WHITE);
+    advTextC(CX, L.top + 14, 3, FT(FS_ADV_BLURB1), L.w);
+    gfx->setTextColor(ADV_DEN_SOFT);
+    advTextC(CX, L.top + 50, 2, FT(FS_ADV_BLURB2), L.w);
+    if (advNote[0]) advTextC(CX, L.top + 76, 2, advNote, L.w);
+    int fx, fy, fw, fh;
+    advFriendRect(0, &fx, &fy, &fw, &fh);
+    const int ptop = L.top + (advNote[0] ? 104 : 84);
+    const int pbot = forkRaidOn() ? fy - 24 - 14 : E.regY - 28;
+    int r = (pbot - ptop) / 2;
+    if (r > 150) r = 150;
+    if (r > 40) advDenPortal(CX, (ptop + pbot) / 2, r);
+  } else {
+    uiBoxDraw(L.x, L.top + 20, L.w, advNote[0] ? 136 : 100, 14, UI_BG_DAY);
+    gfx->setTextColor(ink);
+    forkExpLine(FT(FS_ADV_BLURB1), L.top + 40, 3, L.w - 20);
+    forkExpLine(FT(FS_ADV_BLURB2), L.top + 84, 2, L.w - 20);
+  }
   for (uint8_t i = 0; i < RAID_DIFFS; i++) {
     int x, y, w, h;
     advDiffRect(i, &x, &y, &w, &h);
@@ -8450,6 +8771,13 @@ static void renderAdvIdle() {
     uiBoxDraw(x, y, w, h, 14, on ? (i == RAID_HARD ? UI_BAR_BAD : UI_BAR_WARN) : UI_BG_DAY);
     gfx->setTextColor(on && i == RAID_HARD ? UI_WHITE : UI_INK);
     const char *n = FT((FStrId)(FS_ADV_EASY + i));
+    if (den) {
+      char lv[12];
+      snprintf(lv, sizeof(lv), "LV %u", (unsigned)raidRules(i).level);
+      advTextC(x + w / 2, y + h / 2 - 22, 3, n, w - 16);
+      advTextC(x + w / 2, y + h / 2 + 8, 2, lv, w - 16);
+      continue;
+    }
     int ts = 2;
     while (ts > 1 && (int)strlen(n) * 6 * ts > w - 8) ts--;
     gfx->setTextSize(ts);
@@ -8468,13 +8796,15 @@ static void renderAdvIdle() {
   int dw = E.regW;
   uiPillDraw(CX - dw / 2, E.difY, dw, E.difH, 12, cost ? UI_TRACK : UI_BAR_OK);
   gfx->setTextColor(cost ? UI_INK : UI_WHITE);
-  forkExpLine(b, E.difY + (E.difH - 16) / 2, 2, dw - 16);
+  if (den) advTextC(CX, E.difY + (E.difH - 16) / 2, 2, b, dw - 16);
+  else forkExpLine(b, E.difY + (E.difH - 16) / 2, 2, dw - 16);
   const bool live = forkData.st.coins >= cost;
   uiBoxDrawL(E.btnX, E.btnY, E.btnW, E.btnH, 16, live ? UI_BAR_OK : UI_TRACK, live ? UI_INK : UI_INK_SOFT);
   gfx->setTextColor(live ? UI_WHITE : UI_INK_SOFT);
   const bool asking = cost && deadlinePending(advPayUntil);
-  forkExpLine(!live ? FT(FS_NO_COINS) : (asking && advPayFor == 0 ? FT(FS_ADV_SURE) : FT(FS_ADV_START)),
-              E.btnY + (E.btnH - 24) / 2, 3, E.btnW - 24);
+  const char *go = !live ? FT(FS_NO_COINS) : (asking && advPayFor == 0 ? FT(FS_ADV_SURE) : FT(FS_ADV_START));
+  if (den) advTextC(CX, E.btnY + (E.btnH - 24) / 2, 3, go, E.btnW - 24);
+  else forkExpLine(go, E.btnY + (E.btnH - 24) / 2, 3, E.btnW - 24);
   if (forkRaidOn()) {
     for (uint8_t i = 0; i < 2; i++) {
       int x, y, w, h;
@@ -8485,6 +8815,7 @@ static void renderAdvIdle() {
                                : FT(FS_RAID_JOIN);
       int ts = 3;
       while (ts > 1 && (int)strlen(lab) * 6 * ts > w - 16) ts--;
+      if (den) { advTextC(x + w / 2, y + h / 2 - 4 * ts, ts, lab, w - 16); continue; }
       gfx->setTextSize(ts);
       gfx->setCursor(x + w / 2 - (int)strlen(lab) * 3 * ts, y + h / 2 - 4 * ts);
       gfx->print(lab);
@@ -8492,9 +8823,10 @@ static void renderAdvIdle() {
     int x, y, w, h;
     advFriendRect(0, &x, &y, &w, &h);
     gfx->setTextColor(UI_WHITE);
-    forkExpLine(FT(FS_RAID_FRIENDS), y - 24, 2, E.regW);
+    if (den) advTextC(CX, y - 24, 2, FT(FS_RAID_FRIENDS), E.regW);
+    else forkExpLine(FT(FS_RAID_FRIENDS), y - 24, 2, E.regW);
   }
-  if (advNote[0]) {
+  if (advNote[0] && !den) {
     gfx->setTextColor(ink);
     forkExpLine(advNote, L.top + 118, 2, L.w - 20);
   }
@@ -8621,16 +8953,19 @@ static int8_t advLobbyMine() {
 static void renderAdvLoan() {
   const AdvLayout L = advLayout();
   const int hy = advDrawHeader(false, gAdv.hearts, gAdv.stage);
-  gfx->setTextColor(gNight ? UI_INK_NIGHT : UI_INK);
-  forkExpLine(FT(FS_ADV_LOAN), hy + 20, 3, L.w);
+  const bool den = advDen();
+  gfx->setTextColor(den ? UI_WHITE : gNight ? UI_INK_NIGHT : UI_INK);
+  if (den) advTextC(CX, hy + 20, 3, FT(FS_ADV_LOAN), L.w);
+  else forkExpLine(FT(FS_ADV_LOAN), hy + 20, 3, L.w);
   const bool net = advNet();
   const int8_t mine = net ? advLobbyMine() : -1;
   if (net && gRaid.isHost) {   // what a guest types when NSD finds nothing
     char ip[24], l[40];
     if (forkNetMyAddress(ip, sizeof(ip))) {
       snprintf(l, sizeof(l), FT(FS_NET_ADDR_FMT), ip);
-      gfx->setTextColor(UI_INK_SOFT);
-      forkExpLine(l, hy + 47, 2, L.w);   // between the title and the first loan
+      gfx->setTextColor(den ? ADV_DEN_SOFT : UI_INK_SOFT);
+      if (den) advTextC(CX, hy + 50, 2, l, L.w);
+      else forkExpLine(l, hy + 47, 2, L.w);   // between the title and the first loan
     }
   }
   for (uint8_t i = 0; i < ADV_LOANS; i++) {
@@ -8638,6 +8973,7 @@ static void renderAdvLoan() {
     advLoanRect(i, &x, &y, &w, &h);
     Combatant c;
     advBuild(c, gAdv.loan[i], advLevel(), false);
+    if (den) { advMonCard(c, gAdv.loan[i].form, x, y, w, h, mine == (int8_t)i ? ADV_DEN_TEAL : 0, true, false); continue; }
     advMonRow(c, gAdv.loan[i].form, x, y, w, h, true, false);
     if (mine == (int8_t)i) {
       gfx->drawRoundRect(x - 3, y - 3, w + 6, h + 6, 12, UI_BAR_WARN);
@@ -8653,10 +8989,19 @@ static void renderAdvLoan() {
       uiBoxDrawL(x, y, w, h, 10, i == 0 ? UI_BG_DAY : UI_TRACK, UI_INK_SOFT);
       gfx->fillCircle(x + 20, y + h / 2, 7, done ? UI_BAR_OK : UI_INK_SOFT);
       gfx->setTextColor(UI_INK);
+      const int16_t dex = gAdv.seatMon[i].dex;
+      if (den) {   // who, and on the right the creature, a size down if they would meet
+        const int ow = advText(x + 40, y + h / 2 - 8, 2, advSeatOwner(i));
+        if (done && dex > 0 && dex <= DEX_COUNT) {
+          const char *nm = DEX_TBL[dex].name;
+          const int ns = uiTextW(2, nm) <= w - 14 - (40 + ow + 16) ? 2 : 1;
+          advText(x + w - 14 - uiTextW(ns, nm), y + h / 2 - 4 * ns, ns, nm);
+        }
+        continue;
+      }
       gfx->setTextSize(2);
       gfx->setCursor(x + 40, y + h / 2 - 8);
       gfx->print(advSeatOwner(i));
-      const int16_t dex = gAdv.seatMon[i].dex;
       if (done && dex > 0 && dex <= DEX_COUNT) {
         const char *nm = DEX_TBL[dex].name;
         gfx->setCursor(x + w - 14 - (int)strlen(nm) * 12, y + h / 2 - 8);
@@ -8669,10 +9014,12 @@ static void renderAdvLoan() {
       const bool ok = gRaid.canStart();
       uiBoxDrawL(x, y, w, h, 16, ok ? UI_BAR_OK : UI_TRACK, ok ? UI_INK : UI_INK_SOFT);
       gfx->setTextColor(ok ? UI_WHITE : UI_INK_SOFT);
-      forkExpLine(FT(FS_ADV_START), y + h / 2 - 12, 3, w - 24);
+      if (den) advTextC(CX, y + h / 2 - 12, 3, FT(FS_ADV_START), w - 24);
+      else forkExpLine(FT(FS_ADV_START), y + h / 2 - 12, 3, w - 24);
     } else {
-      gfx->setTextColor(gNight ? UI_INK_NIGHT : UI_INK);
-      forkExpLine(FT(FS_RAID_WAIT_HOST), y + h / 2 - 8, 2, w);
+      gfx->setTextColor(den ? UI_WHITE : gNight ? UI_INK_NIGHT : UI_INK);
+      if (den) advTextC(CX, y + h / 2 - 8, 2, FT(FS_RAID_WAIT_HOST), w);
+      else forkExpLine(FT(FS_RAID_WAIT_HOST), y + h / 2 - 8, 2, w);
     }
   }
   advDrawGiveUp();
@@ -8686,6 +9033,12 @@ static void advDoorRect(uint8_t i, int *x, int *y, int *w, int *h) {
   *x = L.x + i * (*w + 20);
   *y = L.top + 84 + 64;
   *h = 260;
+  if (advDen()) {   // part 12c: as tall as the room over the strip allows
+    int gx, gy, gw, gh;
+    advGiveUpRect(&gx, &gy, &gw, &gh);
+    const int room = gy - 20 - 104 - 24 - *y;
+    *h = room > 340 ? 340 : room < 220 ? 220 : room;
+  }
 }
 
 static void advDownRow(const Combatant &c, int x, int y, int w, int h, int sink);
@@ -8698,6 +9051,17 @@ static void advDrawTeam(int y) {
   const AdvLayout L = advLayout();
   const int h = 58;
   advDoorGreyMask = 0;
+  if (advDen()) {   // part 12c: the strip, each chip marked by the doors that threaten it
+    const int ch = 104;
+    for (uint8_t i = 0; i < RAID_SEATS; i++) {
+      const Combatant &c = gAdv.seat[i];
+      int x, w;
+      advStripRect(i, y, ch, &x, &w);
+      if (c.dex > 0 && !c.hp) advDoorGreyMask |= 1 << i;
+      advSeatChip(c, x, y, w, ch, 0, 255, nullptr, advWeakMask(c));
+    }
+    return;
+  }
   for (uint8_t i = 0; i < RAID_SEATS; i++) {
     const Combatant &c = gAdv.seat[i];
     if (c.dex > 0 && !c.hp) { advDownRow(c, L.x, y + i * (h + 6), L.w, h, 255); advDoorGreyMask |= 1 << i; }
@@ -8716,7 +9080,8 @@ static void renderAdvDoor(int openT = -1) {
   gfx->setTextColor(gNight ? UI_INK_NIGHT : UI_INK);
   // With others the host leads the way; a guest sees the doors and waits.
   const bool lead = !advNet() || gRaid.isHost;
-  forkExpLine(lead ? FT(FS_ADV_DOOR) : FT(FS_RAID_WAIT_HOST), hy + 20, lead ? 3 : 2, L.w);
+  if (advDen()) { gfx->setTextColor(UI_WHITE); advTextC(CX, hy + 20, lead ? 3 : 2, lead ? FT(FS_ADV_DOOR) : FT(FS_RAID_WAIT_HOST), L.w); }
+  else forkExpLine(lead ? FT(FS_ADV_DOOR) : FT(FS_RAID_WAIT_HOST), hy + 20, lead ? 3 : 2, L.w);
   for (uint8_t i = 0; i < ADV_DOORS; i++) {
     int x, y, w, h;
     advDoorRect(i, &x, &y, &w, &h);
@@ -8724,14 +9089,15 @@ static void renderAdvDoor(int openT = -1) {
     const uint16_t col = typeColor(t);
     if (openT >= 0) {
       const int u = openT >= ADV_DOOR_OPEN_MS ? 255 : openT * 255 / ADV_DOOR_OPEN_MS;
-      const uint16_t bg = gNight ? UI_BG_NIGHT : UI_BG_DAY;
+      const uint16_t bg = advDen() ? ADV_DEN_WALL2 : gNight ? UI_BG_NIGHT : UI_BG_DAY;
       if (i != gAdv.doorPicked) {   // the other way fades
         gfx->fillRoundRect(x, y, w, h, 40, lerp565(col, bg, u, 255));
         continue;
       }
       // The frame, dark inside, the foe's shape lit there, and the leaf
       // narrowing on its hinge as it swings toward us.
-      uiBoxDraw(x, y, w, h, 40, col);
+      if (advDen()) advArch(x, y, w, h - UI_CHUNK_SHADOW, col, true);
+      else uiBoxDraw(x, y, w, h, 40, col);
       gfx->fillRoundRect(x + 12, y + 12, w - 24, h - 24, 32, UI_INK);
       const uint8_t *th = thumbs.get(gAdv.battle.boss.mon.dex);
       if (th) drawThumbFit(th, x + w / 2, y + h / 2, (w - 40) * (128 + u / 2) / 255,
@@ -8740,6 +9106,26 @@ static void renderAdvDoor(int openT = -1) {
       const int lw = (int)((w - 24) * (1.0f - e)) + 8;
       uiBoxDraw(x + 12, y + 12, lw, h - 24, lw < 64 ? lw / 2 : 32, col);
       advDoorLeafW = lw;
+      continue;
+    }
+    if (advDen()) {   // part 12c: an arch, a dark doorway with crystals, the type, the threat
+      advArch(x, y, w, h - UI_CHUNK_SHADOW, col, true);
+      const int dx = x + 14, dy = y + 14, dw = w - 28, dh = h - UI_CHUNK_SHADOW - 14 - 56;
+      advArch(dx, dy, dw, dh, lerp565(UI_INK, col, 1, 5), false);
+      const uint16_t hi = lerp565(col, UI_WHITE, 2, 5), lo = lerp565(col, UI_INK, 2, 5);
+      const int base = dy + dh - 6;
+      advCrystal(dx + 12, base, 26, 60, col, lo);
+      advCrystal(dx + dw - 44, base, 30, 84, hi, col);
+      advCrystal(dx + dw / 2 - 22, base, 18, 34, lo, col);
+      const int cw = (int)strlen(typeName(t)) * 12 + 20;
+      advChip(x + (w - cw) / 2, dy + dh / 2 - 26, t, 2);
+      uint8_t n = 0;
+      for (uint8_t k = 0; k < RAID_SEATS; k++) n += (advWeakMask(gAdv.seat[k]) >> i) & 1;
+      char wb[32];
+      if (n) snprintf(wb, sizeof(wb), FT(FS_ADV_WEAK_FMT), (unsigned)n);
+      else snprintf(wb, sizeof(wb), "%s", FT(FS_ADV_NONE_WEAK));
+      const int pw = w - 28, ph = 30;
+      advPill(x + 14, dy + dh + 12, pw, ph, n ? UI_INK : UI_WHITE, n ? UI_WHITE : UI_INK, wb, 2);
       continue;
     }
     gfx->fillRoundRect(x, y, w, h, 40, col);   // an arched door in the type's colour
@@ -9221,10 +9607,6 @@ static int advReviveFx(uint32_t *t) {
   return e.actor;
 }
 
-// What the last frame drew, for advteam_test.
-static uint8_t advGreyMask = 0, advHeartsDrawn = 0;
-static int advFlyingN = 0, advBreakingN = 0, advSparkN = 0, advSinkPx = 0;
-static bool advReviveFlashOn = false;
 
 // A seat that is down: grey, its creature a slumped silhouette, an empty bar.
 // `sink` 0..255 is how far it has slumped.
@@ -9275,11 +9657,11 @@ static void advReviveSparkle(int x, int y, int w, int h, uint32_t t) {
 // The hearts the event on screen cost: each flies from its seat's row to its
 // place in the header, then cracks in two there and falls. Drawn last, over
 // everything. `rowY(i)` is the seat's row top, `rowH` its height.
-static void advHeartFlight(int rowX, const int *rowY, int rowH) {
+static void advHeartFlight(const int *rowX, const int *rowY, int rowH, bool chips) {
   uint32_t since;
   const uint8_t m = advDownFx(&since);
   if (!m || since < ADV_FLY_FROM || since >= ADV_DOWN_MS) return;
-  const uint16_t hbg = UI_BG_DAY;   // the header's own fill
+  const uint16_t hbg = advHdrFill();   // the header's own fill
   for (uint8_t i = 0; i < RAID_SEATS; i++) {
     if (!((m >> i) & 1)) continue;
     const int slot = advDownHeart(m, i);
@@ -9289,7 +9671,9 @@ static void advHeartFlight(int rowX, const int *rowY, int rowH) {
     const uint32_t f = since - ADV_FLY_FROM;
     if (f < ADV_FLY_MS) {   // on its way: an arc up from the row, easing in
       const float u = (float)f / ADV_FLY_MS, e = 1.0f - (1.0f - u) * (1.0f - u);
-      const int x0 = rowX + rowH / 2 + 4, y0 = rowY[i] + rowH / 2 - 4;
+      int x0 = rowX[i] + rowH / 2 + 4;
+      if (chips) { int sx, sw; advStripRect(i, 0, 0, &sx, &sw); x0 = sx + sw / 2; }
+      const int y0 = rowY[i] + rowH / 2 - 4;
       const int x = x0 + (int)((hx - x0) * e);
       const int y = y0 + (int)((hy - y0) * e) - (int)(50.0f * sinf(u * 3.14159f));
       const int r = 5 + (int)(2 * u);
@@ -9522,6 +9906,21 @@ static AdvFightLayout advFightLayout() {
   F.cellW = (L.w - 12) / 2;
   int give, gx, gw, gh;
   advGiveUpRect(&gx, &give, &gw, &gh);
+  if (advDen()) {
+    // Part 12b: built up from GIVE UP. 96 px moves, the TRANSFORM row, the
+    // strip of four chips, the boss's plate, and the boss gets the rest.
+    F.cellH = 96;
+    F.gridY = give - 14 - 2 * F.cellH - 12;
+    F.megaY = F.gridY - 50;
+    F.seatH = 88;
+    F.seatY = F.megaY - 16 - F.seatH;
+    F.barY = F.seatY - 22 - 66;
+    F.bossGround = F.barY - 22;
+    F.bossFit = F.bossGround - 4 - F.bossTop;
+    if (F.bossFit > 220) F.bossFit = 220;
+    if (F.bossFit < 100) F.bossFit = 100;
+    return F;
+  }
   F.cellH = (give - 12 - F.gridY - 12) / 2;
   if (F.cellH > 96) F.cellH = 96;
   return F;
@@ -9585,12 +9984,16 @@ static int advMoveEff(uint8_t mv) {
 static char advEffShown[MOVE_SLOTS][6];   // what each button's chip said last frame (advmove_test)
 
 // The chip at a button's bottom right: x2 / x4 green, x1/2 / x1/4 amber, x0 grey.
-static void advEffChip(int x, int y, int w, int h, int eff, char *said) {
+static void advEffText(int eff, char *said) {
   said[0] = 0;
   if (eff < 0) return;
   if (eff == 0) snprintf(said, 6, "x0");
   else if (eff > 100) snprintf(said, 6, "x%d", eff / 100);
   else snprintf(said, 6, "x1/%d", 100 / eff);
+}
+static void advEffChip(int x, int y, int w, int h, int eff, char *said) {
+  advEffText(eff, said);
+  if (!said[0]) return;
   const int cw = (int)strlen(said) * 12 + 12, ch = 22;
   const int cx = x + w - cw - 8, cy = y + h - ch - 6;
   const uint16_t fill = eff == 0 ? UI_INK_SOFT : eff > 100 ? UI_BAR_OK : UI_BAR_WARN;
@@ -9701,6 +10104,7 @@ static void advFormStage(const Combatant &c, uint8_t form, int x, int top, int w
   }
 }
 
+static void phoneMoveCell(int x, int y, int w, int h, uint8_t mv, const char *tag, uint16_t tagFill);
 static bool advMovesOn = false, advBannerOn = false;   // what the move area drew last frame
 static char advBannerText[64] = "";   // what the banner said last (advround_test)
 
@@ -9755,8 +10159,15 @@ static void renderAdvFight() {
   char nm[32];
   const FormEntry *f = forkForm(k.form);
   snprintf(nm, sizeof(nm), f ? "%s %s" : "%s", k.mon.name, f ? f->label : "");
-  gfx->setTextColor(gNight ? UI_INK_NIGHT : UI_INK);
-  forkExpLine(nm, F.barY + qy, 2, L.w);
+  const bool den = advDen();
+  if (den) {   // part 12b: a white plate under the name, the bar and the shields
+    uiChunkyBox(L.x, F.barY - 12 + qy, L.w, 78, 16, UI_WHITE, false);
+    gfx->setTextColor(UI_INK);
+    advTextC(CX, F.barY + qy - 2, 2, nm, L.w - 24);
+  } else {
+    gfx->setTextColor(gNight ? UI_INK_NIGHT : UI_INK);
+    forkExpLine(nm, F.barY + qy, 2, L.w);
+  }
   const int bw = L.w - 40, bx = L.x + 20, by = F.barY + 22 + qy;
   gfx->fillRoundRect(bx, by, bw, 14, 7, UI_TRACK);
   float bossHp = advHpF[RAID_BOSS_ACTOR];
@@ -9789,15 +10200,49 @@ static void renderAdvFight() {
   const int rSeat = advReviveFx(&rT);
   uint32_t fT = 0;
   const int fSeat = advFormFx(&fT);
-  int rowYs[RAID_SEATS];
+  int rowYs[RAID_SEATS], rowXs[RAID_SEATS];
   for (uint8_t i = 0; i < RAID_SEATS; i++) {
     const RaidSeat &st = V.b.seat[i];
-    const int ry = F.seatY + i * (F.seatH + 4) + qy;
+    const int ry = den ? F.seatY + qy : F.seatY + i * (F.seatH + 4) + qy;
     Combatant c = st.mon;
     const float hp = advHpF[i];
     c.hp = (uint16_t)(hp < 0 ? 0 : hp + 0.5f);
     rowYs[i] = ry;
+    rowXs[i] = L.x;
     const AdvMotion m = advMotion(i);
+    if (den) {
+      // Part 12b: a chip in the strip. The same marks as the rows: yellow for
+      // whose action it is, red for the boss's aim, a red edge when hit.
+      int sx, sw;
+      advStripRect(i, ry, F.seatH, &sx, &sw);
+      rowXs[i] = sx;
+      const bool falling = (dMask >> i) & 1;
+      const bool isDown = st.occupied() && !st.mon.hp && !(falling && dSince < ADV_FALL_MS);
+      const int sink = !falling ? 255 : dSince >= ADV_FALL_MS + ADV_SINK_MS ? 255
+                     : dSince < ADV_FALL_MS ? 0 : (int)(dSince - ADV_FALL_MS) * 255 / ADV_SINK_MS;
+      uint16_t ring = 0;
+      if (!isDown) {
+        if (m.acting && st.occupied()) ring = UI_BAR_WARN;
+        else if (bAim == i) ring = m.hurt && (bEl / 70) % 2 == 0 ? UI_WHITE : UI_BAR_BAD;
+        else if (i == 0) ring = ADV_DEN_TEAL;
+      }
+      if (isDown) { c.hp = 0; advGreyMask |= 1 << i; }
+      const char *own = net && st.occupied() && !advPlayOn ? advSeatOwner(i) : nullptr;
+      advSeatChip(c, sx + (isDown ? 0 : m.dx), ry, sw, F.seatH, ring, sink, own, 0);
+      if (m.hurt && !isDown) {
+        gfx->drawRoundRect(sx + m.dx, ry, sw, F.seatH - UI_CHUNK_SHADOW, 14, UI_BAR_BAD);
+        gfx->drawRoundRect(sx + m.dx + 1, ry + 1, sw - 2, F.seatH - UI_CHUNK_SHADOW - 2, 13, UI_BAR_BAD);
+      }
+      if (rSeat == i) advReviveSparkle(sx, ry, sw, F.seatH, rT);
+      if (fSeat == i && fT >= ADV_FORM_HIT_MS && fT < ADV_FORM_HIT_MS + ADV_FORM_FLASH_MS) {
+        const int g = (int)(fT - ADV_FORM_HIT_MS) / 26;
+        gfx->drawRoundRect(sx - 2 - g, ry - 2 - g, sw + 4 + 2 * g, F.seatH + 4 + 2 * g, 16 + g, UI_WHITE);
+        gfx->drawRoundRect(sx - 3 - g, ry - 3 - g, sw + 6 + 2 * g, F.seatH + 6 + 2 * g, 17 + g, UI_BAR_WARN);
+      }
+      if (own && st.chooser != SEAT_AI && st.mon.hp)
+        gfx->fillCircle(sx + sw - 9, ry + 9, 5, ((gRaid.pickMask >> i) & 1) ? UI_BAR_OK : UI_TRACK);
+      continue;
+    }
     const bool aimed = bAim == i;
     // Down: grey from the moment its bar has drained, until it comes back.
     const bool falling = (dMask >> i) & 1;
@@ -9840,7 +10285,12 @@ static void renderAdvFight() {
   if (bTarget >= 0 && bEl + 90 / advPlaySpeed() >= bHit && bEl < bHit + 200 / advPlaySpeed()) {
     // the blow: a streak from the boss down to the seat's creature, as it lands
     const int x1 = CX, y1 = F.bossGround - F.bossFit / 3 + qy;
-    const int x2 = L.x + F.seatH / 2 + 4, y2 = F.seatY + bTarget * (F.seatH + 4) + F.seatH / 2 + qy;
+    int x2 = L.x + F.seatH / 2 + 4, y2 = F.seatY + bTarget * (F.seatH + 4) + F.seatH / 2 + qy;
+    if (den) {
+      int sx, sw;
+      advStripRect((uint8_t)bTarget, 0, 0, &sx, &sw);
+      x2 = sx + sw / 2; y2 = F.seatY + F.seatH / 2 + qy;
+    }
     for (int o = -3; o <= 3; o++) gfx->drawLine(x1 + o, y1, x2 + o, y2, o == 0 || o == 1 ? UI_WHITE : bCol);
     gfx->fillCircle(x2, y2, 10, UI_WHITE);
     gfx->drawCircle(x2, y2, 12, bCol);
@@ -9899,7 +10349,8 @@ static void renderAdvFight() {
       advMegaRect(&mx, &my, &mw, &mh);
       uiBoxDraw(mx, my, mw, mh, 12, advMega ? UI_BAR_BAD : UI_BG_DAY);
       gfx->setTextColor(advMega ? UI_WHITE : UI_INK);
-      forkExpLine(lab, my + 14, 2, mw - 12);
+      if (den) advTextC(CX, my + 14, 2, lab, mw - 12);
+      else forkExpLine(lab, my + 14, 2, mw - 12);
     }
     const Combatant &me = gAdv.battle.seat[0].mon;
     advMovesOn = true;
@@ -9907,6 +10358,15 @@ static void renderAdvFight() {
       int x, y, w, h;
       advCellRect(i, &x, &y, &w, &h);
       const uint8_t mv = me.moves[i];
+      if (den) {   // part 12b: filled with its type, as the battle's are
+        char said[6];
+        const int eff = advMoveEff(mv);
+        advEffText(eff, said);
+        strncpy(advEffShown[i], said, sizeof(advEffShown[i]));
+        phoneMoveCell(x, y, w, h, mv, said[0] ? said : nullptr,
+                      eff == 0 ? UI_TRACK : eff > 100 ? C565(255, 216, 77) : UI_WHITE);
+        continue;
+      }
       uiBoxDraw(x, y, w, h, 10, mv ? UI_BG_DAY : UI_TRACK);
       if (!mv) continue;
       const char *name = moveName(mv);
@@ -9919,7 +10379,7 @@ static void renderAdvFight() {
     }
   }
   advDrawGiveUp();
-  advHeartFlight(L.x, rowYs, F.seatH);   // over everything
+  advHeartFlight(rowXs, rowYs, F.seatH, den);   // over everything
 }
 
 // The fight's own taps. A turn being played back takes every tap before this
@@ -9961,6 +10421,8 @@ static void advTwoButtons(int *y, int *h, int *w) {
   int gx, gy, gw, gh;
   advGiveUpRect(&gx, &gy, &gw, &gh);
   *h = 96; *y = gy - 20 - *h;
+  // KEEP ONE has no GIVE UP: on the den its DONE takes that row's place
+  if (advDen() && gAdv.phase == ADV_KEEP) { *h = 84; *y = gy + gh - *h; }
   *w = (advLayout().w - 20) / 2;
 }
 
@@ -10078,17 +10540,37 @@ static void renderAdvCatch() {
   advBuild(c, m, advLevel(), false);
   char b[40];
   snprintf(b, sizeof(b), FT(FS_ADV_CAUGHT_FMT), c.name);
-  gfx->setTextColor(gNight ? UI_INK_NIGHT : UI_INK);
-  forkExpLine(b, hy + 20, 3, L.w);
-  advThumb(m.dex, CX, hy + 150, 180);
-  if (m.shiny) { gfx->setTextSize(2); gfx->setCursor(CX + 80, hy + 70); gfx->print("*"); }
-  advMonRow(c, advSeatFormOf(m.dex), L.x, hy + 260, L.w, 64, true, false);
-  advMonRow(gAdv.seat[0], 0, L.x, hy + 340, L.w, 64, false, true);
+  const bool den = advDen();
   int y, h, w;
   advTwoButtons(&y, &h, &w);
-  if (!forkRaidMyTurn()) {   // decided: the others have not
+  if (den) {
+    // Part 12d: the catch on the den, then the two as cards: what was caught,
+    // and the one it would replace with its HP.
+    gfx->setTextColor(UI_WHITE);
+    advTextC(CX, hy + 20, 3, b, L.w);
+    const int cardH = 116, c2 = y - 24 - cardH, c1 = c2 - 14 - cardH;
+    const int room = c1 - 16 - (hy + 56);
+    const int box = room > 220 ? 220 : room;
+    if (box > 40) {
+      const int cy = hy + 56 + room / 2;
+      gfx->fillCircle(CX, cy, box / 2 + 10, lerp565(ADV_DEN_WALL2, typeColor(DEX_TBL[m.dex].type1), 1, 3));
+      advThumb(m.dex, CX, cy, box);
+      if (m.shiny) { gfx->setTextColor(UI_BAR_WARN); advText(CX + box / 2, cy - box / 2, 3, "*"); }
+    }
+    advMonCard(c, advSeatFormOf(m.dex), L.x, c1, L.w, cardH, 0, false, false);
+    advMonCard(gAdv.seat[0], 0, L.x, c2, L.w, cardH, 0, false, true);
+  } else {
     gfx->setTextColor(gNight ? UI_INK_NIGHT : UI_INK);
-    forkExpLine(FT(FS_RAID_WAIT), y + h / 2 - 8, 2, L.w);
+    forkExpLine(b, hy + 20, 3, L.w);
+    advThumb(m.dex, CX, hy + 150, 180);
+    if (m.shiny) { gfx->setTextSize(2); gfx->setCursor(CX + 80, hy + 70); gfx->print("*"); }
+    advMonRow(c, advSeatFormOf(m.dex), L.x, hy + 260, L.w, 64, true, false);
+    advMonRow(gAdv.seat[0], 0, L.x, hy + 340, L.w, 64, false, true);
+  }
+  if (!forkRaidMyTurn()) {   // decided: the others have not
+    gfx->setTextColor(den ? UI_WHITE : gNight ? UI_INK_NIGHT : UI_INK);
+    if (den) advTextC(CX, y + h / 2 - 8, 2, FT(FS_RAID_WAIT), L.w);
+    else forkExpLine(FT(FS_RAID_WAIT), y + h / 2 - 8, 2, L.w);
     advDrawGiveUp();
     return;
   }
@@ -10096,8 +10578,9 @@ static void renderAdvCatch() {
   advCatchButtonsOn = true;
   for (int i = 0; i < 2; i++) {
     const int x = L.x + i * (w + 20);
-    uiBoxDraw(x, y, w, h, 16, i == 0 ? UI_BAR_OK : UI_BG_DAY);
+    uiBoxDraw(x, y, w, h, 16, i == 0 ? UI_BAR_OK : den ? UI_WHITE : UI_BG_DAY);
     gfx->setTextColor(i == 0 ? UI_WHITE : UI_INK);
+    if (den) { advTextC(x + w / 2, y + h / 2 - 12, 3, lab[i], w - 20); continue; }
     gfx->setTextSize(2);
     gfx->setCursor(x + w / 2 - (int)strlen(lab[i]) * 6, y + h / 2 - 8);
     gfx->print(lab[i]);
@@ -10120,8 +10603,23 @@ static bool advCatchTap(int16_t x, int16_t y) {
 
 // --- KEEP: one catch, or nothing -----------------------------------------------------------
 
+static void advTwoButtons(int *y, int *h, int *w);
 static void advKeepRect(uint8_t i, int *x, int *y, int *w, int *h) {
   const AdvLayout L = advLayout();
+  if (advDen()) {
+    // Part 12d: a two-column grid, the catches then NOTHING as the last tile,
+    // sized to the room between the heading and the reward line.
+    int by, bh, bw;
+    advTwoButtons(&by, &bh, &bw);
+    const int n = gAdv.caughtN + 1, rows = (n + 1) / 2;
+    const int top = L.top + 84 + 80, bot = by - 42;
+    int th = (bot - top - (rows - 1) * 14) / rows;
+    if (th > 200) th = 200;
+    *w = (L.w - 16) / 2; *h = th;
+    *x = L.x + (i % 2) * (*w + 16);
+    *y = top + (i / 2) * (th + 14);
+    return;
+  }
   *x = L.x; *w = L.w; *h = 64;
   *y = L.top + 84 + 64 + i * (*h + 8);
 }
@@ -10132,6 +10630,60 @@ static void advKeepRect(uint8_t i, int *x, int *y, int *w, int *h) {
 const char *uiAdvKeepTitle() {
   if (gAdv.won) return FT(FS_ADV_WON);
   return gAdv.hearts ? FT(FS_ADV_ENDED) : FT(FS_ADV_LOST);
+}
+
+// One KEEP ONE tile on the den: the creature on a tile in its type's tint,
+// its name and chips under it; NOTHING as a dashed tile. Picked: a teal ring.
+static void advKeepTile(uint8_t i, int x, int y, int w, int h, bool sel) {
+  if (i == gAdv.caughtN) {
+    if (sel) gfx->fillRoundRect(x - 5, y - 5, w + 10, h + 10, 20, ADV_DEN_TEAL);
+    gfx->fillRoundRect(x, y, w, h, 16, sel ? ADV_DEN_WALL2 : ADV_DEN_BASE);
+    for (int k = 0; k < 2; k++)   // a dashed edge: the tile you leave empty
+      for (int d = 0; d < w - 32; d += 18) {
+        gfx->fillRect(x + 16 + d, k ? y + h - 3 : y, 10, 3, ADV_DEN_SOFT);
+      }
+    for (int k = 0; k < 2; k++)
+      for (int d = 0; d < h - 32; d += 18) gfx->fillRect(k ? x + w - 3 : x, y + 16 + d, 3, 10, ADV_DEN_SOFT);
+    gfx->setTextColor(UI_WHITE);
+    // the label can be long ("NOTHING (x2 COINS)"): two lines when one will not fit
+    const char *t = FT(FS_ADV_NONE);
+    if (uiTextW(2, t) <= w - 20) advTextC(x + w / 2, y + h / 2 - 8, 2, t, w - 20);
+    else {
+      char a[40];
+      snprintf(a, sizeof(a), "%s", t);
+      char *sp = strchr(a, ' ');
+      if (sp) { *sp = 0; advTextC(x + w / 2, y + h / 2 - 20, 2, a, w - 20); advTextC(x + w / 2, y + h / 2 + 4, 2, sp + 1, w - 20); }
+      else advTextC(x + w / 2, y + h / 2 - 8, 2, t, w - 20);
+    }
+    return;
+  }
+  Combatant c;
+  advBuild(c, gAdv.caught[i], advLevel(), true);
+  if (sel) gfx->fillRoundRect(x - 5, y - 5, w + 10, h + 10, 20, ADV_DEN_TEAL);
+  uiChunkyBox(x, y, w, h - UI_CHUNK_SHADOW, 16, UI_WHITE, false);
+  const DexEntry &d = DEX_TBL[c.dex];
+  const uint8_t t1 = c.typed ? c.type1 : d.type1, t2 = c.typed ? c.type2 : d.type2;
+  const int ih = h - UI_CHUNK_SHADOW, tileH = ih - 62;
+  gfx->fillRoundRect(x + 8, y + 8, w - 16, tileH, 12, lerp565(typeColor(t1), UI_WHITE, 4, 5));
+  advThumb(c.dex, x + w / 2, y + 8 + tileH / 2, tileH - 6);
+  if (gAdv.caught[i].shiny) { gfx->setTextColor(UI_BAR_WARN); advText(x + 16, y + 14, 3, "*"); }
+  char nm[24];
+  snprintf(nm, sizeof(nm), "%s", c.name);
+  int ts = 2;
+  while (strlen(nm) > 1 && uiTextW(ts, nm) > w - 20) nm[strlen(nm) - 1] = 0;
+  gfx->setTextColor(UI_INK);
+  advText(x + 10, y + 8 + tileH + 6, ts, nm);
+  int cx = x + 10;
+  const int cy = y + 8 + tileH + 28;
+  cx += advChip(cx, cy, t1, 1) + 4;
+  if (t2 != T_NONE && t2 != t1) cx += advChip(cx, cy, t2, 1) + 4;
+  const bool boss = i == gAdv.caughtN - 1 && gAdv.won;
+  const FormEntry *f = gAdv.caught[i].form ? forkForm(gAdv.caught[i].form) : nullptr;
+  const char *tag = f ? f->label : boss ? FT(FS_ADV_BOSS) : nullptr;
+  if (tag) {
+    const int pw = uiTextW(1, tag) + 12;
+    if (cx + pw <= x + w - 8) advPill(cx, cy, pw, 15, UI_BAR_BAD, UI_WHITE, tag, 1);
+  }
 }
 
 static bool advKeepListOn = false;   // the KEEP ONE list drawn last frame (advround_test)
@@ -10148,13 +10700,21 @@ static void renderAdvKeep() {
     }
   }
   advKeepListOn = true;
-  gfx->setTextColor(gNight ? UI_INK_NIGHT : UI_INK);
-  forkExpLine(uiAdvKeepTitle(), hy + 12, 3, L.w);
-  forkExpLine(FT(FS_ADV_KEEP), hy + 44, 2, L.w);
+  const bool den = advDen();
+  gfx->setTextColor(den ? UI_WHITE : gNight ? UI_INK_NIGHT : UI_INK);
+  if (den) {
+    advTextC(CX, hy + 18, 3, uiAdvKeepTitle(), L.w);
+    gfx->setTextColor(ADV_DEN_SOFT);
+    advTextC(CX, hy + 54, 2, FT(FS_ADV_KEEP), L.w);
+  } else {
+    forkExpLine(uiAdvKeepTitle(), hy + 12, 3, L.w);
+    forkExpLine(FT(FS_ADV_KEEP), hy + 44, 2, L.w);
+  }
   for (uint8_t i = 0; i <= gAdv.caughtN; i++) {
     int x, y, w, h;
     advKeepRect(i, &x, &y, &w, &h);
     const bool sel = advKeepPick == (i < gAdv.caughtN ? (int16_t)i : (int16_t)ADV_KEEP_NONE);
+    if (den) { advKeepTile(i, x, y, w, h, sel); continue; }
     if (i == gAdv.caughtN) {   // nothing, for double coins
       uiBoxDraw(x, y, w, h, 10, sel ? UI_BAR_WARN : UI_BG_DAY);
       gfx->setTextColor(UI_INK);
@@ -10187,12 +10747,14 @@ static void renderAdvKeep() {
       snprintf(it, sizeof(it), "  %s x%u", itemEntry(rw.item).name, (unsigned)rw.itemN);
       strncat(b, it, sizeof(b) - strlen(b) - 1);
     }
-    gfx->setTextColor(gNight ? UI_INK_NIGHT : UI_INK);
-    forkExpLine(b, y - 30, 2, L.w);
+    gfx->setTextColor(den ? UI_WHITE : gNight ? UI_INK_NIGHT : UI_INK);
+    if (den) advTextC(CX, y - 32, 2, b, L.w);
+    else forkExpLine(b, y - 30, 2, L.w);
   }
   uiBoxDrawL(L.x, y, L.w, h, 16, chosen ? UI_BAR_OK : UI_TRACK, chosen ? UI_INK : UI_INK_SOFT);
   gfx->setTextColor(chosen ? UI_WHITE : UI_INK_SOFT);
-  forkExpLine(held ? FT(FS_RAID_WAIT) : FT(FS_ADV_DONE), y + h / 2 - (held ? 8 : 12), held ? 2 : 3, L.w - 24);
+  if (den) advTextC(CX, y + h / 2 - (held ? 8 : 12), held ? 2 : 3, held ? FT(FS_RAID_WAIT) : FT(FS_ADV_DONE), L.w - 24);
+  else forkExpLine(held ? FT(FS_RAID_WAIT) : FT(FS_ADV_DONE), y + h / 2 - (held ? 8 : 12), held ? 2 : 3, L.w - 24);
 }
 
 PartyMon caughtPartyMon(int16_t dex, uint8_t lvl, const uint8_t iv[4], bool shiny, const uint8_t moves[MOVE_SLOTS]);
@@ -10409,7 +10971,14 @@ void renderForkAdventure() {
   }
   // Idle shows the mountains, wherever the pet lives; a run is a plain page,
   // since its cards and headings cover the sky and must read at night too.
-  if (gAdv.phase == ADV_IDLE) {
+  advLblN = 0;
+  advLblOver = false;
+  if (advDen()) {
+    // Part 12: the den behind every page of it. Its headings are light, which
+    // is what gNight asks of the shared heading colour.
+    gNight = true;
+    advDenBg(gAdv.phase == ADV_IDLE ? E.regY - 24 : advLayout().bot + 8);
+  } else if (gAdv.phase == ADV_IDLE) {
     gNight = pet.sleeping || sceneNight();
     if (E.groundY >= 0) uiOrigin(E.groundY - HORIZON);
     drawScene(4, millis(), gNight);
@@ -10592,6 +11161,31 @@ float uiAdvBossGhost() { return advGhostF; }
 float uiAdvBossHpShown() { return advHpF[RAID_BOSS_ACTOR]; }
 uint8_t uiAdvPlayAt() { return advPlayAt; }
 bool uiAdv2x() { return adv2x; }
+
+// Part 12e: the labels and pills the last den frame drew that collide with
+// another or leave the canvas (advden_test, raidscreen_test). `dump` prints
+// each offending pair. Also how many it recorded, so a check cannot pass by
+// recording nothing.
+int uiAdvLabels() { return advLblN; }
+int uiAdvOverlaps(bool dump) {
+  int n = advLblOver ? 1 : 0;
+  if (advLblOver && dump) printf("      more labels than ADV_LBL_MAX\n");
+  for (uint8_t i = 0; i < advLblN; i++) {
+    const AdvLbl &a = advLbl[i];
+    if (a.x < 0 || a.x + a.w > 466 || a.y < uiCanvasTop() || a.y + a.h > uiCanvasBot()) {
+      n++;
+      if (dump) printf("      off the canvas: %d,%d %dx%d\n", a.x, a.y, a.w, a.h);
+    }
+    for (uint8_t j = i + 1; j < advLblN; j++) {
+      const AdvLbl &b = advLbl[j];
+      if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) {
+        n++;
+        if (dump) printf("      overlap: %d,%d %dx%d and %d,%d %dx%d\n", a.x, a.y, a.w, a.h, b.x, b.y, b.w, b.h);
+      }
+    }
+  }
+  return n;
+}
 
 // Where the screens put things, for advscreen_test to aim at rather than retype
 // (CLAUDE.md, "A test that keeps its own copy of a LAYOUT").
@@ -14540,18 +15134,26 @@ static void btlTextAt(int x, int y, int ts, const char *t) {
   gfx->setCursor(x - (mono - prop) / 2, y);
   gfx->print(t);
 }
-static void btlPhoneMoveCell(int x, int y, uint8_t mv) {
-  const int w = BTL_CELL_W, h = BTL_CELL_H - UI_CHUNK_SHADOW;
+// A move filled with its type's colour: the name, the type on a darker pill,
+// the power, and an optional tag (x2, x1/2...) on a pill over its top right
+// corner. The battle's cells and the adventure's (part 12b) both draw this.
+static void phoneMoveCell(int x, int y, int w, int h, uint8_t mv, const char *tag, uint16_t tagFill) {
   if (!mv) { uiChunkyBox(x, y, w, h, 16, UI_TRACK, false); return; }
   const MoveEntry &m = MOVE_TBL[mv];
   const uint16_t tc = typeColor(m.type);
   const bool light = typeColorIsLight(m.type);
   const uint16_t fg = light ? UI_INK : UI_WHITE;
   uiChunkyBox(x, y, w, h, 16, tc, false);
+  // The tag sits over the top edge; the name keeps clear of it.
+  const int bw = tag ? uiTextW(2, tag) + 20 : 0, bh = 26, bx = x + w - bw - 8, by = y - 10;
   const char *name = moveName(mv);
-  const int ts = uiTextW(3, name) <= w - 28 ? 3 : 2;
+  const int room = (tag ? bx - 8 : x + w - 14) - (x + 14);
+  const int ts = uiTextW(3, name) <= room ? 3 : 2;
+  // too long even at 2 to clear the tag: it drops below the tag instead
+  const int ny = tag && uiTextW(ts, name) > room ? by + bh + 6 : y + 14;
   gfx->setTextColor(fg);
-  btlTextAt(x + 14, y + 14, ts, name);
+  btlTextAt(x + 14, ny, ts, name);
+  advLblAdd(x + 14, ny, uiTextW(ts, name), 8 * ts);
   // the type on a darker pill of its own colour, the power at the right
   const char *tn = typeName(m.type);
   const int pw = uiTextW(2, tn) + 16, ph = 22;
@@ -14559,27 +15161,36 @@ static void btlPhoneMoveCell(int x, int y, uint8_t mv) {
   gfx->fillRoundRect(x + 12, py, pw, ph, ph / 2, lerp565(tc, UI_INK, light ? 3 : 2, 5));
   gfx->setTextColor(UI_WHITE);
   btlTextAt(x + 20, py + 3, 2, tn);
+  advLblAdd(x + 12, py, pw, ph);
   // "PWR 80" where it fits beside the pill, the bare number where it does not
   char pwr[16];
   if (m.cat == MC_STATUS) snprintf(pwr, sizeof(pwr), "%s", T(S_MOVE_STATUS));
   else snprintf(pwr, sizeof(pwr), T(S_MOVE_PWR), m.power);
-  const int room = w - 12 - pw - 10 - 14;
-  if (uiTextW(2, pwr) > room) {
+  const int prm = w - 12 - pw - 10 - 14;
+  if (uiTextW(2, pwr) > prm) {
     if (m.cat == MC_STATUS) snprintf(pwr, sizeof(pwr), "-");
     else snprintf(pwr, sizeof(pwr), "%u", m.power);
   }
   gfx->setTextColor(fg);
   btlTextAt(x + w - 14 - uiTextW(2, pwr), py + 3, 2, pwr);
-  // how it lands on the creature in front of you: x2 / x4 / x0
-  if (m.cat == MC_STATUS) return;
-  const uint16_t eff = battleEffVs(m.type, btlFoe);
-  const char *tag = eff >= 400 ? "x4" : eff >= 200 ? "x2" : eff == 0 ? "x0" : nullptr;
+  advLblAdd(x + w - 14 - uiTextW(2, pwr), py + 3, uiTextW(2, pwr), 16);
   if (!tag) return;
-  const int bw = 44, bh = 26, bx = x + w - bw - 8, by = y - 10;
   gfx->fillRoundRect(bx - 2, by - 2, bw + 4, bh + 4, (bh + 4) / 2, UI_INK);
-  gfx->fillRoundRect(bx, by, bw, bh, bh / 2, eff ? C565(255, 216, 77) : UI_TRACK);
+  gfx->fillRoundRect(bx, by, bw, bh, bh / 2, tagFill);
   gfx->setTextColor(UI_INK);
   btlTextAt(bx + (bw - uiTextW(2, tag)) / 2, by + 5, 2, tag);
+  advLblAdd(bx - 2, by - 2, bw + 4, bh + 4);
+}
+static void btlPhoneMoveCell(int x, int y, uint8_t mv) {
+  const int w = BTL_CELL_W, h = BTL_CELL_H - UI_CHUNK_SHADOW;
+  // how it lands on the creature in front of you: x2 / x4 / x0
+  const char *tag = nullptr;
+  uint16_t eff = 100;
+  if (mv && MOVE_TBL[mv].cat != MC_STATUS) {
+    eff = battleEffVs(MOVE_TBL[mv].type, btlFoe);
+    tag = eff >= 400 ? "x4" : eff >= 200 ? "x2" : eff == 0 ? "x0" : nullptr;
+  }
+  phoneMoveCell(x, y, w, h, mv, tag, eff ? C565(255, 216, 77) : UI_TRACK);
 }
 
 void renderBattle() {

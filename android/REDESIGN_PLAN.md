@@ -257,9 +257,89 @@ sprites stay crisp. Care bars carry no numbers.
   touch path; a locked pill refuses (negative-checked); the Back path; switch
   off opens the chooser.
 
+## Done (part 12: the adventure, "the Den")
+
+Built 2026-12-06 as planned below (12a-12e), behind `advDen()`. Notes on
+what the build settled that the plan did not:
+
+- **Where things are still comes from one function each.** The strip
+  (`advStripRect()`), the den fight layout (`advFightLayout()`, built up from
+  GIVE UP), the taller doors (`advDoorRect()`), the KEEP grid
+  (`advKeepRect()`) and KEEP's DONE taking GIVE UP's row (`advTwoButtons()`)
+  are all inside the functions the tap handler and `uiAdvRect()` already ask,
+  so every existing adv test aims at the new places unchanged.
+- **The moves are the battle's cell.** `btlPhoneMoveCell()` became
+  `phoneMoveCell(x, y, w, h, mv, tag, tagFill)`; the adventure passes its
+  x2 / x1/2 / x0 (still written to `advEffShown` for advmove_test). A name
+  too long to clear the tag even at size 2 drops below the tag rather than
+  running under it -- the overlap test's negative check is exactly that
+  line put back (it fails three pages).
+- **GIVE UP stayed at the bottom**, not in the run bar as the mockup drew
+  it: the bar already holds four hearts, the stage, the trail and the
+  silhouette / 2X / BOSS badge, and GIVE UP's rect is what the
+  away-from-host panel and the tests aim at. START kept its name (the
+  mockup's "ENTER THE DEN" was a placeholder), and the lobby's heading is
+  the existing two blurb lines.
+- **WEAK is per door**: a chip carries one WEAK pill in each door's colour
+  whose type hits it super-effectively (the mockup showed one door's).
+- **The host browser and the "away" panel stay cream.** They are lists of
+  text drawn straight on the page; on the den they would need their own
+  cards first.
+- **The overlap registry** (`advLblAdd()`, `uiAdvOverlaps()`, `uiAdvLabels()`)
+  records only on the den. `advden_test` walks lobby x3 difficulties, loans,
+  doors (a seat down, GIVE UP asking), fights, the catch, the final fight
+  with the BOSS badge, KEEP (five catches, picked, nothing, after giving
+  up) in all seven languages; `raidscreen_test` adds the networked lobby
+  and fight, `advmove_test` the TRANSFORM row.
+- Board shots byte-identical (the 30 in `make_screens.sh`; `main` and
+  `dance` matched on a rerun, as usual).
+
 ## Next steps
 
 The mockup's screens are all done.
+
+### Part 12: the adventure, "the Den"
+
+**Why.** The adventure (Explore's ADVENTURE tab, `fork_adv.h`, the
+`renderAdv*` functions) was never in the first mockup, so it kept the old
+flat cream pages: plain white move tiles, four tall seat rows, and names that
+the type chips ran into on the 44 px fight rows. The owner approved a second
+canvas, "TamaPoke Adventure redesign"
+(https://claude.ai/artifact/TKgVfCZCoVvPpayPBzXJ22, private to the owner):
+five screens, a cave theme, and the battle's coloured moves.
+
+**Gate.** `advDen()`: `forkFeatures()` and a tall Explore screen. The
+adventure never runs on the board; the square fork layout (what most adv
+tests drew before) keeps today's pages, and every rect the tests aim at
+still comes from the one function the tap handler asks.
+
+Steps:
+
+- **12a. The den.** Behind every adventure page: banded cave walls,
+  stalactites, crystals, all flat fills. The crystals are teal and pink in
+  the lobby and take the TYPE's colour once a door is picked (the boss's
+  first type, through the fight and the catch). Headings on it are light.
+  The lobby draws a portal with the unknown boss as a "?" in place of the
+  mountains. The header becomes the run bar: hearts, STAGE n/5, a five-dot
+  trail, and the boss's silhouette (2X / the BOSS badge in a fight, which
+  replace the trail where they need its room).
+- **12b. The fight.** The four seat rows become a strip of four chips (the
+  creature over an outlined HP bar; YOU ringed); the room it frees goes to the
+  boss and to 96 px moves. Moves are filled with their type colour like the
+  battle's (`phoneMoveCell()`, shared with `btlPhoneMoveCell()`), carrying the
+  x2 / x1/2 / x0 chip against the boss.
+- **12c. The doors.** Arched, in the type's colour, a dark doorway with
+  crystals and the type's chip inside; under each, how many of the team the
+  type hits super-effectively ("3 ARE WEAK" / "NONE WEAK"). The team strip
+  below, a WEAK mark on each chip at risk.
+- **12d. Loan, catch and keep.** Loan cards: the creature on a tinted tile,
+  name and level, type chips, two moves as coloured chips. The catch on the
+  den. KEEP ONE as a two-column grid of cards, NOTHING as the dashed last
+  tile.
+- **12e. No overlaps.** Every label and pill a den page draws is recorded
+  for the frame; `advden_test` walks each phase (and a networked lobby and a
+  final-stage fight, the crowded cases) and fails if any two intersect or one
+  leaves the panel. Negative-check it by forcing a collision.
 
 ### Part 10: a cheaper frame, and a frame-rate setting
 

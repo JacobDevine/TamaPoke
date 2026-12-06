@@ -280,6 +280,11 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // 380 px row (at most 63 characters); AUTO sits in a segment a third of the
   // row wide, at size 2 (at most 9). The 60 and 120 beside it are numbers.
   FS_FPS_LABEL, FS_FPS_AUTO, FS_FPS_NOTE,
+  // The adventure's doors on a phone (REDESIGN_PLAN.md part 12c): under each
+  // door, how many of the team its type hits super-effectively ("%u", 1-4),
+  // or that none; at size 2 in a 199 px door when it fits, size 1 when not.
+  // The tag is on each team chip at risk, size 1 in an ~95 px chip.
+  FS_ADV_WEAK_FMT, FS_ADV_NONE_WEAK, FS_ADV_WEAK_TAG,
   FS_COUNT
 };
 

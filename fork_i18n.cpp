@@ -83,6 +83,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
     "TOCA", "Anillo dorado: ganado en DIFICIL",
     "FOTOGRAMAS", "AUTO", "Mas alto gasta mas bateria",
+    "%u SON DEBILES", "NINGUNO DEBIL", "DEBIL",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -163,6 +164,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
     "NEXT", "Gold ring: beaten on HARD",
     "FRAME RATE", "AUTO", "Higher uses more battery",
+    "%u ARE WEAK", "NONE WEAK", "WEAK",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -243,6 +245,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
     "SUIV", "Anneau dore: gagne en DIFFICILE",
     "IMAGES PAR SECONDE", "AUTO", "Plus haut consomme plus de batterie",
+    "%u FAIBLES", "AUCUN FAIBLE", "FAIBLE",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -323,6 +326,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
     "DRAN", "Goldring: auf SCHWER besiegt",
     "BILDRATE", "AUTO", "Hoeher braucht mehr Akku",
+    "%u SIND SCHWACH", "KEINER SCHWACH", "SCHWACH",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -403,6 +407,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
     "PROX", "Anello d'oro: vinto in DIFFICILE",
     "FOTOGRAMMI", "AUTO", "Piu alto consuma piu batteria",
+    "%u DEBOLI", "NESSUNO DEBOLE", "DEBOLE",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -483,6 +488,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
     "PROX", "Anel dourado: vencido no DIFICIL",
     "QUADROS POR SEGUNDO", "AUTO", "Mais alto gasta mais bateria",
+    "%u FRACOS", "NENHUM FRACO", "FRACO",
   },
   { // NL
     "MEER BAND NODIG",
@@ -563,6 +569,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the badge case (REDESIGN_PLAN.md step 8): the next leader, the gold ring
     "VOLG", "Gouden ring: verslagen op MOEILIJK",
     "BEELDSNELHEID", "AUTO", "Hoger kost meer batterij",
+    "%u ZWAK", "GEEN ZWAK", "ZWAK",
   },
 };
 

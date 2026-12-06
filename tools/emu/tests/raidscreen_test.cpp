@@ -43,6 +43,8 @@ void emuAdvanceMs(uint32_t ms);
 void setup();
 void loop();
 void render();
+int uiAdvLabels();
+int uiAdvOverlaps(bool dump);
 void onTap(int16_t x, int16_t y);
 void uiAdvRect(uint8_t what, uint8_t i, int *x, int *y, int *w, int *h);
 uint32_t rtcEpoch();
@@ -270,6 +272,7 @@ int main() {
   as([] { O.net.pickLoan(2); });
   ck(stepUntil([] { return gRaid.canStart(); }, 100), "once the guest has picked, the host can start");
   ck(flushes(), "the full lobby flushes");
+  ck(uiAdvLabels() > 6 && uiAdvOverlaps(true) == 0, "the lobby's names, seats and START overlap nothing (part 12e)");
   tapRect(R_LSTART);
   ck(gAdv.phase == ADV_DOOR, "START begins the run");
   ck(stepUntil([] { return O.run.phase == ADV_DOOR; }, 100), "and the guest is at the door too");
@@ -286,6 +289,7 @@ int main() {
   ck(hostPick(), "the host's move is a tap on its grid");
   ck(!forkRaidMyTurn() && gAdv.battle.turn == turn, "then it waits for the guest");
   ck(flushes(), "the waiting fight flushes");
+  ck(uiAdvLabels() > 3 && uiAdvOverlaps(true) == 0, "the networked fight's chips and owners overlap nothing (part 12e)");
   tapRect(R_MOVE, 1);
   ck(gAdv.battle.seat[0].pick == 1, "a tap while waiting does not change the pick");
   // A frame just drawn, so the next is not due while the turn resolves: whether
@@ -307,7 +311,10 @@ int main() {
   tanky();
   turn = gAdv.battle.turn;
   ck(hostPick(), "the host picks the next move");
-  step((int)(44000 - (millis() - opened)) / 50);
+  // Stepped by the clock, not by a count of 50 ms steps: millis() here also
+  // counts the host's real drawing time, so a fixed count overshot 44 s by
+  // over a second once a frame cost a millisecond more (the den, part 12).
+  while (millis() - opened < 43900) step();
   if (gAdv.battle.turn != turn) printf("     resolved %lu ms after the turn opened\n", (unsigned long)(millis() - opened));
   ck(gAdv.battle.turn == turn, "44 s later the turn still waits for the guest");
   step(20 * 2);
