@@ -234,11 +234,32 @@ sprites stay crisp. Care bars carry no numbers.
 - A debug build over the self-updated release needs
   `-Ptamapoke.versionCode=<installed>`, or the install is a downgrade.
 
+## Done (part 11: the Pokedex header band)
+
+- `galDrawBand()`: red (`UI_DEX_RED`, the mockup's #E3350D) from the top of
+  the canvas, under the status bar, to a rounded foot. POKEDEX left, the
+  region's tally right, a white bar filled by the tally, and a pill per
+  region: rows of equal count (5 + 4 for nine), each row across the list,
+  `GAL_PILL_H` 44 (`UI_TAP_MIN`; nine finger-sized pills do not fit). The
+  chosen pill is white with red text; one whose pack is missing is ghosted
+  and refuses a tap.
+- **The phone's Pokedex opens on the grid, not the chooser** (`uiGalleryBand()`):
+  every region is on screen as a pill, so none can look absent, which is the
+  reason the chooser exists. Back from the grid goes home, and the grid has
+  no back arrow (it is the tile's root). `galleryFixRegion()` keeps the tab
+  from reopening on a region whose pack is gone. The board, and the phone
+  with the switch off, still open on the chooser.
+- The band costs a row of cards on a 1010 canvas (15 -> 12 a view). What is
+  left under the last row goes to the cards (up to 32 px taller each)
+  instead of a hole above the page number.
+- `fivetab_test`: every pill on the canvas, at least 44 tall, apart, above
+  the views; each picks its region at its centre and corners through the real
+  touch path; a locked pill refuses (negative-checked); the Back path; switch
+  off opens the chooser.
+
 ## Next steps
 
-The mockup's screens are all done. Still open from it, never planned as a
-step: the Pokedex header as a red band with a progress bar and region pills
-(the region is still chosen on the chooser).
+The mockup's screens are all done.
 
 ### Part 10: a cheaper frame, and a frame-rate setting
 

@@ -88,6 +88,14 @@ int8_t uiNextLeader(uint8_t region);
 int uiStackPageOy(uint8_t page);
 bool playerTallNameHit(int16_t x, int16_t y);
 int uiGymRegions();
+// part 11: the Pokedex header band
+bool uiGalleryBand();
+bool uiGalleryPillRect(uint8_t r, int *x, int *y, int *w, int *h);
+int8_t uiGalleryPillAt(int16_t x, int16_t y);
+void uiGalleryFilterBand(int *top, int *bot);
+bool uiBackArrowOn();
+void uiBackKey();
+extern uint16_t gRegionArt;
 
 
 static const int H = 1010;
@@ -140,7 +148,7 @@ int main() {
     CHECK(uiTabBarOn() && !strcmp(scr(), "main"), "the pet screen has the bar (%s)", scr());
     // the cells, one per tab, in TILE order, tiling the width
     const char *tabs[] = { "player", "party", "pet", "explore", "dex" };
-    const char *lands[] = { "player", "party", "main", "explore", "dexpick" };
+    const char *lands[] = { "player", "party", "main", "explore", "gallery" };   // the band: the grid, no chooser
     int prevEnd = 0;
     bool tiles = true;
     for (int c = 0; c < 5; c++) {
@@ -492,6 +500,76 @@ int main() {
     CHECK(lost == 0 && over <= 16, "all %d names fit a %d px card, %d in the small fallback", DEX_COUNT, w, over);
     galleryOpen = false;
     step(3);
+  }
+
+  // ===================== the Pokedex header band (part 11) =====================
+  {
+    galleryRegion = 3;   // left on SINNOH: the tab reopens on it, no chooser
+    go("dex");
+    CHECK(!strcmp(scr(), "gallery") && uiGalleryBand() && !uiBackArrowOn() && galleryRegion == 3,
+          "the Pokedex tab opens on the grid, SINNOH as left, no back arrow (%s, %u)", scr(), galleryRegion);
+    // every region has a pill: on the canvas, a finger's minimum tall, none
+    // overlapping, all above the view buttons
+    const int nreg = REGION_COUNT - 1;
+    int vt, vb;
+    uiGalleryFilterBand(&vt, &vb);
+    int bad = 0;
+    int rx[16], ry[16], rw[16], rh[16];
+    for (int r = 0; r < nreg; r++) {
+      if (!uiGalleryPillRect((uint8_t)r, &rx[r], &ry[r], &rw[r], &rh[r])) { bad++; continue; }
+      if (rx[r] < 24 || rx[r] + rw[r] > 466 - 30 || rh[r] < 44 || ry[r] + rh[r] >= vt) {
+        bad++; printf("  pill %d at %d,%d %dx%d\n", r, rx[r], ry[r], rw[r], rh[r]);
+      }
+      for (int q = 0; q < r; q++)
+        if (rx[q] < rx[r] + rw[r] && rx[r] < rx[q] + rw[q] && ry[q] < ry[r] + rh[r] && ry[r] < ry[q] + rh[q]) {
+          bad++; printf("  pills %d and %d overlap\n", q, r);
+        }
+    }
+    CHECK(bad == 0 && !uiGalleryPillRect((uint8_t)nreg, &rx[15], &ry[15], &rw[15], &rh[15]),
+          "all %d regions have a pill, apart, on the canvas, above the views (%d bad)", nreg, bad);
+    // each pill's centre and corners pick its region, through the real touch path
+    int wrong = 0;
+    for (int r = 0; r < nreg; r++) {
+      const int xs[3] = { rx[r] + rw[r] / 2, rx[r] + 1, rx[r] + rw[r] - 2 };
+      const int ys[3] = { ry[r] + rh[r] / 2, ry[r] + 1, ry[r] + rh[r] - 2 };
+      for (int k = 0; k < 3; k++) {
+        galleryRegion = (uint8_t)((r + 1) % nreg);
+        galleryPage = 2;
+        tap(xs[k], ys[k]);
+        if (galleryRegion != r || galleryPage != 0 || strcmp(scr(), "gallery") || galleryDetail) {
+          wrong++; printf("  pill %d point %d -> region %u page %u %s\n", r, k, galleryRegion, galleryPage, scr());
+        }
+      }
+    }
+    CHECK(wrong == 0, "every pill picks its region at its centre and corners, from page 1 (%d wrong)", wrong);
+    // the chosen pill is drawn white; the tally bar fills by the tally
+    galleryRegion = 0; galleryDirty = true; step(3);
+    CHECK(px(rx[0] + rw[0] / 2, ry[0] + 3) == WHITE && px(rx[1] + rw[1] / 2, ry[1] + rh[1] / 2) != WHITE,
+          "KANTO's pill is the filled one, JOHTO's is not");
+    // a region with no pack is refused, and the tab never reopens on one
+    const uint16_t keep = gRegionArt;
+    gRegionArt = (uint16_t)(keep & ~(1u << 1));
+    galleryRegion = 0;
+    tap(rx[1] + rw[1] / 2, ry[1] + rh[1] / 2);
+    CHECK(galleryRegion == 0, "JOHTO's pill, its pack gone, is refused (%u)", galleryRegion);
+    galleryRegion = 1;
+    go("pet");
+    go("dex");
+    CHECK(galleryRegion != 1 && !strcmp(scr(), "gallery"), "and the tab does not reopen on it (%u)", galleryRegion);
+    gRegionArt = keep;
+    // the grid is the tile's root: Back goes home, an entry's Back to the grid
+    tap(233, uiTabBarTop() - 200);   // a card
+    CHECK(galleryDetail && uiBackArrowOn(), "an entry has the back arrow (#%d)", galleryDetail);
+    uiBackKey(); step(3);
+    CHECK(!galleryDetail && !strcmp(scr(), "gallery"), "Back from an entry is the grid (%s)", scr());
+    uiBackKey(); step(3);
+    CHECK(!strcmp(scr(), "main"), "Back from the grid is home, not a chooser (%s)", scr());
+    // the region chooser is still the board's: the band only with the switch on
+    forkSetFeatures(false);
+    go("dex");
+    CHECK(!strcmp(scr(), "dexpick") && !uiGalleryBand(), "switch off, the tab opens on the chooser (%s)", scr());
+    forkSetFeatures(true);
+    go("pet");
   }
 
   // ===================== the trainer's ID card (step 8) =====================

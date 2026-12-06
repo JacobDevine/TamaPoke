@@ -290,6 +290,8 @@ uint8_t galleryFilterCount() { return GFILT_COUNT; }
 #define GAL_VBTN_GAP 4
 void galleryViewRect(uint8_t i, int *x, int *w);
 int8_t galleryViewAt(int16_t x, int16_t y);
+bool uiGalleryBand();   // ANDROID FORK (part 11): the Pokedex header band
+void galleryFixRegion();
 void uiGalleryFilterBand(int *top, int *bot);   // the view buttons' rows, both shapes
 int16_t galleryDetail = 0;  // dex en vista detalle, 0 = rejilla
 
@@ -1034,6 +1036,8 @@ const char *galleryFilterName();
 void galleryClampPage();
 void galleryViewRect(uint8_t i, int *x, int *w);
 int8_t galleryViewAt(int16_t x, int16_t y);
+bool uiGalleryBand();   // ANDROID FORK (part 11): the Pokedex header band
+void galleryFixRegion();
 void uiGalleryFilterBand(int *top, int *bot);   // the view buttons' rows, both shapes
 // The type quiz. render() and onTap() reach these ~2000 lines above where they
 // are defined, and arduino-cli does not always auto-prototype.
@@ -1198,6 +1202,7 @@ uint8_t btlMyAct = 0;        // host: our own action, latched until theirs lands
 #define UI_CHUNK_SHADOW 5          // how far the shadow sits under the box
 #define UI_CHUNK_LINE 3            // the outline's thickness
 #define UI_PHONE_RED C565(204, 47, 11)   // the tab bar
+#define UI_DEX_RED C565(227, 53, 13)     // ANDROID FORK: the Pokedex header band
 #define UI_PHONE_NAVY C565(27, 34, 56)   // its unselected circles
 
 // THE MENU, both shapes. On the board it is the panel the bezel allows
@@ -3871,6 +3876,7 @@ void onSwipeV(int dir) {
       return;
     }
     if (galleryPick) { if (back) uiTileGo(TILE_PET); return; }
+    if (back && uiGalleryBand()) { uiTileGo(TILE_PET); return; }   // ANDROID FORK: no chooser
     if (back) {
       galleryPick = true; rpickPage = 0;
       galleryPmd.unload();
@@ -4804,7 +4810,7 @@ void onTap(int16_t x, int16_t y) {
       menuOpen = false;
       if (i == MENU_STATS) { cardOpen = true; cardPage = 1; }   // straight to the stats page
       else if (i == MENU_BAG) { bagOpen = true; bagPage = 0; }
-      else if (i == MENU_DEX) { galleryOpen = true; galleryPick = true; galleryPage = 0; rpickPage = 0; galleryDetail = 0; galleryDirty = true; }
+      else if (i == MENU_DEX) { galleryOpen = true; galleryPick = !uiGalleryBand(); galleryPage = 0; rpickPage = 0; galleryDetail = 0; galleryDirty = true; galleryFixRegion(); }
       else if (i == MENU_JUKE) { openJukebox(); }
       else if (i == MENU_SETTINGS) { openClock(); }
       else if (i == MENU_HELP) { openForkHelp(); }   // ANDROID FORK: the shade's HELP tile
@@ -6926,8 +6932,11 @@ void uiTileGo(int i) {
     case SCR_EXPLORE: exploreOpen = true; break;
     case SCR_PARTY: partyOpen = true; break;
     case SCR_GALLERY:
-      galleryOpen = true; galleryPick = true; galleryPage = 0; rpickPage = 0;
+      // ANDROID FORK (part 11): the phone's band shows every region as a pill,
+      // so it opens on the grid; nothing is hidden behind it.
+      galleryOpen = true; galleryPick = !uiGalleryBand(); galleryPage = 0; rpickPage = 0;
       galleryDirty = true;
+      galleryFixRegion();
       break;
     case SCR_PLAYER: playerOpen = true; playerPage = 0; break;
     case SCR_MEDALS: medalsOpen = true; medalsPage = 0; break;   // opens on TODAY
@@ -7205,9 +7214,11 @@ static inline uint16_t uiChromeInk() {
 bool uiBackArrowOn() {
   if (gPanelRound || !uiTall()) return false;
   switch (uiCurrentScreen()) {
+    case SCR_GALLERY:   // the grid, back to its chooser; an entry, back to the grid
+      // ANDROID FORK (part 11): with the header band the grid is the tile's root
+      return uiGalleryBand() ? galleryDetail != 0 : true;
     case SCR_STARTER:   // first boot: back to the region chooser
     case SCR_GYM:       // a ladder, back to its region chooser
-    case SCR_GALLERY:   // the grid, back to its chooser; an entry, back to the grid
     case SCR_BOX:       // back to the party; a sheet, back to the box
     case SCR_CARD:
     case SCR_BAGSCR:
@@ -19950,7 +19961,39 @@ struct GalLayout {
   // pitches are what a tap divides by. Board and switch off: square, no gap.
   bool cards;
   int cellH, pitchX, pitchY;
+  // ANDROID FORK (REDESIGN_PLAN.md part 11): the red header band -- the title
+  // and tally, a progress bar, and a pill per region. band is false on the
+  // board and with the switch off, and the fields below are then unused.
+  bool band;
+  int bandBot, barY, pillTop, pillH, pillRows;
 };
+#define GAL_PILL_H 44     // UI_TAP_MIN: a row of nine has no room for a finger's 94
+#define GAL_PILL_GAP 8
+#define GAL_PILL_PAD 16   // the least a pill adds around its label
+// The region pills' rows and their text size: as few rows as fit, at the small
+// font when every row fits at it, else the tiny one. One answer for the layout,
+// the drawing and the tap.
+static int galPillTextW(uint8_t r, bool small) {
+  const char *n = REGIONS[r].name;
+  return small ? UiCanvas::measureUi(UIF_SMALL, (const uint8_t *)n, strlen(n)) : uiTinyW(n);
+}
+static bool galPillRowsFit(int rows, bool small) {
+  const int per = (GAL_REGIONS + rows - 1) / rows;
+  for (int k = 0; k * per < GAL_REGIONS; k++) {
+    int w = 0, cnt = 0;
+    for (int i = k * per; i < GAL_REGIONS && i < (k + 1) * per; i++, cnt++)
+      w += galPillTextW((uint8_t)i, small) + GAL_PILL_PAD;
+    if (w + (cnt - 1) * GAL_PILL_GAP > TL_W) return false;
+  }
+  return true;
+}
+static void galPillShape(int *rows, bool *small) {
+  for (int r = 1; r <= GAL_REGIONS; r++) {
+    if (galPillRowsFit(r, true) && r <= 2) { *rows = r; *small = true; return; }
+    if (galPillRowsFit(r, false)) { *rows = r; *small = false; return; }
+  }
+  *rows = GAL_REGIONS; *small = false;
+}
 static GalLayout galLayout() {
   GalLayout L;
   if (!uiTallFor(SCR_GALLERY)) {
@@ -19958,6 +20001,7 @@ static GalLayout galLayout() {
     L.x = GAL_X; L.y = GAL_Y; L.cell = GAL_CELL; L.cols = 4; L.rows = 4;
     L.pgY = 410;
     L.cards = false; L.cellH = L.pitchX = L.pitchY = L.cell;
+    L.band = false;
     return L;
   }
   int navY, dotY;
@@ -19973,7 +20017,19 @@ static GalLayout galLayout() {
   L.rows = (L.pgY - 12 - L.y) / L.cell;
   if (L.rows < 1) L.rows = 1;
   L.cards = false; L.cellH = L.pitchX = L.pitchY = L.cell;
+  L.band = false;
   if (forkFeatures()) {
+    L.band = true;
+    L.titleY = gInsetTop + 18;
+    L.barY = gInsetTop + 58;
+    L.pillTop = gInsetTop + 84;
+    L.pillH = GAL_PILL_H;
+    bool small;
+    galPillShape(&L.pillRows, &small);
+    L.bandBot = L.pillTop + L.pillRows * L.pillH + (L.pillRows - 1) * GAL_PILL_GAP + 20;
+    L.filtTop = L.bandBot + 14;
+    L.filtBot = L.filtTop + 48;
+    L.y = L.filtBot + 14;
     L.cards = true;
     L.cols = 3;   // four left a name ~80 px, too narrow to read
     L.cell = (TL_W - (L.cols - 1) * GAL_CARD_GAP) / L.cols;
@@ -19983,6 +20039,11 @@ static GalLayout galLayout() {
     L.x = TL_X;
     L.rows = (L.pgY - 12 - L.y + GAL_CARD_GAP) / L.pitchY;
     if (L.rows < 1) L.rows = 1;
+    // What is left under the last row goes to the cards rather than a hole
+    // above the page number: the band costs a row on a 1010 canvas.
+    int grow = (L.pgY - 12 - (L.y + L.rows * L.pitchY - GAL_CARD_GAP)) / L.rows;
+    if (grow > 32) grow = 32;
+    if (grow > 0) { L.cellH += grow; L.pitchY += grow; }
   }
   return L;
 }
@@ -20000,6 +20061,83 @@ void uiGalleryFilterBand(int *top, int *bot) {
 uint16_t galleryPerPage() {
   const GalLayout L = galLayout();
   return (uint16_t)(L.cols * L.rows);
+}
+// ANDROID FORK (part 11): the Pokedex has its header band, so it opens on the
+// grid and the pills choose the region; the chooser stays the board's. Every
+// region is on screen as a pill, locked ones greyed, so none can look absent --
+// the reason the chooser exists (see the tile-opening code).
+bool uiGalleryBand() { return galLayout().band; }
+// Region r's pill: rows of equal count (the last may be shorter), each row
+// across the list's width, every pill its label plus an equal share of the rest.
+// False for r out of range or with no band. Draw, tap and tests read this.
+bool uiGalleryPillRect(uint8_t r, int *x, int *y, int *w, int *h) {
+  const GalLayout L = galLayout();
+  if (!L.band || r >= GAL_REGIONS) return false;
+  int rows; bool small;
+  galPillShape(&rows, &small);
+  const int per = (GAL_REGIONS + rows - 1) / rows;
+  const int k = r / per, first = k * per;
+  const int last = (first + per < GAL_REGIONS ? first + per : GAL_REGIONS) - 1;
+  const int cnt = last - first + 1;
+  int sum = 0;
+  for (int i = first; i <= last; i++) sum += galPillTextW((uint8_t)i, small);
+  const int extra = (TL_W - (cnt - 1) * GAL_PILL_GAP - sum) / cnt;
+  int at = TL_X;
+  for (int i = first; i < r; i++) at += galPillTextW((uint8_t)i, small) + extra + GAL_PILL_GAP;
+  *x = at; *w = galPillTextW(r, small) + extra;
+  *y = L.pillTop + k * (L.pillH + GAL_PILL_GAP); *h = L.pillH;
+  return true;
+}
+// The pill under a tap, the gap after a pill being that pill's; -1 for none.
+int8_t uiGalleryPillAt(int16_t x, int16_t y) {
+  for (uint8_t r = 0; r < GAL_REGIONS; r++) {
+    int px, py, pw, ph;
+    if (!uiGalleryPillRect(r, &px, &py, &pw, &ph)) return -1;
+    if (y >= py - GAL_PILL_GAP / 2 && y < py + ph + GAL_PILL_GAP / 2 &&
+        x >= px - GAL_PILL_GAP / 2 && x < px + pw + GAL_PILL_GAP / 2) return (int8_t)r;
+  }
+  return -1;
+}
+// Draws the band: red from the top of the canvas, under the status bar, to a
+// rounded foot; the title left and the region's tally right; a bar for the
+// tally; the pills, the chosen one filled white with red text, a locked one
+// (its pack not on this device) ghosted.
+static void galDrawBand(const GalLayout &L) {
+  const int r = 28;
+  gfx->fillRect(0, 0, LCD_WIDTH, L.bandBot - r, UI_DEX_RED);
+  gfx->fillRoundRect(0, L.bandBot - 2 * r, LCD_WIDTH, 2 * r, r, UI_DEX_RED);
+  const RegionInfo &grg = REGIONS[galleryRegion % GAL_REGIONS];
+  const unsigned have = pet.dexCountIn(gvWhich(), gvShiny(), grg.lo, grg.hi);
+  const unsigned span = (unsigned)GAL_SPAN;
+  gfx->setTextColor(UI_WHITE);
+  btlTextAt(TL_X, L.titleY, 3, T(S_TAB_DEX));
+  char tally[32];
+  snprintf(tally, sizeof(tally), "%s %u/%u", grg.name, have, span);
+  btlTextAt(TL_X + TL_W - uiTextW(2, tally), L.titleY + 6, 2, tally);
+  const int barH = 12;
+  gfx->fillRoundRect(TL_X, L.barY, TL_W, barH, barH / 2, lerp565(UI_DEX_RED, UI_WHITE, 3, 10));
+  int fw = span ? (int)((long)TL_W * have / span) : 0;
+  if (have && fw < barH) fw = barH;   // a first entry still shows
+  if (fw) gfx->fillRoundRect(TL_X, L.barY, fw, barH, barH / 2, UI_WHITE);
+  int rows; bool small;
+  galPillShape(&rows, &small);
+  for (uint8_t i = 0; i < GAL_REGIONS; i++) {
+    int x, y, w, h;
+    uiGalleryPillRect(i, &x, &y, &w, &h);
+    const bool on = i == galleryRegion % GAL_REGIONS;
+    const bool open = regionAvailable(i);
+    const uint16_t edge = open ? UI_WHITE : lerp565(UI_DEX_RED, UI_WHITE, 2, 5);
+    if (on) gfx->fillRoundRect(x, y, w, h, h / 2, UI_WHITE);
+    else {
+      gfx->fillRoundRect(x, y, w, h, h / 2, edge);
+      gfx->fillRoundRect(x + 2, y + 2, w - 4, h - 4, h / 2 - 2, UI_DEX_RED);
+    }
+    const char *n = REGIONS[i].name;
+    gfx->setTextColor(on ? UI_DEX_RED : edge);
+    const int tw = galPillTextW(i, small);
+    if (small) btlTextAt(x + (w - tw) / 2, y + h / 2 - 7, 2, n);
+    else uiTinyAt(x + (w - tw) / 2, y + h / 2 - 8, n);
+  }
 }
 
 // A POKEDEX ENTRY, both shapes. The board draws the name at y 56, the creature
@@ -20661,6 +20799,17 @@ void galleryClampPage() {
   const uint8_t n = galleryPages();
   if (galleryPage >= n) galleryPage = n - 1;
 }
+// ANDROID FORK (part 11): opening on the grid, not the chooser, must not open
+// on a region whose pack is gone; the chooser would never have offered it.
+void galleryFixRegion() {
+  if (!uiGalleryBand()) return;
+  const uint8_t r = galleryRegion % GAL_REGIONS;
+  if (!regionAvailable(r)) {
+    const uint8_t n = nextAvailableRegion(r);
+    if (n < GAL_REGIONS) galleryRegion = n;
+  }
+  galleryClampPage();
+}
 
 // ANDROID FORK (REDESIGN_PLAN.md step 8): one Pokedex entry as a card. A
 // filled-in entry is raised and tinted by its first type, its number top left,
@@ -20803,15 +20952,18 @@ void renderGallery() {
   const GalLayout GL = galLayout();
   const bool tall = uiTallFor(SCR_GALLERY);
   uiPanelBg();
+  if (GL.band) galDrawBand(GL);   // ANDROID FORK (part 11): title, tally and regions
   // the region's own name and its own tally for the active Pokedex view
-  char head[32];
-  const RegionInfo &grg = REGIONS[galleryRegion % GAL_REGIONS];
-  snprintf(head, sizeof(head), "%s %u/%u", grg.name,
-           pet.dexCountIn(gvWhich(), gvShiny(), grg.lo, grg.hi), (unsigned)GAL_SPAN);
-  gfx->setTextColor(UI_INK);
-  gfx->setTextSize(3);
-  gfx->setCursor(CX - strlen(head) * 9, GL.titleY);
-  gfx->print(head);
+  if (!GL.band) {
+    char head[32];
+    const RegionInfo &grg = REGIONS[galleryRegion % GAL_REGIONS];
+    snprintf(head, sizeof(head), "%s %u/%u", grg.name,
+             pet.dexCountIn(gvWhich(), gvShiny(), grg.lo, grg.hi), (unsigned)GAL_SPAN);
+    gfx->setTextColor(UI_INK);
+    gfx->setTextSize(3);
+    gfx->setCursor(CX - strlen(head) * 9, GL.titleY);
+    gfx->print(head);
+  }
   // Four view buttons under the tally: ALL / HATCHED / CAUGHT / SHINY.
   // The chosen one is filled so a view left on is unmistakable. At full height
   // they share the width and are a finger tall (uiGalleryFilterBand()).
@@ -20895,6 +21047,19 @@ void galleryTap(int16_t x, int16_t y) {
   }
   // The view buttons, BEFORE the exit band: the title above them still exits.
   const GalLayout GL = galLayout();
+  // ANDROID FORK (part 11): a region pill in the header band
+  const int8_t rp = uiGalleryPillAt(x, y);
+  if (rp >= 0) {
+    if (!regionAvailable((uint8_t)rp)) { sfxPlay(SFX_DENY); return; }
+    if (rp != galleryRegion % GAL_REGIONS) {
+      galleryRegion = (uint8_t)rp;
+      galleryPage = 0;
+      galleryClampPage();
+      galleryDirty = true;
+    }
+    sfxPlay(SFX_TAP);
+    return;
+  }
   const int8_t v = galleryViewAt(x, y);
   if (v >= 0) {
     galleryFilter = (uint8_t)v;
