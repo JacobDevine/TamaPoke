@@ -515,6 +515,25 @@ Steps, each landing on its own and measured on the S24:
   pass over the frame, not a compare and then a convert) is a smaller
   second win; whatever 10c leaves, take that after it.
 
+- **10g. The Pokedex grid, draw-bound.** Measured on the S24 at 120 with
+  part 11's band: flinging the grid ran 90-95 fps with the draw at 8.9-9.2 ms,
+  over 120's whole budget on drawing alone. simpleperf: `drawThumbHd` 44%
+  (each card's smooth sprite), `gRoundRect` 22% (the cards' boxes).
+  - `blitSmooth()` worked out each destination column's source columns and
+    weights -- 64-bit divisions -- again for every pixel of every row. They
+    depend only on the column, so they are computed once per blit now. In
+    the bilinear path the four weights always sum to 65536, so the divisions
+    by the total are shifts, which give the same integer for every
+    non-negative sum. Every phone shot at 1440 matches the old build apart
+    from the time-driven ones.
+  - An outlined box (`drawRoundRect`, an unregistered card) still asked the
+    per-pixel coverage twice, outer minus inner, across each corner's square
+    zone. `gRingRow()` asks it only where either edge can be partial: the
+    outer solid and the inner empty is one fill, both solid is nothing.
+    `primitive_test` gained rings, brute force against the definition at
+    five widths (negative-checked); a 125x132 card ring costs 29 us against
+    the definition's 1065.
+
 **Tests.** The band finder: identical frames give no band; a one-pixel
 change gives that one row; changes at the top and bottom give the span
 between them. The setting: `uiPhonePeriod()` returns 16 or 8 in each mode

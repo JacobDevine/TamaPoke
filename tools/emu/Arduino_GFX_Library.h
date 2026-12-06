@@ -233,22 +233,31 @@ public:
   // fill or nothing. A pixel of margin each way keeps float rounding on the
   // per-pixel side (REDESIGN_PLAN part 10f; primitive_test holds it to the
   // pixel-by-pixel answer).
-  void gRoundRow(int Y_, int Xl, int Xr, float L, float T, float R, float B, float rad, uint16_t c) {
+  // Where a rounded box's row Y_ is decided: coverage is 0 outside [*a, *b)
+  // and 1 on [*f0, *f1), which may be empty (f0 >= f1). False when the row
+  // misses the box. Shared by the filled row and the ring's.
+  bool rrRowSpans(int Y_, int Xl, int Xr, float L, float T, float R, float B, float rad,
+                  int *a, int *b, int *f0, int *f1) const {
     const float cy = Y_ + 0.5f;
-    if (cy < T || cy >= B) return;
+    if (cy < T || cy >= B) return false;
     float dy = 0.0f;
     if (cy < T + rad) dy = T + rad - cy; else if (cy > B - rad) dy = cy - (B - rad);
-    if (rad <= 0.0f || dy <= 0.0f) { gspan(Xl, Xr, Y_, c); return; }
+    if (rad <= 0.0f || dy <= 0.0f) { *a = *f0 = Xl; *b = *f1 = Xr; return true; }
     const float ho2 = (rad + 0.5f) * (rad + 0.5f) - dy * dy;
     const float hi2 = (rad - 0.5f) * (rad - 0.5f) - dy * dy;
     const float ho = ho2 > 0.0f ? sqrtf(ho2) : 0.0f;
     const float hi = hi2 > 0.0f && rad > 0.5f ? sqrtf(hi2) : 0.0f;
     const float ax = L + rad, bx = R - rad;   // the two arcs' centre columns
     // pixels to ask: past them coverage is 0; solid: [f0, f1)
-    const int a = std::max({ Xl, (int)floorf(ax - ho - 1.5f), 0 });
-    const int b = std::min({ Xr, (int)ceilf(bx + ho + 1.5f), pw });
-    const int f0 = std::max((int)ceilf(ax - hi - 0.5f) + 1, a);
-    const int f1 = std::min((int)floorf(bx + hi - 1.5f) + 1, b);
+    *a = std::max({ Xl, (int)floorf(ax - ho - 1.5f), 0 });
+    *b = std::min({ Xr, (int)ceilf(bx + ho + 1.5f), pw });
+    *f0 = std::max((int)ceilf(ax - hi - 0.5f) + 1, *a);
+    *f1 = std::min((int)floorf(bx + hi - 1.5f) + 1, *b);
+    return true;
+  }
+  void gRoundRow(int Y_, int Xl, int Xr, float L, float T, float R, float B, float rad, uint16_t c) {
+    int a, b, f0, f1;
+    if (!rrRowSpans(Y_, Xl, Xr, L, T, R, B, rad, &a, &b, &f0, &f1)) return;
     auto ask = [&](int x0, int x1) {
       for (int X_ = x0; X_ < x1; X_++) gpx(X_, Y_, c, rrCov(X_, Y_, L, T, R, B, rad));
     };
@@ -256,6 +265,34 @@ public:
     ask(a, f0);
     gspan(f0, f1, Y_, c);
     ask(f1, b);
+  }
+  // One row of a rounded RING: the outer box's coverage minus the inner's,
+  // pixel by pixel -- the definition -- asked only where either can be
+  // partial. Where the outer is solid and the inner empty it is one fill;
+  // where both are solid it is nothing (REDESIGN_PLAN part 10g: an outlined
+  // Pokedex card's corners were a quarter of the grid's frame).
+  void gRingRow(int Y_, int Xl, int Xr, float L, float T, float R, float B, float rad,
+                float Li, float Ti, float Ri, float Bi, float radi, uint16_t c) {
+    int a, b, f0, f1;
+    if (!rrRowSpans(Y_, Xl, Xr, L, T, R, B, rad, &a, &b, &f0, &f1)) return;
+    int ai, bi, g0, g1;
+    if (!rrRowSpans(Y_, (int)Li, (int)Ri, Li, Ti, Ri, Bi, radi, &ai, &bi, &g0, &g1)) ai = bi = g0 = g1 = a;
+    if (f0 >= f1) f0 = f1 = a;
+    if (g0 >= g1) g0 = g1 = ai;
+    int pts[8] = { a, b, f0, f1, ai, bi, g0, g1 };
+    for (int &p : pts) p = std::min(std::max(p, a), b);
+    std::sort(pts, pts + 8);
+    for (int k = 0; k < 7; k++) {
+      const int p = pts[k], q = pts[k + 1];
+      if (q <= p) continue;
+      const bool outerSolid = p >= f0 && q <= f1;
+      const bool innerSolid = p >= g0 && q <= g1;
+      const bool innerZero = q <= ai || p >= bi;
+      if (outerSolid && innerSolid) continue;
+      if (outerSolid && innerZero) { gspan(p, q, Y_, c); continue; }
+      for (int X_ = p; X_ < q; X_++)
+        gpx(X_, Y_, c, rrCov(X_, Y_, L, T, R, B, rad) - rrCov(X_, Y_, Li, Ti, Ri, Bi, radi));
+    }
   }
   // The scaled rounded box, filled (inner == false) or as a one-canvas-pixel
   // ring. Straight edges land on whole grid pixels; only the corners blend.
@@ -281,18 +318,7 @@ public:
         continue;
       }
       if (!hollow) { gRoundRow(Y_, Xl, Xr, L, T, R, B, rad, c); continue; }
-      const bool band = hollow && (Y_ < (int)Ti || Y_ >= (int)Bi);
-      for (int X_ = Xl < 0 ? 0 : Xl; X_ < Xr && X_ < pw; X_++) {
-        if (X_ >= Xl + cz && X_ < Xr - cz) {   // between the corners: straight
-          const int xe = Xr - cz;
-          if (!hollow || band) gspan(X_, xe, Y_, c);
-          X_ = xe - 1;
-          continue;
-        }
-        float cov = rrCov(X_, Y_, L, T, R, B, rad);
-        if (hollow) cov -= rrCov(X_, Y_, Li, Ti, Ri, Bi, radi);
-        gpx(X_, Y_, c, cov);
-      }
+      gRingRow(Y_, Xl, Xr, L, T, R, B, rad, Li, Ti, Ri, Bi, radi, c);
     }
   }
   void fillRoundRect(int x, int y, int w, int h, int r, uint16_t c) {

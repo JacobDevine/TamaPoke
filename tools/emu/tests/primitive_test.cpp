@@ -36,6 +36,24 @@ struct Ref : Arduino_Canvas {
       for (int X_ = std::max((int)L, 0); X_ < (int)R && X_ < pw; X_++)
         gpx(X_, Y_, c, rrCov(X_, Y_, L, T, R, B, rad));
   }
+  // A ring (drawRoundRect): the outer box's coverage minus the box inset by
+  // one canvas pixel, of every pixel inside; too small to be hollow, filled.
+  void ringBox(int x, int y, int w, int h, int r, uint16_t c) {
+    if (w <= 0 || h <= 0) return;
+    r = std::min(r, std::min(w / 2, h / 2));
+    if (!(w > 2 && h > 2)) { roundBox(x, y, w, h, r, c); return; }
+    const float s = S();
+    const int yo = y + gGfxOriginY;
+    const float L = (float)X(x), R = (float)X(x + w), T = (float)X(yo), B = (float)X(yo + h);
+    float rad = r > 0 ? (r + 0.5f) * s : 0.0f;
+    if (rad > 0.5f * std::min(R - L, B - T)) rad = 0.5f * std::min(R - L, B - T);
+    const float Li = (float)X(x + 1), Ri = (float)X(x + w - 1), Ti = (float)X(yo + 1), Bi = (float)X(yo + h - 1);
+    float radi = rad;
+    if (radi > 0.5f * std::min(Ri - Li, Bi - Ti)) radi = std::max(0.0f, 0.5f * std::min(Ri - Li, Bi - Ti));
+    for (int Y_ = std::max((int)T, 0); Y_ < (int)B && Y_ < ph; Y_++)
+      for (int X_ = std::max((int)L, 0); X_ < (int)R && X_ < pw; X_++)
+        gpx(X_, Y_, c, rrCov(X_, Y_, L, T, R, B, rad) - rrCov(X_, Y_, Li, Ti, Ri, Bi, radi));
+  }
   void triangle(int x0, int y0, int x1, int y1, int x2, int y2, uint16_t c) {
     const int minx = std::min({ x0, x1, x2 }), maxx = std::max({ x0, x1, x2 });
     const int miny = std::min({ y0, y1, y2 }), maxy = std::max({ y0, y1, y2 });
@@ -112,6 +130,27 @@ int main() {
     snprintf(what, sizeof(what), "filled rounded boxes at %d px: 1500 shapes, every pixel the definition's", physW);
     ck(!boxBad, what);
 
+    // ---- rings ----
+    int ringBad = 0;
+    for (int t = 0; t < 1500 && !ringBad; t++) {
+      if (t % 50 == 0) noise(fast, ref);
+      gGfxOriginY = (int16_t)(t % 3 == 0 ? rnd(-300, 300) : 0);
+      int x = rnd(-120, 560), y = rnd(-120, 1100), w = rnd(0, 420), h = rnd(0, 300), r = rnd(0, 70);
+      if (t % 7 == 0) { w = rnd(1, 5); h = rnd(1, 5); }        // tiny, and the not-hollow ones
+      if (t % 5 == 0) r = std::min(w, h) / 2;                   // a pill's round end
+      if (t % 11 == 0) { h = rnd(1, 12); r = rnd(0, 20); }      // a thin bar
+      if (t % 13 == 0) { w = 125; h = 132; r = 16; }            // a Pokedex card
+      const uint16_t c = (uint16_t)rng();
+      fast.drawRoundRect(x, y, w, h, r, c);
+      ref.ringBox(x, y, w, h, r, c);
+      if ((where = firstDiff(fast, ref)) >= 0) {
+        ringBad = 1;
+        printf("      first difference at pixel %ld after ring %d,%d %dx%d r%d origin %d\n", where, x, y, w, h, r, gGfxOriginY);
+      }
+    }
+    snprintf(what, sizeof(what), "rounded rings at %d px: 1500 shapes, every pixel the definition's", physW);
+    ck(!ringBad, what);
+
     // ---- triangles ----
     int triBad = 0;
     for (int t = 0; t < 1500 && !triBad; t++) {
@@ -155,7 +194,11 @@ int main() {
     const double br = time([&](int i) { ref.roundBox(24, 822, 88, 88, 20, (uint16_t)i); });
     const double tf = time([&](int i) { fast.fillTriangle(32, 270, 52, 239, 79, 227, (uint16_t)i); });
     const double tr = time([&](int i) { ref.triangle(32, 270, 52, 239, 79, 227, (uint16_t)i); });
-    printf("      88 px button: %.1f us against %.1f; iceberg facet: %.1f us against %.1f\n", bf, br, tf, tr);
+    const double rf = time([&](int i) { fast.drawRoundRect(24, 300, 125, 132, 16, (uint16_t)i); });
+    const double rr = time([&](int i) { ref.ringBox(24, 300, 125, 132, 16, (uint16_t)i); });
+    printf("      88 px button: %.1f us against %.1f; iceberg facet: %.1f us against %.1f; card ring: %.1f us against %.1f\n",
+           bf, br, tf, tr, rf, rr);
+    ck(rf < rr * 0.6, "a Pokedex card's outline costs well under the pixel-by-pixel draw");
     ck(bf < br * 0.6, "a home-screen button costs well under the pixel-by-pixel draw");
     ck(tf < tr * 0.6, "an iceberg facet costs well under the pixel-by-pixel draw");
   }
