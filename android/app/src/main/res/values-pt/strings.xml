@@ -14,7 +14,7 @@
     <string name="exped_channel">Avisos de expedição</string>
     <!-- the app updating itself (Updater.java) -->
     <string name="update_title">Há uma atualização do TamaPoke</string>
-    <string name="update_message">Saiu %1$s. Baixar agora? São cerca de %2$d MB, melhor por Wi-Fi. O teu jogo é mantido.</string>
+    <string name="update_message">Saiu a versão %1$d do jogo. Baixar agora? São cerca de %2$d MB, melhor por Wi-Fi. O teu jogo é mantido.</string>
     <string name="update_yes">Baixar</string>
     <string name="update_no">Agora não</string>
     <string name="update_downloading">A baixar a atualização. O Android vai pedir para instalá-la quando terminar.</string>

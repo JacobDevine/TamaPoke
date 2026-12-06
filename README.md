@@ -40,15 +40,16 @@ weather, Wi-Fi play with friends, and more.
    on the phone. It is about 350 MB because every region's sprites are inside.
 2. Open it. Android will ask you to allow installs from your browser or file
    manager the first time.
-3. That's it. **The app updates itself.** Once a day it checks this repo's
-   releases and offers the new version. Your save is kept across updates.
+3. That's it. **The app updates itself.** When you open it (at most once an
+   hour) it checks this repo's releases and offers the new version. Your save
+   is kept across updates.
 
 Needs Android 7.0 or newer. Back up your save from **Settings → BACK UP**
 before anything drastic: it writes a `.tpsave` file you can keep anywhere, and
 that file also restores on a board.
 
-**What the app sends over the network:** one request a day to GitHub to check
-for updates, which carries nothing about you or your save. The **weather**
+**What the app sends over the network:** at most one request an hour to
+GitHub to check for updates, which carries nothing about you or your save. The **weather**
 (from [Open-Meteo](https://open-meteo.com)) is off until you turn it on, and
 then sends only the city of your time zone. Playing with friends stays on your
 local Wi-Fi. Nothing else leaves the phone.

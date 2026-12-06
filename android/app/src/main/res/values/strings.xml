@@ -17,7 +17,7 @@
     <string name="exped_channel">Expedition reminders</string>
     <!-- the app updating itself (Updater.java) -->
     <string name="update_title">A TamaPoke update is ready</string>
-    <string name="update_message">%1$s is out. Download it now? It is about %2$d MB, so Wi-Fi is best. Your save is kept.</string>
+    <string name="update_message">Version %1$d of the game is out. Download it now? It is about %2$d MB, so Wi-Fi is best. Your save is kept.</string>
     <string name="update_yes">Download</string>
     <string name="update_no">Not now</string>
     <string name="update_downloading">Downloading the update. Android will ask you to install it when it is done.</string>
