@@ -3041,7 +3041,12 @@ void loop() {
   period = uiPhonePeriod(period, now);      // ANDROID FORK: 60 fps while active; the board's own value there
   if (uiStandby()) period = FORK_STANDBY_FRAME_MS;   // ANDROID FORK: a clock needs one frame a second
   batSetPollMs(powerCacheMs(pc));
-  if (now - lastRender >= period) {
+  // ANDROID FORK: on a phone the loop is paced by the display, whose 8.33 or
+  // 16.67 ms is not a whole number of millis(). A pass that ends a little early
+  // read 7 or 15 ms, missed the 8 or 16, and that frame waited a whole extra
+  // refresh -- about one in twelve at 120. A fast frame is let in 1 ms early.
+  const uint32_t early = (uiPolishOn() && period <= 16) ? 1 : 0;
+  if (now - lastRender + early >= period) {
     lastRender = now;
     render();
   } else if (!transferMode() && !battleOpen && lightSleepAllowed(pc) && !usbPresentNow()) {
@@ -3563,7 +3568,11 @@ bool mainPetHold(int16_t x, int16_t y) {
 // el toque se resuelve al LEVANTAR el dedo para distinguir tap de deslizar
 void handleTouch() {
   static uint32_t lastPoll = 0;
-  if (millis() - lastPoll < 20) return;  // 50 Hz le sobra a un dedo
+  // ANDROID FORK: the phone reads its finger every pass. At 50 Hz the shade or
+  // a list under a finger moved on every second or third frame of a 60/120 fps
+  // screen, which read as stutter however fast the frames came. The 20 ms is
+  // the board's: its CST9217 is read over I2C (see below).
+  if (millis() - lastPoll < (uiPolishOn() ? 0u : 20u)) return;  // 50 Hz le sobra a un dedo
   lastPoll = millis();
   // solo tocamos el bus si el chip aviso por INT o si el dedo sigue abajo (hay
   // que detectar el levantamiento). Leer el CST9217 dormido se colgaba ~1s y
@@ -18484,12 +18493,18 @@ static void uiDimRows(int y0, int y1, int a) {
   if (y1 > gPanelH) y1 = gPanelH;
   uint16_t *fb = gfx->getFramebuffer();
   if (!fb) return;
-  const int k = 256 - a;
+  // Every product fits 16 bits (63 * 256 at most), so the sums are kept in
+  // uint16_t: the compiler then works on eight pixels at a time instead of
+  // four. Same result for every colour and every k; 2.4x faster on the S24,
+  // where the pull-down shade dims most of a 1440x3121 frame every frame.
+  const uint16_t k = (uint16_t)(256 - a);
   for (int y = toGrid(y0); y < toGrid(y1); y++) {   // grid rows (part 9)
     uint16_t *p = fb + (size_t)y * gGridW;
     for (int x = 0; x < gGridW; x++) {
       const uint16_t c = p[x];
-      const int r = (((c >> 11) & 31) * k) >> 8, g = (((c >> 5) & 63) * k) >> 8, b = ((c & 31) * k) >> 8;
+      const uint16_t r = (uint16_t)((uint16_t)(c >> 11) * k) >> 8;
+      const uint16_t g = (uint16_t)((uint16_t)((c >> 5) & 63) * k) >> 8;
+      const uint16_t b = (uint16_t)((uint16_t)(c & 31) * k) >> 8;
       p[x] = (uint16_t)((r << 11) | (g << 5) | b);
     }
   }

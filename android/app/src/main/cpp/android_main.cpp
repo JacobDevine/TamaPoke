@@ -1112,7 +1112,7 @@ int main(int argc, char **argv) {
   auto makeTex = [&]() {
     if (tex) SDL_DestroyTexture(tex);
     tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, GW, GH);
-    SDL_SetTextureScaleMode(tex, SDL_ScaleModeNearest);
+    SDL_SetTextureScaleMode(tex, SDL_ScaleModeLinear); SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
     if (gl565) {
       if (SDL_GL_BindTexture(tex, nullptr, nullptr) == 0) {
         while (glGetError() != GL_NO_ERROR) {}
@@ -1125,7 +1125,7 @@ int main(int argc, char **argv) {
           // SDL still believes the storage is RGBA: start again from a clean one
           SDL_DestroyTexture(tex);
           tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, GW, GH);
-          SDL_SetTextureScaleMode(tex, SDL_ScaleModeNearest);
+          SDL_SetTextureScaleMode(tex, SDL_ScaleModeLinear); SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
         }
       } else {
         printf("android: cannot bind the frame texture (%s)\n", SDL_GetError());
@@ -1249,17 +1249,17 @@ int main(int argc, char **argv) {
   // the full-size texture for nothing (part 10a).
   bool presentNext = true;
   bool lastLit = true;
-  bool upStale = true;   // `up` no longer matches `tex`: copy before showing it
   uint32_t lastNewFrame = 0, lastFrameGap = 1000;   // ms: the last uploaded band, and the gap before it
 
-  // The frame is drawn at the screen's width (part 9), so it is shown 1:1.
-  // `up` is a render-target copy of it -- what a transition composites, and
-  // what is drawn when the window's size no longer matches the grid's.
-  SDL_Texture *up = nullptr;
-  // The frame before a change of screen, kept at the same size as `up` so a
-  // transition moves two textures of one shape (phone_motion.h).
+  // The frame is drawn at the screen's width (part 9), so `tex` is shown 1:1,
+  // straight to the screen. It used to be copied into a render target first
+  // on every new frame, a second full-screen GPU pass, so that a transition
+  // had the old frame to hand; now the old frame is copied only when a
+  // transition begins (motionBegin), before the new one replaces it. `tex`
+  // blends and scales linearly for the transitions' alpha and offsets; at
+  // 1:1 neither changes a pixel. `upPrev` is that frame before a change of
+  // screen (phone_motion.h).
   SDL_Texture *upPrev = nullptr;
-  int upK = 0;
   SDL_Rect dst = { 0, 0, PANEL, canvasH };
   auto layout = [&]() {
     SDL_GetRendererOutputSize(ren, &outW, &outH);
@@ -1267,21 +1267,16 @@ int main(int argc, char **argv) {
     // lands within a pixel of the screen's -- centred, in case of rounding
     const int h = GH * outW / GW;
     dst = { 0, (outH - h) / 2, outW, h };
-    const int k = 1;
-    if (!up || upK != k) {
-      if (up) SDL_DestroyTexture(up);
-      upK = k;
-      up = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, GW, GH);
-      if (up) SDL_SetTextureScaleMode(up, SDL_ScaleModeLinear);
-      else printf("android: no render target (%s), no transitions\n", SDL_GetError());
-      if (upPrev) SDL_DestroyTexture(upPrev);
-      upPrev = up ? SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, GW, GH)
-                  : nullptr;
-      if (upPrev) SDL_SetTextureScaleMode(upPrev, SDL_ScaleModeLinear);
-      // A target texture does not blend by default, and an alpha mod on one
-      // that does not blend is ignored: every fade drew as a cut.
-      if (up) SDL_SetTextureBlendMode(up, SDL_BLENDMODE_BLEND);
-      if (upPrev) SDL_SetTextureBlendMode(upPrev, SDL_BLENDMODE_BLEND);
+    if (!upPrev) {
+      upPrev = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, GW, GH);
+      if (upPrev) {
+        SDL_SetTextureScaleMode(upPrev, SDL_ScaleModeLinear);
+        // A target texture does not blend by default, and an alpha mod on one
+        // that does not blend is ignored: every fade drew as a cut.
+        SDL_SetTextureBlendMode(upPrev, SDL_BLENDMODE_BLEND);
+      } else {
+        printf("android: no render target (%s), no transitions\n", SDL_GetError());
+      }
     }
     printf("android: screen %dx%d, canvas %dx%d, grid %dx%d\n", outW, outH, PANEL, canvasH, GW, GH);
   };
@@ -1290,8 +1285,8 @@ int main(int argc, char **argv) {
 
   // --- screen transitions (phone_motion.h) ---
   // `shown` is the view the frame in `tex` belongs to. When a frame arrives for
-  // a different view, `up` still holds the old one: it is copied to `upPrev`
-  // before the new frame replaces it, and the two are composited until the
+  // a different view, `tex` still holds the old one: it is copied to `upPrev`
+  // before the new frame is uploaded over it, and the two are composited until the
   // transition ends. Taps are not held back meanwhile; they already go to the
   // new screen, which is what the firmware is showing.
   MotionView shown, mFrom, mTo;
@@ -1300,10 +1295,10 @@ int main(int argc, char **argv) {
   uint32_t motionAt = 0;
   auto motionBegin = [&](const Motion &m, const MotionView &from, const MotionView &to) {
     printf("android: motion %d %s -> %s\n", (int)m.kind, from.scr ? from.scr : "-", to.scr);
-    if (!up || !upPrev) return;
+    if (!upPrev) return;
     if (SDL_SetRenderTarget(ren, upPrev) != 0) return;
     if (from.scr) {
-      SDL_RenderCopy(ren, up, nullptr, nullptr);
+      SDL_RenderCopy(ren, tex, nullptr, nullptr);   // same size: a copy
     } else {   // nothing before it: fade up from black
       SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
       SDL_RenderClear(ren);
@@ -1335,7 +1330,7 @@ int main(int argc, char **argv) {
   };
   // One frame of the running transition; false once it has finished.
   auto drawMotion = [&]() -> bool {
-    if (motion.kind == MOTION_NONE || !up || !upPrev) return false;
+    if (motion.kind == MOTION_NONE || !upPrev) return false;
     const uint32_t dur = motionDurationMs(motion.kind);
     const float t = dur ? (float)(SDL_GetTicks() - motionAt) / dur : 1.0f;
     if (t >= 1.0f) { motion = Motion(); return false; }
@@ -1346,17 +1341,17 @@ int main(int argc, char **argv) {
         // the tab bar stays put; only what is above it moves
         const int ch = (mFrom.tabTop >= 0 && mTo.tabTop >= 0) ? mTo.tabTop : H;
         drawPart(upPrev, 0, 0, W, ch, P.oldX, 0, 1);
-        drawPart(up, 0, 0, W, ch, P.newX, 0, 1);
-        drawPart(up, 0, ch, W, H - ch, 0, 0, 1);
+        drawPart(tex, 0, 0, W, ch, P.newX, 0, 1);
+        drawPart(tex, 0, ch, W, H - ch, 0, 0, 1);
         break;
       }
       case MOTION_SHEET_IN:
         drawPart(upPrev, 0, 0, W, H, 0, 0, 1);
-        drawAroundSheet(up, mTo, P.dimA);
-        drawPart(up, mTo.sheetX, mTo.sheetY, mTo.sheetW, mTo.sheetH, 0, P.newY, 1);
+        drawAroundSheet(tex, mTo, P.dimA);
+        drawPart(tex, mTo.sheetX, mTo.sheetY, mTo.sheetW, mTo.sheetH, 0, P.newY, 1);
         break;
       case MOTION_SHEET_OUT:
-        drawPart(up, 0, 0, W, H, 0, 0, 1);
+        drawPart(tex, 0, 0, W, H, 0, 0, 1);
         drawAroundSheet(upPrev, mFrom, P.dimA);
         drawPart(upPrev, mFrom.sheetX, mFrom.sheetY, mFrom.sheetW, mFrom.sheetH, 0, P.oldY, 1);
         break;
@@ -1366,8 +1361,8 @@ int main(int argc, char **argv) {
         const bool pin = motion.kind != MOTION_FADE && mFrom.tabTop >= 0 && mFrom.tabTop == mTo.tabTop;
         const int ch = pin ? mTo.tabTop : H;
         drawPart(upPrev, 0, 0, W, ch, P.oldX, P.oldY, P.oldA);
-        drawPart(up, 0, 0, W, ch, P.newX, P.newY, P.newA);
-        if (pin) drawPart(up, 0, ch, W, H - ch, 0, 0, 1);
+        drawPart(tex, 0, 0, W, ch, P.newX, P.newY, P.newA);
+        if (pin) drawPart(tex, 0, ch, W, H - ch, 0, 0, 1);
         break;
       }
     }
@@ -1582,7 +1577,7 @@ int main(int argc, char **argv) {
           const SDL_Rect band = { 0, bandLo, GW, bandHi - bandLo };
           SDL_UpdateTexture(tex, &band, px32.data() + (size_t)bandLo * GW, GW * 4);
         }
-        upStale = presentNext = true;
+        presentNext = true;
         lastFrameGap = SDL_GetTicks() - lastNewFrame;
         lastNewFrame = SDL_GetTicks();
       }
@@ -1607,22 +1602,10 @@ int main(int argc, char **argv) {
     const bool presented = presentNext || moving || flowing;
     if (presented) {
       presentNext = false;
-      SDL_Texture *src = tex;
-      if (up) {
-        // `up` follows `tex` only when `tex` changed; a transition reads it
-        if (!upStale || SDL_SetRenderTarget(ren, up) == 0) {
-          if (upStale) {
-            SDL_RenderCopy(ren, tex, nullptr, nullptr);   // same size: a copy
-            SDL_SetRenderTarget(ren, nullptr);
-            upStale = false;
-          }
-          src = up;
-        }
-      }
       SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
       SDL_RenderClear(ren);
-      if (lit && !(src == up && drawMotion()))
-        SDL_RenderCopy(ren, src, nullptr, &dst);
+      if (lit && !drawMotion())
+        SDL_RenderCopy(ren, tex, nullptr, &dst);
       SDL_RenderPresent(ren);   // vsync paces the loop
     } else {
       // Resting: no vsync to wait on, so pace the loop by hand at about the
@@ -1645,7 +1628,6 @@ int main(int argc, char **argv) {
 
   flushBeforePowerLoss("app quit");
   saveNow();
-  if (up) SDL_DestroyTexture(up);
   if (upPrev) SDL_DestroyTexture(upPrev);
   SDL_DestroyTexture(tex);
   SDL_DestroyRenderer(ren);
