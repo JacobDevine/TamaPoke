@@ -685,6 +685,7 @@ float uiWalkStep(uint32_t now);
 bool uiBtlEaseSmooth();
 void uiCareEase(const uint8_t real[4], float shown[4]);
 int uiTabPillX(int tab, int targetX);
+bool uiTabPillFrame();
 bool uiSubTabsFor(uint8_t scr);   // ANDROID FORK: a merged tab's pills (redesign step 4)
 int uiSubTabsBot();
 void uiDrawSubTabs();
@@ -21562,6 +21563,11 @@ void renderGallery() {
     return;
   }
 
+  // ANDROID FORK: the grid is drawn only when dirty, so it has to ask for the
+  // tab bar's pill slide. Drawn once as the tab opened, the bar stayed frozen
+  // at the slide's first frame -- the Pokedex disc on HOME's cell -- until the
+  // next tap redrew it.
+  if (uiTabPillFrame()) galleryDirty = true;
   if (!galleryDirty) return;  // la rejilla es estatica
   galleryDirty = false;
 
@@ -24279,6 +24285,17 @@ static bool uiPolishAnimating(uint32_t now) {
   if (gPillAt && now - gPillAt < TAB_PILL_MS) return true;
   if (gShakeAt && now - gShakeAt < BTN_SHAKE_MS) return true;
   return false;
+}
+
+// For a screen that draws only when it changes (the Pokedex grid): true while
+// the tab bar's pill is sliding, and once more after, so its last frame is the
+// pill at rest. Never on the board, which has no pill.
+bool uiTabPillFrame() {
+  static bool was = false;
+  const bool sliding = gPillAt && millis() - gPillAt < TAB_PILL_MS;
+  const bool want = sliding || was;
+  was = sliding;
+  return want;
 }
 
 // The render period. The board's own on the board; on the phone 16 ms while a

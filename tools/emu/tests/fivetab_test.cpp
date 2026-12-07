@@ -4,6 +4,7 @@
 // pill at the top of their tab's screen, the swipe still walks all seven, and
 // with the switch off the bar is upstream's seven cells with no pills.
 #include "Arduino.h"
+#include <vector>
 #include "Arduino_GFX_Library.h"
 #include "Preferences.h"
 #include "pet.h"
@@ -39,6 +40,7 @@ extern const char *const SCREEN_NAME[];
 void emuAdvanceMs(uint32_t ms);
 void emuSetClockPaused(bool paused);
 int uiTabBarTop();
+void render();
 bool uiTabBarOn();
 int uiTileCount();
 int uiTileNamed(const char *n);
@@ -653,6 +655,29 @@ int main() {
           uiBtlSceneBot(), onBot);
     battleOpen = false;
     forkSetFeatures(true);
+    go("pet");
+  }
+
+  // ===================== the Pokedex: the bar after its pill slide =====================
+  // The grid draws only when dirty. Drawn once as the tab opened, the bar froze
+  // at the slide's first frame -- the Pokedex disc on HOME's cell -- until a
+  // second tap redrew it. What the panel shows once the slide is over must be
+  // the bar at rest.
+  {
+    go("pet");
+    step(30);   // well past any slide
+    int x, y, w, h;
+    uiTabCellRect(uiTileNamed("dex"), &x, &y, &w, &h);
+    tap(x + w / 2, y + h / 2);
+    step(40);   // 800 ms: the 220 ms slide and then some
+    CHECK(!strcmp(scr(), "gallery"), "one tap on the Pokedex tab opens it (%s)", scr());
+    const int top = uiTabBarTop();
+    std::vector<uint16_t> shown(gfx->buffer() + (size_t)top * 466, gfx->buffer() + (size_t)H * 466);
+    galleryDirty = true;
+    render();
+    int diff = 0;
+    for (size_t i = 0; i < shown.size(); i++) diff += shown[i] != gfx->buffer()[(size_t)top * 466 + i];
+    CHECK(!diff, "after one tap the panel's tab bar is the bar at rest, the disc on the Pokedex (%d px differ)", diff);
     go("pet");
   }
 
