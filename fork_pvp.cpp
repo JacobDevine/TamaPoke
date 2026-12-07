@@ -370,14 +370,19 @@ void forkPvpStop(Link &lan) {
 
 static bool pvpOpen(Link &lan, bool host, const char *name) {
   forkPvpStop(lan);
+  gForkNetFail = NETFAIL_SOCKET;
   if (!forkPvpOn()) return false;
-  if (gRaid.state != RNET_OFF) return false;   // an adventure holds the port
+  if (gRaid.state != RNET_OFF) {   // an adventure holds the port
+    gForkNetFail = NETFAIL_ADVENTURE;
+    return false;
+  }
   gForkHost.netRole(host, name ? name : "", FORK_NET_LINK);
   lan.state = LINK_OFF;   // the Link waits for a fight; the room owns the socket
   if (!gForkHost.pvpBegin(&lan, &gPvp)) {
     if (gForkHost.pvpEnd) gForkHost.pvpEnd();   // stop advertising or looking
     return false;
   }
+  gForkNetFail = NETFAIL_NONE;
   gPvpSock = true;
   return true;
 }

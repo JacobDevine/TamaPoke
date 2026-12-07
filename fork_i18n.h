@@ -319,6 +319,9 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   FS_PVP_UNSURE,
   FS_PVP_BOX,
   FS_PVP_PARTY,
+  FS_NET_ADV_OPEN,    // HOST/JOIN refused: an adventure run holds the link
+  FS_NET_PVP_OPEN,    // ... and the other way round
+  FS_NET_NO_START,    // the phone would not open the connection
   FS_COUNT
 };
 

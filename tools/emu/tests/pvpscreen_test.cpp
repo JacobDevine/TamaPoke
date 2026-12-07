@@ -22,6 +22,7 @@
 #include "link.h"
 #include "fork.h"
 #include "fork_pvp.h"
+#include "fork_raidnet.h"
 #include "fork_i18n.h"
 #include "i18n.h"
 #include "link_radio.h"
@@ -192,6 +193,7 @@ static void plug() {
   gForkHost.netLocked = netLocked; gForkHost.netAskAddress = ask;
   gForkHost.netMyAddress = mine;
   gForkHost.pvpBegin = netPvpBegin; gForkHost.pvpPoll = netPoll; gForkHost.pvpEnd = endNet;
+  gForkHost.raidBegin = netRaidBegin; gForkHost.raidPoll = netRaidPoll; gForkHost.raidEnd = endNet;
 }
 static void rWire() { RP.send = rSendL; RP.ctx = nullptr; RP.apply = rApply; }
 
@@ -229,6 +231,14 @@ int main() {
   ck(flushes(), "HOST / JOIN flushes the panel");
   shot("pvp_idle");
 
+  // ---- a refusal names its cause, not "no network" ---------------------------------
+  // An adventure run holds the shared port: HOST is refused, and says that.
+  gRaid.state = RNET_IN;
+  { int x, y, w, h; uiLanButtonRect(0, &x, &y, &w, &h); tapMid(x, y, w, h); }
+  ck(!forkPvpActive() && !strcmp(pvpStatusText(), FT(FS_NET_ADV_OPEN)),
+     "HOST while an adventure holds the link says so");
+  gRaid.state = RNET_OFF;
+
   // ---- this phone joins ------------------------------------------------------------
   const uint16_t rPort = openSock();
   netHostsClear();
@@ -236,6 +246,9 @@ int main() {
   ck(forkPvpActive() && gPvp.state == PVP_WAITING && !pickOpen,
      "JOIN opens the room at once: no team is asked for first");
   ck(!strcmp(pvpStatusText(), FT(FS_NET_LOOKING)), "and says it is looking");
+  // ... and the other way round: the adventure's JOIN, refused while the room is open.
+  ck(!forkRaidBrowse("JUNI") && gForkNetFail == NETFAIL_PVP && forkPvpActive(),
+     "an adventure JOIN is refused as BATTLE & TRADE's, and the room stays open");
   RP.reset(); rWire();
   RP.host(900, "RIVAL");
   gToKnown = false;

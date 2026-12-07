@@ -8090,6 +8090,18 @@ static char advNote[40] = "";             // the last thing the run said outside
 static int8_t advNetLoan = -1;
 static uint8_t advPayFor = 0;
 static const char *advMyName() { return pet.trainerName[0] ? pet.trainerName : "TRAINER"; }
+
+// Why HOST / JOIN was refused, for the adventure and BATTLE & TRADE alike. It
+// used to read NO NETWORK for every refusal, while Wi-Fi being off never
+// caused one: what does is the other game holding the shared port, or the
+// phone not opening the socket at all.
+static const char *forkNetFailText() {
+  switch (gForkNetFail) {
+    case NETFAIL_ADVENTURE: return FT(FS_NET_ADV_OPEN);
+    case NETFAIL_PVP:       return FT(FS_NET_PVP_OPEN);
+    default:                return FT(FS_NET_NO_START);
+  }
+}
 // Connected to other players in this run: every choice goes through gRaid.
 static bool advNet() { return gRaid.state == RNET_IN && gAdv.net.role != ADV_SOLO; }
 
@@ -8869,7 +8881,7 @@ static bool advIdleTap(int16_t x, int16_t y) {
       if (forkData.st.coins < advStartCost(advToday())) { sfxPlay(SFX_DENY); return true; }
       advPayUntil = 0;
       if (!forkRaidBrowse(advMyName())) {
-        snprintf(advNote, sizeof(advNote), "%s", FT(FS_RAID_NO_NET));
+        snprintf(advNote, sizeof(advNote), "%s", forkNetFailText());
         sfxPlay(SFX_DENY);
         return true;
       }
@@ -8900,7 +8912,7 @@ static bool advIdleTap(int16_t x, int16_t y) {
   // HOST: the same run, then open to others. If the network will not have it
   // the run goes on alone rather than taking the coins for nothing.
   if (which == 1 && !forkRaidHost(advMyName()))
-    snprintf(advNote, sizeof(advNote), "%s", FT(FS_RAID_NO_NET));
+    snprintf(advNote, sizeof(advNote), "%s", forkNetFailText());
   advNetLoan = -1;
   sfxPlay(SFX_TAP);
   return true;
@@ -17358,7 +17370,7 @@ const char *lanButtonText() { return forkPvpOn() ? FT(FS_PVP_TITLE) : T(S_LAN); 
 enum : uint8_t { PVPV_LOBBY = 0, PVPV_TRADE, PVPV_PICK };
 static uint8_t pvpView = PVPV_LOBBY;
 static uint16_t pvpPickPage = 0;
-static bool pvpNoNet = false;        // HOST / JOIN found no network
+static bool pvpRefused = false;        // HOST / JOIN was refused: forkNetFailText() says why
 static bool pvpLinkFresh = false;    // a fight's Link was begun and has not started yet
 static bool pvpLobbyDone = false;    // the default team was chosen on arriving
 static char pvpNews[2][40] = { "", "" };   // the last trade, said in the trade view
@@ -17487,7 +17499,7 @@ static bool pvpApplyTrade(void *, const PvpSlot &at, const PartyMon &give, const
 
 // What the status line says, one answer for the drawing and the tests.
 const char *pvpStatusText() {
-  if (!forkPvpActive()) return pvpNoNet ? FT(FS_RAID_NO_NET) : FT(FS_PVP_BLURB);
+  if (!forkPvpActive()) return pvpRefused ? forkNetFailText() : FT(FS_PVP_BLURB);
   switch (gPvp.state) {
     case PVP_REFUSED: return FT(FS_RAID_R_VERSION);
     case PVP_LOST:    return T(S_LAN_GONE);
@@ -17692,7 +17704,7 @@ void renderPvp() {
   lanLine(L, FT(FS_PVP_TITLE), L.titleY, L.titleS);
   const bool bad = forkPvpActive() ? (gPvp.state == PVP_LOST || gPvp.state == PVP_REFUSED ||
                                       (pvpView == PVPV_TRADE && gPvp.tradeFailed))
-                                   : pvpNoNet;
+                                   : pvpRefused;
   gfx->setTextColor(bad ? UI_BAR_BAD : UI_INK_SOFT);
   lanLine(L, pvpStatusText(), L.msgY, L.msgS);
   int x, y, w, h;
@@ -17782,10 +17794,10 @@ void pvpTap(int16_t x, int16_t y) {
       if (!pvpHit(x, y, bx, by, bw, bh)) continue;
       const char *name = pet.trainerName[0] ? pet.trainerName : "TRAINER";
       gPvp.apply = pvpApplyTrade;   // kept by every reset(): the room's trades land here
-      pvpNoNet = !(i == 0 ? forkPvpHost(lan, name) : forkPvpBrowse(lan, name));
+      pvpRefused = !(i == 0 ? forkPvpHost(lan, name) : forkPvpBrowse(lan, name));
       pvpView = PVPV_LOBBY;
       pvpNews[0][0] = pvpNews[1][0] = 0;
-      sfxPlay(pvpNoNet ? SFX_DENY : SFX_TAP);
+      sfxPlay(pvpRefused ? SFX_DENY : SFX_TAP);
       return;
     }
     return;

@@ -768,17 +768,21 @@ static void raidClose() {
   gRaidBrowsing = false;
 }
 
+uint8_t gForkNetFail = NETFAIL_NONE;
+
 static bool raidOpen(bool host, const char *name) {
   raidClose();
+  gForkNetFail = NETFAIL_SOCKET;
   if (!forkRaidOn()) return false;
   // Phase 15: the link room holds the port. Refused rather than taken, so a
   // battle or a trade in progress is never cut off by an adventure re-hosting.
-  if (forkPvpActive()) return false;
+  if (forkPvpActive()) { gForkNetFail = NETFAIL_PVP; return false; }
   gForkHost.netRole(host, name ? name : "", FORK_NET_RAID);
   if (!gForkHost.raidBegin(&gRaid)) {
     if (gForkHost.raidEnd) gForkHost.raidEnd();   // stop advertising or looking
     return false;
   }
+  gForkNetFail = NETFAIL_NONE;
   gRaidSock = true;
   return true;
 }
