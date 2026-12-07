@@ -1179,6 +1179,9 @@ int main(int argc, char **argv) {
   gForkHost.netAskAddress = hostNetAsk;
   gForkHost.netMyAddress = hostNetMine;
   gForkHost.raidBegin = netRaidBegin;        // adventures with other players (12e part 3)
+  gForkHost.pvpBegin = netPvpBegin;          // the link room: battle and trade (Phase 15)
+  gForkHost.pvpPoll = netPoll;
+  gForkHost.pvpEnd = hostNetEnd;
   gForkHost.raidPoll = netRaidPoll;
   gForkHost.raidEnd = hostNetEnd;
   gForkHost.deviceId = hostDeviceId;

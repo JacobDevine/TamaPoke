@@ -285,6 +285,40 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // or that none; at size 2 in a 199 px door when it fits, size 1 when not.
   // The tag is on each team chip at risk, size 1 in an ~95 px chip.
   FS_ADV_WEAK_FMT, FS_ADV_NONE_WEAK, FS_ADV_WEAK_TAG,
+  // Phase 15: the link room (fork_pvp.h) -- battle and trade with another
+  // phone. Lobby rows and buttons are 426 px wide at size 2 (35 characters);
+  // the title is size 3 and drops to 2 when wider than 426 px.
+  // TEAM_FMT takes the team size ("%u"); GOT_FMT and EVOLVED_FMT a species
+  // name ("%s", at most 11). The trade cards are ~200 px wide: their lines
+  // drop to size 1 there when too wide for size 2.
+  FS_PVP_TITLE,
+  FS_PVP_BLURB,
+  FS_PVP_FIND,
+  FS_PVP_TEAM_FMT,
+  FS_PVP_NO_TEAM,
+  FS_PVP_BUSY,
+  FS_PVP_CHOOSE_TEAM,
+  FS_PVP_TRADE,
+  FS_PVP_BATTLE,
+  FS_PVP_NEED_TEAMS,
+  FS_PVP_STARTING,
+  FS_PVP_YOU_OFFER,
+  FS_PVP_THEY_OFFER,
+  FS_PVP_TAP_PICK,
+  FS_PVP_NOTHING,
+  FS_PVP_CONFIRM,
+  FS_PVP_CONFIRMED,
+  FS_PVP_THEY_OK,
+  FS_PVP_THEY_THINK,
+  FS_PVP_GOT_FMT,
+  FS_PVP_EVOLVED_FMT,
+  FS_PVP_TRADE_FAIL,
+  FS_PVP_WITHDRAW,
+  FS_PVP_PICK_TITLE,
+  FS_PVP_NONE_BANKED,
+  FS_PVP_UNSURE,
+  FS_PVP_BOX,
+  FS_PVP_PARTY,
   FS_COUNT
 };
 

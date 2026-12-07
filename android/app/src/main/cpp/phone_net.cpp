@@ -1,6 +1,7 @@
 #include "phone_net.h"
 #include "link.h"
 #include "fork_raidnet.h"
+#include "fork_pvp.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -32,6 +33,8 @@ void netTestPort(uint16_t port) { gPort = port ? port : NET_PORT; }
 static RaidNet *gRaidIn = nullptr;
 static sockaddr_in gSlot[RNET_PEERS];
 static bool gSlotUsed[RNET_PEERS];
+// The link room's lobby (netPvpBegin()), beside the Link on the same socket.
+static PvpNet *gPvpIn = nullptr;
 
 void netRole(bool host, const char *name, uint8_t kind) {
   gHost = host;
@@ -87,11 +90,20 @@ bool netBegin(Link *l) {
   return true;
 }
 
+bool netPvpBegin(Link *l, PvpNet *p) {
+  if (!p || !netBegin(l)) return false;
+  gPvpIn = p;
+  p->send = netSend;
+  p->ctx = nullptr;
+  return true;
+}
+
 void netEnd() {
   if (gSock >= 0) close(gSock);
   gSock = -1;
   if (gLink) { gLink->send = nullptr; gLink = nullptr; }
   if (gRaidIn) { gRaidIn->send = nullptr; gRaidIn = nullptr; }
+  if (gPvpIn) { gPvpIn->send = nullptr; gPvpIn = nullptr; }
   for (bool &u : gSlotUsed) u = false;
   gLocked = false;
 }
@@ -117,6 +129,10 @@ void netPoll() {
       continue;
     }
     gStats.rx++;
+    if (buf[0] >= PV_FIRST && buf[0] <= PV_LAST) {   // the room's, not the fight's
+      if (gPvpIn) gPvpIn->onPacket(buf, (uint8_t)n);
+      continue;
+    }
     gLink->onPacket(buf, (uint8_t)n);
   }
   // See phone_net.h: nobody has been invited yet, so nobody is late.

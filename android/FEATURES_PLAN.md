@@ -1834,6 +1834,40 @@ liked, to be built in a later session:
 
 ---
 
+## Phase 15: battle and trade in a room (2026-12-06)
+
+Asked for by the owner: the 1v1 LAN battle should join the way an adventure
+does, and players should be able to trade.
+
+**Settled with the owner:**
+- The LAN screen becomes an adventure-style room on the phone: HOST / JOIN
+  first, a host list by trainer name, a lobby where each picks a team and the
+  host starts, and back to the lobby after the fight. The board is untouched.
+- Trading lives in that lobby.
+- Party or box only, never the live pet; one for one; both confirm; the
+  received species goes in the Pokedex.
+- Trade evolutions happen on arrival.
+
+**Built** (branch `feat/pvp-lobby-trade`). See `android/README.md` § "Battle
+and trade, phone to phone".
+- `fork_pvp.h/.cpp`: the room protocol and its game side; `phone_net.cpp`
+  routes its packets beside the Link's (`netPvpBegin()`); `gForkHost` gained
+  `pvpBegin`/`pvpPoll`/`pvpEnd`. The battle is upstream's `Link`, unchanged.
+- The adventure re-host refuses the socket while a room is open, and a room
+  refuses it while an adventure holds it.
+- `fork_trade_evo.h` from `tools/gen_trade_evos.py` (23 species).
+- 28 strings in seven languages.
+- `pvpnet_test` (the 115th suite) and `pvpscreen_test` (the 116th). Guards
+  broken on purpose: the guest's kept pair (a withdrawal racing the commit),
+  the confirmation naming the current offer (only caught once the test raced
+  an offer swap against a stale acceptance), START while the guest is busy, a
+  fight closing the room's socket, and the evolution's pack filter -- each
+  fails a suite.
+- 116 host suites pass. 80 of 84 board shots are byte-identical to `main`;
+  `main`, `dance`, `steps` and `stepsoff` animate off the wall clock and
+  differ between two runs of `main` too.
+- Not yet checked on the S24 or between two real phones.
+
 ## Playtest notes (2026-11-26)
 
 A tester's first session, seven notes. Six are fixed (branch
@@ -1929,6 +1963,7 @@ A tester's first session, seven notes. Six are fixed (branch
       between two REAL phones is unchecked; typed addresses are checked.
 - [x] 13 the type ritual (18 rituals, the glow, the streak and its gifts, 18 type charms)
 - [x] 14 mythicals are earned, never rolled (the gate, dex rewards, and a way of its own for each)
+- [ ] 15 battle and trade in a room (built and tested on the host; S24 and two-phone checks pending)
 
 Each feature is done only when the host suites pass, the 466x466 board shots
 are byte-identical, and it has been checked on the S24.

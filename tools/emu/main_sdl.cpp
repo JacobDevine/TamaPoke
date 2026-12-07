@@ -165,6 +165,9 @@ static std::string g_idPath = "tamapoke.nvs.id";
 static uint32_t emuDeviceId() { return netDeviceId(g_idPath.c_str()); }
 static void emuPlugNet() {
   gForkHost.raidBegin = netRaidBegin;
+  gForkHost.pvpBegin = netPvpBegin;          // the link room: battle and trade (Phase 15)
+  gForkHost.pvpPoll = netPoll;
+  gForkHost.pvpEnd = emuNetEnd;
   gForkHost.raidPoll = netRaidPoll;
   gForkHost.raidEnd = emuNetEnd;
   gForkHost.deviceId = emuDeviceId;
