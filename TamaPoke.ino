@@ -46,6 +46,7 @@
 #include "audio.h"
 #include "fork.h"   // the Android fork's own state; inert on the board
 #include "fork_adv.h"   // the fork's adventures (android/FEATURES_PLAN.md, Phase 12)
+#include "fork_den.h"   // the Deep Den's 1v1 fight (android/ROGUELIKE_PLAN.md)
 #include "fork_raidnet.h"   // ...with other players (plan step 12e)
 #include "evo_rules.h"   // the fork's evolution conditions (EVC_*)
 #include "fork_i18n.h"   // the fork's strings
@@ -3480,6 +3481,15 @@ void handleSerial() {
     }
     Serial.println();
     Serial.println("DONE");
+  } else if (forkFeatures() && line.startsWith("DEN")) {
+    // ANDROID FORK (the Deep Den, phase 2): a 1v1 fight with the live pet and
+    // the party as the team, before any screen exists. `DEN` alone prints help.
+    int16_t team[1 + PARTY_SLOTS];
+    uint8_t n = 0;
+    if (!pet.isEgg()) team[n++] = pet.speciesId;
+    for (int i = 0; i < PARTY_SLOTS; i++)
+      if (!party.slots[i].empty()) team[n++] = party.slots[i].dex;
+    denSerial(line.c_str(), team, n);
   } else if (forkFeatures() && line.startsWith("FORM")) {
     // ANDROID FORK (12f), for trying kept forms without an adventure:
     // FORM <slot 1-6> <form id>   keep that form on a party creature

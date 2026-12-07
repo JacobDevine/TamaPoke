@@ -478,6 +478,36 @@ board shots byte-identical and an S24 check.
      they were drawn for.
 2. **The 1v1 Den fight with GUARD and SWAP** (`fork_den.cpp`), driven by a
    serial command (`DEN FIGHT <dex> <lvl>`) before any screen exists.
+
+   **Built** on `feat/den-fight` (`fork_den.h`). What was settled while
+   building it:
+   - **The raid's rules, asked of the same functions.** STALE, cooldowns and
+     the shield cap go through `raidStaleFor()`, `raidReadyFor()` and
+     `raidUsedMove()`, split out of the raid's seat versions so the two fights
+     cannot drift apart.
+   - **An alpha's "then" is a promise.** It becomes next turn's intent
+     unchanged; only a BREAK crosses it out (shown as STUNNED with the move it
+     lost). `den_test` plays 500 fights and checks both promises.
+   - **BREAK = stun + EXPOSED**: the foe loses its next action, and your hits
+     do +50% until the end of the turn after the break. That works whether you
+     broke it before or after it acted. No DEF drop as in the raid: the +50% is
+     the reward.
+   - **GUARD** lasts the turn it is used (every foe hit that turn deals 25%),
+     once per creature per fight. **SWAP** and GUARD go first. A swapped-out
+     creature loses its STALE streak, stat stages and confusion, as in the
+     games.
+   - **A knocked-out creature is replaced for free** (`DEN_REPLACE`): no turn
+     passes, and an ordinary foe picks its move once it sees the newcomer.
+   - **Locked turns:** a creature mid wind-up or recharging cannot GUARD or
+     SWAP (as in the games); any move button fires the wind-up.
+   - **A creature with no move from the table** (DITTO, the cocoons, SMEARGLE)
+     fights with STRUGGLE instead of having no button.
+   - Stat chips and the STATS sheet have their data functions
+     (`denStatChips()`, `denStagePct()`); the screen that draws them is still
+     to come.
+   - Try it in the emulator: `DEN FIGHT 6 30` (or `... ALPHA`), then
+     `DEN MOVE 1`, `DEN GUARD`, `DEN SWAP 2`. The team is the live pet and the
+     party.
 3. **The run skeleton:** map generation, nodes FIGHT/CAMP only, partner pick,
    levels, hearts, saved record, seeded rolls. `denmap_test` (every path
    reaches the boss, the placement rules hold), save/resume test.

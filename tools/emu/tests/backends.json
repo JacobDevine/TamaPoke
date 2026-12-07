@@ -10,6 +10,7 @@
   "host": {
     "fork_test": "The Android fork's own record, strings and hooks; the board never turns them on, so there is nothing to run natively",
     "intent_test": "The Android fork's Den fight rules (12m): every boss action is the intent it showed; the board never turns the raid on, so there is nothing to run natively",
+    "den_test": "The Android fork's Deep Den 1v1 fight (phase 2): GUARD, SWAP, the free replacement, alpha shields and the BREAK, stat chips, and every foe action the intent it showed; the board never builds a Den fight",
     "stale_test": "The Android fork's Den fight rules (12m): STALE, cooldowns, the shield cap and the BREAK stun, and the run record that keeps them; the board never turns the raid on",
     "raid_test": "The Android fork's adventure raid battle (four seats, barriers, shields, hearts, forms in a fight); the board never turns it on, so there is nothing to run natively",
     "adv_test": "The Android fork's adventure kept-forms record (restart, full, failed write, later build, damage, backup); the board never turns it on, so there is nothing to run natively",

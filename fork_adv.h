@@ -295,6 +295,14 @@ uint8_t raidShieldBreak(uint16_t effPct, bool stale = false);
 uint8_t raidMoveCooldown(uint8_t mv);
 // The share of its damage `mv` deals if this seat uses it now (100/80/65/50).
 uint8_t raidStalePct(const RaidSeat &s, uint8_t mv);
+// The same two rules over bare arrays, for every fight that keeps them (the
+// raid's seats and the Den's 1v1, fork_den.h): one rule, one function.
+uint8_t raidStaleFor(uint8_t lastMv, uint8_t streak, uint8_t mv);
+bool raidReadyFor(const uint8_t moves[MOVE_SLOTS], const uint8_t cool[MOVE_SLOTS], uint8_t slot);
+// A move was USED (a miss counts; a wind-up, a skipped turn or a confused
+// self-hit does not): the STALE streak moves on and its slot starts cooling.
+void raidUsedMove(uint8_t moves[MOVE_SLOTS], uint8_t cool[MOVE_SLOTS], uint8_t &lastMv,
+                  uint8_t &streak, uint8_t mv);
 // Whether the seat may choose this slot: a real move that is off cooldown. If
 // EVERY move is cooling down, the one closest to ready (lowest slot on a tie)
 // may be used, so a seat is never left with nothing to press.

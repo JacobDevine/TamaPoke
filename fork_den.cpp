@@ -1,0 +1,559 @@
+// The Deep Den's 1v1 fight. See fork_den.h for the rules and
+// android/ROGUELIKE_PLAN.md section 5 for why they are these.
+#include "fork_den.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+namespace {
+struct DenCtx {
+  DenFight &f;
+  DenTurn &out;
+  RaidRoll roll;
+  uint32_t draw(uint32_t n) {
+    if (n <= 1) return 0;
+    return roll ? roll(n) % n : (uint32_t)random((long)n);
+  }
+  DenEvent &next(bool mine, uint8_t who) {
+    static DenEvent spill;   // past the cap: still applied, just not narrated
+    DenEvent &e = out.n < DEN_EVENTS_MAX ? out.ev[out.n++] : spill;
+    e = DenEvent();
+    e.mine = mine;
+    e.who = who;
+    return e;
+  }
+  void stamp(DenEvent &e) {
+    e.myHp = f.team[f.active].mon.hp;
+    e.foeHp = f.foe.mon.hp;
+    e.shieldsAfter = f.foe.shields;
+  }
+};
+
+// The foe's own state as it will stand, carried through planned actions the
+// way battleAct() would carry it.
+struct PlanSt {
+  bool rech = false;
+  uint8_t chg = 0;
+};
+}  // namespace
+
+static bool validMove(uint8_t mv) { return mv && mv < MOVE_COUNT; }
+
+static bool monUp(const DenMon &m) { return m.present() && !m.mon.fainted(); }
+
+uint8_t denAlive(const DenFight &f) {
+  uint8_t n = 0;
+  for (const DenMon &m : f.team) n += monUp(m) ? 1 : 0;
+  return n;
+}
+
+// --- intents ---
+
+// One action from a state: the wind-up it has to release, the recharge it
+// owes, or a fresh choice against the active creature.
+static RaidIntent planFrom(const DenFight &f, const PlanSt &st) {
+  RaidIntent in;
+  if (st.rech) { in.kind = INTENT_RECHARGE; return in; }
+  in.kind = INTENT_MOVE;
+  if (st.chg) { in.mv = st.chg; return in; }
+  in.mv = aiChooseMove(f.foe.mon, f.team[f.active].mon, f.foe.smart);
+  return in;
+}
+
+// The state after an intent plays out as planned.
+static PlanSt after(const RaidIntent &in, PlanSt st) {
+  if (in.kind == INTENT_STUNNED) return PlanSt();
+  if (in.kind == INTENT_RECHARGE) { st.rech = false; return st; }
+  if (in.kind != INTENT_MOVE) return st;
+  if (st.chg) { st.chg = 0; return st; }   // the wind-up fires
+  const uint8_t ef = validMove(in.mv) ? MOVE_TBL[in.mv].effect : 0;
+  if (ef == EF_CHARGE) st.chg = in.mv;
+  if (ef == EF_RECHARGE) st.rech = true;
+  return st;
+}
+
+// A stun pending crosses an intent out: it keeps the move it would have
+// used, so the screen can strike it through.
+static void crossOut(RaidIntent &a) {
+  if (a.kind != INTENT_MOVE) a.mv = 0;
+  a.kind = INTENT_STUNNED;
+}
+
+// Fills whatever of the plan is still open, against the creature now active:
+// intent[0] if nothing is promised yet, and an alpha's "then".
+static void fillPlan(DenFight &f) {
+  DenFoe &k = f.foe;
+  if (f.state != DEN_ON || k.mon.fainted() || !monUp(f.team[f.active])) return;
+  const PlanSt real{ k.mon.recharge, k.mon.charging };
+  if (k.intent[0].kind == INTENT_NONE) {
+    k.intent[0] = planFrom(f, real);
+    if (k.stunned) crossOut(k.intent[0]);
+  }
+  k.intent[1] = RaidIntent();
+  if (k.alpha) k.intent[1] = planFrom(f, k.stunned ? PlanSt() : after(k.intent[0], real));
+}
+
+// The end of a turn. An alpha's shown "then" is a promise, so it becomes
+// intent[0] unchanged; anything else is chosen afresh by fillPlan(), which
+// waits for a knocked-out creature's replacement to know who it aims at.
+static void replan(DenFight &f) {
+  DenFoe &k = f.foe;
+  RaidIntent a = k.alpha ? k.intent[1] : RaidIntent();
+  if (a.kind != INTENT_NONE && k.stunned) crossOut(a);
+  k.intent[0] = a;
+  k.intent[1] = RaidIntent();
+  fillPlan(f);
+}
+
+// --- setup ---
+
+// A creature that knows nothing from the move table (DITTO, the cocoons,
+// SMEARGLE) fights with STRUGGLE, as in the games, rather than with no button.
+static void struggleIfEmpty(Combatant &c) {
+  for (uint8_t m : c.moves)
+    if (validMove(m)) return;
+  c.moves[0] = MV_STRUGGLE;
+}
+
+void denBegin(DenFight &f, const Combatant team[], uint8_t n, const Combatant &foe,
+              bool smart, RaidRoll) {
+  f = DenFight();
+  for (uint8_t i = 0; i < n && i < DEN_TEAM; i++) {
+    f.team[i].mon = team[i];
+    f.team[i].mon.dmgPct = 100;
+    if (f.team[i].present()) struggleIfEmpty(f.team[i].mon);
+  }
+  f.active = DEN_TEAM;
+  for (uint8_t i = 0; i < DEN_TEAM; i++)
+    if (monUp(f.team[i])) { f.active = i; break; }
+  f.foe.mon = foe;
+  f.foe.mon.dmgPct = 100;
+  struggleIfEmpty(f.foe.mon);
+  f.foe.smart = smart;
+  if (f.active == DEN_TEAM) { f.active = 0; f.state = DEN_LOST; return; }
+  fillPlan(f);
+}
+
+void denMakeAlpha(DenFight &f, uint8_t shields, const uint8_t barrierPct[RAID_BARRIERS_MAX],
+                  RaidRoll) {
+  DenFoe &k = f.foe;
+  k.alpha = true;
+  k.shieldsMax = shields;
+  for (int i = 0; i < RAID_BARRIERS_MAX; i++) k.barrierPct[i] = barrierPct ? barrierPct[i] : 0;
+  for (RaidIntent &in : k.intent) in = RaidIntent();
+  fillPlan(f);
+}
+
+// --- what the screen asks ---
+
+bool denLocked(const DenFight &f) {
+  const Combatant &c = f.team[f.active].mon;
+  return c.charging || c.recharge;
+}
+
+bool denCanMove(const DenFight &f, uint8_t slot) {
+  if (f.state != DEN_ON || !monUp(f.team[f.active])) return false;
+  const DenMon &m = f.team[f.active];
+  if (denLocked(f)) return slot < MOVE_SLOTS;   // the turn is forced either way
+  return raidReadyFor(m.mon.moves, m.cool, slot);
+}
+
+bool denCanGuard(const DenFight &f) {
+  return f.state == DEN_ON && monUp(f.team[f.active]) && !denLocked(f) &&
+         f.team[f.active].guards > 0;
+}
+
+bool denCanSwap(const DenFight &f, uint8_t to) {
+  if (to >= DEN_TEAM || to == f.active || !monUp(f.team[to])) return false;
+  if (f.state == DEN_REPLACE) return true;
+  return f.state == DEN_ON && !denLocked(f);
+}
+
+static uint8_t pctFor(const DenFight &f, const DenMon &m, uint8_t mv) {
+  uint32_t p = raidStaleFor(m.lastMv, m.streak, mv);
+  if (f.foe.exposed) p = p * DEN_EXPOSE_PCT / 100;
+  return (uint8_t)(p > 255 ? 255 : p);
+}
+
+uint8_t denMovePct(const DenFight &f, uint8_t slot) {
+  const DenMon &m = f.team[f.active];
+  if (slot >= MOVE_SLOTS) return 100;
+  const uint8_t mv = m.mon.charging ? m.mon.charging : m.mon.moves[slot];
+  return pctFor(f, m, mv);
+}
+
+uint8_t denThreatFor(const DenFight &f, uint8_t i) {
+  if (i >= DEN_TEAM || !f.team[i].present()) return THREAT_LIGHT;
+  const RaidIntent &in = f.foe.intent[0];
+  if (in.kind != INTENT_MOVE) return THREAT_LIGHT;
+  return raidThreatOf(f.foe.mon, f.team[i].mon, in.mv);
+}
+
+// --- stat changes ---
+
+uint8_t denStatChips(const Combatant &c, DenChip out[2]) {
+  uint8_t n = 0;
+  for (uint8_t s = 0; s < SI_COUNT; s++) {
+    const int8_t v = c.stage[s];
+    if (!v) continue;
+    const uint8_t mag = v < 0 ? -v : v;
+    // insert by magnitude, keeping the earlier stat on a tie
+    uint8_t at = n;
+    while (at > 0) {
+      const int8_t o = out[at - 1].stage;
+      if ((o < 0 ? -o : o) >= mag) break;
+      at--;
+    }
+    if (at >= 2) continue;
+    if (n < 2) n++;
+    for (uint8_t k = n - 1; k > at; k--) out[k] = out[k - 1];
+    out[at].stat = s;
+    out[at].stage = v;
+  }
+  return n;
+}
+
+uint16_t denStagePct(int8_t stage) { return stagedStat(100, stage); }
+
+// --- one turn ---
+
+// The foe after anything that lowered its HP: a crossed barrier stops it
+// there and raises the shields (the raid's rule, fork_adv.cpp settleBoss()).
+static void settleFoe(DenFoe &k, uint16_t hpBefore, DenEvent &e) {
+  if (k.barrier >= RAID_BARRIERS_MAX || !k.barrierPct[k.barrier] || !k.shieldsMax) return;
+  const uint16_t line = raidBarrierHp(k.mon.maxHp, k.barrierPct[k.barrier]);
+  if (hpBefore <= line || k.mon.hp > line) return;
+  k.mon.hp = line;
+  k.shields = k.shieldsMax;
+  k.barrier++;
+  e.barrier = true;
+  e.log.targetFainted = false;
+}
+
+static void iAttack(DenCtx &x, uint8_t slot) {
+  DenFight &f = x.f;
+  DenFoe &k = f.foe;
+  DenMon &m = f.team[f.active];
+  DenEvent &e = x.next(true, f.active);
+  const uint8_t mv = slot < MOVE_SLOTS ? m.mon.moves[slot] : 0;
+  const uint8_t fires = m.mon.charging ? m.mon.charging : mv;
+  const uint8_t pct = pctFor(f, m, fires);
+  const bool stale = raidStaleFor(m.lastMv, m.streak, fires) < 100;
+  const Combatant before = k.mon;
+  m.mon.dmgPct = pct;
+  battleAct(m.mon, k.mon, mv, e.log);
+  m.mon.dmgPct = 100;
+  const TurnLog &l = e.log;
+  const bool used = !l.skipped && !l.hurtSelf && !l.charged && validMove(l.move);
+  if (used) {
+    e.dmgPct = pct;
+    raidUsedMove(m.mon.moves, m.cool, m.lastMv, m.streak, l.move);
+  }
+  const bool landed = used && !l.missed && !l.immune && MOVE_TBL[l.move].cat != MC_STATUS;
+  if (k.shields) {
+    // Nothing gets through a shield; the foe's own state (a wind-up) stays.
+    k.mon.hp = before.hp;
+    k.mon.ailment = before.ailment;
+    k.mon.ailTurns = before.ailTurns;
+    k.mon.confuseTurns = before.confuseTurns;
+    for (int s = 0; s < SI_COUNT; s++) k.mon.stage[s] = before.stage[s];
+    e.log.targetFainted = false;
+    e.log.inflicted = AIL_NONE;
+    if (landed) {
+      // STALE is what caps the break; the +50% of an exposed foe does not.
+      uint8_t n = raidShieldBreak(l.effPct, stale);
+      if (n > k.shields) n = k.shields;
+      k.shields -= n;
+      e.shielded = true;
+      e.shieldsBroken = n;
+      if (!k.shields) {
+        e.broke = true;
+        k.stunned = true;
+        k.exposed = 2;   // this turn's end, then the next turn
+      }
+    }
+  } else {
+    settleFoe(k, before.hp, e);
+  }
+  x.stamp(e);
+}
+
+static void foeActs(DenCtx &x, bool guarding) {
+  DenFight &f = x.f;
+  DenFoe &k = f.foe;
+  DenMon &m = f.team[f.active];
+  if (k.mon.fainted() || !monUp(m)) return;
+  const RaidIntent in = k.intent[0];
+  DenEvent &e = x.next(false, f.active);
+  if (k.stunned) {   // a BREAK: this action is lost, and a wind-up with it
+    k.stunned = false;
+    k.mon.charging = 0;
+    k.mon.recharge = false;
+    e.stunned = true;
+    e.log.skipped = true;
+    e.log.move = in.mv;
+    x.stamp(e);
+    return;
+  }
+  if (in.kind == INTENT_RECHARGE && !k.mon.recharge) {
+    // It planned to recharge after a move that then missed: a lost breath,
+    // not a fresh choice it never showed.
+    e.log.skipped = true;
+    x.stamp(e);
+    return;
+  }
+  const uint8_t mv = in.kind == INTENT_MOVE ? in.mv : 0;
+  const uint8_t wound = k.mon.charging;
+  const uint16_t hpBefore = k.mon.hp;
+  if (guarding) k.mon.dmgPct = DEN_GUARD_PCT;
+  battleAct(k.mon, m.mon, mv, e.log);
+  k.mon.dmgPct = 100;
+  e.guarded = guarding && e.log.damage && !e.log.hurtSelf;
+  // A wind-up lost to sleep, freeze, paralysis or confusion is lost (12m).
+  if (wound && (e.log.skipped || e.log.hurtSelf)) k.mon.charging = 0;
+  settleFoe(k, hpBefore, e);   // its own recoil may cross a barrier
+  x.stamp(e);
+}
+
+static void swapIn(DenFight &f, uint8_t to) {
+  DenMon &out = f.team[f.active];
+  out.lastMv = out.streak = 0;   // it comes back fresh
+  for (int8_t &s : out.mon.stage) s = 0;
+  out.mon.confuseTurns = 0;
+  out.mon.charging = 0;
+  out.mon.recharge = false;
+  f.active = to;
+}
+
+bool denAct(DenFight &f, uint8_t kind, uint8_t arg, DenTurn &out, RaidRoll roll) {
+  out.n = 0;
+  DenCtx x{ f, out, roll };
+
+  if (f.state == DEN_REPLACE) {   // a free swap for the one that went down
+    if (kind != DEN_ACT_SWAP || !denCanSwap(f, arg)) return false;
+    DenEvent &e = x.next(true, f.active);
+    swapIn(f, arg);
+    e.swapIn = true;
+    e.to = arg;
+    x.stamp(e);
+    f.state = DEN_ON;
+    fillPlan(f);
+    return true;
+  }
+
+  if (kind == DEN_ACT_MOVE && !denCanMove(f, arg)) return false;
+  if (kind == DEN_ACT_GUARD && !denCanGuard(f)) return false;
+  if (kind == DEN_ACT_SWAP && !denCanSwap(f, arg)) return false;
+  if (kind > DEN_ACT_SWAP) return false;
+
+  if (kind == DEN_ACT_GUARD) {
+    DenEvent &e = x.next(true, f.active);
+    f.team[f.active].guards--;
+    e.guard = true;
+    x.stamp(e);
+    foeActs(x, true);
+  } else if (kind == DEN_ACT_SWAP) {
+    DenEvent &e = x.next(true, f.active);
+    swapIn(f, arg);
+    e.swapIn = true;
+    e.to = arg;
+    x.stamp(e);
+    foeActs(x, false);   // the newcomer takes the intended move
+  } else {
+    DenMon &m = f.team[f.active];
+    const uint8_t mine = m.mon.charging ? m.mon.charging : m.mon.moves[arg];
+    const RaidIntent &in = f.foe.intent[0];
+    bool first = true;
+    if (in.kind == INTENT_MOVE && !f.foe.stunned) {
+      const uint8_t theirs = f.foe.mon.charging ? f.foe.mon.charging : in.mv;
+      const int8_t pa = battlePriority(mine), pb = battlePriority(theirs);
+      if (pa != pb) first = pa > pb;
+      else {
+        const uint16_t sa = battleSpeed(m.mon), sb = battleSpeed(f.foe.mon);
+        first = sa != sb ? sa > sb : x.draw(2) == 0;
+      }
+    }
+    if (first) { iAttack(x, arg); foeActs(x, false); }
+    else { foeActs(x, false); iAttack(x, arg); }
+  }
+
+  // Burn and poison, on both sides; shields keep the chip off the foe.
+  if (!f.foe.mon.fainted()) {
+    DenMon &m = f.team[f.active];
+    if (!m.mon.fainted()) {
+      TurnLog l;
+      battleEndTurn(m.mon, l);
+      if (l.damage) { DenEvent &e = x.next(true, f.active); e.log = l; e.endTurn = true; x.stamp(e); }
+    }
+    if (!f.foe.shields) {
+      TurnLog l;
+      const uint16_t before = f.foe.mon.hp;
+      battleEndTurn(f.foe.mon, l);
+      if (l.damage) {
+        DenEvent &e = x.next(false, f.active);
+        e.log = l;
+        e.endTurn = true;
+        settleFoe(f.foe, before, e);
+        x.stamp(e);
+      }
+    }
+  }
+
+  // The end of the turn: cooldowns tick on everyone, the exposure wears off.
+  for (DenMon &m : f.team)
+    for (uint8_t &c : m.cool)
+      if (c) c--;
+  if (f.foe.exposed) f.foe.exposed--;
+  f.turn++;
+
+  if (f.team[f.active].mon.fainted()) f.koCount++;
+  if (f.foe.mon.fainted()) f.state = DEN_WON;   // even on the hit that downed yours
+  else if (!denAlive(f)) f.state = DEN_LOST;
+  else if (f.team[f.active].mon.fainted()) f.state = DEN_REPLACE;
+  if (f.state == DEN_ON || f.state == DEN_REPLACE) replan(f);
+  else for (RaidIntent &in : f.foe.intent) in = RaidIntent();
+  return true;
+}
+
+// --- the serial console (phase 2's only way in, before a screen exists) ---
+
+static DenFight gDenSerial;
+static bool gDenSerialOn = false;
+
+static const char *const THREAT_WORD[3] = { "LIGHT", "HEAVY", "CAN KO" };
+static const char *const STAT_WORD[SI_COUNT] = { "ATK", "DEF", "SP.ATK", "SP.DEF", "SPEED" };
+
+static const char *mvName(uint8_t mv) { return validMove(mv) ? MOVE_TBL[mv].name : "-"; }
+
+static void printChips(const Combatant &c) {
+  DenChip ch[2];
+  const uint8_t n = denStatChips(c, ch);
+  for (uint8_t i = 0; i < n; i++)
+    Serial.printf(" [%s %+d]", STAT_WORD[ch[i].stat], ch[i].stage);
+}
+
+static void printIntent(const char *label, const RaidIntent &in, const DenFight &f, bool threat) {
+  Serial.printf("%s ", label);
+  switch (in.kind) {
+    case INTENT_MOVE:
+      Serial.printf("%s", mvName(in.mv));
+      if (threat) Serial.printf(" (%s)", THREAT_WORD[denThreatFor(f, f.active) % 3]);
+      break;
+    case INTENT_RECHARGE: Serial.print("recharging"); break;
+    case INTENT_STUNNED: Serial.printf("STUNNED (was %s)", mvName(in.mv)); break;
+    default: Serial.print("-"); break;
+  }
+  Serial.println();
+}
+
+static void printDen(const DenFight &f) {
+  const DenFoe &k = f.foe;
+  Serial.printf("turn %u  state %s\n", f.turn,
+                f.state == DEN_ON ? "ON" : f.state == DEN_REPLACE ? "REPLACE" :
+                f.state == DEN_WON ? "WON" : "LOST");
+  Serial.printf("foe %s L%u hp %u/%u", DEX_TBL[k.mon.dex].name, k.mon.level, k.mon.hp, k.mon.maxHp);
+  if (k.alpha) Serial.printf(" ALPHA shields %u/%u", k.shields, k.shieldsMax);
+  if (k.exposed) Serial.print(" EXPOSED");
+  printChips(k.mon);
+  Serial.println();
+  if (f.state == DEN_ON) {
+    printIntent("  next:", k.intent[0], f, true);
+    if (k.alpha) printIntent("  then:", k.intent[1], f, false);
+  }
+  for (uint8_t i = 0; i < DEN_TEAM; i++) {
+    const DenMon &m = f.team[i];
+    if (!m.present()) continue;
+    Serial.printf("%c%u %s L%u hp %u/%u guard %u", i == f.active ? '*' : ' ', i + 1,
+                  DEX_TBL[m.mon.dex].name, m.mon.level, m.mon.hp, m.mon.maxHp, m.guards);
+    printChips(m.mon);
+    if (i != f.active && denCanSwap(f, i) && k.intent[0].kind == INTENT_MOVE)
+      Serial.printf("  swap: %s", THREAT_WORD[denThreatFor(f, i) % 3]);
+    Serial.println();
+    if (i != f.active) continue;
+    for (uint8_t s = 0; s < MOVE_SLOTS; s++) {
+      if (!validMove(m.mon.moves[s])) continue;
+      Serial.printf("   %u %s", s + 1, mvName(m.mon.moves[s]));
+      if (!denCanMove(f, s)) Serial.printf(" (READY IN %u)", m.cool[s]);
+      const uint8_t pct = denMovePct(f, s);
+      if (pct != 100) Serial.printf(" (%u%%)", pct);
+      Serial.println();
+    }
+  }
+}
+
+static void printTurn(const DenFight &f, const DenTurn &t) {
+  for (uint8_t i = 0; i < t.n; i++) {
+    const DenEvent &e = t.ev[i];
+    const char *who = e.mine ? DEX_TBL[f.team[e.who].mon.dex].name : DEX_TBL[f.foe.mon.dex].name;
+    if (e.swapIn) { Serial.printf("> %s comes in\n", DEX_TBL[f.team[e.to].mon.dex].name); continue; }
+    if (e.guard) { Serial.printf("> %s braces\n", who); continue; }
+    if (e.stunned) { Serial.printf("> %s is stunned: %s is lost\n", who, mvName(e.log.move)); continue; }
+    if (e.endTurn) { Serial.printf("> %s is hurt by its %s (%u)\n", who,
+                                   e.log.inflicted == AIL_BURN ? "burn" : "poison", e.log.damage); continue; }
+    if (e.log.charged) { Serial.printf("> %s winds up\n", who); continue; }
+    if (e.log.skipped) { Serial.printf("> %s cannot act\n", who); continue; }
+    if (e.log.hurtSelf) { Serial.printf("> %s hurt itself (%u)\n", who, e.log.damage); continue; }
+    Serial.printf("> %s uses %s", who, mvName(e.log.move));
+    if (e.log.missed) Serial.print(": missed");
+    else if (e.log.immune) Serial.print(": no effect");
+    else if (e.shielded) Serial.printf(": %u shield(s) broken", e.shieldsBroken);
+    else if (e.log.damage) Serial.printf(": %u damage", e.log.damage);
+    if (e.dmgPct != 100) Serial.printf(" (%u%%)", e.dmgPct);
+    if (e.guarded) Serial.print(" (guarded)");
+    if (e.barrier) Serial.print(" -- SHIELDS UP");
+    if (e.broke) Serial.print(" -- BREAK!");
+    Serial.println();
+  }
+}
+
+bool denSerial(const char *line, const int16_t *team, uint8_t n) {
+  if (strncmp(line, "DEN", 3) != 0) return false;
+  const char *a = line + 3;
+  while (*a == ' ') a++;
+  DenTurn t;
+  bool ok = true;
+  if (!strncmp(a, "FIGHT", 5)) {
+    int dex = 0, lvl = 30;
+    char extra[8] = "";
+    const int got = sscanf(a + 5, "%d %d %7s", &dex, &lvl, extra);
+    if (got < 1 || dex < 1 || dex > DEX_COUNT || !n) {
+      Serial.println("DEN FIGHT <dex> [lvl] [ALPHA]");
+      Serial.println("DONE");
+      return true;
+    }
+    if (lvl < 1) lvl = 1;
+    if (lvl > MAX_LEVEL) lvl = MAX_LEVEL;
+    Combatant c[DEN_TEAM];
+    uint8_t k = 0;
+    for (uint8_t i = 0; i < n && k < DEN_TEAM; i++)
+      if (team[i] >= 1 && team[i] <= DEX_COUNT) raidMon(c[k++], team[i], (uint8_t)lvl, 15, false);
+    Combatant foe;
+    raidMon(foe, (int16_t)dex, (uint8_t)lvl, 20, false);
+    denBegin(gDenSerial, c, k, foe, false);
+    if (!strcmp(extra, "ALPHA")) {
+      static const uint8_t BAR[RAID_BARRIERS_MAX] = { 66, 33, 0 };
+      gDenSerial.foe.mon.maxHp = gDenSerial.foe.mon.hp = (uint16_t)(foe.maxHp * 2);
+      denMakeAlpha(gDenSerial, 3, BAR);
+    }
+    gDenSerialOn = true;
+  } else if (!gDenSerialOn) {
+    Serial.println("no Den fight: DEN FIGHT <dex> [lvl] [ALPHA]");
+    Serial.println("DONE");
+    return true;
+  } else if (!strncmp(a, "MOVE", 4)) {
+    ok = denAct(gDenSerial, DEN_ACT_MOVE, (uint8_t)(atoi(a + 4) - 1), t);
+  } else if (!strncmp(a, "GUARD", 5)) {
+    ok = denAct(gDenSerial, DEN_ACT_GUARD, 0, t);
+  } else if (!strncmp(a, "SWAP", 4)) {
+    ok = denAct(gDenSerial, DEN_ACT_SWAP, (uint8_t)(atoi(a + 4) - 1), t);
+  } else if (*a) {
+    Serial.println("DEN FIGHT <dex> [lvl] [ALPHA] | DEN MOVE <1-4> | DEN GUARD | DEN SWAP <1-4> | DEN");
+    Serial.println("DONE");
+    return true;
+  }
+  if (!ok) Serial.println("not now");
+  printTurn(gDenSerial, t);
+  printDen(gDenSerial);
+  Serial.println("DONE");
+  return true;
+}

@@ -334,26 +334,39 @@ uint8_t raidMoveCooldown(uint8_t mv) {
   return m.power >= 80 ? 1 : 0;
 }
 
-uint8_t raidStalePct(const RaidSeat &s, uint8_t mv) {
+uint8_t raidStaleFor(uint8_t lastMv, uint8_t streak, uint8_t mv) {
   static const uint8_t PCT[RAID_STALE_MAX + 1] = { 100, 80, 65, 50 };
-  if (!mv || mv != s.lastMv) return 100;
-  return PCT[s.streak < RAID_STALE_MAX ? s.streak : RAID_STALE_MAX];
+  if (!mv || mv != lastMv) return 100;
+  return PCT[streak < RAID_STALE_MAX ? streak : RAID_STALE_MAX];
 }
 
-bool raidSlotReady(const RaidSeat &s, uint8_t slot) {
+uint8_t raidStalePct(const RaidSeat &s, uint8_t mv) { return raidStaleFor(s.lastMv, s.streak, mv); }
+
+bool raidReadyFor(const uint8_t moves[MOVE_SLOTS], const uint8_t cool[MOVE_SLOTS], uint8_t slot) {
   if (slot >= MOVE_SLOTS) return false;
-  const uint8_t mv = s.mon.moves[slot];
+  const uint8_t mv = moves[slot];
   if (!mv || mv >= MOVE_COUNT) return false;
-  if (!s.cool[slot]) return true;
+  if (!cool[slot]) return true;
   // Everything cooling: the soonest back is the one that may be used.
   uint8_t best = MOVE_SLOTS;
   for (uint8_t i = 0; i < MOVE_SLOTS; i++) {
-    const uint8_t m = s.mon.moves[i];
+    const uint8_t m = moves[i];
     if (!m || m >= MOVE_COUNT) continue;
-    if (!s.cool[i]) return false;
-    if (best == MOVE_SLOTS || s.cool[i] < s.cool[best]) best = i;
+    if (!cool[i]) return false;
+    if (best == MOVE_SLOTS || cool[i] < cool[best]) best = i;
   }
   return best == slot;
+}
+
+bool raidSlotReady(const RaidSeat &s, uint8_t slot) { return raidReadyFor(s.mon.moves, s.cool, slot); }
+
+void raidUsedMove(uint8_t moves[MOVE_SLOTS], uint8_t cool[MOVE_SLOTS], uint8_t &lastMv,
+                  uint8_t &streak, uint8_t mv) {
+  if (mv == lastMv) { if (streak < RAID_STALE_MAX) streak++; }
+  else { lastMv = mv; streak = 1; }
+  const uint8_t cd = raidMoveCooldown(mv);
+  for (uint8_t s = 0; s < MOVE_SLOTS && cd; s++)
+    if (moves[s] == mv) { cool[s] = cd + 1; break; }   // the turn's end takes one off
 }
 
 uint8_t raidThreatOf(const Combatant &boss, const Combatant &target, uint8_t mv) {
@@ -662,11 +675,7 @@ static void seatAttacks(RaidCtx &x, uint8_t i, uint8_t mv) {
   const bool used = !l.skipped && !l.hurtSelf && !l.charged && l.move && l.move < MOVE_COUNT;
   if (used) {   // a move only counts once it is actually used (a miss counts)
     e.stalePct = pct;
-    if (l.move == st.lastMv) { if (st.streak < RAID_STALE_MAX) st.streak++; }
-    else { st.lastMv = l.move; st.streak = 1; }
-    const uint8_t cd = raidMoveCooldown(l.move);
-    for (uint8_t s = 0; s < MOVE_SLOTS && cd; s++)
-      if (st.mon.moves[s] == l.move) { st.cool[s] = cd + 1; break; }   // the turn's end takes one off
+    raidUsedMove(st.mon.moves, st.cool, st.lastMv, st.streak, l.move);
   }
   const bool landed = !l.missed && !l.immune && used && MOVE_TBL[l.move].cat != MC_STATUS;
   if (k.shields) {
