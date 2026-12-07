@@ -84,7 +84,8 @@ static void rdMon(const uint8_t *p, AdvMon &m) {
 static void wrEvent(uint8_t *p, const RaidEvent &e) {
   p[0] = e.actor; p[1] = e.target;
   p[2] = (e.transformed ? 1 : 0) | (e.endTurn ? 2 : 0) | (e.shielded ? 4 : 0) |
-         (e.barrier ? 8 : 0) | (e.staggered ? 16 : 0) | (e.revived ? 32 : 0);
+         (e.barrier ? 8 : 0) | (e.staggered ? 16 : 0) | (e.revived ? 32 : 0) |
+         (e.stunned ? 64 : 0) | (e.stalePct < 100 ? 128 : 0);
   p[3] = e.shieldsBroken; p[4] = e.heartsLost;
   const TurnLog &l = e.log;
   p[5] = l.move;
@@ -106,6 +107,9 @@ static void rdEvent(const uint8_t *p, RaidEvent &e) {
   e.actor = rdActor(p[0]); e.target = rdActor(p[1]);
   e.transformed = p[2] & 1; e.endTurn = p[2] & 2; e.shielded = p[2] & 4;
   e.barrier = p[2] & 8; e.staggered = p[2] & 16; e.revived = p[2] & 32;
+  // 12m: a stun, and whether the hit was stale (the share itself is not sent;
+  // the screen only says that it was).
+  e.stunned = p[2] & 64; e.stalePct = (p[2] & 128) ? 80 : 100;
   e.shieldsBroken = p[3] > RAID_BARRIERS_MAX * 8 ? 0 : p[3];
   e.heartsLost = p[4] > RAID_SEATS ? RAID_SEATS : p[4];
   TurnLog &l = e.log;
@@ -143,6 +147,8 @@ static void remap(AdvRun &v, uint8_t k) {
     swapT(v.seatMon[0], v.seatMon[k]);
     swapT(v.seat[0], v.seat[k]);
     swapT(v.battle.seat[0], v.battle.seat[k]);
+    for (RaidIntent &in : v.battle.boss.intent)   // 12m: whom it aims at, from here
+      if (in.target < RAID_SEATS) in.target = swapSeat(in.target, k);
     swapT(v.net.player[0], v.net.player[k]);
     char t[ADV_NET_NAME];
     memcpy(t, v.net.name[0], ADV_NET_NAME);
@@ -688,7 +694,7 @@ bool RaidNet::act(uint8_t slot, bool transform) {
   if (state != RNET_IN || gAdv.phase != ADV_FIGHT) return false;
   if (isHost) return advSeatAction(0, slot, transform);
   const RaidSeat &s = gAdv.battle.seat[0];
-  if (slot >= MOVE_SLOTS || !s.mon.moves[slot] || s.mon.moves[slot] >= MOVE_COUNT) return false;
+  if (!raidSlotReady(s, slot)) return false;   // the host's own rule (12m)
   if (!s.mon.hp || (transform && (s.formed || !s.form))) return false;
   uint8_t b[5];
   b[0] = gAdv.stage;

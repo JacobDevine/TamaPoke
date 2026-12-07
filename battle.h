@@ -37,6 +37,11 @@ struct Combatant {
   // gym or wild fight (forkSquadForm()). Both 0 on the board.
   uint8_t form = 0;
   uint8_t canForm = 0;
+  // ANDROID FORK (the Den's STALE rule, fork_adv.h 12m): the share of its
+  // damage this creature's NEXT action deals, in percent. Set around one
+  // battleAct() call and put back; 100 everywhere else, so the board and every
+  // prediction never see it.
+  uint8_t dmgPct = 100;
 
   bool fainted() const { return hp == 0; }
 };

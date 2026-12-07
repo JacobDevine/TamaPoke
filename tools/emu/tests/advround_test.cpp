@@ -14,6 +14,13 @@
 #include "items.h"
 #include "fork.h"
 #include "fork_adv.h"
+// 12m: a move may be cooling down, so a test starts a turn on the first move
+// the player may actually press (the screen refuses the others).
+static uint8_t readyMove() {
+  for (uint8_t i = 0; i < MOVE_SLOTS; i++)
+    if (raidSlotReady(gAdv.battle.seat[0], i)) return i;
+  return 0;
+}
 #include "fork_i18n.h"
 #include <cstdio>
 #include <cstring>
@@ -119,7 +126,7 @@ static void winFight() {
     RaidBoss &k = gAdv.battle.boss;
     k.shields = 0; k.barrier = RAID_BARRIERS_MAX; k.mon.hp = 1;
     for (int i = 0; i < 30 && uiAdvFx(); i++) at(100);   // let an intro finish
-    tapRect(R_MOVE, 0);
+    tapRect(R_MOVE, readyMove());
     for (int p = 0; p < 40 && uiAdvPlaying(); p++) at(400);
   }
   for (int p = 0; p < 40 && uiAdvPlaying(); p++) at(400);
@@ -213,10 +220,10 @@ int main() {
     gAdv.phase = ADV_DOOR; render();   // see the doors again,
     gAdv.phase = ADV_FIGHT; render();  // and come through one
     at(200);
-    tapRect(R_MOVE, 0);
+    tapRect(R_MOVE, readyMove());
     render();
     ck(!uiAdvFx() && uiAdvMovesOn() && gAdv.battle.turn == turn, "a tap finishes the intro and plays no turn");
-    tapRect(R_MOVE, 0);
+    tapRect(R_MOVE, readyMove());
     ck(gAdv.battle.turn == turn + 1, "the next tap is a move");
     for (int p = 0; p < 40 && uiAdvPlaying(); p++) at(400);
   }
@@ -286,13 +293,13 @@ int main() {
   {
     tapRect(R_DOOR, 0);
     render();
-    tapRect(R_MOVE, 0);   // finish it, to reach 2X in the header
+    tapRect(R_MOVE, readyMove());   // finish it, to reach 2X in the header
     tapRect(R_SPEED, 0);
     gAdv.phase = ADV_DOOR; render();
     gAdv.phase = ADV_FIGHT; render();
     at((700 + 1100) / 2 + 60);
     ck(uiAdvBannerOn(), "at 2X the foe is announced in half the time");
-    tapRect(R_MOVE, 0);
+    tapRect(R_MOVE, readyMove());
     tapRect(R_SPEED, 0);
     winFight();
     for (int i = 0; i < 80 && uiAdvFx(); i++) at(100);

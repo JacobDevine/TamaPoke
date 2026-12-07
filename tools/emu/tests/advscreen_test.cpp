@@ -17,6 +17,13 @@
 #include "items.h"
 #include "fork.h"
 #include "fork_adv.h"
+// 12m: a move may be cooling down, so a test starts a turn on the first move
+// the player may actually press (the screen refuses the others).
+static uint8_t readyMove() {
+  for (uint8_t i = 0; i < MOVE_SLOTS; i++)
+    if (raidSlotReady(gAdv.battle.seat[0], i)) return i;
+  return 0;
+}
 #include "fork_i18n.h"
 #include <cstdio>
 #include <cstring>
@@ -91,7 +98,7 @@ static void fightOut(bool winIt) {
       RaidBoss &k = gAdv.battle.boss;
       k.shields = 0; k.barrier = RAID_BARRIERS_MAX; k.mon.hp = 1;
     }
-    tapRect(R_MOVE, 0);
+    tapRect(R_MOVE, readyMove());
     for (int p = 0; p < 20 && gAdv.phase == ADV_FIGHT; p++) {   // page the narration
       int x, y, w, h;
       uiAdvRect(R_MOVE, 0, &x, &y, &w, &h);
@@ -102,7 +109,7 @@ static void fightOut(bool winIt) {
   }
   // The fight's last turn plays out over the next screen until tapped through.
   gEndPlayed = gAdv.phase != ADV_FIGHT && uiAdvPlaying();
-  for (int p = 0; p < RAID_EVENTS_MAX + 2 && uiAdvPlaying(); p++) tapRect(R_MOVE, 0);
+  for (int p = 0; p < RAID_EVENTS_MAX + 2 && uiAdvPlaying(); p++) tapRect(R_MOVE, readyMove());
 }
 
 // A screen that is only being LOOKED AT asks for no sound. The run's screens
@@ -188,7 +195,7 @@ int main() {
 
   {
     const uint16_t turn = gAdv.battle.turn;
-    tapRect(R_MOVE, 0);
+    tapRect(R_MOVE, readyMove());
     ck(gAdv.battle.turn == turn + 1, "tapping a move plays a turn");
     ck(flushes(), "the narration flushes");
     ck(uiAdvPlaying(), "the turn is played back, not shown at its end");
@@ -197,7 +204,7 @@ int main() {
     ck(uiAdv2x() && uiAdvPlaying() && uiAdvPlayAt() == at, "2X during a turn speeds it up without skipping it");
     tapRect(R_SPEED, 0);
     ck(!uiAdv2x(), "and taps back to 1X");
-    tapRect(R_MOVE, 0);   // pages it, never a second turn
+    tapRect(R_MOVE, readyMove());   // pages it, never a second turn
     ck(gAdv.battle.turn == turn + 1, "a tap on the narration pages it rather than playing again");
     int frames = 0;
     for (; frames < 400 && uiAdvPlaying(); frames++) { emuAdvanceMs(100); render(); }

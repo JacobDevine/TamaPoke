@@ -84,6 +84,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "TOCA", "Anillo dorado: ganado en DIFICIL",
     "FOTOGRAMAS", "AUTO", "Mas alto gasta mas bateria",
     "%u SON DEBILES", "NINGUNO DEBIL", "DEBIL",
+    // the Den's fight rules (12m)
+    "LEVE", "FUERTE", "PUEDE KO", "ATURDIDO", "RECARGA", "%s esta aturdido!", "LISTO EN %u", "USADO",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -165,6 +167,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "NEXT", "Gold ring: beaten on HARD",
     "FRAME RATE", "AUTO", "Higher uses more battery",
     "%u ARE WEAK", "NONE WEAK", "WEAK",
+    // the Den's fight rules (12m)
+    "LIGHT", "HEAVY", "CAN KO", "STUNNED", "RECHARGING", "%s is stunned!", "READY IN %u", "STALE",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -246,6 +250,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "SUIV", "Anneau dore: gagne en DIFFICILE",
     "IMAGES PAR SECONDE", "AUTO", "Plus haut consomme plus de batterie",
     "%u FAIBLES", "AUCUN FAIBLE", "FAIBLE",
+    // the Den's fight rules (12m)
+    "LEGER", "LOURD", "PEUT KO", "ETOURDI", "RECHARGE", "%s est etourdi!", "PRET DANS %u", "USE",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -327,6 +333,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "DRAN", "Goldring: auf SCHWER besiegt",
     "BILDRATE", "AUTO", "Hoeher braucht mehr Akku",
     "%u SIND SCHWACH", "KEINER SCHWACH", "SCHWACH",
+    // the Den's fight rules (12m)
+    "LEICHT", "SCHWER", "KANN KO", "BETAEUBT", "LAEDT AUF", "%s ist betaeubt!", "BEREIT IN %u", "MATT",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -408,6 +416,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "PROX", "Anello d'oro: vinto in DIFFICILE",
     "FOTOGRAMMI", "AUTO", "Piu alto consuma piu batteria",
     "%u DEBOLI", "NESSUNO DEBOLE", "DEBOLE",
+    // the Den's fight rules (12m)
+    "LIEVE", "PESANTE", "PUO KO", "STORDITO", "RICARICA", "%s e stordito!", "PRONTO TRA %u", "USATO",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -489,6 +499,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "PROX", "Anel dourado: vencido no DIFICIL",
     "QUADROS POR SEGUNDO", "AUTO", "Mais alto gasta mais bateria",
     "%u FRACOS", "NENHUM FRACO", "FRACO",
+    // the Den's fight rules (12m)
+    "LEVE", "FORTE", "PODE KO", "ATORDOADO", "RECARGA", "%s esta atordoado!", "PRONTO EM %u", "USADO",
   },
   { // NL
     "MEER BAND NODIG",
@@ -570,6 +582,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "VOLG", "Gouden ring: verslagen op MOEILIJK",
     "BEELDSNELHEID", "AUTO", "Hoger kost meer batterij",
     "%u ZWAK", "GEEN ZWAK", "ZWAK",
+    // the Den's fight rules (12m)
+    "LICHT", "ZWAAR", "KAN KO", "VERDOOFD", "LAADT OP", "%s is verdoofd!", "KLAAR OVER %u", "SLAP",
   },
 };
 

@@ -8111,6 +8111,7 @@ static void advEventLines(const RaidEvent &e) {
     if (e.log.damage) advSay(FT(FS_ADV_HURT_FMT), a.name);
   } else {
     const TurnLog &lg = e.log;
+    if (e.stunned) { advSay(FT(FS_ADV_STUNNED_FMT), a.name); return; }   // 12m: a BREAK
     if (lg.skipped) return;
     if (lg.hurtSelf) advSay("%s", T(S_BTL_HURTSELF));
     else {
@@ -8435,7 +8436,8 @@ static void advSeatChip(const Combatant &c, int x, int y, int w, int h, uint16_t
   const uint16_t ink = lerp565(UI_INK_SOFT, UI_INK, 1, 3);
   if (th && box > 8) drawThumbFit(th, x + w / 2, top + box / 2 + (down ? 5 * sink / 255 : 0),
                                   down ? box - 8 * sink / 255 : box, down ? (int32_t)ink : -1);
-  if (down) advSinkPx = 5 * sink / 255;
+  // (the readout follows a row still slumping over one already down, 12m)
+  if (down && (!advSinkPx || 5 * sink / 255 < 5)) advSinkPx = 5 * sink / 255;
   const float pct = c.maxHp ? 100.0f * c.hp / c.maxHp : 0;
   const uint16_t col = c.hp * 4 > c.maxHp * 2 ? UI_BAR_OK : (c.hp * 4 > c.maxHp ? UI_BAR_WARN : UI_BAR_BAD);
   uiChunkyBar(x + 8, barY, w - 16, barH, pct, col, false);
@@ -9617,7 +9619,7 @@ static void advDownRow(const Combatant &c, int x, int y, int w, int h, int sink)
   const uint8_t *th = thumbs.get(c.dex);
   const int box = (h - 8) - 10 * sink / 255, cy = y + h / 2 + 5 * sink / 255;
   if (th) drawThumbFit(th, x + h / 2 + 4, cy, box, ink);
-  advSinkPx = 5 * sink / 255;
+  if (!advSinkPx || 5 * sink / 255 < 5) advSinkPx = 5 * sink / 255;   // a slumping row wins
   gfx->setTextColor(ink);
   gfx->setTextSize(2);
   gfx->setCursor(x + h + 12, y + 8);
@@ -9887,7 +9889,9 @@ static bool advBarrierFlash(uint32_t *since) {
   return true;
 }
 
+#define ADV_INTENT_ROW 40   // 12m: one row of the boss's intents, its gap included
 struct AdvFightLayout {
+  int intentY;   // 12m: the boss's intent rows (the den), above the boss
   int bossTop, bossGround, bossFit, barY;
   int seatY, seatH;
   int gridY, cellW, cellH, megaY;
@@ -9896,6 +9900,7 @@ static AdvFightLayout advFightLayout() {
   const AdvLayout L = advLayout();
   AdvFightLayout F;
   F.bossTop = L.top + 84 + 8;
+  F.intentY = F.bossTop;
   F.bossFit = 126;   // the boss fills this, feet to head
   F.bossGround = F.bossTop + F.bossFit + 4;
   F.barY = F.bossGround + 26;   // under the pool at its feet
@@ -9916,6 +9921,9 @@ static AdvFightLayout advFightLayout() {
     F.seatY = F.megaY - 16 - F.seatH;
     F.barY = F.seatY - 22 - 66;
     F.bossGround = F.barY - 22;
+    // 12m: the intents take the top, a row for each action it has
+    const uint8_t acts = gAdv.battle.boss.actions;
+    F.bossTop += (acts < RAID_INTENTS ? (acts ? acts : 1) : RAID_INTENTS) * ADV_INTENT_ROW;
     F.bossFit = F.bossGround - 4 - F.bossTop;
     if (F.bossFit > 220) F.bossFit = 220;
     if (F.bossFit < 100) F.bossFit = 100;
@@ -10106,6 +10114,110 @@ static void advFormStage(const Combatant &c, uint8_t form, int x, int top, int w
 
 static void phoneMoveCell(int x, int y, int w, int h, uint8_t mv, const char *tag, uint16_t tagFill);
 static bool advMovesOn = false, advBannerOn = false;   // what the move area drew last frame
+
+// --- 12m. the Den's fight rules on screen ---------------------------------------
+//
+// The boss's INTENTS sit over it, one row per action: the move and the seat it
+// is going for, and the threat word, all read from the battle the screen is
+// showing (so during a turn's playback, the plan being played out). The words
+// come from raidThreatOf(), the hit's own formula; nothing here estimates.
+
+static char advIntentShown[RAID_INTENTS][48];   // each row's text last frame (intent_test via uiAdvIntent)
+static uint8_t advIntentThreat[RAID_INTENTS];    // and its threat, 0xFF none
+static char advCellShown[MOVE_SLOTS][24];        // a cooling button's line, or the stale tag
+
+static void advDrawIntents(const RaidBattle &b, int y) {
+  const AdvLayout L = advLayout();
+  for (uint8_t a = 0; a < RAID_INTENTS; a++) { advIntentShown[a][0] = 0; advIntentThreat[a] = 0xFF; }
+  const RaidBoss &k = b.boss;
+  const uint8_t n = k.actions < RAID_INTENTS ? k.actions : RAID_INTENTS;
+  for (uint8_t a = 0; a < n; a++) {
+    const RaidIntent &in = k.intent[a];
+    if (in.kind == INTENT_NONE) continue;
+    const int ry = y + a * ADV_INTENT_ROW, rh = ADV_INTENT_ROW - 6;
+    char t[48];
+    uint8_t threat = 0xFF;
+    if (in.kind == INTENT_STUNNED) snprintf(t, sizeof(t), "%s", FT(FS_INTENT_STUNNED));
+    else if (in.kind == INTENT_RECHARGE) snprintf(t, sizeof(t), "%s", FT(FS_INTENT_RECHARGE));
+    else {
+      const bool aimed = in.target < RAID_SEATS && b.seat[in.target].occupied();
+      if (aimed) {
+        snprintf(t, sizeof(t), "%s > %s", moveName(in.mv), b.seat[in.target].mon.name);
+        threat = raidThreatOf(k.mon, b.seat[in.target].mon, in.mv);
+      } else {
+        snprintf(t, sizeof(t), "%s", moveName(in.mv));
+      }
+    }
+    strncpy(advIntentShown[a], t, sizeof(advIntentShown[a]) - 1);
+    advIntentShown[a][sizeof(advIntentShown[a]) - 1] = 0;
+    advIntentThreat[a] = threat;
+    const bool stun = in.kind == INTENT_STUNNED;
+    uiChunkyBox(L.x, ry, L.w, rh, 12, stun ? UI_BAR_WARN : UI_WHITE, false);
+    // the action's number in a dark disc, so two rows read in order
+    const int dr = (rh - UI_CHUNK_SHADOW) / 2 - 3, dcx = L.x + 8 + dr, dcy = ry + (rh - UI_CHUNK_SHADOW) / 2;
+    gfx->fillCircle(dcx, dcy, dr, UI_INK);
+    char num[4];
+    snprintf(num, sizeof(num), "%u", (unsigned)(a + 1));
+    gfx->setTextColor(UI_WHITE);
+    btlTextAt(dcx - uiTextW(2, num) / 2 + 1, dcy - 7, 2, num);
+    int right = L.x + L.w - 8;
+    if (threat != 0xFF) {
+      static const FStrId W[3] = { FS_THREAT_LIGHT, FS_THREAT_HEAVY, FS_THREAT_KO };
+      const uint16_t fill = threat == THREAT_KO ? UI_BAR_BAD : threat == THREAT_HEAVY ? UI_BAR_WARN : UI_TRACK;
+      const char *w = FT(W[threat]);
+      const int pw = uiTextW(2, w) + 18, ph = rh - UI_CHUNK_SHADOW - 8;
+      advPill(right - pw, ry + 4, pw, ph, fill, threat == THREAT_KO ? UI_WHITE : UI_INK, w, 2);
+      right -= pw + 8;
+    }
+    gfx->setTextColor(UI_INK);
+    const int tx = dcx + dr + 10, room = right - tx;
+    const int ts = uiTextW(2, t) <= room ? 2 : 1;
+    advText(tx, dcy - 4 * ts, ts, t);
+  }
+}
+
+// Which seat each action is going for, as numbered marks on the strip's chips.
+static void advIntentMarks(const RaidBattle &b, int y) {
+  const RaidBoss &k = b.boss;
+  const uint8_t n = k.actions < RAID_INTENTS ? k.actions : RAID_INTENTS;
+  uint8_t at[RAID_SEATS] = { 0, 0, 0, 0 };
+  for (uint8_t a = 0; a < n; a++) {
+    const RaidIntent &in = k.intent[a];
+    if (in.kind != INTENT_MOVE || in.target >= RAID_SEATS) continue;
+    int sx, sw;
+    advStripRect(in.target, y, 0, &sx, &sw);
+    const int cx = sx + 14 + at[in.target]++ * 22, cy = y + 2;
+    gfx->fillCircle(cx, cy, 11, UI_INK);
+    gfx->fillCircle(cx, cy, 9, UI_BAR_BAD);
+    char num[4];
+    snprintf(num, sizeof(num), "%u", (unsigned)(a + 1));
+    gfx->setTextColor(UI_WHITE);
+    btlTextAt(cx - uiTextW(2, num) / 2 + 1, cy - 7, 2, num);
+  }
+}
+
+// A move that is cooling down: grey, its name, and when it is back.
+static void advCoolCell(int x, int y, int w, int h, uint8_t mv, uint8_t turns, bool den, char *said) {
+  snprintf(said, 24, FT(FS_ADV_READY_FMT), (unsigned)turns);
+  if (den) uiChunkyBox(x, y, w, h, 16, UI_TRACK, false);
+  else uiBoxDraw(x, y, w, h, 10, UI_TRACK);
+  gfx->setTextColor(UI_INK_SOFT);
+  const char *name = moveName(mv);
+  const int bh = den ? h - UI_CHUNK_SHADOW : h;
+  if (den) {
+    advTextC(x + w / 2, y + bh / 2 - 22, 2, name, w - 16);
+    gfx->setTextColor(UI_INK);
+    advTextC(x + w / 2, y + bh / 2 + 6, 2, said, w - 16);
+  } else {
+    gfx->setTextSize(strlen(name) <= 14 ? 2 : 1);
+    gfx->setCursor(x + 10, y + 8);
+    gfx->print(name);
+    gfx->setTextColor(UI_INK);
+    gfx->setTextSize(uiTextW(2, said) <= w - 20 ? 2 : 1);
+    gfx->setCursor(x + 10, y + h - 24);
+    gfx->print(said);
+  }
+}
 static char advBannerText[64] = "";   // what the banner said last (advround_test)
 
 static void renderAdvFight() {
@@ -10190,6 +10302,8 @@ static void renderAdvFight() {
     gfx->drawCircle(mx, by + 7, rr + 1, UI_BAR_WARN);
   }
   if (advBossGrow < 0) advShieldRow(k, by + 28);   // the shields, as diamonds (shakes with the bar)
+  for (uint8_t a = 0; a < RAID_INTENTS; a++) { advIntentShown[a][0] = 0; advIntentThreat[a] = 0xFF; }
+  if (den && advBossGrow < 0 && iT < 0) advDrawIntents(V.b, F.intentY);   // 12m, once it has arrived
 
   const bool net = advNet();
   uint32_t bEl = 0, bHit = 0;
@@ -10282,6 +10396,7 @@ static void renderAdvFight() {
       gfx->fillCircle(L.x + L.w - 8, ry + 8, 4, ((gRaid.pickMask >> i) & 1) ? UI_BAR_OK : UI_TRACK);
   }
 
+  if (den && !advPlayOn && iT < 0) advIntentMarks(V.b, F.seatY + qy);   // 12m: whom it is going for
   if (bTarget >= 0 && bEl + 90 / advPlaySpeed() >= bHit && bEl < bHit + 200 / advPlaySpeed()) {
     // the blow: a streak from the boss down to the seat's creature, as it lands
     const int x1 = CX, y1 = F.bossGround - F.bossFit / 3 + qy;
@@ -10352,19 +10467,36 @@ static void renderAdvFight() {
       if (den) advTextC(CX, my + 14, 2, lab, mw - 12);
       else forkExpLine(lab, my + 14, 2, mw - 12);
     }
-    const Combatant &me = gAdv.battle.seat[0].mon;
+    const RaidSeat &mine = gAdv.battle.seat[0];
+    const Combatant &me = mine.mon;
     advMovesOn = true;
     for (uint8_t i = 0; i < MOVE_SLOTS; i++) {
       int x, y, w, h;
       advCellRect(i, &x, &y, &w, &h);
       const uint8_t mv = me.moves[i];
+      advCellShown[i][0] = 0;
+      if (mv && mv < MOVE_COUNT && !raidSlotReady(mine, i)) {   // 12m: cooling down
+        advCoolCell(x, y, w, h, mv, mine.cool[i], den, advCellShown[i]);
+        continue;
+      }
+      // 12m: a repeat goes STALE; the tag says what the next hit is worth
+      const uint8_t pct = mv ? raidStalePct(mine, mv) : 100;
       if (den) {   // part 12b: filled with its type, as the battle's are
         char said[6];
         const int eff = advMoveEff(mv);
         advEffText(eff, said);
         strncpy(advEffShown[i], said, sizeof(advEffShown[i]));
-        phoneMoveCell(x, y, w, h, mv, said[0] ? said : nullptr,
-                      eff == 0 ? UI_TRACK : eff > 100 ? C565(255, 216, 77) : UI_WHITE);
+        char tag[24];
+        if (pct < 100) {
+          if (said[0]) snprintf(tag, sizeof(tag), "%s -%u%%", said, (unsigned)(100 - pct));
+          else snprintf(tag, sizeof(tag), "%s -%u%%", FT(FS_ADV_STALE), (unsigned)(100 - pct));
+          strncpy(advCellShown[i], tag, sizeof(advCellShown[i]));
+        } else {
+          strncpy(tag, said, sizeof(tag));
+        }
+        phoneMoveCell(x, y, w, h, mv, tag[0] ? tag : nullptr,
+                      pct < 100 ? C565(255, 160, 80)
+                      : eff == 0 ? UI_TRACK : eff > 100 ? C565(255, 216, 77) : UI_WHITE);
         continue;
       }
       uiBoxDraw(x, y, w, h, 10, mv ? UI_BG_DAY : UI_TRACK);
@@ -10376,6 +10508,13 @@ static void renderAdvFight() {
       gfx->print(name);
       drawTypeChip(x + 10, y + h - 22, MOVE_TBL[mv].type);
       advEffChip(x, y, w, h, advMoveEff(mv), advEffShown[i]);
+      if (pct < 100) {   // 12m: the stale share, over the top right
+        snprintf(advCellShown[i], sizeof(advCellShown[i]), "-%u%%", (unsigned)(100 - pct));
+        gfx->setTextColor(UI_BAR_BAD);
+        gfx->setTextSize(2);
+        gfx->setCursor(x + w - 12 - uiTextW(2, advCellShown[i]), y + 8);
+        gfx->print(advCellShown[i]);
+      }
     }
   }
   advDrawGiveUp();
@@ -11125,6 +11264,9 @@ int uiAdvHeartsFlying() { return advFlyingN; }
 int uiAdvHeartsBreaking() { return advBreakingN; }
 int uiAdvSparks() { return advSparkN; }
 int uiAdvSinkPx() { return advSinkPx; }
+const char *uiAdvIntent(uint8_t a) { return a < RAID_INTENTS ? advIntentShown[a] : ""; }
+uint8_t uiAdvIntentThreat(uint8_t a) { return a < RAID_INTENTS ? advIntentThreat[a] : 0xFF; }
+const char *uiAdvCell(uint8_t i) { return i < MOVE_SLOTS ? advCellShown[i] : ""; }
 bool uiAdvReviveFlash() { return advReviveFlashOn; }
 const char *uiAdvEffShown(uint8_t i) { return advEffShown[i < MOVE_SLOTS ? i : 0]; }
 uint8_t uiAdvFormDrawn() { return advFormDrawn; }

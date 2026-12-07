@@ -13,6 +13,13 @@
 #include "items.h"
 #include "fork.h"
 #include "fork_adv.h"
+// 12m: a move may be cooling down, so a test starts a turn on the first move
+// the player may actually press (the screen refuses the others).
+static uint8_t readyMove() {
+  for (uint8_t i = 0; i < MOVE_SLOTS; i++)
+    if (raidSlotReady(gAdv.battle.seat[0], i)) return i;
+  return 0;
+}
 #include "fork_i18n.h"
 #include <cstdio>
 #include <cstring>
@@ -87,7 +94,7 @@ static void fightOut(bool winIt) {
       RaidBoss &k = gAdv.battle.boss;
       k.shields = 0; k.barrier = RAID_BARRIERS_MAX; k.mon.hp = 1;
     }
-    tapRect(R_MOVE, 0);
+    tapRect(R_MOVE, readyMove());
     for (int p = 0; p < 20 && gAdv.phase == ADV_FIGHT; p++) {   // page the narration
       int x, y, w, h;
       uiAdvRect(R_MOVE, 0, &x, &y, &w, &h);
@@ -98,7 +105,7 @@ static void fightOut(bool winIt) {
   }
   // The fight's last turn plays out over the next screen until tapped through.
   gEndPlayed = gAdv.phase != ADV_FIGHT && uiAdvPlaying();
-  for (int p = 0; p < RAID_EVENTS_MAX + 2 && uiAdvPlaying(); p++) tapRect(R_MOVE, 0);
+  for (int p = 0; p < RAID_EVENTS_MAX + 2 && uiAdvPlaying(); p++) tapRect(R_MOVE, readyMove());
 }
 
 // A screen that is only being LOOKED AT asks for no sound. The run's screens
@@ -148,7 +155,7 @@ static int bubblePixels() {
 // and the event is then tapped through.
 static bool stuckPlaying = false;
 template <class F> static void playTurn(F at) {
-  tapRect(R_MOVE, 0);
+  tapRect(R_MOVE, readyMove());
   for (int ev = 0; ev < RAID_EVENTS_MAX + 2 && uiAdvPlaying(); ev++) {
     const RaidEvent *ep = uiAdvEvent();
     if (ep) {
@@ -159,9 +166,9 @@ template <class F> static void playTurn(F at) {
     }
     render();   // ticks the playback: time the callback let pass may have ended it,
                 // and a tap then would be the next turn's move
-    if (uiAdvPlaying()) tapRect(R_MOVE, 0);
+    if (uiAdvPlaying()) tapRect(R_MOVE, readyMove());
   }
-  for (int p = 0; p < RAID_EVENTS_MAX + 2 && uiAdvPlaying(); p++) { emuAdvanceMs(50); render(); if (uiAdvPlaying()) tapRect(R_MOVE, 0); }
+  for (int p = 0; p < RAID_EVENTS_MAX + 2 && uiAdvPlaying(); p++) { emuAdvanceMs(50); render(); if (uiAdvPlaying()) tapRect(R_MOVE, readyMove()); }
   stuckPlaying |= uiAdvPlaying();
 }
 

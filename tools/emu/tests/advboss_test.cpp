@@ -13,6 +13,13 @@
 #include "items.h"
 #include "fork.h"
 #include "fork_adv.h"
+// 12m: a move may be cooling down, so a test starts a turn on the first move
+// the player may actually press (the screen refuses the others).
+static uint8_t readyMove() {
+  for (uint8_t i = 0; i < MOVE_SLOTS; i++)
+    if (raidSlotReady(gAdv.battle.seat[0], i)) return i;
+  return 0;
+}
 #include "fork_i18n.h"
 #include <cstdio>
 #include <cstring>
@@ -87,7 +94,7 @@ static void fightOut(bool winIt) {
       RaidBoss &k = gAdv.battle.boss;
       k.shields = 0; k.barrier = RAID_BARRIERS_MAX; k.mon.hp = 1;
     }
-    tapRect(R_MOVE, 0);
+    tapRect(R_MOVE, readyMove());
     for (int p = 0; p < 20 && gAdv.phase == ADV_FIGHT; p++) {   // page the narration
       int x, y, w, h;
       uiAdvRect(R_MOVE, 0, &x, &y, &w, &h);
@@ -98,7 +105,7 @@ static void fightOut(bool winIt) {
   }
   // The fight's last turn plays out over the next screen until tapped through.
   gEndPlayed = gAdv.phase != ADV_FIGHT && uiAdvPlaying();
-  for (int p = 0; p < RAID_EVENTS_MAX + 2 && uiAdvPlaying(); p++) tapRect(R_MOVE, 0);
+  for (int p = 0; p < RAID_EVENTS_MAX + 2 && uiAdvPlaying(); p++) tapRect(R_MOVE, readyMove());
 }
 
 // A screen that is only being LOOKED AT asks for no sound. The run's screens
@@ -133,6 +140,7 @@ static void heal() {
   b.boss.mon.maxHp = gBossMax ? gBossMax : 9000;   // a tank, so the fight outlasts the checks
   b.boss.mon.hp = b.boss.mon.maxHp;
   for (uint8_t i = 0; i < RAID_SEATS; i++) b.seat[i].mon.hp = b.seat[i].mon.maxHp;
+  gAdv.hearts = RAID_HEARTS;   // and the hearts: a knockout from full HP still happens
 }
 
 int main() {
@@ -194,10 +202,10 @@ int main() {
       heal();
       gAdv.battle.boss.shields = 0;
       render();
-      tapRect(R_MOVE, 0);
+      tapRect(R_MOVE, readyMove());
       for (int ev = 0; ev < RAID_EVENTS_MAX + 2 && uiAdvPlaying(); ev++) {
         const RaidEvent *ep = uiAdvEvent();
-        if (!ep) { tapRect(R_MOVE, 0); continue; }
+        if (!ep) { tapRect(R_MOVE, readyMove()); continue; }
         const RaidEvent e = *ep;
         uint32_t hit, dur;
         advEvTimingT(e, &hit, &dur);
@@ -227,7 +235,7 @@ int main() {
             if (uiAdvBossGhost() < held - 0.5f && uiAdvBossGhost() >= uiAdvBossHpShown() - 0.5f) follows++;
           }
         }
-        if (uiAdvPlaying()) tapRect(R_MOVE, 0);
+        if (uiAdvPlaying()) tapRect(R_MOVE, readyMove());
       }
     }
     printf("      boss blows marked %d, landed with a shake %d; ghosts %d, following %d\n", aimed, quaked, ghosts, follows);
@@ -251,7 +259,7 @@ int main() {
       if (!k.barrierPct[k.barrier]) break;
       k.mon.hp = (uint16_t)(k.mon.maxHp * k.barrierPct[k.barrier] / 100 + 1);
       render();
-      tapRect(R_MOVE, 0);
+      tapRect(R_MOVE, readyMove());
       for (int ev = 0; ev < RAID_EVENTS_MAX + 2 && uiAdvPlaying(); ev++) {
         const RaidEvent *ep = uiAdvEvent();
         if (ep && ep->barrier) {
@@ -263,7 +271,7 @@ int main() {
           render();
           if (uiAdvBarrierFlash()) flared++;
         }
-        if (uiAdvPlaying()) tapRect(R_MOVE, 0);
+        if (uiAdvPlaying()) tapRect(R_MOVE, readyMove());
       }
     }
     ck(flared > 0 && early == 0, "a barrier flares as the bar reaches it, not before");

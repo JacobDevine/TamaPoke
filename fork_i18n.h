@@ -285,6 +285,15 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // or that none; at size 2 in a 199 px door when it fits, size 1 when not.
   // The tag is on each team chip at risk, size 1 in an ~95 px chip.
   FS_ADV_WEAK_FMT, FS_ADV_NONE_WEAK, FS_ADV_WEAK_TAG,
+  // The Den's fight rules (fork_adv.h 12m), all at size 2, shrinking to 1:
+  // the boss's threat word on its intent row (a ~90 px pill, at most 8);
+  // an intent that is no move (at most 12); the narration when a BREAK costs
+  // it an action ("%s" its name, at most 35 filled in); a cooling move's
+  // button ("%u" turns, in a ~200 px cell); and the STALE tag over a button
+  // (at most 6, the "-20%" follows it).
+  FS_THREAT_LIGHT, FS_THREAT_HEAVY, FS_THREAT_KO,
+  FS_INTENT_STUNNED, FS_INTENT_RECHARGE,
+  FS_ADV_STUNNED_FMT, FS_ADV_READY_FMT, FS_ADV_STALE,
   FS_COUNT
 };
 

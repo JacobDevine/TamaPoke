@@ -1,0 +1,522 @@
+# The Deep Den: Adventure as a roguelike
+
+**Status: PLAN ONLY (2026-12-07).** Nothing here is built. Mockups (11 phone
+screens in the approved "Den" look): https://claude.ai/artifact/HnvVUJ5NC8pPAfsHsdysXx
+
+### Settled with the owner (2026-12-07, first round)
+
+- **Replaces the solo Adventure.** The multiplayer raid stays: friends have
+  found it fun (section 12).
+- **Three layers**, on condition that a run can be left at any point and
+  resumed later, exactly where it was (section 9). The lobby shows the saved
+  run and RESUME first.
+- **One free run a day**, then coins (today's rule, kept).
+- **Team of 4**, to be confirmed by playtesting (`den_sim` compares 3 and 4).
+- **Cooldowns**, not PP.
+- **Partners are first forms** (confirmed in the second round).
+- **Intents stay, but without percentages** (section 5.1).
+- **Repeated moves weaken in small steps**, and the word is STALE, not
+  "adapted" (section 5.2).
+- **Moves keep their drawbacks from the games** where the engine can express
+  them (section 5.3).
+- **Stat changes are visible**: chips on the plates, and a STATS button that
+  opens a sheet, like the newer games (section 5.8).
+- **Items get real icons** (section 15).
+
+### Settled with the owner (2026-12-07, second round)
+
+- **Daily Dive: yes.** The shared daily seed is the second way to spend the
+  day's free run, with its own best-floor record.
+- **Item icons are the games' own sprites**, fetched by a script, not
+  committed (section 15), the same arrangement as the trainer avatars.
+- **Partners are first forms for now**; revisit after playtesting.
+
+Fork-only, behind `forkFeatures()`, like all of Phase 12. The board never sees
+it and its shots stay byte-identical.
+
+---
+
+## 1. Why: what is wrong with Adventure today
+
+Playtest feedback: **easy and normal are easy, hard is impossible, and every
+fight is "slam the same attack until someone faints".** Reading the code, both
+complaints have a concrete cause.
+
+**The fight has one decision, and the game already makes it for you.**
+
+- No PP, no cooldowns, no cost to a move (`moves.h` has no such field, by
+  upstream design). The best move this turn is the best move every turn.
+- A raid seat cannot switch. The 4-seat raid (`RaidSeat`) has a creature and a
+  move pick, nothing else, so a bad matchup is a matchup you sit in.
+- Shields break one per damaging hit (two if super effective) whatever the move
+  was (`raidShieldBreak()`), so they reward the same thing damage does: your
+  biggest super-effective move.
+- The boss's next action is invisible, so there is nothing to react to.
+- `raidFillAI()` already computes "highest damage, up to the next barrier" for
+  the three companions. The player is choosing what the AI would have.
+
+**Difficulty is a cliff, not a curve.** `RAID_RULES` (`fork_adv.cpp:253`):
+
+| | level | boss HP | boss acts | boss shields | barriers | boss pool |
+|---|---|---|---|---|---|---|
+| easy | 30 | x3 | 2 | 3 | 50% | ordinary Megas |
+| normal | 50 | x3 | 2 | 3 | 66/33 | Megas, G-Max, sub-legends |
+| hard | 70 | **x5** | 1 | **4** | 66/33 | **box legends**, smart AI |
+
+Everyone fights at the same level, so on hard a ~500-BST loan faces a ~680-BST
+legendary with five times the HP and the hard-mode AI. Three AI companions carry
+easy and normal; nothing carries hard. There is no step between.
+
+**The run has few decisions.** Five stages, a choice of two doors that differ
+only by a type, then catch-or-not. No economy, no build, nothing carried from
+one stage to the next except HP.
+
+## 2. The pitch
+
+**The Deep Den** is a short roguelike dive (~25 minutes): three LAYERS of eight
+floors, each ending in a boss. You start with one small PARTNER, pick a path
+across a branching map, and grow a team of up to four through the run: levels,
+drafted moves, recruits, evolutions and run-only CHARMS. Lose your four hearts
+and the run ends. Either way you keep ONE creature, and your EXPLORER RANK goes
+up, unlocking new partners, events and Heat levels.
+
+The fight changes so that **reading the foe and varying your moves is how you
+win**: foes telegraph their next move, a move you repeat goes STALE, big
+moves have cooldowns, and you can GUARD or SWAP.
+
+Difficulty stops being three fixed levels and becomes **Den Heat 0-10**, one
+rule added per step, so there is always a next step that is a bit harder.
+
+## 3. The screens (see the mockup)
+
+| # | Screen | What it is for |
+|---|---|---|
+| 1 | Lobby | Explorer rank, Heat selector, Daily Dive, start |
+| 2 | Pick a partner | 1 of 3 small creatures, each with a TRAIT; your pet's send-off charm |
+| 3 | Layer map | Branching path, boss silhouette at the top, team strip |
+| 4 | Fight | Intent bubble, shields, STALE and READY IN n badges, stat chips, GUARD / SWAP / STATS |
+| 4b | Stat changes | The STATS sheet: stages for both sides, status, cooldowns, stale moves, moves seen |
+| 5 | Spoils | Draft 1 of 3: new move, recruit, or charm; reroll or skip for dust |
+| 6 | Event | A short story with 2-4 choices; some need a team member (ZOROARK) |
+| 7 | Kecleon's Mart | Spend dust; steal at a risk |
+| 8 | Camp | One of: rest, evolve, tutor, dig |
+| 9 | Layer boss | Phases, a charged team-wide attack, break-to-interrupt |
+| 10 | Run over | Rewards, rank up, keep one creature |
+
+Inside a run the red tab bar is hidden: the run bar (hearts, floor, dust) takes
+its place, and Back offers SUSPEND (the run is saved anyway, section 9).
+
+## 4. The run
+
+### Shape
+
+- 3 layers x 8 floors + a boss per layer = 27 nodes on a path, about 25 min.
+  Each layer has a theme that biases the foe pool by type (MOSSY HOLLOW:
+  grass/bug; CRYSTAL VEIN: rock/steel/ice; EMBER CORE: fire/dragon/dark) and a
+  WEATHER on some floors, shown on the map.
+- The map is generated per layer: 8 rows of 2-4 nodes, each node linked to 1-2
+  in the next row, every path reaching the boss (Slay the Spire's shape, which
+  players already read). Rules: no CAMP twice in a row, a CAMP on floor 8
+  before every boss, at least one MART per layer, ALPHAs not before floor 3.
+- The boss's FIRST type is shown from the start, the second from floor 6, so
+  the path is also a choice about what to prepare for.
+
+### Node types
+
+| Node | Share | What happens |
+|---|---|---|
+| FIGHT | ~45% | 1 or 2 wild foes, 1v1 with your bench. Spoils: 1 of 3 (common) |
+| ALPHA | ~10% | A stronger foe with shields and a second move in its intent. Spoils: 1 of 3 (rare) + charm chance |
+| EVENT | ~20% | A story card (section 7) |
+| MART | ~10% | Kecleon (section 6) |
+| CAMP | ~10% | Rest 40% / evolve / tutor / dig. ONE per camp |
+| LOOT | ~5% | A free charm, or a locked chest (needs a key from an event) |
+
+### The team
+
+- **Partner:** one of three first forms (owner: for now) from an unlockable pool,
+  each with a TRAIT (a run-long passive): INNER FOCUS (first move each fight
+  never misses and crits), SOUL SIPHON (a KO heals the team 8%), ROUGH START
+  (half damage until hit 3 times)... A trait belongs to the partner SPECIES in a
+  table, so it is data, not code per creature.
+- **Up to 4 on the team** (owner's call; playtest it against 3), recruited
+  from spoils (the foe you just beat) or events. A fifth means releasing one.
+- **Levels:** the team starts at Lv 12 and gains levels after each fight
+  (~1 per fight, more for alphas and bosses), reaching ~40 by the last boss.
+  Foe level follows the FLOOR, not your team, from a curve table, so falling
+  behind is felt and a strong build is rewarded.
+- **Moves:** level-ups follow the normal learnset (`relearnFromLevel()`), and
+  the DRAFT adds moves outside it (a move disc, the tutor). Four slots; a new
+  move asks which to replace, as the level-up prompt already does.
+- **Evolution:** at a CAMP, when the creature's normal evolution level is
+  reached (or an evolution item from the mart/an event). Evolving heals it
+  fully. Uses `evo_rules.h`, so branches (Eevee) offer a choice, filtered by
+  `regionAvailable()` and art as everywhere else.
+- **HP carries** between nodes. A creature at 0 HP costs a HEART and comes back
+  at 25% at the next CAMP or REVIVAL HERB. All three down in one fight = the
+  fight is lost and costs a heart; the run goes on while hearts remain.
+
+### Economy: DUST
+
+Run-only currency (lost at the end; coins are what you keep). From fights,
+skipping a spoil, events and dig. Spent at the mart and on rerolls. A run
+should afford ~3-4 mart purchases, so the mart is a real choice.
+
+### Charms (run-only relics)
+
+The build. Held by the team, not a creature, so there is no held-item UI.
+About 20 to start, each one line. Examples:
+
+| Charm | Effect |
+|---|---|
+| SHELL BELL | Heal 1/8 of damage dealt |
+| LEFTOVERS | The active creature heals 6% after each turn |
+| EXPERT BELT | Super-effective hits +25% |
+| QUICK CLAW | You always move first on turn 1 |
+| FOCUS SASH | Once per fight, a hit that would KO from full leaves 1 HP |
+| MUSCLE BAND | Physical moves +15% |
+| SCOPE LENS | Crit rate up a stage |
+| LUCKY PUNCH | Every 3rd different move in a row crits |
+| AMULET COIN | +50% dust |
+| SOOTHE BELL | Camps heal 60% instead of 40% |
+| ODD KEYSTONE | Reveals the boss's full moveset on the map |
+| RED CARD | Your first GUARD each fight also forces the foe to swap |
+
+Charms live in one table (`DEN_CHARMS[]`) with an effect enum. **Append-only**,
+because a saved run stores charm ids raw (the `items.h` and move-index rule).
+
+## 5. The fight
+
+The biggest change, and the answer to "slam the same attack". Still the real
+engine: `battleAct()`, the damage formula, the type chart and the AI are
+upstream's and unchanged. Everything below is a LAYER on top, in a new
+`fork_den.cpp`, so an upstream merge to `battle.cpp` still lands cleanly.
+
+The format is **1v1 with a bench** (your active creature plus up to three to
+swap to), like the gym battle, not the 4-seat raid. One reason: each decision
+is yours. The raid's AI companions decided three quarters of every turn.
+
+### 5.1 Intents: the foe shows its next move
+
+Every foe shows what it will do NEXT turn: the move and the target, plus a
+THREAT word instead of a number: **LIGHT**, **HEAVY** or **CAN KO**. Alphas and
+bosses also show the move after ("then: NASTY PLOT").
+
+**Is it too easy?** Showing the exact percentage would be: it turns each turn
+into arithmetic. Showing the move is what makes the fight a decision (guard it,
+swap a resister in, race it, or set up while it wastes a turn), and the threat
+word keeps the judgement the % would remove. The difficulty then comes from
+the foe, not from hiding things. The SWAP button shows the same kind of word
+for the creature that would take the hit ("VAPOREON: LIGHT").
+
+**Heat takes information away**, so the top of the ladder is harder in a way
+a careful player feels:
+
+| Heat | The intent shows |
+|---|---|
+| 0-3 | move, target, threat, and the next move for alphas and bosses |
+| 4-6 | move and target only (no threat word) |
+| 7+ | the move's TYPE only ("a DARK move") |
+
+Information is also a reward: a PSYCHIC-type on the team, the ODD KEYSTONE
+charm or a scouting event can bring a hidden part back for a layer.
+
+**The intent must be the action taken.** The foe's choice is made ONE turn
+ahead by `aiChooseMove()` and stored; the next turn plays the stored choice.
+Never predict with one function and act with another (CLAUDE.md trap 1). The
+only things that may change it: it is stunned by a BREAK, it faints, or you
+swap (then it re-aims at the newcomer with the same move, and the threat word
+updates). `intent_test` plays 500 fights and asserts every shown intent was
+the move used.
+
+The threat word is `battleDamage()` with the mean roll against the target's
+current HP (under 35% LIGHT, under 100% HEAVY, else CAN KO): the formula the
+hit uses, never an estimate of its own.
+
+### 5.2 STALE: repeating a move gets weaker, a step at a time
+
+Each time the same creature uses the same move again in a row, it hits
+softer: **100% -> 80% -> 65% -> 50%**, and stays at 50%. Using any other move
+(or swapping out) freshens it. The badge on the button shows the next hit's
+penalty before you press it ("STALE -20%"). Fighting games call this
+stale-move negation, which is where the word comes from.
+
+Shields: a stale hit breaks at most ONE shield, never the super-effective two,
+so the boss fight rewards variety as well.
+
+Spamming still works a little; it is just not the best play, which is the
+point. `den_sim`'s greedy bot measures exactly that.
+
+### 5.3 Cooldowns, and the drawbacks moves already have
+
+**Cooldowns** are derived, not hand-tagged: power >= 100 (or
+`EF_RECHARGE`/`EF_CHARGE`) comes back after 2 turns, 80-99 after 1, below 80
+is always ready. Status moves (SWORDS DANCE, RECOVER...) wait 2 turns so they
+are a choice, not a loop. Read from `MoveEntry` at runtime, so there is no new
+field in upstream's `moves.h`, and a new move gets a cooldown automatically.
+
+**Drawbacks from the games: yes where the engine has them, and a few it does
+not yet.** The move table is upstream's 130 moves with ONE effect slot each.
+What exists today:
+
+| Already in the engine | Moves |
+|---|---|
+| recoil | DOUBLE-EDGE, TAKE DOWN |
+| recharge turn | HYPER BEAM, GIGA IMPACT |
+| charge turn | SOLAR BEAM, FLY, DIG |
+| poor accuracy | THUNDER, BLIZZARD, HYDRO PUMP, HI JUMP KICK, MEGAHORN |
+
+Missing, and worth adding as a fork-side table keyed by move index (in
+`fork_den.cpp`, so `moves.h` is untouched): **HI JUMP KICK** hurts the user
+for half its HP on a miss; **OUTRAGE** locks in for 2 turns, then confuses;
+**SUBMISSION** gets its recoil. The cooldown is on top, so a big move costs
+twice.
+
+**CLOSE COMBAT, OVERHEAT, DRACO METEOR, SUPERPOWER and LEAF STORM are not in
+the game at all** (the first mockup used CLOSE COMBAT; it now uses HI JUMP
+KICK). Adding moves is possible, but not in v1: move indices are stored raw in
+every save, so the fork cannot append to upstream's table without colliding
+with upstream's next append (the same trap as the save records), and a kept
+creature carries its moves home. If wanted later: a fork move table with its
+own reserved id range, whose moves are run-only and are swapped for a
+learnset move when the creature is banked.
+
+### 5.4 GUARD and SWAP
+
+- **GUARD**: takes 25% of the next hit, once per fight per creature (a charm or
+  trait can add more). Goes first.
+- **SWAP**: the incoming creature takes the foe's intended move. The button
+  shows the threat word for the incoming creature ("VAPOREON: LIGHT"),
+  computed by the same `battleDamage()` the hit will use.
+
+### 5.5 Shields and BREAK (alphas and bosses)
+
+Kept from the raid, made into a decision:
+- A super-effective hit breaks 2, any other damaging hit 1, a STALE hit at
+  most 1.
+- Breaking the last shield STUNS the foe: it loses its next action (its intent
+  is crossed out) and takes +50% for a turn.
+- A boss CHARGES a big team-wide move over 2 turns ("ROCK SLIDE, MAXED: hits your
+  whole team", bench included). Breaking the shields before it lands cancels it. This is the
+  boss's version of the intent, and the moment a fight becomes tense.
+
+### 5.6 Boss phases
+
+Each layer boss has 2 phases (3 at high Heat). At 50% HP it raises a weather
+(SANDSTORM, RAIN...), restores its shields and starts charging. Bosses are
+drawn Dynamax-style (scaled and tinted base sprite, as today). Final boss: a
+box legendary on high Heat only, so the cliff from today's hard mode becomes
+the top of a ladder instead of its middle step.
+
+### 5.7 What it reuses
+
+`battleAct()`, `battleEndTurn()`, `battleDamage()`, `battleMovesFirst()`,
+`aiChooseMove()`, `combatantFromPet()` via `raidMon()`, forms
+(`forkApplyForm()`), the type-coloured move grid and the raid's shield drawing.
+The gym battle's switching (`btlSwitchTo()`) is the model for SWAP, but the
+Den fight gets its own state struct rather than borrowing the gym's globals.
+
+### 5.8 Seeing stat changes
+
+`Combatant.stage[]` (-6..+6 for ATK, DEF, SP.ATK, SP.DEF, SPEED) exists and is
+never shown today. Two places:
+
+- **Chips** on each side's plate for whatever is not zero ("ATK +2" with an
+  up arrow, "DEF -1" with a down arrow), the two largest if there are more.
+- **A STATS button** beside GUARD and SWAP (its label counts the changes)
+  opens a sheet for both sides: each stat as six pips with its multiplier,
+  status, cooldowns, which move is stale, the foe's moves seen so far, and the
+  team's charms. Mocked up as screen 4b.
+
+The sheet and the chips read one function (the multiplier comes from
+`stagedStat()`), never their own copy of the stage table.
+
+## 6. Kecleon's Mart
+
+Six items rolled on arrival from the Heat- and layer-weighted pool: a charm, a
+revival herb (one heart back), a move disc, a rare candy (+2 levels), potions,
+and one mystery item. **STEAL**: take one item free; 3 in 4 Kecleon notices and
+you fight an ALPHA KECLEON (the in-joke players expect). Dust prices rise with
+Heat 2.
+
+## 7. Events
+
+Short story cards, 2-4 choices, each with a visible risk tag (FIGHT, RISKY,
+SAFE, TEAM ONLY). Some choices appear only if a team member qualifies (a
+ZOROARK can disguise, a FLYING type can scout, a PSYCHIC can read the boss).
+A starter set of ~12:
+
+- **The sleeper**: a SNORLAX blocks the tunnel (mocked up).
+- **Ditto's offer**: DITTO copies one of your team for the rest of the layer.
+- **Smeargle's wall**: repaint a move's type for one creature.
+- **Mimikyu's costume**: a "PIKACHU" asks for a friend. Accept and it joins;
+  refuse and it is a hard fight. Unlocked by rank.
+- **Lost egg**: carry an egg 3 floors and it hatches into a recruit.
+- **Gambler MEOWTH**: double or nothing on your dust.
+- **The hot spring**: full heal, but one charm washes away (you pick).
+- **Unown wall**: a three-letter word puzzle; a charm if solved.
+- **Wishing star**: trade a heart for a rare charm.
+- **Your pet's echo**: a vision of your live pet cheers the team: +1 heart if
+  its bond is high (the tamagotchi tie-in, section 10).
+
+Events are the expensive part to localise: each is ~60-150 words in seven
+languages, ASCII only (the font rule). `fork_i18n`'s `FStrId` is already
+`uint16_t`, so the count is not a limit; the translation work is. Plan for 12
+at launch and add more later; events are data rows, one `FS_*` per string.
+
+## 8. Difficulty: Den Heat
+
+Replaces easy/normal/hard. Heat 0 is the easiest; each level adds ONE rule on
+top of the ones before, and is unlocked by clearing the one below. Rewards
+scale with Heat (coins x1.0 at 0 up to x3.0 at 10).
+
+| Heat | Adds |
+|---|---|
+| 0 | Base game: 4 hearts, intents always shown, foes at the base curve |
+| 1 | Alphas can appear on every layer |
+| 2 | Kecleon charges 25% more |
+| 3 | Layer bosses get a second phase |
+| 4 | Foes see YOUR intent and swap out of bad matchups |
+| 5 | Foes +2 levels |
+| 6 | Camps heal 25% instead of 40% |
+| 7 | Bosses use the hard-mode AI (`aiChooseMove(.., true)`) |
+| 8 | 3 hearts |
+| 9 | Alphas have one more shield |
+| 10 | The final boss is a box legendary, 3 phases |
+
+**Target win rates, measured, not hoped for:** ~85% at Heat 0 for a new
+player, ~50% at 3, ~20% at 7, low single digits at 10. A headless bot
+(`den_sim`, in the spirit of `ai_test`'s 74%-vs-random measurement) plays 1000
+runs per Heat with a greedy policy and with a "reads intents" policy. The
+difference between the two IS the test that the new mechanics reward
+thinking: if the greedy bot wins as often, the fight is still solved.
+
+## 9. Saves, determinism and resuming
+
+- **Its own record**, `denA`/`denB`, own magic and generation counter, never
+  appended to `frkA` or `advA` (FEATURES_PLAN Phase 0.2). Added to
+  `SAVE_FIELDS`. Body append-only, dimensions (team size, charm count, map
+  size) in the header.
+- **Saved after every node and every turn**, as `advA` is, because Android
+  kills apps. Leaving is never a decision: Back, the home button or a killed
+  app all leave the run where it is, and the lobby offers RESUME with a
+  summary (layer, floor, hearts, team). A run started yesterday can be
+  finished today; the free run is spent when a run STARTS.
+- **Seeded.** A run has a seed; every roll (map, spoils, events, crits) comes
+  from a generator derived from the seed and the node/turn index, using the
+  `RaidRoll` hook the raid already takes. Two consequences: killing the app
+  cannot reroll a bad spoil (no save-scumming), and the DAILY DIVE is simply
+  "today's seed", the same map for every player.
+- The meta record (explorer rank, unlocks, best clears, daily best) is a
+  separate small record `dmtA`/`dmtB`, written only at run end.
+- Size: team 3 x (AdvMon + Combatant) + 27 map nodes x 2 bytes + 12 charms +
+  state: well under the 2 KB `ADV_BLOB_CAP` that the raid record uses.
+- **One free run a day**, then `ADV_RUN_PRICE` coins, as today. The Daily
+  Dive (a seeded map everyone shares) is the other way to spend the free
+  run (settled).
+
+## 10. Tamagotchi ties
+
+- **Send-off:** your live pet's BOND decides a starting charm (low: none,
+  mid: a potion, high: a charm). Caring for the pet helps the run, never the
+  reverse, so the core loop stays care first.
+- **Coming home:** one creature is kept, at the level the run reached, with
+  its moves, through the same banking path as today (`advKeptMon`, party then
+  box). A kept boss in a state form comes home with permission to transform
+  (`forkKeepForm()`), exactly as today.
+- **Energy:** a run costs the live pet some energy like a gym battle does, the
+  project's existing rate-limit, instead of (or as well as) one free run a day.
+
+## 11. Explorer rank (meta-progression)
+
+XP from every run, won or lost (floors reached, alphas, bosses, Heat). Each
+rank unlocks VARIETY, not power: a new partner, a new event, charms entering
+the pool, the next Heat. A few small conveniences late (start with 30 dust,
+one free reroll per run) but never stats, so Heat stays honest.
+
+A DEN JOURNAL records firsts (first clear per partner, best hit, deepest daily)
+and is the trophy shelf.
+
+## 12. What happens to today's Adventure
+
+**Settled:** the Deep Den replaces the SOLO adventure. The 4-seat raid
+with other players (12e, `fork_raidnet`) stays as the co-op mode, renamed
+"Den Raid", and gains intents and STALE (they are fight rules, so they work
+in a raid unchanged). Co-op mythicals (MELOETTA, HOOPA, fork.h section 21) stay
+earned there. A co-op DIVE (two players, one map, voting on nodes) is a later
+phase, not launch. See open question 1.
+
+The solo screens go; the raid keeps its lobby entry (HOST / JOIN). A run in
+progress in `advA` when the update lands: it finishes as a raid run;
+nothing is migrated.
+
+## 13. Build order
+
+Each phase is playable on its own, and each ends with the host suite green,
+board shots byte-identical and an S24 check.
+
+1. **Fight rules first, in the existing raid** (cheapest proof of the fun):
+   intents, STALE, cooldowns, the new shield rule. Playtest it. If repeating
+   one move still wins, stop and rethink before building anything else.
+   Tests: `intent_test`, a STALE/cooldown rules test, negative-checked.
+
+   **Built** on `feat/den-fight-rules` (fork_adv.h section 12m). What it
+   taught, for the phases after it:
+   - **The BREAK stun is the strongest rule by far.** Alone it took the bot's
+     normal win rate from 60% to 89% and hard from 27% to 72%, because a foe
+     that acts once a turn loses a whole turn to every break. `RAID_RULES` was
+     retuned to land back on the old figures (normal: 4 shields and 4x HP on
+     every foe; hard: the boss acts twice again), measured by `advrun_test`:
+     easy 94%, normal 58%, hard 25%. The Den's own numbers must be measured
+     the same way, with the stun in from the start.
+   - **A paralysed, asleep, frozen or confused wind-up is lost** (as in the
+     games). Without it a charge move fired a turn late, on top of the move
+     the intent showed, and `intent_test` caught exactly that.
+   - The boss's later actions are planned through its own charge and recharge
+     state; a recharge whose move missed is a lost action, not a fresh choice.
+   - Stat chips and the STATS sheet (5.8) moved to phase 2, with the 1v1 fight
+     they were drawn for.
+2. **The 1v1 Den fight with GUARD and SWAP** (`fork_den.cpp`), driven by a
+   serial command (`DEN FIGHT <dex> <lvl>`) before any screen exists.
+3. **The run skeleton:** map generation, nodes FIGHT/CAMP only, partner pick,
+   levels, hearts, saved record, seeded rolls. `denmap_test` (every path
+   reaches the boss, the placement rules hold), save/resume test.
+4. **Spoils, charms, dust, mart.** `den_sim` arrives here: from now on every
+   balance change is measured.
+5. **Events** (start with 4, English first, then the other six languages).
+6. **Bosses with phases and charges; three layers.**
+7. **Heat 0-10, explorer rank, unlocks, journal, Daily Dive.**
+8. **Screens to the mockup's look** (if not done step by step), README's
+   fork half, phone screenshots (`make_phone_screens.sh`).
+9. Later: co-op dive.
+
+## 14. Open questions for the owner
+
+1. **"Something from the build" (was question 4), explained.** A run builds
+   more than a creature: drafted and tutored moves, charms, dust. Today's
+   rule, which this plan keeps, is that ONE creature comes home with the
+   moves it ended on, so a move drafted in the run (even one outside its
+   learnset) comes home with it. The question was whether anything ELSE
+   should, for example a charm becoming a real held item. Recommendation: no,
+   just the creature and its moves. Charms are what make each run different,
+   and carrying them out would turn the Den into a farm for the rest of the
+   game.
+Questions 2-4 of the previous round (Daily Dive, item art, partner pool)
+are settled above. Question 1 stands as the recommended default unless the
+owner says otherwise.
+
+## 15. Item icons
+
+The bag draws no item art today (`renderBag()` is text rows), and the first
+mockup used `*`, `+` and `^` as placeholders. The mockup now uses the real
+item sprites (the 30x30 icons PokeAPI serves) in the mart, the spoils, the
+send-off charm and the event.
+
+The licensing is the same trade-off as `avatars.h` (CLAUDE.md, "Trainer
+avatars"): unlicensed Nintendo art, unlike the CC BY-NC PMD sprites. **Settled: use
+them**, in the same arrangement: a `tools/gen_item_icons.py` that fetches them with
+`curl` and packs them into a fork pack, recorded in `CREDITS.md`, rather than
+committing the art.
+
+Whichever is chosen, the bag gets the icons too, behind `forkFeatures()`, so
+the board's bag is unchanged.

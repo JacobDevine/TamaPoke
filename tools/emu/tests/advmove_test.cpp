@@ -12,6 +12,13 @@
 #include "items.h"
 #include "fork.h"
 #include "fork_adv.h"
+// 12m: a move may be cooling down, so a test starts a turn on the first move
+// the player may actually press (the screen refuses the others).
+static uint8_t readyMove() {
+  for (uint8_t i = 0; i < MOVE_SLOTS; i++)
+    if (raidSlotReady(gAdv.battle.seat[0], i)) return i;
+  return 0;
+}
 #include "fork_i18n.h"
 #include <cstdio>
 #include <cstring>
@@ -81,6 +88,9 @@ static bool flushes() {
 }
 
 const char *uiAdvEffShown(uint8_t i);
+const char *uiAdvIntent(uint8_t a);
+uint8_t uiAdvIntentThreat(uint8_t a);
+const char *uiAdvCell(uint8_t i);
 uint8_t uiAdvFormDrawn();
 bool uiAdvFormFlash();
 uint32_t uiAdvFormFlashMs();
@@ -104,6 +114,8 @@ static void setUp(uint8_t t1, uint8_t t2) {
   for (uint8_t i = 0; i < RAID_SEATS; i++) { b.seat[i].mon.hp = b.seat[i].mon.maxHp; b.seat[i].down = false; }
   Combatant &me = b.seat[0].mon;
   me.moves[0] = RAZOR; me.moves[1] = TBOLT; me.moves[2] = EMBER; me.moves[3] = GROWL;
+  memset(b.seat[0].cool, 0, sizeof(b.seat[0].cool));   // 12m: every move ready and fresh
+  b.seat[0].lastMv = b.seat[0].streak = 0;
   gAdv.hearts = RAID_HEARTS;
 }
 
@@ -130,9 +142,9 @@ template <class F> static void playTurn(uint8_t slot, F at) {
       at(e, hit, dur);
     }
     render();
-    if (uiAdvPlaying()) tapRect(R_MOVE, 0);
+    if (uiAdvPlaying()) tapRect(R_MOVE, readyMove());
   }
-  for (int p = 0; p < RAID_EVENTS_MAX + 2 && uiAdvPlaying(); p++) { emuAdvanceMs(50); render(); if (uiAdvPlaying()) tapRect(R_MOVE, 0); }
+  for (int p = 0; p < RAID_EVENTS_MAX + 2 && uiAdvPlaying(); p++) { emuAdvanceMs(50); render(); if (uiAdvPlaying()) tapRect(R_MOVE, readyMove()); }
 }
 
 // White pixels inside the caption box (the move grid's place while a turn plays).
@@ -284,6 +296,46 @@ int main() {
     ck(seen == 1 && quick == 1, "at 2X the flash comes in half the time");
     tapRect(R_SPEED, 0);
   }
+  // ---- 12m. the boss's intents, and cooling and STALE on the buttons ----------------
+  // Read back off what the screen drew, against what the ENGINE planned.
+  {
+    setUp(T_NORMAL, T_NONE);
+    RaidBattle &b = gAdv.battle;
+    raidPlanIntents(b);
+    render();
+    const RaidIntent &in = b.boss.intent[0];
+    char want[48] = "";
+    if (in.kind == INTENT_MOVE && in.target < RAID_SEATS)
+      snprintf(want, sizeof(want), "%s > %s", moveName(in.mv), b.seat[in.target].mon.name);
+    printf("      intent row: '%s'\n", uiAdvIntent(0));
+    ck(want[0] && !strcmp(uiAdvIntent(0), want) &&
+       uiAdvIntentThreat(0) == raidThreatOf(b.boss.mon, b.seat[in.target].mon, in.mv),
+       "the intent row is the boss's planned move, its target and the hit's threat word");
+    b.boss.stunned = true;
+    raidPlanIntents(b);
+    render();
+    ck(!strcmp(uiAdvIntent(0), FT(FS_INTENT_STUNNED)) && uiAdvIntentThreat(0) == 0xFF,
+       "a stunned boss's row says so, with no threat");
+    b.boss.stunned = false;
+    raidPlanIntents(b);
+
+    b.seat[0].cool[1] = 2;
+    render();
+    char ready[24];
+    snprintf(ready, sizeof(ready), FT(FS_ADV_READY_FMT), 2u);
+    ck(!strcmp(uiAdvCell(1), ready), "a cooling move's button says when it is back");
+    const uint16_t t0 = b.turn;
+    tapRect(R_MOVE, 1);
+    ck(b.turn == t0 && !uiAdvPlaying(), "and tapping it starts no turn");
+    b.seat[0].cool[1] = 0;
+    b.seat[0].lastMv = RAZOR;
+    b.seat[0].streak = 1;
+    render();
+    printf("      after a RAZOR LEAF: '%s'\n", uiAdvCell(0));
+    ck(strstr(uiAdvCell(0), "-20%") && !uiAdvCell(1)[0], "a repeat shows its stale share on that button only");
+    b.seat[0].lastMv = b.seat[0].streak = 0;
+  }
+
   ck(flushes(), "the fight still flushes");
 
   printf("%s\n", bad ? "advmove_test: FAILED" : "advmove_test: all passed");

@@ -208,6 +208,13 @@ void battleAct(Combatant &atk, Combatant &def, uint8_t mv, TurnLog &log) {
   for (uint8_t h = 0; h < hits; h++) {
     bool crit = random(16) == 0;                 // ~6%, the series' base rate
     uint16_t d = battleDamage(atk, def, mv, crit, (uint8_t)(217 + random(39)));
+    // ANDROID FORK: a stale move hits softer (fork_adv.h 12m). Here rather than
+    // in battleDamage(), so a fixed-damage move is covered and the AI's
+    // predictions are not.
+    if (atk.dmgPct != 100) {
+      const uint32_t v = (uint32_t)d * atk.dmgPct / 100;
+      d = v ? (uint16_t)v : 1;
+    }
     total += d;
     if (crit) log.crit = true;
     hurt(def, d);

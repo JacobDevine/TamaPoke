@@ -18,6 +18,13 @@
 #include "battle.h"
 #include "fork.h"
 #include "fork_adv.h"
+// 12m: a move may be cooling down, so a test starts a turn on the first move
+// the player may actually press (the screen refuses the others).
+static uint8_t readyMove() {
+  for (uint8_t i = 0; i < MOVE_SLOTS; i++)
+    if (raidSlotReady(gAdv.battle.seat[0], i)) return i;
+  return 0;
+}
 #include "fork_raidnet.h"
 #include "phone_net.h"
 #include <arpa/inet.h>
@@ -163,7 +170,7 @@ template <typename F> static bool stepUntil(F done, int frames) {
 static bool hostPick() {
   for (int t = 0; t < 30; t++) {
     if (gAdv.battle.seat[0].pick) return true;
-    tapRect(R_MOVE, 0);
+    tapRect(R_MOVE, readyMove());
   }
   return gAdv.battle.seat[0].pick != 0;
 }
@@ -420,7 +427,7 @@ int main() {
   as([] { tanky(); });
   step(5);
   turn = gAdv.battle.turn;
-  tapRect(R_MOVE, 0);
+  tapRect(R_MOVE, readyMove());
   ck(!forkRaidMyTurn() && gRaid.pendN, "our move is sent");
   ck(flushes(), "and the screen waits");
   as([] { O.net.act(0, false); });
@@ -434,7 +441,7 @@ int main() {
   ck(gRaid.state == RNET_LOST && forkRaidView() == RAIDV_AWAY, "a silent host leaves us AWAY");
   ck(gAdv.phase == ADV_FIGHT && gAdv.net.role == ADV_GUEST, "with the mirror kept");
   ck(flushes(), "AWAY flushes");
-  tapRect(R_MOVE, 0);
+  tapRect(R_MOVE, readyMove());
   ck(forkRaidView() == RAIDV_AWAY, "the moves under it take no taps");
   O.silent = false;
   tapRect(R_REJOIN);

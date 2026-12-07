@@ -119,6 +119,11 @@ Everything in the board game is here. On top of it, only in the app:
   what you beat, swap it in, face a giant boss at the end (Megas, G-Max and
   legendaries), and keep one creature you caught. On easy, normal and hard,
   one free run a day.
+- **Fights that ask for a plan.** The foe shows what it will do next turn: the
+  move, who it's aimed at, and whether that hit is LIGHT, HEAVY or CAN KO.
+  Using the same move again in a row hits softer each time (80%, 65%, then
+  50%), big moves need a turn or two to come back, and breaking the boss's
+  last shield stuns it for its next action.
 - **Fights you can watch.** Gym, wild and LAN battles play each turn out move
   by move: the attacker lunges, the hit bursts in the move's type colour, a
   super-effective blow shakes the screen, and a knocked-out creature sinks
