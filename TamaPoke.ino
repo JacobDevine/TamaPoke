@@ -72,6 +72,13 @@ extern bool gPanelRound;
 // phone card can step a long name down a font. Set around one print, back to
 // 0 after; the board never sets it.
 int16_t gUiTextMaxW = 0;
+// ANDROID FORK: when > 0, room a string at size >= 2 may use before the font
+// steps down. The step-down otherwise starts just past the monospace box, so a
+// line of wide letters (M, W) dropped to the tiny face in a sheet with room to
+// spare. Set around the prints that have the room, back to 0 after. The
+// smallest face chosen while it is set is kept for the tests.
+int16_t gUiTextRoomW = 0;
+int8_t gUiTextRoomMinFont = 127;
 // ANDROID FORK (android/REDESIGN_PLAN.md, part 9): the pixel grid behind the
 // canvas. On the board it is the canvas itself, 466 wide, one grid pixel per
 // canvas pixel. A phone host may make it its screen's own size (the host
@@ -135,8 +142,10 @@ public:
     if (!gPanelRound) maxChord = LCD_WIDTH - 16;   // a rectangle's rows are all full width
     int maxW = (len >= 11) ? (monoW + 18) : (monoW + 32);
     if (maxW > maxChord) maxW = maxChord;
+    if (gUiTextRoomW > maxW) maxW = gUiTextRoomW < maxChord ? gUiTextRoomW : maxChord;   // ANDROID FORK
     if (gUiTextMaxW > 0 && maxW > gUiTextMaxW) maxW = gUiTextMaxW;   // ANDROID FORK
     while (idx > 0 && measureUi(*LADDER[idx], buf, len) > maxW) idx--;
+    if (gUiTextRoomW > 0 && idx < gUiTextRoomMinFont) gUiTextRoomMinFont = (int8_t)idx;
     const UiFont &f = *LADDER[idx];
     const int propW = measureUi(f, buf, len);
     int x = cursor_x + (monoW - propW) / 2;
@@ -17441,8 +17450,11 @@ static void drawEggRegion() {
   gfx->setCursor(EGGREG_X + (EGGREG_W - (int)strlen(l) * 12) / 2, EGGREG_Y + 9);
   gfx->print(l);
   gfx->setTextColor(UI_INK_SOFT);
-  gfx->setTextSize(1);
-  gfx->setCursor(CX - (int)strlen(T(S_EGG_REGION)) * 3, EGGREG_Y + EGGREG_H + 6);
+  // ANDROID FORK: the phone has the room for size 2 under the pill, where the
+  // board's size 1 was hard to read. The board keeps its size.
+  const int ts = uiTall() ? 2 : 1;
+  gfx->setTextSize(ts);
+  gfx->setCursor(CX - (int)strlen(T(S_EGG_REGION)) * 3 * ts, EGGREG_Y + EGGREG_H + (ts > 1 ? 12 : 6));
   gfx->print(T(S_EGG_REGION));
 }
 
@@ -19213,12 +19225,17 @@ static void drawMenuSheet(const MenuLayout &L, int dy) {
     int x, y, w, h;
     uiMenuRowRect(MENU_STATS, &x, &y, &w, &h);
     y += dy;
-    const DexEntry &d = DEX_TBL[pet.speciesId];
+    // An egg has no species yet (speciesId -1): no type colour, and its name
+    // is EGG. The menu cannot open over one today, but a row of the table
+    // before the first is not something to leave one guard away.
+    const bool egg = pet.speciesId < 1 || pet.speciesId > DEX_COUNT;
     uiChunkyBox(x, y, w, h, 18, UI_WHITE, false);
-    gfx->fillCircle(x + 54, y + h / 2 - 2, 36, lerp565(UI_WHITE, typeColor(d.type1), 2, 7));
-    if (const uint8_t *th = petThumb()) drawThumbFit(th, x + 54, y + h / 2 - 2, 60);
+    gfx->fillCircle(x + 54, y + h / 2 - 2, 36,
+                    egg ? UI_TRACK : lerp565(UI_WHITE, typeColor(DEX_TBL[pet.speciesId].type1), 2, 7));
+    if (const uint8_t *th = egg ? nullptr : petThumb()) drawThumbFit(th, x + 54, y + h / 2 - 2, 60);
     char nm[24];
-    snprintf(nm, sizeof(nm), "%s%s", pet.shiny ? "*" : "", pet.nick[0] ? pet.nick : d.name);
+    snprintf(nm, sizeof(nm), "%s%s", pet.shiny && !egg ? "*" : "",
+             egg ? T(S_EGG_HDR) : pet.nick[0] ? pet.nick : DEX_TBL[pet.speciesId].name);
     const int tx = x + 108, avail = w - 108 - 48;
     gfx->setTextColor(UI_INK);
     btlTextAt(tx, y + 22, uiTextW(3, nm) <= avail ? 3 : 2, nm);
@@ -24866,6 +24883,9 @@ void renderForkHelp() {
   int shown = 0;
   for (uint8_t k = 0; k < FORK_HELP_LINES; k++) shown += forkHelpLine(pg, k)[0] ? 1 : 0;
   uiBoxDraw(20, sheetY, 466 - 40, shown * pitch + 20, 18, UI_WHITE);
+  // The sheet's width is the lines' room: without it a line of wide letters
+  // stepped down to the tiny face beside its neighbours at size 2.
+  gUiTextRoomW = 466 - 40 - 32;
   int row = 0;
   for (uint8_t k = 0; k < FORK_HELP_LINES; k++) {
     const char *l = forkHelpLine(pg, k);
@@ -24876,6 +24896,7 @@ void renderForkHelp() {
     gfx->print(l);
     row++;
   }
+  gUiTextRoomW = 0;
 
   // the page, as dots, and its number
   const int dotY = gPanelH - gInsetBot - 70;

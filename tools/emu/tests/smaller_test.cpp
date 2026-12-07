@@ -328,6 +328,41 @@ int main() {
     while (helpOpen && taps < 20) { tap(233, 500); taps++; }
     CHECK(!helpOpen && taps == FORK_HELP_PAGES, "a tap turns each page and the last closes it (%d taps)", taps);
   }
+  {
+    // Every line of every page at size 2's face, in every language. The font
+    // used to step down past the monospace box, so a line of wide letters
+    // (TAP YOUR NAME TO RENAME) came out tiny between its neighbours.
+    extern int8_t gUiTextRoomMinFont;
+    int small = 0;
+    for (uint8_t l = 0; l < LANG_COUNT; l++) {
+      setLang((Lang)l);
+      for (uint8_t p = 0; p < FORK_HELP_PAGES; p++) {
+        helpOpen = true;
+        helpPage = p;
+        gUiTextRoomMinFont = 127;
+        render();
+        if (gUiTextRoomMinFont != 1) {
+          printf("  lang %u page %u: a line in face %d\n", l, p, gUiTextRoomMinFont);
+          small++;
+        }
+      }
+    }
+    setLang(LANG_EN);
+    helpOpen = false;
+    helpPage = 0;
+    CHECK(!small, "every help line in all %u languages draws in size 2's face, none stepped down", (unsigned)LANG_COUNT);
+  }
+  {
+    // The menu's card over an egg: no species, so no row of the table to read.
+    // The pull and the header tap both refuse an egg; drawn anyway, it must
+    // not read DEX_TBL[-1] (it crashed a walkthrough that forced it open).
+    CHECK(pet.isEgg() && pet.speciesId < 1, "(still an egg here: %d)", pet.speciesId);
+    menuOpen = true;
+    const std::vector<uint16_t> f = frame();
+    CHECK(!strcmp(scr(), "menu"), "the menu draws over an egg without reading a species (%s)", scr());
+    menuOpen = false;
+    step(2);
+  }
   forkData.begin();
   CHECK(forkHelpSeen(), "seen survives a reload");
 
