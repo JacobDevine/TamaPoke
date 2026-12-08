@@ -84,6 +84,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "TOCA", "Anillo dorado: ganado en DIFICIL",
     "FOTOGRAMAS", "AUTO", "Mas alto gasta mas bateria",
     "%u SON DEBILES", "NINGUNO DEBIL", "DEBIL",
+    // section 22: the shop and where items come from
+    "TIENDA", "NO PUEDES LLEVAR MAS", "GANA COMBATES: MONEDAS", "LOS RITUALES TAMBIEN",
+    "Toca MOCHILA y lanza una ball", "Sin balls! La TIENDA las vende", "SIN BALLS!", "MAS EN MENU > TIENDA", "GANASTE MONEDAS!", "GASTALAS EN LA TIENDA",
+    "OBJETOS", "LAS BALLS ATRAPAN SALVAJES", "GANAR DA OBJETOS Y MONEDAS", "CAMINAR TAMBIEN DA OBJETOS", "Y LAS EXPEDICIONES", "MENU > TIENDA: GASTA MONEDAS",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -165,6 +169,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "NEXT", "Gold ring: beaten on HARD",
     "FRAME RATE", "AUTO", "Higher uses more battery",
     "%u ARE WEAK", "NONE WEAK", "WEAK",
+    // section 22: the shop and where items come from
+    "SHOP", "YOU CAN'T CARRY MORE", "WIN FIGHTS FOR COINS", "RITUALS PAY COINS TOO",
+    "Tap BAG to throw a ball!", "No balls! The SHOP sells them", "OUT OF BALLS!", "MENU > SHOP HAS MORE", "YOU WON COINS!", "SPEND THEM IN THE SHOP",
+    "ITEMS", "BALLS CATCH WILD ONES", "WILD WINS DROP ITEMS+COINS", "WALKING FINDS ITEMS TOO", "SO DO EXPEDITIONS", "MENU > SHOP: SPEND COINS",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -246,6 +254,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "SUIV", "Anneau dore: gagne en DIFFICILE",
     "IMAGES PAR SECONDE", "AUTO", "Plus haut consomme plus de batterie",
     "%u FAIBLES", "AUCUN FAIBLE", "FAIBLE",
+    // section 22: the shop and where items come from
+    "BOUTIQUE", "PLUS DE PLACE", "GAGNE DES COMBATS: PIECES", "LES RITUELS AUSSI",
+    "Touche SAC: lance une ball!", "Plus de balls! Voir BOUTIQUE", "PLUS DE BALLS!", "LA BOUTIQUE EN VEND", "PIECES GAGNEES!", "A DEPENSER EN BOUTIQUE",
+    "OBJETS", "LES BALLS CAPTURENT", "GAGNER DONNE OBJETS+PIECES", "MARCHER TROUVE DES OBJETS", "LES EXPEDITIONS AUSSI", "MENU > BOUTIQUE: ACHATS",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -327,6 +339,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "DRAN", "Goldring: auf SCHWER besiegt",
     "BILDRATE", "AUTO", "Hoeher braucht mehr Akku",
     "%u SIND SCHWACH", "KEINER SCHWACH", "SCHWACH",
+    // section 22: the shop and where items come from
+    "LADEN", "KEIN PLATZ MEHR", "SIEGE BRINGEN MUENZEN", "RITUALE AUCH",
+    "Tippe BEUTEL: Ball werfen!", "Keine Baelle! Siehe LADEN", "KEINE BAELLE!", "MEHR IM MENU > LADEN", "MUENZEN GEWONNEN!", "AUSGEBEN IM LADEN",
+    "GEGENSTAENDE", "BAELLE FANGEN WILDE", "SIEGE GEBEN ITEMS+MUENZEN", "LAUFEN FINDET ITEMS", "EXPEDITIONEN AUCH", "MENU > LADEN: EINKAUFEN",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -408,6 +424,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "PROX", "Anello d'oro: vinto in DIFFICILE",
     "FOTOGRAMMI", "AUTO", "Piu alto consuma piu batteria",
     "%u DEBOLI", "NESSUNO DEBOLE", "DEBOLE",
+    // section 22: the shop and where items come from
+    "NEGOZIO", "NON C'E PIU POSTO", "VINCI LOTTE PER MONETE", "ANCHE I RITUALI",
+    "Tocca ZAINO: lancia una ball!", "Niente ball! Vai al NEGOZIO", "BALL FINITE!", "NEL NEGOZIO CE NE SONO", "MONETE VINTE!", "SPENDILE AL NEGOZIO",
+    "STRUMENTI", "LE BALL CATTURANO", "VINCERE DA STRUMENTI+MONETE", "CAMMINARE TROVA STRUMENTI", "ANCHE LE SPEDIZIONI", "MENU > NEGOZIO: ACQUISTI",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -489,6 +509,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "PROX", "Anel dourado: vencido no DIFICIL",
     "QUADROS POR SEGUNDO", "AUTO", "Mais alto gasta mais bateria",
     "%u FRACOS", "NENHUM FRACO", "FRACO",
+    // section 22: the shop and where items come from
+    "LOJA", "NAO CABE MAIS", "VENCA LUTAS: MOEDAS", "RITUAIS TAMBEM",
+    "Toque MOCHILA e jogue uma ball", "Sem balls! A LOJA vende", "SEM BALLS!", "MAIS EM MENU > LOJA", "GANHOU MOEDAS!", "GASTE-AS NA LOJA",
+    "ITENS", "BALLS CAPTURAM SELVAGENS", "VENCER DA ITENS E MOEDAS", "ANDAR TAMBEM ACHA ITENS", "E AS EXPEDICOES", "MENU > LOJA: GASTE MOEDAS",
   },
   { // NL
     "MEER BAND NODIG",
@@ -570,6 +594,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "VOLG", "Gouden ring: verslagen op MOEILIJK",
     "BEELDSNELHEID", "AUTO", "Hoger kost meer batterij",
     "%u ZWAK", "GEEN ZWAK", "ZWAK",
+    // section 22: the shop and where items come from
+    "WINKEL", "GEEN RUIMTE MEER", "WIN GEVECHTEN: MUNTEN", "RITUELEN OOK",
+    "Tik TAS om een bal te gooien", "Geen ballen! Kijk in WINKEL", "GEEN BALLEN MEER!", "MEER IN MENU > WINKEL", "MUNTEN GEWONNEN!", "UITGEVEN IN DE WINKEL",
+    "SPULLEN", "BALLEN VANGEN WILDE", "WINNEN GEEFT SPULLEN+MUNTEN", "LOPEN VINDT OOK SPULLEN", "EXPEDITIES OOK", "MENU > WINKEL: KOPEN",
   },
 };
 

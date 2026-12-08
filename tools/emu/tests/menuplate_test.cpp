@@ -119,7 +119,7 @@ int main() {
     uiMenuPanelRect(&px, &py, &pw, &ph);
     CHECK(py + ph <= uiTabBarTop(), "the sheet stops above the tab bar (%d <= %d)", py + ph, uiTabBarTop());
     // every entry: inside the sheet, finger-sized, overlapping no other
-    const char *names[] = { "stats", "bag", "dex", "jukebox", "settings", "help", "retire" };
+    const char *names[] = { "stats", "bag", "dex", "jukebox", "settings", "help", "shop", "retire" };
     bool fine = true;
     for (const char *a : names) {
       int ax, ay, aw, ah;
@@ -137,7 +137,7 @@ int main() {
   // every entry opens what it names, tapped near its lower-left corner
   struct { const char *n; bool *flag; } opens[] = {
     { "bag", &bagOpen }, { "dex", &galleryOpen }, { "jukebox", &jukeOpen },
-    { "settings", &clockOpen }, { "help", &helpOpen },
+    { "settings", &clockOpen }, { "help", &helpOpen }, { "shop", &bagOpen },
   };
   for (auto &o : opens) {
     openMenu();

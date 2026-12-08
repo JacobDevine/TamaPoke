@@ -453,7 +453,8 @@ exactly as upstream. What the rules add is which form, and for some, whether.
 | Can fall sick when | 2+ poops, weight over 50, or any need at 20 or below |
 | Chance, while one holds | 2% per awake minute (about 50 minutes on average) |
 | While sick | every need -1 more every 3 awake minutes; a care mistake every 2 awake hours; battle stats 90% (not HP) |
-| Medicine | cures it; 3 to start, 30 coins each in the bag |
+| Medicine | cures it; 3 to start, 30 coins each in the shop |
+| Shop | POKE BALL 10, GREAT BALL 30, ULTRA BALL 60, medicine 30; never a MASTER BALL |
 | Coins | wild win 5 (hard 10); gym win 10 + 2 per leader deeper (hard double); purse holds 9999 |
 | Sick reminder | its own notification, 30 minutes after leaving the app sick, never in the night window |
 
@@ -466,7 +467,19 @@ exactly as upstream. What the rules add is which form, and for some, whether.
   opposite the poops; the card adds SICK after the nature.
 - **Medicine and the shop are the first two rows of the bag**, above upstream's items. MEDICINE is lit
   only while something is sick, and does nothing (and is not used up) otherwise.
-  BUY MEDICINE is lit while the purse holds 30. The purse is under the title.
+  SHOP opens the shop, whose back returns to the bag. The purse is under the title.
+- **The shop** (fork.h section 22) also has its own tile in the menu, beside
+  HELP; from there, back goes home. It is the bag screen in another mode: one
+  row per thing sold, with what you carry and the price, greyed when the purse
+  cannot pay. A tap buys one; short of coins or with a full stack (99) it says
+  so and spends nothing. Ball prices are Gen 1's over 20, the scale the
+  medicine was already on (a FULL HEAL's 600 to 30).
+- **Tips that say where items come from**, each shown once and kept in the
+  record: in a wild fight the prompt strip reads "Tap BAG to throw a ball!"
+  until the first throw; throwing the last ball queues an OUT OF BALLS banner;
+  the first coins won queue one saying the shop takes them. Separately, the
+  wild prompt says where to get balls *every* time the bag has none. The help
+  gained a ninth page, ITEMS.
 - **Sickness belongs to the creature**, by the same IV bits as the nature. A sick
   creature banked and brought back is still sick, and a new one is not. Only one
   sick creature is tracked: if a second falls sick, the first is forgotten.

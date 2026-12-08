@@ -299,23 +299,28 @@ int main() {
         printf("  tile %s opens help page %u, titled '%s', not '%s'\n", t.tile, p, forkHelpTitle(p), t.title); bad++;
       }
     }
-    CHECK(bad == 0 && uiTileCount() + 1 == FORK_HELP_PAGES,
-          "each tile's help page carries that tile's own name: the help's order is the axis's");
+    // the gestures first, a page per tile, then ITEMS last (fork.h section 22)
+    CHECK(bad == 0 && uiTileCount() + 2 == FORK_HELP_PAGES &&
+          !strcmp(forkHelpTitle(FORK_HELP_PAGES - 1), FT(FS_HELP_ITEMS)),
+          "each tile's help page carries that tile's own name: the help's order is the axis's, then ITEMS");
   }
 
   // ---- the help: the menu's tile ----
   {
     menuOpen = true;
     step(2);
-    CHECK(uiMenuRowCount() == uiMenuRowNamed("help") + 1, "the phone's shade answers one more tile, HELP (%d)",
-          uiMenuRowCount());
-    int rx, ry, rw, rh, hx, hy, hw, hh;
+    CHECK(uiMenuRowCount() == uiMenuRowNamed("shop") + 1 && uiMenuRowNamed("shop") == uiMenuRowNamed("help") + 1,
+          "the phone's shade answers two more tiles, HELP and SHOP (%d)", uiMenuRowCount());
+    int rx, ry, rw, rh, hx, hy, hw, hh, sx, sy, sw, sh;
     uiMenuRowRect(uiMenuRowNamed("settings"), &rx, &ry, &rw, &rh);
     uiMenuRowRect(uiMenuRowNamed("help"), &hx, &hy, &hw, &hh);
-    // The redesigned sheet (REDESIGN_PLAN.md step 2) gives HELP the line under
-    // the grid to itself; before it, HELP sat beside SETTINGS.
-    CHECK(hy > ry + rh && hh == rh && hw > rw && hh >= uiTapFinger(),
-          "HELP is its own tile under SETTINGS, apart from it, finger-sized (%dx%d)", hw, hh);
+    uiMenuRowRect(uiMenuRowNamed("shop"), &sx, &sy, &sw, &sh);
+    // The redesigned sheet (REDESIGN_PLAN.md step 2) put HELP on the line under
+    // the grid; the shop (fork.h section 22) now shares that line with it.
+    CHECK(hy > ry + rh && hh == rh && hw == rw && hh >= uiTapFinger(),
+          "HELP is a tile under SETTINGS, apart from it, finger-sized (%dx%d)", hw, hh);
+    CHECK(sy == hy && sh == hh && sw == hw && sx > hx + hw,
+          "SHOP sits beside HELP, the same size, not overlapping it (%d,%d %dx%d)", sx, sy, sw, sh);
     tap(hx + hw / 2, hy + hh / 2);
     CHECK(helpOpen && !menuOpen && helpPage == uiHelpPageForTile(uiTileNamed("pet")),
           "tapping it opens the help on the pet's page (%u)", helpPage);
