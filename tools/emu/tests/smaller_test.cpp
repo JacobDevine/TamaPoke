@@ -54,6 +54,11 @@ bool uiBdayChipRect(int *x, int *y, int *w, int *h);
 void uiButtonAt(int i, int *cx, int *cy, int *half);
 bool uiScrubSpotAt(uint8_t i, int *x, int *y);
 void uiStarterRowRect(int i, int *x, int *y, int *w, int *h);
+void uiStarterRandomRect(int *x, int *y, int *w, int *h);
+void rpickRandomRect(int *x, int *y, int *w, int *h);
+int uiRegionRowsPerPage();
+int16_t starterOf(uint8_t region, uint8_t i);
+extern bool starterRegionDone;
 void uiMenuRowRect(int i, int *x, int *y, int *w, int *h);
 int uiMenuRowNamed(const char *n);
 int uiMenuRowCount();
@@ -260,15 +265,60 @@ int main() {
     step(2);
     CHECK(!strcmp(scr(), "region") && pet.awaitingStarter(), "Back on the region chooser goes nowhere: it is the root");
   }
+  // ---- RANDOM on both first-boot screens: clear of every row, and a row's own taps ----
+  // It used to sit at the board's coordinates, straddling JOHTO and HOENN here
+  // and covering the first starter card, where its hit area took the taps.
+  {
+    int qx, qy, qw, qh;
+    rpickRandomRect(&qx, &qy, &qw, &qh);
+    const int rows = uiRegionRowsPerPage();
+    int overlaps = 0;
+    for (int r = 0; r < rows; r++) {
+      const int cy = uiRegionRowCenterY(r), pitch = r + 1 < rows ? uiRegionRowCenterY(r + 1) - cy : 0;
+      const int half = pitch ? pitch / 2 : 40;   // a row reaches no further than half its pitch
+      if (cy + half > qy && cy - half < qy + qh) overlaps++;
+    }
+    CHECK(rows >= 3 && !overlaps && qh >= 44 && qy + qh < H,
+          "the region chooser's RANDOM sits clear of all %d rows (at y %d..%d)", rows, qy, qy + qh);
+    // A tap where the board keeps RANDOM (233, 336..380) is a row's here.
+    tap(233, 358);
+    step(2);
+    CHECK(!strcmp(scr(), "starter") && pet.region != REGION_ALL && pet.awaitingStarter(),
+          "a tap at the board's RANDOM spot opens that row's region, not a random starter (%s, region %u)",
+          scr(), pet.region);
+    if (!strcmp(scr(), "starter")) { uiBackKey(); step(2); }
+    tap(qx + qw / 2, qy + qh / 2);
+    step(2);
+    CHECK(!pet.awaitingStarter() && pet.region == REGION_ALL,
+          "and its own tap still picks a random starter from every region");
+    pet.setRegion(0);          // undo it: a new save's egg, so the chooser again
+    pet.newEgg();
+    starterRegionDone = false;
+    step(2);
+    CHECK(!strcmp(scr(), "region") && pet.awaitingStarter(), "(back on the chooser for what follows: %s)", scr());
+  }
   tap(uiRegionRowX(), uiRegionRowCenterY(0));   // KANTO
   step(2);
   CHECK(!strcmp(scr(), "starter"), "on the starter cards (%s)", scr());
   {
+    int qx, qy, qw, qh, overlaps = 0;
+    uiStarterRandomRect(&qx, &qy, &qw, &qh);
+    for (int i = 0; i < 3; i++) {
+      int x, y, w, h;
+      uiStarterRowRect(i, &x, &y, &w, &h);
+      if (x < qx + qw && qx < x + w && y < qy + qh && qy < y + h) overlaps++;
+    }
+    CHECK(!overlaps && qh >= 44 && qy + qh < H, "the starter screen's RANDOM sits clear of the three cards (y %d..%d)",
+          qy, qy + qh);
+    // The board's RANDOM is at y 350..398, which here is inside the first
+    // card: a tap there must choose that card's starter.
     int x, y, w, h;
     uiStarterRowRect(0, &x, &y, &w, &h);
-    tap(x + w / 2, y + h / 2);
+    CHECK(y <= 374 && 374 < y + h, "(the board's RANDOM spot, y 374, is inside the first card: %d..%d)", y, y + h);
+    tap(233, 374);
   }
-  CHECK(!pet.awaitingStarter(), "a starter was chosen by a tap");
+  CHECK(!pet.awaitingStarter() && pet.eggPeek() == starterOf(0, 0),
+        "a starter was chosen by a tap, the card's own (%d, wanted %d)", pet.eggPeek(), starterOf(0, 0));
   CHECK(helpOpen && !strcmp(scr(), "help") && helpPage == 0 && forkHelpSeen(),
         "and the help opened by itself, on the gestures page, marked seen");
   CHECK(!forkHelpFirstRun(), "once only: it will not open by itself again");
@@ -277,6 +327,41 @@ int main() {
     int taps = 0;
     while (helpOpen && taps < 20) { tap(233, 500); taps++; }
     CHECK(!helpOpen && taps == FORK_HELP_PAGES, "a tap turns each page and the last closes it (%d taps)", taps);
+  }
+  {
+    // Every line of every page at size 2's face, in every language. The font
+    // used to step down past the monospace box, so a line of wide letters
+    // (TAP YOUR NAME TO RENAME) came out tiny between its neighbours.
+    extern int8_t gUiTextRoomMinFont;
+    int small = 0;
+    for (uint8_t l = 0; l < LANG_COUNT; l++) {
+      setLang((Lang)l);
+      for (uint8_t p = 0; p < FORK_HELP_PAGES; p++) {
+        helpOpen = true;
+        helpPage = p;
+        gUiTextRoomMinFont = 127;
+        render();
+        if (gUiTextRoomMinFont != 1) {
+          printf("  lang %u page %u: a line in face %d\n", l, p, gUiTextRoomMinFont);
+          small++;
+        }
+      }
+    }
+    setLang(LANG_EN);
+    helpOpen = false;
+    helpPage = 0;
+    CHECK(!small, "every help line in all %u languages draws in size 2's face, none stepped down", (unsigned)LANG_COUNT);
+  }
+  {
+    // The menu's card over an egg: no species, so no row of the table to read.
+    // The pull and the header tap both refuse an egg; drawn anyway, it must
+    // not read DEX_TBL[-1] (it crashed a walkthrough that forced it open).
+    CHECK(pet.isEgg() && pet.speciesId < 1, "(still an egg here: %d)", pet.speciesId);
+    menuOpen = true;
+    const std::vector<uint16_t> f = frame();
+    CHECK(!strcmp(scr(), "menu"), "the menu draws over an egg without reading a species (%s)", scr());
+    menuOpen = false;
+    step(2);
   }
   forkData.begin();
   CHECK(forkHelpSeen(), "seen survives a reload");
