@@ -18,8 +18,6 @@
 #include "pet.h"
 #include "party.h"
 #include "fork.h"
-#include <chrono>
-#include <thread>
 #include <vector>
 
 uint32_t g_seed = 0xC0FFEE;
@@ -220,7 +218,7 @@ static int fails = 0;
 
 static void pump(int n) {
   for (int i = 0; i < n; i++) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    emuAdvanceMs(30);   // the virtual clock: a frame without waiting one out
     loop();
   }
 }

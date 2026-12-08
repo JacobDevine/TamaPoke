@@ -125,13 +125,24 @@ standalone() { case "$1" in primitive_test|frameband_test|audio_test|phoneaudio_
 # host's SD stubs but none of the sketch
 needs_host() { case "$1" in sprite_test|formsprite_test) return 0;; *) return 1;; esac; }
 
+# The sketch suites run on a clock only emuAdvanceMs() moves, so a loaded CPU
+# cannot slip real time into an animation window between two frames (advmove
+# and advteam each failed that way at 16 jobs). The exceptions need real time:
+# a suite that waits with sleep_for, and these four, which loop() and expect
+# millis() to have moved. A new suite that needs it FAILS on the fake clock
+# rather than passing wrongly, so this list cannot rot quietly.
+real_clock() {
+  grep -q sleep_for "$HERE/$1.cpp" && return 0
+  case "$1" in advround_test|behave_test|flush_test|forksteps_test) return 0;; *) return 1;; esac
+}
+
 # pmu_test compiles the REAL rtcbat.cpp against stand-ins for XPowersLib and
 # SensorLib that reproduce failed I2C register reads (tools/emu/pmu/)
 needs_pmu() { case "$1" in pmu_test) return 0;; *) return 1;; esac; }
 
 cpu_count=2
 if command -v sysctl >/dev/null; then
-  cpu_count="$(sysctl -n hw.ncpu 2>/dev/null || echo 2)"
+  cpu_count="$(sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
 elif command -v getconf >/dev/null; then
   cpu_count="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
 fi
@@ -141,9 +152,9 @@ case "$test_jobs" in ''|*[!0-9]*|0) echo "TAMA_TEST_JOBS must be a positive inte
 
 # Bash 3 on macOS has no `wait -n`, so throttle on running jobs, not counting the firmware build.
 throttle() {
-  while (( $(jobs -rp | grep -vx "${fw_pid:-0}" | wc -l) >= test_jobs )); do
+  while (( $(jobs -rp | grep -vxe "${fw_pid:-0}" -e "${mut_pid:-0}" | wc -l) >= test_jobs )); do
     for running in $(jobs -rp); do
-      if [ "$running" != "$fw_pid" ]; then wait "$running" || true; break; fi
+      if [ "$running" != "$fw_pid" ] && [ "$running" != "${mut_pid:-}" ]; then wait "$running" || true; break; fi
     done
   done
 }
@@ -171,6 +182,10 @@ if [ "$obj_failed" -ne 0 ]; then
   done
   exit 1
 fi
+# The same clock with real time left out, for every sketch suite not in
+# real_clock() (below).
+bounded 120 -- g++ "${FLAGS[@]}" -DTAMA_DETERMINISTIC_CLOCK -c "$EMU/clock.cpp" -o "$OBJ/clock_det.o" \
+  >"$OBJ/clock_det.log" 2>&1 || { echo "=== the deterministic clock DID NOT COMPILE"; tail -5 "$OBJ/clock_det.log"; exit 1; }
 fi
 
 run_one() {
@@ -182,6 +197,9 @@ run_one() {
   objs=("${CORE_O[@]}")
   standalone "$name" && objs=("$OBJ/gbsynth.o")
   needs_sketch "$name" && objs+=("${SKETCH_O[@]}")
+  if needs_sketch "$name" && ! real_clock "$name"; then
+    for i in "${!objs[@]}"; do [ "${objs[$i]}" = "$OBJ/clock.o" ] && objs[$i]="$OBJ/clock_det.o"; done
+  fi
   needs_host "$name" && objs+=("${HOST_O[@]}")
   suite_flags=("${FLAGS[@]}")
   suite_sources=("$src")
@@ -258,6 +276,17 @@ run_one() {
   echo "CHECK completed $name: $(cat "$suite_out/status")"
 }
 
+# The mutations rebuild the sketch about ten times, one after another, in their
+# own copy of the tree -- so they run beside the suites, not after them. Started
+# after the emulator build above, which they copy.
+mut_pid=""
+if [ -z "$FILTER" ]; then
+  bounded 600 --require 'PASS mandatory original-defect mutations complete: 2' \
+      --require 'PASS mandatory capture placement mutation complete' -- node "$HERE/mutations.mjs" \
+      >"$OUT/mutations.log" 2>&1 &
+  mut_pid=$!
+fi
+
 echo "=== host C++ suites (${#host_selected[@]} total, $test_jobs parallel jobs)"
 # Each worker has its own cwd and output files, and emulator NVS lives in process memory.
 suite_pids=()
@@ -317,10 +346,8 @@ if [ -z "$FILTER" ]; then
     fi
   fi
   echo "=== original-defect end-to-end mutations"
-  if ! bounded 600 --require 'PASS mandatory original-defect mutations complete: 2' \
-      --require 'PASS mandatory capture placement mutation complete' -- node "$HERE/mutations.mjs"; then
-    mutation_ok=0
-  fi
+  wait "$mut_pid" || mutation_ok=0
+  cat "$OUT/mutations.log"
 fi
 echo
 echo "suites passed: $pass, failed: $fail, skipped: $skip"

@@ -8,8 +8,6 @@
 #include "pet.h"
 #include "party.h"
 #include "phone_motion.h"
-#include <chrono>
-#include <thread>
 
 uint32_t g_seed = 0xC0FFEE;
 FakeSerial Serial;
@@ -45,9 +43,10 @@ static int fails = 0;
 #define CHECK(c, ...) do { if (c) { printf("ok   "); printf(__VA_ARGS__); printf("\n"); } \
                            else { printf("FAIL "); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
 
+void emuAdvanceMs(uint32_t ms);
 static void pump(int n) {
   for (int i = 0; i < n; i++) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    emuAdvanceMs(30);   // the virtual clock: a frame without waiting one out
     loop();
   }
 }
