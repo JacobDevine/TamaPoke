@@ -137,7 +137,9 @@ Everything in the board game is here. On top of it, only in the app:
   depend on its bond, the time of day and its nature.
 - **The farm.** The party screen's FARM tab shows your banked creatures
   wandering a field. The album remembers every creature whose life ended.
-- **Accessories.** Eight hats and ornaments, found on expeditions and elsewhere.
+- **Accessories.** Eight hats and ornaments, found on expeditions and elsewhere,
+  and a charm for each of the 18 types, won by keeping the daily ritual going
+  for a week.
 - **Card frames** for your trainer card, unlocked by your Pokédex count.
 - **Mythicals are earned, not found.** They never turn up in Explore or hatch
   from an egg; each has a way of its own. Complete a region's Pokédex (ARCEUS
@@ -146,12 +148,14 @@ Everything in the board game is here. On top of it, only in the app:
   say farewell to a MANAPHY. A missing mythical's Pokédex entry says how to get
   it, with your progress.
 
-**Your save is safe**
+**The app**
 - **A frame-rate setting**: AUTO saves battery, 60 or 120 for smoothness on a
   phone whose screen can do it.
+- **Updates itself** from this repo's releases.
+
+**Your save is safe**
 - **Back up and restore** from Settings, as a `.tpsave` file the board's web
   installer reads too.
-- **Updates itself** from this repo's releases.
 
 All the exact numbers, and how each feature works, are in
 **[android/README.md](android/README.md)** § "Fork rules".
