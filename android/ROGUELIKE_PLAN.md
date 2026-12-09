@@ -653,8 +653,9 @@ board shots byte-identical and an S24 check.
      never be on a team, so the option would almost never be seen. It needs a
      STANDING member; a closed one names the type it needs ("FAIRY: sing a
      lullaby"), so the player learns what to bring.
-   - **A fifth tag, COSTS**, for a certain price (the bath's charm, the wish's
-     heart), kept apart from RISKY (a coin flip).
+   - **Four tags, as planned.** A sure price (the bath's charm, the wish's
+     heart) is tagged RISKY too: a fifth tag, COSTS, was tried and the owner
+     folded it back in (2026-12-09).
    - **The prize is rolled on arrival and named on the button**: the story's
      own charm (SNORLAX's LEFTOVERS), or a rare one when the team already has
      it; a gift is a common charm. Winning a story's FIGHT gives the prize and

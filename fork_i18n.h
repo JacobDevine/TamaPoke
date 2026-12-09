@@ -294,12 +294,12 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   FS_THREAT_LIGHT, FS_THREAT_HEAVY, FS_THREAT_KO,
   FS_INTENT_STUNNED, FS_INTENT_RECHARGE,
   FS_ADV_STUNNED_FMT, FS_ADV_READY_FMT, FS_ADV_STALE,
-  // The Deep Den's events (fork_denevent.h). The five tags sit in a pill on
+  // The Deep Den's events (fork_denevent.h). The four tags sit in a pill on
   // an option's button (at most 11). A story is its title, its body (about
   // 120 characters at most), and per option a LABEL (a format, %s = the team
   // member a TEAM ONLY option names) and a DESCRIPTION (a format, %s = the
   // charm it gives). No bare '%' in either: denevent_test checks.
-  FS_DT_FIGHT, FS_DT_RISKY, FS_DT_COSTS, FS_DT_SAFE, FS_DT_TEAM,
+  FS_DT_FIGHT, FS_DT_RISKY, FS_DT_SAFE, FS_DT_TEAM,
   FS_EVS_TITLE, FS_EVS_BODY, FS_EVS_O1, FS_EVS_D1, FS_EVS_O2, FS_EVS_D2, FS_EVS_O3, FS_EVS_D3, FS_EVS_O4, FS_EVS_D4,
   FS_EVM_TITLE, FS_EVM_BODY, FS_EVM_O1, FS_EVM_D1, FS_EVM_O2, FS_EVM_D2, FS_EVM_O3, FS_EVM_D3, FS_EVM_O4, FS_EVM_D4,
   FS_EVH_TITLE, FS_EVH_BODY, FS_EVH_O1, FS_EVH_D1, FS_EVH_O2, FS_EVH_D2, FS_EVH_O3, FS_EVH_D3,

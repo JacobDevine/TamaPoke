@@ -87,7 +87,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the Den's fight rules (12m)
     "LEVE", "FUERTE", "PUEDE KO", "ATURDIDO", "RECARGA", "%s esta aturdido!", "LISTO EN %u", "USADO",
     // the Den's events (fork_denevent.h)
-    "PELEA", "ARRIESGADO", "CUESTA", "SEGURO", "SOLO EQUIPO",
+    "PELEA", "ARRIESGADO", "SEGURO", "SOLO EQUIPO",
     "El tunel ronca", "Un SNORLAX se ha dormido cruzado en el unico camino. Aprieta algo en la pata.",
     "Despertarlo", "Pelea contra el, mas fuerte que el piso. Si ganas: %s, de su pata.",
     "%s: quitarselo", "Patas ligeras, sin pelea: %s es tuyo.",
@@ -190,7 +190,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the Den's fight rules (12m)
     "LIGHT", "HEAVY", "CAN KO", "STUNNED", "RECHARGING", "%s is stunned!", "READY IN %u", "STALE",
     // the Den's events (fork_denevent.h)
-    "FIGHT", "RISKY", "COSTS", "SAFE", "TEAM ONLY",
+    "FIGHT", "RISKY", "SAFE", "TEAM ONLY",
     "The tunnel is snoring", "A SNORLAX has fallen asleep across the only way down. Something is clutched in its paw.",
     "Wake it up", "Fight it, stronger than the floor. Win: the %s in its paw.",
     "%s: lift it", "Light paws, no fight: the %s is yours.",
@@ -293,7 +293,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the Den's fight rules (12m)
     "LEGER", "LOURD", "PEUT KO", "ETOURDI", "RECHARGE", "%s est etourdi!", "PRET DANS %u", "USE",
     // the Den's events (fork_denevent.h)
-    "COMBAT", "RISQUE", "COUTE", "SUR", "EQUIPE",
+    "COMBAT", "RISQUE", "SUR", "EQUIPE",
     "Le tunnel ronfle", "Un SNORLAX s'est endormi en travers du seul passage. Il serre quelque chose dans sa patte.",
     "Le reveiller", "Combats-le, plus fort que l'etage. Victoire: %s, de sa patte.",
     "%s: le chiper", "Pattes legeres, pas de combat: %s est a toi.",
@@ -396,7 +396,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the Den's fight rules (12m)
     "LEICHT", "SCHWER", "KANN KO", "BETAEUBT", "LAEDT AUF", "%s ist betaeubt!", "BEREIT IN %u", "MATT",
     // the Den's events (fork_denevent.h)
-    "KAMPF", "RISKANT", "KOSTET", "SICHER", "NUR TEAM",
+    "KAMPF", "RISKANT", "SICHER", "NUR TEAM",
     "Der Tunnel schnarcht", "Ein SNORLAX schlaeft quer im einzigen Weg nach unten. In seiner Pfote haelt es etwas fest.",
     "Aufwecken", "Kaempfe gegen es, staerker als die Etage. Sieg: %s aus seiner Pfote.",
     "%s: stibitzen", "Leise Pfoten, kein Kampf: %s gehoert dir.",
@@ -499,7 +499,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the Den's fight rules (12m)
     "LIEVE", "PESANTE", "PUO KO", "STORDITO", "RICARICA", "%s e stordito!", "PRONTO TRA %u", "USATO",
     // the Den's events (fork_denevent.h)
-    "LOTTA", "RISCHIO", "COSTA", "SICURO", "PER SQUADRA",
+    "LOTTA", "RISCHIO", "SICURO", "PER SQUADRA",
     "Il tunnel russa", "Uno SNORLAX si e addormentato di traverso sull'unica via. Stringe qualcosa nella zampa.",
     "Sveglialo", "Affrontalo, piu forte del piano. Se vinci: %s, dalla sua zampa.",
     "%s: sfilarlo", "Zampe leggere, niente lotta: %s e tuo.",
@@ -602,7 +602,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the Den's fight rules (12m)
     "LEVE", "FORTE", "PODE KO", "ATORDOADO", "RECARGA", "%s esta atordoado!", "PRONTO EM %u", "USADO",
     // the Den's events (fork_denevent.h)
-    "LUTA", "ARRISCADO", "CUSTA", "SEGURO", "SO EQUIPE",
+    "LUTA", "ARRISCADO", "SEGURO", "SO EQUIPE",
     "O tunel ronca", "Um SNORLAX dormiu atravessado no unico caminho. Segura algo na pata.",
     "Acorda-lo", "Lute contra ele, mais forte que o andar. Vitoria: %s, da pata dele.",
     "%s: surrupiar", "Patas leves, sem luta: %s e seu.",
@@ -705,7 +705,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the Den's fight rules (12m)
     "LICHT", "ZWAAR", "KAN KO", "VERDOOFD", "LAADT OP", "%s is verdoofd!", "KLAAR OVER %u", "SLAP",
     // the Den's events (fork_denevent.h)
-    "GEVECHT", "RISKANT", "KOST", "VEILIG", "ALLEEN TEAM",
+    "GEVECHT", "RISKANT", "VEILIG", "ALLEEN TEAM",
     "De tunnel snurkt", "Een SNORLAX slaapt dwars over de enige weg omlaag. Hij houdt iets vast in zijn poot.",
     "Wakker maken", "Vecht ertegen, sterker dan de verdieping. Winst: %s uit zijn poot.",
     "%s: wegpikken", "Zachte poten, geen gevecht: %s is van jou.",

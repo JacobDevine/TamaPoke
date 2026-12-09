@@ -4,7 +4,8 @@
 
 // The Deep Den's EVENTS (android/ROGUELIKE_PLAN.md section 7, build-order
 // phase 5): short story cards on the map, each with 2-4 OPTIONS that carry a
-// visible tag (FIGHT, RISKY, COSTS, SAFE, TEAM ONLY). Data only: the run
+// visible tag (FIGHT, RISKY, SAFE, TEAM ONLY; RISKY covers a sure price
+// too, the bath's charm or the wish's heart, as well as a coin flip). Data only: the run
 // (fork_denrun.h) rolls the story, says which options are open and applies
 // the one taken.
 //
@@ -29,7 +30,7 @@
 #define DEN_BET_OF      2     // a bet wins 1 time in this many
 
 // Tags: what an option risks, shown on its button. Stored nowhere.
-enum : uint8_t { DT_FIGHT, DT_RISKY, DT_COSTS, DT_SAFE, DT_TEAM, DT_TAGS };
+enum : uint8_t { DT_FIGHT, DT_RISKY, DT_SAFE, DT_TEAM, DT_TAGS };
 
 // What taking an option does. A story stores only its row; these may be
 // reordered.

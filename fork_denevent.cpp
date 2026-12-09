@@ -23,12 +23,12 @@ const DenStory DEN_STORIES[] = {
       { FS_EVM_O4, FS_EVM_D4, DT_SAFE, EO_LEAVE, 0, 0 } } },
   // 3: the hot spring (no creature: the card draws the water)
   { 0, FS_EVH_TITLE, FS_EVH_BODY, 0, 3, {
-      { FS_EVH_O1, FS_EVH_D1, DT_COSTS, EO_BATHE, 0, 0 },
+      { FS_EVH_O1, FS_EVH_D1, DT_RISKY, EO_BATHE, 0, 0 },
       { FS_EVH_O2, FS_EVH_D2, DT_TEAM, EO_BATHE, 1, T_GRASS },
       { FS_EVH_O3, FS_EVH_D3, DT_SAFE, EO_SOAK, 0, 0 } } },
   // 4: the wishing star
   { DEN_JIRACHI, FS_EVW_TITLE, FS_EVW_BODY, 0, 3, {
-      { FS_EVW_O1, FS_EVW_D1, DT_COSTS, EO_WISH, 0, 0 },
+      { FS_EVW_O1, FS_EVW_D1, DT_RISKY, EO_WISH, 0, 0 },
       { FS_EVW_O2, FS_EVW_D2, DT_TEAM, EO_GIFT, 0, T_FAIRY },
       { FS_EVW_O3, FS_EVW_D3, DT_SAFE, EO_LEAVE, 0, 0 } } },
   // APPEND-ONLY BELOW HERE: a saved run stores these indices raw.
@@ -38,6 +38,6 @@ static_assert(sizeof(DEN_STORIES) / sizeof(DEN_STORIES[0]) <= DEN_STORY_MAX,
               "the seen-mask has a bit per story");
 
 const char *denTagWord(uint8_t tag) {
-  static const FStrId W[DT_TAGS] = { FS_DT_FIGHT, FS_DT_RISKY, FS_DT_COSTS, FS_DT_SAFE, FS_DT_TEAM };
+  static const FStrId W[DT_TAGS] = { FS_DT_FIGHT, FS_DT_RISKY, FS_DT_SAFE, FS_DT_TEAM };
   return FT(tag < DT_TAGS ? W[tag] : FS_DT_SAFE);
 }

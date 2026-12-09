@@ -262,7 +262,7 @@ int main() {
     ck(present, "every story string exists in all seven languages");
     ck(ascii, "...in ASCII (the bitmap font has no accents)");
     ck(fmt, "a TEAM ONLY label names its member with one %s, a prize's description the charm with one, and nothing else has a %");
-    ck(tags, "the five tags fit their pill (11 letters) in every language");
+    ck(tags, "the four tags fit their pill (11 letters) in every language");
   }
 
   // --- standing on an event ----------------------------------------------------
