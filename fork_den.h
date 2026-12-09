@@ -34,6 +34,34 @@
 //
 // The foe never stales or cools down: it is the puzzle, not the player.
 //
+// Phase 6, the BOSS and the WEATHER:
+//
+//  - WEATHER lasts the whole fight once it is up. RAIN: water moves +50%,
+//    fire -50%; SUN the other way round (both sides, as in the games).
+//    SANDSTORM chips 1/16 off anything not ROCK, GROUND or STEEL at the end
+//    of each turn, HAIL anything not ICE (the foe only without shields, as a
+//    burn). A floor's weather comes from the map; a boss raises its own.
+//  - A BOSS (denMakeBoss) is an alpha with PHASES: crossing each HP barrier
+//    raises its shields, raises its weather and starts a CHARGE. Next turn
+//    it POWERS UP (intent WINDUP), the turn after it unleashes a MAX move on
+//    your WHOLE team, bench included (intent MAX). Both are shown from the
+//    moment the phase begins, and a charge turn is always the foe's LAST
+//    action, so you get two actions to break its shields first. A BREAK
+//    cancels the charge (the stun crosses out what was left of it), and a
+//    MAX that lands leaves the shields standing.
+
+#define DEN_MAX_PCT     75   // a MAX move's hit on each of your creatures, in percent
+#define DEN_WX_UP_PCT   150   // RAIN on water, SUN on fire
+#define DEN_WX_DOWN_PCT 50    // RAIN on fire, SUN on water
+#define DEN_WX_CHIP_DIV 16    // SANDSTORM / HAIL: 1/n of max HP a turn
+
+// Weathers, stored raw. APPEND-ONLY.
+enum : uint8_t { DEN_WX_NONE, DEN_WX_RAIN, DEN_WX_SUN, DEN_WX_SAND, DEN_WX_HAIL, DEN_WX_KINDS };
+// The Den's own intents, after the raid's (fork_adv.h), which never sees them.
+enum : uint8_t { INTENT_WINDUP = INTENT_STUNNED + 1, INTENT_MAX, INTENT_KINDS };
+// A boss's charge: none, the wind-up still to come, or wound up.
+enum : uint8_t { DEN_CHG_NONE, DEN_CHG_PENDING, DEN_CHG_WOUND };
+//
 // PURE apart from battleAct()'s own dice and aiChooseMove(): every Den roll
 // (speed ties) comes from the RaidRoll passed in.
 
@@ -96,6 +124,12 @@ struct DenFoe {
   bool stunned = false;      // loses its next action (a BREAK)
   uint8_t exposed = 0;       // turn-ends left in which your hits do +50%
   RaidIntent intent[DEN_INTENTS];   // target is unused: always the active creature
+  // A boss (phase 6): a new phase at each barrier, see the top of this file.
+  bool boss = false;
+  uint8_t maxMv = 0;         // the move its MAX charge unleashes (0: it has none)
+  uint8_t phaseWx = DEN_WX_NONE;   // the weather a new phase raises
+  uint8_t charge = DEN_CHG_NONE;
+  uint8_t phase() const { return barrier; }   // 0 = the first; one more a barrier crossed
 };
 
 struct DenFight {
@@ -105,6 +139,7 @@ struct DenFight {
   uint8_t state = DEN_ON;
   uint16_t turn = 0;
   uint8_t koCount = 0;       // your creatures knocked out this fight (hearts, phase 3)
+  uint8_t weather = DEN_WX_NONE;
   DenMods mods;              // not saved: the run rebuilds them from its charms
 };
 
@@ -122,6 +157,11 @@ struct DenEvent {
                              // SITRUS BERRY, LEFTOVERS, a KO's heal on the active)
   uint16_t charmHurt = 0;    // HP a charm took: LIFE ORB from yours, ROCKY HELMET from the foe
   bool endTurn = false;      // burn / poison chip on `who`'s side (log from battleEndTurn)
+  bool weatherHurt = false;  // ...or SANDSTORM / HAIL (log.damage is the chip)
+  bool windup = false;       // the foe powered up its MAX move
+  bool maxHit = false;       // the foe's MAX move hit team slot `who`
+  bool cancelled = false;    // mine: the BREAK cancelled the foe's charge
+  bool phase = false;        // the barrier began a boss phase: weather up, charge begun
   bool stunned = false;      // the foe lost this action to a BREAK
   bool shielded = false;     // the hit landed on shields
   uint8_t shieldsBroken = 0;
@@ -145,6 +185,26 @@ void denBegin(DenFight &f, const Combatant team[], uint8_t n, const Combatant &f
               bool smart, RaidRoll roll = nullptr, const DenMods *mods = nullptr);
 void denMakeAlpha(DenFight &f, uint8_t shields, const uint8_t barrierPct[RAID_BARRIERS_MAX],
                   RaidRoll roll = nullptr);
+
+// Makes the foe a BOSS after denMakeAlpha(): each barrier begins a phase
+// that raises `weather` and charges its MAX move (denMaxMove()).
+void denMakeBoss(DenFight &f, uint8_t weather);
+// The move a boss's MAX charge unleashes: its strongest damaging move, STAB
+// counted. 0 if it has none.
+uint8_t denMaxMove(const Combatant &c);
+// The weather a boss of this typing raises: SUN for FIRE, RAIN for WATER,
+// SANDSTORM for ROCK / GROUND / STEEL, HAIL for ICE (its first type that has
+// one), else `fallback`.
+uint8_t denWeatherFor(const Combatant &c, uint8_t fallback);
+// The share of its damage a move of `type` deals in `weather`, in percent.
+uint8_t denWeatherPct(uint8_t weather, uint8_t type);
+// Whether SANDSTORM / HAIL chips `c` at the end of a turn.
+bool denWeatherHurts(uint8_t weather, const Combatant &c);
+// The bench creatures a MAX hits are the whole team: the threat word of the
+// coming MAX on team slot `i` (THREAT_LIGHT when none is coming).
+uint8_t denMaxThreatFor(const DenFight &f, uint8_t i);
+// A MAX move is coming (intent[0] WINDUP or MAX).
+bool denCharging(const DenFight &f);
 
 // --- what the screen asks ---
 // The active creature is mid wind-up or recharging: its turn is forced, and
@@ -183,7 +243,7 @@ bool denAct(DenFight &f, uint8_t kind, uint8_t arg, DenTurn &out, RaidRoll roll 
 uint8_t denAlive(const DenFight &f);
 
 // The serial console's DEN commands (phase 2's way in, before any screen):
-//   DEN FIGHT <dex> [lvl] [ALPHA]   a fight against <dex>; your team is `team`
+//   DEN FIGHT <dex> [lvl] [ALPHA|BOSS]   a fight against <dex>; your team is `team`
 //                                   (the live pet, then the party), all at lvl
 //   DEN MOVE <1-4> | DEN GUARD | DEN SWAP <1-4> | DEN   act, or just print it
 // Prints the turn and the fight as the screen would show it. True if `line`

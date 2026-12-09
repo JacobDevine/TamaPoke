@@ -8,6 +8,7 @@
 #include "evo_rules.h"
 #include "wild.h"
 #include "types.h"
+#include "fork_i18n.h"
 #include <Preferences.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,7 +47,7 @@ uint32_t DenRng::below(uint32_t n) { return n <= 1 ? 0 : next() % n; }
 
 // Salts, so two kinds of roll at one place never share a stream.
 enum : uint32_t { SALT_MAP = 1, SALT_PARTNER, SALT_BOSS, SALT_NODE, SALT_FIGHT, SALT_SPOILS, SALT_MART,
-                   SALT_STEAL, SALT_MARTSPOT, SALT_EVENT, SALT_CHOICE };
+                   SALT_STEAL, SALT_MARTSPOT, SALT_EVENT, SALT_CHOICE, SALT_WEATHER, SALT_THEME };
 
 // The dice inside a fight turn are battleAct()'s and aiChooseMove()'s own
 // random(). Around one Den action they are reseeded from the run's seed and
@@ -213,13 +214,46 @@ static void rollIvs(AdvMon &m, DenRng &g, uint8_t lo, uint8_t span) {
   for (uint8_t &v : m.iv) v = (uint8_t)(lo + g.below(span));
 }
 
-static int16_t pickWhere(DenRng &g, bool (*ok)(int16_t, uint8_t), uint8_t lvl) {
+// --- the layers ---
+
+const DenLayer DEN_LAYER_TBL[DEN_LAYERS] = {
+  { FS_DEN_LAYER1, { T_GRASS, T_BUG, T_POISON }, DEN_WX_RAIN },
+  { FS_DEN_LAYER2, { T_ROCK, T_STEEL, T_ICE }, DEN_WX_SAND },
+  { FS_DEN_LAYER3, { T_FIRE, T_DRAGON, T_DARK }, DEN_WX_SUN },
+};
+
+bool denThemeHas(uint8_t layer, int16_t dex) {
+  if (layer >= DEN_LAYERS || dex < 1 || dex > DEX_COUNT) return false;
+  for (uint8_t t : DEN_LAYER_TBL[layer].types)
+    if (DEX_TBL[dex].type1 == t || DEX_TBL[dex].type2 == t) return true;
+  return false;
+}
+
+uint8_t denFloorWeather(uint32_t seed, uint8_t layer, uint8_t floor) {
+  if (layer >= DEN_LAYERS || floor == 0 || floor >= DEN_FLOORS) return DEN_WX_NONE;
+  DenRng g(seed, SALT_WEATHER, layer, floor);
+  return g.below(100) < DEN_WX_FLOOR_PCT ? DEN_LAYER_TBL[layer].weather : DEN_WX_NONE;
+}
+
+uint8_t denBossTypesShown(const DenRun &r) {
+  return r.floor != DEN_AT_ENTRANCE && r.floor >= DEN_BOSS_TYPE2_FLOOR ? 2 : 1;
+}
+
+void denBossBarriers(uint8_t phases, uint8_t out[RAID_BARRIERS_MAX]) {
+  for (uint8_t i = 0; i < RAID_BARRIERS_MAX; i++) out[i] = 0;
+  if (phases > RAID_BARRIERS_MAX + 1) phases = RAID_BARRIERS_MAX + 1;
+  for (uint8_t i = 1; i < phases; i++) out[i - 1] = (uint8_t)(100 - 100 * i / phases);
+}
+
+// `theme`: a layer whose types the pick must have (DEN_LAYERS: any).
+static int16_t pickWhere(DenRng &g, bool (*ok)(int16_t, uint8_t), uint8_t lvl, uint8_t theme = DEN_LAYERS) {
+  auto fits = [&](int16_t d) { return ok(d, lvl) && (theme >= DEN_LAYERS || denThemeHas(theme, d)); };
   uint16_t n = 0;
-  for (int16_t d = 1; d <= DEX_COUNT; d++) n += ok(d, lvl) ? 1 : 0;
+  for (int16_t d = 1; d <= DEX_COUNT; d++) n += fits(d) ? 1 : 0;
   if (!n) return 0;
   uint32_t k = g.below(n);
   for (int16_t d = 1; d <= DEX_COUNT; d++)
-    if (ok(d, lvl) && k-- == 0) return d;
+    if (fits(d) && k-- == 0) return d;
   return 0;
 }
 
@@ -243,10 +277,14 @@ static bool bossOk(int16_t d, uint8_t lvl) {
 
 // A wild foe: a line's first form, evolved as far as the level allows
 // (choosing a branch by the roll), and able to attack at that level.
-static void rollFoe(AdvMon &m, DenRng &g, uint8_t lvl) {
+// `layer`: DEN_THEME_PCT of the time the line starts in its types (DEN_LAYERS:
+// never).
+static void rollFoe(AdvMon &m, DenRng &g, uint8_t lvl, uint8_t layer) {
   m = AdvMon();
+  const uint8_t theme = layer < DEN_LAYERS && g.below(100) < DEN_THEME_PCT ? layer : DEN_LAYERS;
   for (uint8_t tries = 0; tries < 32; tries++) {
-    int16_t d = pickWhere(g, baseOk, lvl);
+    int16_t d = pickWhere(g, baseOk, lvl, tries < 16 ? theme : DEN_LAYERS);
+    if (!d) d = pickWhere(g, baseOk, lvl);
     if (!d) return;
     while (DEX_TBL[d].evolvesTo && DEX_TBL[d].evolveLevel && DEX_TBL[d].evolveLevel <= lvl) {
       int16_t opt[DEN_EVO_MAX];
@@ -265,7 +303,9 @@ static void rollFoe(AdvMon &m, DenRng &g, uint8_t lvl) {
 static void rollBoss(DenRun &r) {
   DenRng g(r.seed, SALT_BOSS, r.layer);
   r.boss = AdvMon();
-  r.boss.dex = pickWhere(g, bossOk, denFoeLevel(r.layer, DEN_FLOORS));
+  const uint8_t lvl = denFoeLevel(r.layer, DEN_FLOORS);
+  r.boss.dex = pickWhere(g, bossOk, lvl, r.layer);   // the layer's types, if any fits
+  if (!r.boss.dex) r.boss.dex = pickWhere(g, bossOk, lvl);
   rollIvs(r.boss, g, 10, 22);
 }
 
@@ -606,10 +646,17 @@ static void beginFight(DenRun &r, uint8_t kind) {
   const DenMods mods = denRunMods(r);
   diceOn(r, 0xFFFF);
   denBegin(r.fight, team, DEN_TEAM, foe, false, nullptr, &mods);
-  if (kind != FOE_PLAIN) {
+  if (kind == FOE_ALPHA) {
     static const uint8_t BAR[RAID_BARRIERS_MAX] = { 50, 0, 0 };
-    denMakeAlpha(r.fight, kind == FOE_BOSS ? DEN_BOSS_SHIELDS : DEN_ALPHA_SHIELDS, BAR);
+    denMakeAlpha(r.fight, DEN_ALPHA_SHIELDS, BAR);
+  } else if (kind == FOE_BOSS) {
+    uint8_t bar[RAID_BARRIERS_MAX];
+    denBossBarriers(DEN_BOSS_PHASES, bar);
+    denMakeAlpha(r.fight, DEN_BOSS_SHIELDS, bar);
+    denMakeBoss(r.fight, denWeatherFor(r.fight.foe.mon, DEN_LAYER_TBL[r.layer].weather));
   }
+  // the floor's weather; a boss's comes with its second phase
+  r.fight.weather = kind == FOE_BOSS ? DEN_WX_NONE : denFloorWeather(r.seed, r.layer, r.floor);
   diceOff();
   r.phase = DR_FIGHT;
 }
@@ -643,7 +690,7 @@ bool denGo(uint8_t col) {
       r.foeLevel = denFoeLevel(r.layer, r.floor);
       if (alpha) r.foeLevel = (uint8_t)(r.foeLevel + DEN_ALPHA_LEVELS);
       DenRng g(r.seed, SALT_NODE, r.layer, r.floor, col);
-      rollFoe(r.foe, g, r.foeLevel);
+      rollFoe(r.foe, g, r.foeLevel, r.layer);
       beginFight(r, alpha ? FOE_ALPHA : FOE_PLAIN);
     }
   }
@@ -929,7 +976,7 @@ bool denSteal(uint8_t i, uint8_t who, uint8_t slot) {
     r.foe = AdvMon();
     r.foe.dex = advDrawable(DEN_KECLEON) ? DEN_KECLEON : 0;
     r.foeLevel = (uint8_t)(denFoeLevel(r.layer, r.floor) + DEN_KECLEON_LEVELS);
-    if (!r.foe.dex) rollFoe(r.foe, g, r.foeLevel);
+    if (!r.foe.dex) rollFoe(r.foe, g, r.foeLevel, r.layer);
     else rollIvs(r.foe, g, 20, 12);
     beginFight(r, FOE_ALPHA);
   } else {
@@ -1018,7 +1065,7 @@ static void storyFight(DenRun &r, DenRng &g) {
     r.foe.dex = s.dex;
     rollIvs(r.foe, g, 15, 17);
   } else {
-    rollFoe(r.foe, g, r.foeLevel);
+    rollFoe(r.foe, g, r.foeLevel, r.layer);
   }
   beginFight(r, FOE_ALPHA);
 }
@@ -1151,6 +1198,7 @@ struct DenLayout {
   size_t partner, team, teamStride, width, map, boss, foe, fight, fmon, ffoe, foeCmb, end;
   size_t loot, charms, cards, wares, once, lootEnd;
   size_t event, eventEnd;
+  size_t bossB, bossEnd;
 };
 
 static DenLayout denLayout(size_t mon, size_t cmb) {
@@ -1175,12 +1223,14 @@ static DenLayout denLayout(size_t mon, size_t cmb) {
   L.lootEnd = L.once + DEN_TEAM;
   L.event = L.lootEnd;
   L.eventEnd = L.event + DEN_EVENT_B;
+  L.bossB = L.eventEnd;
+  L.bossEnd = L.bossB + DEN_BOSS_B;
   return L;
 }
 
 uint16_t denEncode(const DenRun &r, uint8_t *buf, size_t cap, uint32_t generation) {
   const DenLayout L = denLayout(ADV_MON_BYTES, ADV_CMB_BYTES);
-  const size_t bodyEnd = CKPT_HDR + L.eventEnd;
+  const size_t bodyEnd = CKPT_HDR + L.bossEnd;
   if (cap < bodyEnd + CKPT_CRC) return 0;
   memset(buf, 0, bodyEnd + CKPT_CRC);
   uint8_t *b = buf + CKPT_HDR;
@@ -1245,6 +1295,8 @@ uint16_t denEncode(const DenRun &r, uint8_t *buf, size_t cap, uint32_t generatio
   uint8_t *e = b + L.event;
   e[0] = r.story; e[1] = r.prize; e[2] = r.gift;
   ckptWr32(e + 4, r.seen);
+  uint8_t *w = b + L.bossB;
+  w[0] = f.weather; w[1] = k.boss ? 1 : 0; w[2] = k.maxMv; w[3] = k.phaseWx; w[4] = k.charge;
   return ckptSeal(buf, bodyEnd, DEN_MAGIC, DEN_VERSION, generation);
 }
 
@@ -1331,7 +1383,7 @@ bool denDecode(const uint8_t *buf, uint16_t n, DenRun &out) {
   for (int a = 0; a < DEN_INTENTS; a++) {
     k.intent[a].kind = q[10 + 2 * a];
     k.intent[a].mv = q[11 + 2 * a];
-    ok &= k.intent[a].kind <= INTENT_STUNNED && k.intent[a].mv < MOVE_COUNT;
+    ok &= k.intent[a].kind < INTENT_KINDS && k.intent[a].mv < MOVE_COUNT;
   }
   ok &= k.shields <= k.shieldsMax && k.barrier <= RAID_BARRIERS_MAX && k.exposed <= 2;
   ok &= advRdCmb(b + L.foeCmb, k.mon);
@@ -1373,6 +1425,16 @@ bool denDecode(const uint8_t *buf, uint16_t n, DenRun &out) {
     r.seen = ckptRd32(e + 4);
     ok &= r.story < DEN_STORY_COUNT && r.prize < DEN_CHARM_COUNT && r.gift < DEN_CHARM_COUNT;
   }
+  if (L.bossEnd <= body) {
+    const uint8_t *w = b + L.bossB;
+    f.weather = w[0]; k.boss = w[1] & 1; k.maxMv = w[2]; k.phaseWx = w[3]; k.charge = w[4];
+    ok &= f.weather < DEN_WX_KINDS && k.phaseWx < DEN_WX_KINDS && k.maxMv < MOVE_COUNT &&
+          k.charge <= DEN_CHG_WOUND;
+    ok &= !k.charge || (k.boss && k.maxMv);   // only a boss charges, and only a move it has
+  }
+  // A charge shown needs the charge behind it.
+  for (const RaidIntent &in : k.intent)
+    if ((in.kind == INTENT_WINDUP || in.kind == INTENT_MAX) && in.mv) ok &= k.boss;
   // The fight's charms are not stored: they are the run's, rebuilt.
   f.mods = denRunMods(r);
   // A run that needs something it does not have is not a run.
@@ -1473,7 +1535,12 @@ void denRunPrint() {
     Serial.println(r.won ? "the Den is cleared" : "the run is over");
     return;
   }
-  Serial.printf(" boss: %s L%u\n", DEX_TBL[r.boss.dex].name, denFoeLevel(r.layer, DEN_FLOORS));
+  // the boss's name is the screen's call; the map gives its types as they show
+  Serial.printf(" %s  boss: %s L%u  types %s", FT((FStrId)DEN_LAYER_TBL[r.layer].name), DEX_TBL[r.boss.dex].name,
+                denFoeLevel(r.layer, DEN_FLOORS), typeName(DEX_TBL[r.boss.dex].type1));
+  if (DEX_TBL[r.boss.dex].type2 != T_NONE)
+    Serial.printf("/%s", denBossTypesShown(r) > 1 ? typeName(DEX_TBL[r.boss.dex].type2) : "?");
+  Serial.println();
   const uint8_t ch = denChoices(r);
   for (int f = DEN_FLOORS - 1; f >= 0; f--) {
     Serial.printf(" %u ", f + 1);
@@ -1488,6 +1555,8 @@ void denRunPrint() {
       for (uint8_t j = 0; j < DEN_COLS; j++)
         Serial.printf("%c", f + 1 < DEN_FLOORS && ((n.next >> j) & 1) ? '1' + j : ' ');
     }
+    const uint8_t wx = denFloorWeather(r.seed, r.layer, (uint8_t)f);
+    if (wx) Serial.printf("  %s", FT((FStrId)(FS_DEN_WX_RAIN + wx - 1)));
     Serial.println();
   }
   if (r.phase == DR_MAP && r.floor != DEN_AT_ENTRANCE && r.floor >= DEN_FLOORS - 1)

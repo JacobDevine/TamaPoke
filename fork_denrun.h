@@ -71,6 +71,11 @@
 // kept through the end of a run), then ADV_RUN_PRICE coins: the caller pays.
 
 #define DEN_LAYERS       3
+#define DEN_BOSS_PHASES  2     // a layer boss's phases (Heat raises it later)
+#define DEN_THEME_PCT    60    // a wild foe comes from its layer's types this often
+#define DEN_WX_FLOOR_PCT 30    // a floor (2-8) has its layer's weather this often
+#define DEN_BOSS_TYPE2_FLOOR 5 // the boss's second type shows from this floor (index; floor 6)
+#define DEN_THEME_TYPES  3
 #define DEN_FLOORS       8     // rows before each layer's boss
 #define DEN_COLS         4     // nodes a row holds at most
 #define DEN_COLS_MIN     2
@@ -86,8 +91,8 @@
 #define DEN_FLOOR_LEVELS 1     // levels for every floor walked onto
 #define DEN_BOSS_LEVELUP 2     // levels for beating a boss
 #define DEN_CAMP_PCT     15    // a floor (2-7) node is a CAMP this often
-#define DEN_BOSS_HP_PCT  150
-#define DEN_BOSS_SHIELDS 2
+#define DEN_BOSS_HP_PCT  100
+#define DEN_BOSS_SHIELDS 3
 #define DEN_BOSS_HEARTS  1     // hearts a beaten boss gives back (up to DEN_HEARTS)
 #define DEN_BOSS_LEVELS  2     // a boss is this far above its floor
 #define DEN_FOE_LAG      6     // floor 1's foes are this far below DEN_START_LEVEL...
@@ -201,6 +206,30 @@ struct DenRng {
   uint32_t below(uint32_t n);   // 0..n-1; 0 for n <= 1
 };
 
+// --- the layers (phase 6) ---
+// Each layer has a THEME: DEN_THEME_TYPES types its wild foes come from
+// DEN_THEME_PCT of the time and its boss always (if any can be the boss at
+// its level), a NAME, and a WEATHER that some of its floors have, shown on
+// the map. MOSSY HOLLOW (GRASS, BUG, POISON; RAIN), CRYSTAL VEIN (ROCK,
+// STEEL, ICE; SANDSTORM), EMBER CORE (FIRE, DRAGON, DARK; SUN).
+struct DenLayer {
+  uint16_t name;                    // an FStrId
+  uint8_t types[DEN_THEME_TYPES];
+  uint8_t weather;
+};
+extern const DenLayer DEN_LAYER_TBL[DEN_LAYERS];
+// Whether `dex` has one of the layer's types.
+bool denThemeHas(uint8_t layer, int16_t dex);
+// A floor's weather (DEN_WX_NONE on floor 1 and at the boss), from the seed
+// alone, so the map can show it before you walk there.
+uint8_t denFloorWeather(uint32_t seed, uint8_t layer, uint8_t floor);
+// How many of the boss's types the map shows: the first from the start, the
+// second from floor DEN_BOSS_TYPE2_FLOOR + 1.
+uint8_t denBossTypesShown(const DenRun &r);
+// The HP barriers of a boss with `phases` phases, descending, 0 ends:
+// 2 -> 50; 3 -> 67, 34.
+void denBossBarriers(uint8_t phases, uint8_t out[RAID_BARRIERS_MAX]);
+
 // --- the pieces, for the screens and the tests ---
 // A layer's map from the seed alone: every rule above holds for every seed.
 void denMakeMap(uint32_t seed, uint8_t layer, DenNode map[DEN_FLOORS][DEN_COLS],
@@ -301,8 +330,12 @@ bool denRunSave();
 uint16_t denEncode(const DenRun &r, uint8_t *buf, size_t cap, uint32_t generation);
 bool denDecode(const uint8_t *buf, uint16_t n, DenRun &out);
 #define DEN_MAGIC    0x4E445054u   // "TPDN"
-#define DEN_VERSION  3
+#define DEN_VERSION  4
 #define DEN_BLOB_CAP 2048
+// Phase 6's block (the fight's weather and its boss: weather boss maxMv
+// phaseWx charge pad) is the record's LAST, after phase 5's event block. A
+// record without it reads as a fight in clear weather against no boss.
+#define DEN_BOSS_B   6
 
 // The serial console's DEN RUN commands (phase 3's way in, before a screen):
 //   DEN RUN START [seed] | DEN RUN PARTNER <1-3> | DEN RUN GO <col 1-4>

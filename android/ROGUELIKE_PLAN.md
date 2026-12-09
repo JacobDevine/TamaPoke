@@ -706,6 +706,62 @@ board shots byte-identical and an S24 check.
 
    The owner also confirmed TEAM ONLY options keyed by type.
 6. **Bosses with phases and charges; three layers.**
+
+   **Built** on `feat/den-bosses` (`fork_den.h`'s "Phase 6", `fork_denrun.h`'s
+   layers). What was settled while building it:
+   - **A boss phase begins at each HP barrier** (2 phases at Heat 0, one
+     barrier at 50%; `denBossBarriers()` gives 67/34 for the third phase Heat
+     will add). It raises the shields, raises the boss's WEATHER and starts a
+     CHARGE. The phase change overrides the alpha's promised "then": the boss
+     roars and its plan changes, which the screen can say.
+   - **The charge is two intents, shown at once:** POWERING UP, then MAX
+     <move> ("hits your whole team"). The MAX move is the boss's strongest
+     attack, STAB counted (`denMaxMove()`). A charge turn is ALWAYS the foe's
+     last action, so you get exactly two actions to break the shields, however
+     fast the boss is. A BREAK cancels the charge (the stun crosses out what
+     was left of it, and the screen keeps the move's name). A MAX that lands
+     hits every standing creature, bench included, never misses, has no side
+     effects, and leaves the shields up; the active creature's GUARD holds.
+   - **The threat word during a charge is the MAX's**, for every creature
+     (`denMaxThreatFor()`), since swapping only changes who is in front.
+   - **WEATHER lasts the whole fight.** RAIN: water +50%, fire -50%; SUN the
+     other way round, both sides. SANDSTORM chips 1/16 a turn off anything not
+     ROCK, GROUND or STEEL, HAIL anything not ICE (the foe only without
+     shields, as a burn). The buttons, the threat words and the hits all ask
+     the same two functions (`pctFor()`, `takenFor()`). A boss's weather comes
+     from its first type that has one (FIRE sun, WATER rain, ROCK / GROUND /
+     STEEL sand, ICE hail), else the layer's.
+   - **Layers:** MOSSY HOLLOW (GRASS, BUG, POISON; RAIN), CRYSTAL VEIN (ROCK,
+     STEEL, ICE; SANDSTORM), EMBER CORE (FIRE, DRAGON, DARK; SUN). POISON was
+     added so every layer has three types. Wild foes start in the layer's
+     types 60% of the time (about 68% of them end up themed); the boss always
+     does. 30% of floors 2-8 have the layer's weather, from the seed alone so
+     the map shows it before you walk there (the Daily Dive gets the same).
+     The boss's second type shows from floor 6.
+   - The record gained a 6-byte block (the fight's weather, the boss, its MAX
+     move, its weather, the charge); `DEN_VERSION` 4. A record without it
+     reads as a fight in clear weather against no boss.
+   - Try it in the emulator (`--fork`): `DEN FIGHT 6 40 BOSS` (a CHARIZARD
+     boss), or walk a run to its boss with `DEN RUN`.
+
+   **What `den_sim` changed.** With 2 shields at the phase change the charge
+   was a formality: the reader broke it 94% of the time, and the MAX landed
+   0.08 times a run. **3 shields** need a super-effective hit to break in two
+   actions, which is what showing the boss's types on the map is for. That
+   alone took the reader from 63% to 43%, so the MAX hits for **75%** of a
+   normal hit and a boss has **100%** HP (was 150%: the extra phase is its
+   length now). Heat 0, 240 runs a policy:
+
+   | | phase 5 | phase 6 |
+   |---|---|---|
+   | spam | 12.5% | 11.7% |
+   | greedy | 20% | 19.6% |
+   | reader | 63% | 56% |
+   | reader's hearts lost to bosses | 1.12 | 1.58 |
+   | MAX moves landed / broken a run (reader) | - | 1.89 / 0.70 |
+
+   The tension moved to the bosses, as phase 4 asked: plain fights cost the
+   reader about the same (1.28 hearts), bosses 40% more.
 7. **Heat 0-10, explorer rank, unlocks, journal, Daily Dive.**
 8. **Screens to the mockup's look** (if not done step by step), README's
    fork half, phone screenshots (`make_phone_screens.sh`).

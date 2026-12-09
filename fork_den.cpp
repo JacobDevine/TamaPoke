@@ -1,6 +1,7 @@
 // The Deep Den's 1v1 fight. See fork_den.h for the rules and
 // android/ROGUELIKE_PLAN.md section 5 for why they are these.
 #include "fork_den.h"
+#include "fork_i18n.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,6 +48,55 @@ uint8_t denAlive(const DenFight &f) {
   return n;
 }
 
+// --- weather and the boss (phase 6) ---
+
+static bool hasType(const Combatant &c, uint8_t t) { return battleStab(c, t); }
+
+uint8_t denWeatherPct(uint8_t wx, uint8_t type) {
+  if (wx == DEN_WX_RAIN) return type == T_WATER ? DEN_WX_UP_PCT : type == T_FIRE ? DEN_WX_DOWN_PCT : 100;
+  if (wx == DEN_WX_SUN) return type == T_FIRE ? DEN_WX_UP_PCT : type == T_WATER ? DEN_WX_DOWN_PCT : 100;
+  return 100;
+}
+
+bool denWeatherHurts(uint8_t wx, const Combatant &c) {
+  if (wx == DEN_WX_SAND) return !hasType(c, T_ROCK) && !hasType(c, T_GROUND) && !hasType(c, T_STEEL);
+  if (wx == DEN_WX_HAIL) return !hasType(c, T_ICE);
+  return false;
+}
+
+uint8_t denWeatherFor(const Combatant &c, uint8_t fallback) {
+  // its own types in order: a FIRE/ROCK boss brings the sun
+  const uint8_t t[2] = { c.typed ? c.type1 : DEX_TBL[c.dex].type1,
+                         c.typed ? c.type2 : DEX_TBL[c.dex].type2 };
+  for (uint8_t x : t) {
+    if (x == T_FIRE) return DEN_WX_SUN;
+    if (x == T_WATER) return DEN_WX_RAIN;
+    if (x == T_ROCK || x == T_GROUND || x == T_STEEL) return DEN_WX_SAND;
+    if (x == T_ICE) return DEN_WX_HAIL;
+  }
+  return fallback;
+}
+
+uint8_t denMaxMove(const Combatant &c) {
+  uint8_t best = 0;
+  uint32_t bv = 0;
+  for (uint8_t mv : c.moves) {
+    if (!validMove(mv) || MOVE_TBL[mv].cat == MC_STATUS) continue;
+    const MoveEntry &e = MOVE_TBL[mv];
+    // a fixed-damage move (SEISMIC TOSS) counts as a middling one
+    const uint32_t pw = e.power ? e.power : (e.effect == EF_FIXED_LVL || e.effect == EF_FIXED) ? 60 : 0;
+    if (!pw) continue;
+    const uint32_t v = pw * (battleStab(c, e.type) ? 3 : 2);
+    if (v > bv) { bv = v; best = mv; }
+  }
+  return best;
+}
+
+bool denCharging(const DenFight &f) {
+  const uint8_t k = f.foe.intent[0].kind;
+  return k == INTENT_WINDUP || k == INTENT_MAX;
+}
+
 // --- intents ---
 
 // One action from a state: the wind-up it has to release, the recharge it
@@ -75,7 +125,7 @@ static PlanSt after(const RaidIntent &in, PlanSt st) {
 // A stun pending crosses an intent out: it keeps the move it would have
 // used, so the screen can strike it through.
 static void crossOut(RaidIntent &a) {
-  if (a.kind != INTENT_MOVE) a.mv = 0;
+  if (a.kind == INTENT_RECHARGE || a.kind == INTENT_NONE) a.mv = 0;   // a charge keeps its move
   a.kind = INTENT_STUNNED;
 }
 
@@ -84,6 +134,17 @@ static void crossOut(RaidIntent &a) {
 static void fillPlan(DenFight &f) {
   DenFoe &k = f.foe;
   if (f.state != DEN_ON || k.mon.fainted() || !monUp(f.team[f.active])) return;
+  // A boss's charge overrides whatever it had promised: the phase began.
+  if (k.charge == DEN_CHG_PENDING) {
+    k.intent[0].kind = INTENT_WINDUP; k.intent[0].mv = k.maxMv;
+    k.intent[1].kind = INTENT_MAX; k.intent[1].mv = k.maxMv;
+    return;
+  }
+  if (k.charge == DEN_CHG_WOUND) {
+    k.intent[0].kind = INTENT_MAX; k.intent[0].mv = k.maxMv;
+    k.intent[1] = planFrom(f, PlanSt());
+    return;
+  }
   const PlanSt real{ k.mon.recharge, k.mon.charging };
   if (k.intent[0].kind == INTENT_NONE) {
     k.intent[0] = planFrom(f, real);
@@ -99,6 +160,8 @@ static void fillPlan(DenFight &f) {
 static void replan(DenFight &f) {
   DenFoe &k = f.foe;
   RaidIntent a = k.alpha ? k.intent[1] : RaidIntent();
+  // a charge a BREAK cancelled is no promise any more
+  if ((a.kind == INTENT_WINDUP || a.kind == INTENT_MAX) && k.charge == DEN_CHG_NONE) a = RaidIntent();
   if (a.kind != INTENT_NONE && k.stunned) crossOut(a);
   k.intent[0] = a;
   k.intent[1] = RaidIntent();
@@ -145,6 +208,15 @@ void denMakeAlpha(DenFight &f, uint8_t shields, const uint8_t barrierPct[RAID_BA
   for (int i = 0; i < RAID_BARRIERS_MAX; i++) k.barrierPct[i] = barrierPct ? barrierPct[i] : 0;
   for (RaidIntent &in : k.intent) in = RaidIntent();
   fillPlan(f);
+}
+
+void denMakeBoss(DenFight &f, uint8_t weather) {
+  DenFoe &k = f.foe;
+  k.boss = true;
+  k.alpha = true;
+  k.maxMv = denMaxMove(k.mon);
+  k.phaseWx = weather;
+  k.charge = DEN_CHG_NONE;
 }
 
 // --- what the screen asks ---
@@ -194,6 +266,7 @@ static uint8_t pctFor(const DenFight &f, const DenMon &m, uint8_t mv) {
     const DenMods &d = f.mods;
     const MoveEntry &e = MOVE_TBL[mv];
     if (e.type < TYPE_COUNT) p = p * d.typePct[e.type] / 100;
+    p = p * denWeatherPct(f.weather, e.type) / 100;
     p = p * (e.cat == MC_PHYS ? d.physPct : d.specPct) / 100;
     if (battleEffVs(e.type, f.foe.mon) > 100) p = p * d.sePct / 100;
     p = p * d.orbPct / 100;
@@ -207,6 +280,7 @@ static uint8_t takenFor(const DenFight &f, const DenMon &m, uint8_t mv) {
   const DenMods &d = f.mods;
   const MoveEntry &e = MOVE_TBL[mv];
   uint32_t p = d.takenPct;
+  p = p * denWeatherPct(f.weather, e.type) / 100;
   if (DEX_TBL[m.mon.dex].evolvesTo) p = p * d.evioPct / 100;   // EEVEE's branches too
   if (e.cat == MC_SPEC) p = p * d.specTakenPct / 100;
   if (battleEffVs(e.type, m.mon) > 100) p = p * d.seTakenPct / 100;
@@ -225,8 +299,21 @@ uint8_t denMovePct(const DenFight &f, uint8_t slot) {
   return pctFor(f, m, mv);
 }
 
+// A MAX move's share of its damage on team slot `i`: the defensive charms
+// and the weather, then DEN_MAX_PCT. The hit and the threat word both ask.
+static uint8_t maxPctFor(const DenFight &f, const DenMon &m) {
+  const uint32_t p = (uint32_t)takenFor(f, m, f.foe.maxMv) * DEN_MAX_PCT / 100;
+  return (uint8_t)(p > 255 ? 255 : p ? p : 1);
+}
+
+uint8_t denMaxThreatFor(const DenFight &f, uint8_t i) {
+  if (i >= DEN_TEAM || !f.team[i].present() || !denCharging(f) || !validMove(f.foe.maxMv)) return THREAT_LIGHT;
+  return raidThreatOf(f.foe.mon, f.team[i].mon, f.foe.maxMv, maxPctFor(f, f.team[i]));
+}
+
 uint8_t denThreatFor(const DenFight &f, uint8_t i) {
   if (i >= DEN_TEAM || !f.team[i].present()) return THREAT_LIGHT;
+  if (denCharging(f)) return denMaxThreatFor(f, i);
   const RaidIntent &in = f.foe.intent[0];
   if (in.kind != INTENT_MOVE) return THREAT_LIGHT;
   const uint8_t mv = f.foe.mon.charging ? f.foe.mon.charging : in.mv;
@@ -263,7 +350,10 @@ uint16_t denStagePct(int8_t stage) { return stagedStat(100, stage); }
 
 // The foe after anything that lowered its HP: a crossed barrier stops it
 // there and raises the shields (the raid's rule, fork_adv.cpp settleBoss()).
-static void settleFoe(DenFoe &k, uint16_t hpBefore, DenEvent &e) {
+// A boss also begins a PHASE there: its weather comes up and it starts to
+// charge its MAX move (the next turn powers up, the one after unleashes).
+static void settleFoe(DenFight &f, uint16_t hpBefore, DenEvent &e) {
+  DenFoe &k = f.foe;
   if (k.barrier >= RAID_BARRIERS_MAX || !k.barrierPct[k.barrier] || !k.shieldsMax) return;
   const uint16_t line = raidBarrierHp(k.mon.maxHp, k.barrierPct[k.barrier]);
   if (hpBefore <= line || k.mon.hp > line) return;
@@ -272,6 +362,11 @@ static void settleFoe(DenFoe &k, uint16_t hpBefore, DenEvent &e) {
   k.barrier++;
   e.barrier = true;
   e.log.targetFainted = false;
+  if (k.boss) {
+    e.phase = true;
+    if (k.phaseWx != DEN_WX_NONE) f.weather = k.phaseWx;
+    if (validMove(k.maxMv)) k.charge = DEN_CHG_PENDING;
+  }
 }
 
 // SITRUS BERRY: the first time a creature of yours ends an action at half
@@ -325,10 +420,14 @@ static void iAttack(DenCtx &x, uint8_t slot) {
         e.broke = true;
         k.stunned = true;
         k.exposed = 2;   // this turn's end, then the next turn
+        if (k.charge != DEN_CHG_NONE) {   // and the MAX move never comes
+          k.charge = DEN_CHG_NONE;
+          e.cancelled = true;
+        }
       }
     }
   } else {
-    settleFoe(k, before.hp, e);
+    settleFoe(f, before.hp, e);
     const DenMods &d = f.mods;
     const uint16_t dealt = before.hp - k.mon.hp;
     if (d.bellDiv && dealt && !m.mon.fainted()) {   // SHELL BELL
@@ -348,12 +447,55 @@ static void iAttack(DenCtx &x, uint8_t slot) {
   x.stamp(e);
 }
 
+// The MAX move lands on the whole team, the bench too: never misses, no
+// secondary effects, the active creature's GUARD holds. The charge is spent
+// and the shields stay up.
+static void foeMax(DenCtx &x, bool guarding) {
+  DenFight &f = x.f;
+  DenFoe &k = f.foe;
+  const uint8_t mv = k.maxMv;
+  k.charge = DEN_CHG_NONE;
+  for (uint8_t i = 0; i < DEN_TEAM; i++) {
+    DenMon &m = f.team[i];
+    if (!monUp(m)) continue;
+    DenEvent &e = x.next(false, i);
+    e.maxHit = true;
+    e.log.move = mv;
+    e.log.effPct = battleEffVs(MOVE_TBL[mv].type, m.mon);
+    const uint8_t roll = (uint8_t)(217 + x.draw(39));
+    uint32_t d = battleDamage(k.mon, m.mon, mv, false, roll);
+    if (d) {
+      uint32_t pct = maxPctFor(f, m);
+      if (guarding && i == f.active) { pct = pct * DEN_GUARD_PCT / 100; e.guarded = true; }
+      d = d * pct / 100;
+      if (!d) d = 1;
+    }
+    e.log.immune = !e.log.effPct;
+    const uint16_t before = m.mon.hp;
+    m.mon.hp = d >= m.mon.hp ? 0 : (uint16_t)(m.mon.hp - d);
+    e.log.damage = (uint16_t)(before - m.mon.hp);
+    if (f.mods.sash && !m.sashUsed && !m.mon.hp && before == m.mon.maxHp) {
+      m.mon.hp = 1;
+      m.sashUsed = true;
+      e.sash = true;
+    }
+    e.log.targetFainted = m.mon.fainted();
+    berry(f, m, e);
+    x.stamp(e);
+    e.myHp = m.mon.hp;   // the creature it hit, bench or not
+  }
+}
+
 static void foeActs(DenCtx &x, bool guarding) {
   DenFight &f = x.f;
   DenFoe &k = f.foe;
   DenMon &m = f.team[f.active];
   if (k.mon.fainted() || !monUp(m)) return;
   const RaidIntent in = k.intent[0];
+  if (in.kind == INTENT_MAX && !k.stunned) {   // every creature of yours still standing
+    foeMax(x, guarding);
+    return;
+  }
   DenEvent &e = x.next(false, f.active);
   if (k.stunned) {   // a BREAK: this action is lost, and a wind-up with it
     k.stunned = false;
@@ -362,6 +504,13 @@ static void foeActs(DenCtx &x, bool guarding) {
     e.stunned = true;
     e.log.skipped = true;
     e.log.move = in.mv;
+    x.stamp(e);
+    return;
+  }
+  if (in.kind == INTENT_WINDUP) {
+    e.windup = true;
+    e.log.move = in.mv;
+    k.charge = DEN_CHG_WOUND;
     x.stamp(e);
     return;
   }
@@ -398,9 +547,9 @@ static void foeActs(DenCtx &x, bool guarding) {
     const uint16_t before = k.mon.hp;
     e.charmHurt = c ? (c >= k.mon.hp ? k.mon.hp : c) : 1;
     k.mon.hp -= e.charmHurt;
-    settleFoe(k, before, e);
+    settleFoe(f, before, e);
   }
-  settleFoe(k, hpBefore, e);   // its own recoil may cross a barrier
+  settleFoe(f, hpBefore, e);   // its own recoil may cross a barrier
   berry(f, m, e);
   x.stamp(e);
 }
@@ -477,6 +626,16 @@ bool denAct(DenFight &f, uint8_t kind, uint8_t arg, DenTurn &out, RaidRoll roll)
       battleEndTurn(m.mon, l);
       if (l.damage) { DenEvent &e = x.next(true, f.active); e.log = l; e.endTurn = true; berry(f, m, e); x.stamp(e); }
     }
+    if (!m.mon.fainted() && denWeatherHurts(f.weather, m.mon)) {   // SANDSTORM / HAIL
+      DenEvent &e = x.next(true, f.active);
+      e.endTurn = e.weatherHurt = true;
+      const uint16_t c = m.mon.maxHp / DEN_WX_CHIP_DIV;
+      e.log.damage = c ? (c >= m.mon.hp ? m.mon.hp : c) : 1;
+      m.mon.hp -= e.log.damage;
+      e.log.targetFainted = m.mon.fainted();
+      berry(f, m, e);
+      x.stamp(e);
+    }
     if (f.mods.leftovers && !m.mon.fainted() && m.mon.hp < m.mon.maxHp) {   // LEFTOVERS
       DenEvent &e = x.next(true, f.active);
       e.endTurn = true;
@@ -495,9 +654,19 @@ bool denAct(DenFight &f, uint8_t kind, uint8_t arg, DenTurn &out, RaidRoll roll)
         DenEvent &e = x.next(false, f.active);
         e.log = l;
         e.endTurn = true;
-        settleFoe(f.foe, before, e);
+        settleFoe(f, before, e);
         x.stamp(e);
       }
+    }
+    if (!f.foe.shields && !f.foe.mon.fainted() && denWeatherHurts(f.weather, f.foe.mon)) {
+      DenEvent &e = x.next(false, f.active);
+      e.endTurn = e.weatherHurt = true;
+      const uint16_t before = f.foe.mon.hp;
+      const uint16_t c = f.foe.mon.maxHp / DEN_WX_CHIP_DIV;
+      e.log.damage = c ? (c >= before ? before : c) : 1;
+      f.foe.mon.hp -= e.log.damage;
+      settleFoe(f, before, e);
+      x.stamp(e);
     }
   }
 
@@ -533,6 +702,10 @@ static bool gDenSerialOn = false;
 static const char *const THREAT_WORD[3] = { "LIGHT", "HEAVY", "CAN KO" };
 static const char *const STAT_WORD[SI_COUNT] = { "ATK", "DEF", "SP.ATK", "SP.DEF", "SPEED" };
 
+static const char *wxName(uint8_t wx) {
+  return wx && wx < DEN_WX_KINDS ? FT((FStrId)(FS_DEN_WX_RAIN + wx - 1)) : "-";
+}
+
 static const char *mvName(uint8_t mv) { return validMove(mv) ? MOVE_TBL[mv].name : "-"; }
 
 static void printChips(const Combatant &c) {
@@ -551,6 +724,11 @@ static void printIntent(const char *label, const RaidIntent &in, const DenFight 
       break;
     case INTENT_RECHARGE: Serial.print("recharging"); break;
     case INTENT_STUNNED: Serial.printf("STUNNED (was %s)", mvName(in.mv)); break;
+    case INTENT_WINDUP: Serial.printf("powering up MAX %s", mvName(in.mv)); break;
+    case INTENT_MAX:
+      Serial.printf("MAX %s: hits your whole team", mvName(in.mv));
+      if (threat) Serial.printf(" (%s)", THREAT_WORD[denMaxThreatFor(f, f.active) % 3]);
+      break;
     default: Serial.print("-"); break;
   }
   Serial.println();
@@ -563,9 +741,11 @@ void denPrint(const DenFight &f) {
                 f.state == DEN_WON ? "WON" : "LOST");
   Serial.printf("foe %s L%u hp %u/%u", DEX_TBL[k.mon.dex].name, k.mon.level, k.mon.hp, k.mon.maxHp);
   if (k.alpha) Serial.printf(" ALPHA shields %u/%u", k.shields, k.shieldsMax);
+  if (k.boss) Serial.printf(" BOSS phase %u", k.phase() + 1);
   if (k.exposed) Serial.print(" EXPOSED");
   printChips(k.mon);
   Serial.println();
+  if (f.weather) Serial.printf("weather: %s\n", wxName(f.weather));
   if (f.state == DEN_ON) {
     printIntent("  next:", k.intent[0], f, true);
     if (k.alpha) printIntent("  then:", k.intent[1], f, false);
@@ -578,6 +758,8 @@ void denPrint(const DenFight &f) {
     printChips(m.mon);
     if (i != f.active && denCanSwap(f, i) && k.intent[0].kind == INTENT_MOVE)
       Serial.printf("  swap: %s", THREAT_WORD[denThreatFor(f, i) % 3]);
+    if (i != f.active && monUp(m) && denCharging(f))
+      Serial.printf("  MAX: %s", THREAT_WORD[denMaxThreatFor(f, i) % 3]);
     Serial.println();
     if (i != f.active) continue;
     for (uint8_t s = 0; s < MOVE_SLOTS; s++) {
@@ -598,6 +780,12 @@ void denPrintTurn(const DenFight &f, const DenTurn &t) {
     if (e.swapIn) { Serial.printf("> %s comes in\n", DEX_TBL[f.team[e.to].mon.dex].name); continue; }
     if (e.guard) { Serial.printf("> %s braces\n", who); continue; }
     if (e.stunned) { Serial.printf("> %s is stunned: %s is lost\n", who, mvName(e.log.move)); continue; }
+    if (e.maxHit) { Serial.printf("> MAX %s hits %s: %u%s%s\n", mvName(e.log.move),
+                                  DEX_TBL[f.team[e.who].mon.dex].name, e.log.damage,
+                                  e.guarded ? " (guarded)" : "", e.log.targetFainted ? " -- DOWN" : ""); continue; }
+    if (e.windup) { Serial.printf("> %s powers up MAX %s\n", who, mvName(e.log.move)); continue; }
+    if (e.weatherHurt) { Serial.printf("> %s is buffeted by the %s (%u)\n", who,
+                                       wxName(f.weather), e.log.damage); continue; }
     if (e.endTurn) { Serial.printf("> %s is hurt by its %s (%u)\n", who,
                                    e.log.inflicted == AIL_BURN ? "burn" : "poison", e.log.damage); continue; }
     if (e.log.charged) { Serial.printf("> %s winds up\n", who); continue; }
@@ -612,6 +800,8 @@ void denPrintTurn(const DenFight &f, const DenTurn &t) {
     if (e.guarded) Serial.print(" (guarded)");
     if (e.barrier) Serial.print(" -- SHIELDS UP");
     if (e.broke) Serial.print(" -- BREAK!");
+    if (e.cancelled) Serial.print(" -- the MAX move is cancelled");
+    if (e.phase) Serial.printf(" -- NEW PHASE%s%s", f.weather ? ", " : "", f.weather ? wxName(f.weather) : "");
     Serial.println();
   }
 }
@@ -627,7 +817,7 @@ bool denSerial(const char *line, const int16_t *team, uint8_t n) {
     char extra[8] = "";
     const int got = sscanf(a + 5, "%d %d %7s", &dex, &lvl, extra);
     if (got < 1 || dex < 1 || dex > DEX_COUNT || !n) {
-      Serial.println("DEN FIGHT <dex> [lvl] [ALPHA]");
+      Serial.println("DEN FIGHT <dex> [lvl] [ALPHA|BOSS]");
       Serial.println("DONE");
       return true;
     }
@@ -640,14 +830,19 @@ bool denSerial(const char *line, const int16_t *team, uint8_t n) {
     Combatant foe;
     raidMon(foe, (int16_t)dex, (uint8_t)lvl, 20, false);
     denBegin(gDenSerial, c, k, foe, false);
-    if (!strcmp(extra, "ALPHA")) {
+    if (!strcmp(extra, "BOSS")) {
+      static const uint8_t BAR[RAID_BARRIERS_MAX] = { 50, 0, 0 };
+      gDenSerial.foe.mon.maxHp = gDenSerial.foe.mon.hp = (uint16_t)(foe.maxHp * 3 / 2);
+      denMakeAlpha(gDenSerial, 2, BAR);
+      denMakeBoss(gDenSerial, denWeatherFor(gDenSerial.foe.mon, DEN_WX_NONE));
+    } else if (!strcmp(extra, "ALPHA")) {
       static const uint8_t BAR[RAID_BARRIERS_MAX] = { 66, 33, 0 };
       gDenSerial.foe.mon.maxHp = gDenSerial.foe.mon.hp = (uint16_t)(foe.maxHp * 2);
       denMakeAlpha(gDenSerial, 3, BAR);
     }
     gDenSerialOn = true;
   } else if (!gDenSerialOn) {
-    Serial.println("no Den fight: DEN FIGHT <dex> [lvl] [ALPHA]");
+    Serial.println("no Den fight: DEN FIGHT <dex> [lvl] [ALPHA|BOSS]");
     Serial.println("DONE");
     return true;
   } else if (!strncmp(a, "MOVE", 4)) {
@@ -657,7 +852,7 @@ bool denSerial(const char *line, const int16_t *team, uint8_t n) {
   } else if (!strncmp(a, "SWAP", 4)) {
     ok = denAct(gDenSerial, DEN_ACT_SWAP, (uint8_t)(atoi(a + 4) - 1), t);
   } else if (*a) {
-    Serial.println("DEN FIGHT <dex> [lvl] [ALPHA] | DEN MOVE <1-4> | DEN GUARD | DEN SWAP <1-4> | DEN");
+    Serial.println("DEN FIGHT <dex> [lvl] [ALPHA|BOSS] | DEN MOVE <1-4> | DEN GUARD | DEN SWAP <1-4> | DEN");
     Serial.println("DONE");
     return true;
   }

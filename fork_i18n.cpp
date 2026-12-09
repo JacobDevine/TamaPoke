@@ -106,6 +106,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Pedir un deseo", "Pierdes un corazon. Ganas %s.",
     "%s: cantar una nana", "Sonrie dormido y deja un regalo: %s.",
     "Dejarlo dormir", "Sigues de puntillas.",
+    // the Den's layers and bosses (phase 6)
+    "HONDONADA MUSGOSA", "VETA DE CRISTAL", "NUCLEO DE BRASAS",
+    "LLUVIA", "SOL", "TORMENTA ARENA", "GRANIZO",
+    "CARGANDO", "%s MAX", "Golpea a todo tu equipo",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -209,6 +213,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Make a wish", "Give up a heart. Gain the %s.",
     "%s: sing a lullaby", "It smiles in its sleep and drops a gift: the %s.",
     "Let it sleep", "Tiptoe on.",
+    // the Den's layers and bosses (phase 6)
+    "MOSSY HOLLOW", "CRYSTAL VEIN", "EMBER CORE",
+    "RAIN", "SUN", "SANDSTORM", "HAIL",
+    "POWERING UP", "MAX %s", "Hits your whole team",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -312,6 +320,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Faire un voeu", "Perds un coeur. Gagne %s.",
     "%s: chanter une berceuse", "Il sourit en dormant et laisse un cadeau: %s.",
     "Le laisser dormir", "Continuer sur la pointe des pieds.",
+    // the Den's layers and bosses (phase 6)
+    "CREUX MOUSSU", "FILON DE CRISTAL", "COEUR DE BRAISE",
+    "PLUIE", "SOLEIL", "TEMPETE SABLE", "GRELE",
+    "CHARGE", "%s MAX", "Frappe toute ton equipe",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -415,6 +427,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Etwas wuenschen", "Gib ein Herz. Erhalte %s.",
     "%s: Schlaflied singen", "Es laechelt im Schlaf und laesst ein Geschenk da: %s.",
     "Schlafen lassen", "Leise weiter.",
+    // the Den's layers and bosses (phase 6)
+    "MOOSSENKE", "KRISTALLADER", "GLUTKERN",
+    "REGEN", "SONNE", "SANDSTURM", "HAGEL",
+    "LADT AUF", "MAX-%s", "Trifft dein ganzes Team",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -518,6 +534,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Esprimi un desiderio", "Perdi un cuore. Ottieni %s.",
     "%s: canta una ninna nanna", "Sorride nel sonno e lascia un dono: %s.",
     "Lascialo dormire", "Prosegui in punta di piedi.",
+    // the Den's layers and bosses (phase 6)
+    "CONCA MUSCOSA", "VENA DI CRISTALLO", "NUCLEO DI BRACE",
+    "PIOGGIA", "SOLE", "TEMPESTA SABBIA", "GRANDINE",
+    "SI CARICA", "%s MAX", "Colpisce tutta la squadra",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -621,6 +641,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Fazer um desejo", "Perca um coracao. Ganhe %s.",
     "%s: cantar de ninar", "Sorri dormindo e deixa um presente: %s.",
     "Deixar dormir", "Siga na ponta dos pes.",
+    // the Den's layers and bosses (phase 6)
+    "VALE MUSGOSO", "VEIO DE CRISTAL", "NUCLEO DE BRASA",
+    "CHUVA", "SOL", "TEMPESTADE AREIA", "GRANIZO",
+    "CARREGANDO", "%s MAX", "Atinge toda a equipe",
   },
   { // NL
     "MEER BAND NODIG",
@@ -724,6 +748,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Een wens doen", "Geef een hart op. Krijg %s.",
     "%s: slaapliedje zingen", "Hij glimlacht in zijn slaap en laat een cadeau achter: %s.",
     "Laten slapen", "Sluip verder.",
+    // the Den's layers and bosses (phase 6)
+    "MOSHOLTE", "KRISTALADER", "GLOEDKERN",
+    "REGEN", "ZON", "ZANDSTORM", "HAGEL",
+    "LAADT OP", "MAX-%s", "Raakt je hele team",
   },
 };
 

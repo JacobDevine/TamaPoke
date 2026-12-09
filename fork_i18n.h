@@ -304,6 +304,13 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   FS_EVM_TITLE, FS_EVM_BODY, FS_EVM_O1, FS_EVM_D1, FS_EVM_O2, FS_EVM_D2, FS_EVM_O3, FS_EVM_D3, FS_EVM_O4, FS_EVM_D4,
   FS_EVH_TITLE, FS_EVH_BODY, FS_EVH_O1, FS_EVH_D1, FS_EVH_O2, FS_EVH_D2, FS_EVH_O3, FS_EVH_D3,
   FS_EVW_TITLE, FS_EVW_BODY, FS_EVW_O1, FS_EVW_D1, FS_EVW_O2, FS_EVW_D2, FS_EVW_O3, FS_EVW_D3,
+  // The Deep Den's layers and bosses (phase 6): the three layer names (a map
+  // header, at most 18), the weathers in DEN_WX_* order (a pill, at most 15),
+  // a boss powering up (an intent, at most 12), its MAX move ("%s" the move,
+  // at most 18 filled in) and what the MAX does (one line, at most 26).
+  FS_DEN_LAYER1, FS_DEN_LAYER2, FS_DEN_LAYER3,
+  FS_DEN_WX_RAIN, FS_DEN_WX_SUN, FS_DEN_WX_SAND, FS_DEN_WX_HAIL,
+  FS_DEN_WINDUP, FS_DEN_MAX_FMT, FS_DEN_MAX_ALL,
   FS_COUNT
 };
 

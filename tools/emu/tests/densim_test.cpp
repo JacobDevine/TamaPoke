@@ -10,7 +10,8 @@
 //    SPAM and GREEDY share everything outside the fight.
 //  - READER reads the foe's intent: it swaps a creature that would be knocked
 //    out for one that would not, GUARDs a heavy hit it cannot dodge, breaks
-//    shields with super-effective moves, avoids STALE when it costs, sets up
+//    shields with super-effective moves (above all while a boss charges its
+//    MAX move, bracing when they cannot fall in time), avoids STALE when it costs, sets up
 //    when the foe's next move is light, and picks nodes, drafts and wares
 //    for what the team needs.
 //
@@ -134,7 +135,22 @@ static bool fightReader(DenTurn &t) {
   const RaidIntent &in = f.foe.intent[0];
   const bool attacking = in.kind == INTENT_MOVE && in.mv && MOVE_TBL[in.mv].cat != MC_STATUS;
   const uint8_t threat = attacking ? denThreatFor(f, f.active) : THREAT_LIGHT;
-  if (!denLocked(f)) {
+  if (!denLocked(f) && denCharging(f)) {
+    // A MAX move is coming for the whole team: swapping only moves who is
+    // active, so break the shields; on the last turn, if they cannot fall
+    // in time and it would knock the active one out, brace instead.
+    uint8_t most = 0;
+    for (uint8_t s = 0; s < MOVE_SLOTS; s++) {
+      const uint8_t mv = m.mon.moves[s];
+      if (!denCanMove(f, s) || !mv || mv >= MOVE_COUNT || MOVE_TBL[mv].cat == MC_STATUS) continue;
+      const bool stale = raidStaleFor(m.lastMv, m.streak, mv) < 100;
+      const uint8_t n = raidShieldBreak(battleEffVs(MOVE_TBL[mv].type, f.foe.mon), stale);
+      most = n > most ? n : most;
+    }
+    if (in.kind == INTENT_MAX && most < f.foe.shields && denMaxThreatFor(f, f.active) == THREAT_KO &&
+        denCanGuard(f))
+      return denRunAct(DEN_ACT_GUARD, 0, t);
+  } else if (!denLocked(f)) {
     // can it finish the foe first? then there is nothing to dodge
     const uint8_t g = greedyMove(f);
     const bool faster = battleSpeed(m.mon) > battleSpeed(f.foe.mon);
@@ -370,6 +386,7 @@ struct Tally {
   uint32_t charms = 0, dust = 0, reachedBoss[DEN_LAYERS] = {};
   uint32_t lostAt[4] = {};   // hearts lost in a plain fight, an alpha, a boss, Kecleon
   uint32_t bossWins[DEN_LAYERS] = {};
+  uint32_t phases = 0, cancels = 0, maxes = 0, maxKos = 0;   // boss charges begun, broken, landed
 };
 
 static void play(int policy, uint32_t seed, Tally &tl) {
@@ -429,10 +446,17 @@ static void play(int policy, uint32_t seed, Tally &tl) {
     }
     if (fight) {
       tl.turns++;
+      bool landed = false;
       for (uint8_t i = 0; i < t.n; i++) {
-        tl.guards += t.ev[i].mine && t.ev[i].guard;
-        tl.swaps += t.ev[i].mine && t.ev[i].swapIn;
+        const DenEvent &e = t.ev[i];
+        tl.guards += e.mine && e.guard;
+        tl.swaps += e.mine && e.swapIn;
+        tl.phases += e.phase;
+        tl.cancels += e.cancelled;
+        tl.maxKos += e.maxHit && e.log.targetFainted;
+        landed |= e.maxHit;
       }
+      tl.maxes += landed;
     }
     if (fight && r.hearts < heartsBefore) tl.lostAt[where] += heartsBefore - r.hearts;   // a boss gives one back
     if (getenv("DEN_SIM_LOSSES") && fight && where == 0 && heartsBefore != r.hearts) {
@@ -489,8 +513,14 @@ int main() {
            NAME[p], (double)tl[p].lostAt[0] / tl[p].runs, (double)tl[p].lostAt[1] / tl[p].runs,
            (double)tl[p].lostAt[2] / tl[p].runs, (double)tl[p].lostAt[3] / tl[p].runs, tl[p].bossWins[0],
            tl[p].bossWins[1], tl[p].bossWins[2]);
+  for (int p = 0; p < POLICIES; p++)
+    printf("      %-6s  boss phases %.2f a run: %.2f charges broken, %.2f MAX moves landed, %.2f knockouts by them\n",
+           NAME[p], (double)tl[p].phases / tl[p].runs, (double)tl[p].cancels / tl[p].runs,
+           (double)tl[p].maxes / tl[p].runs, (double)tl[p].maxKos / tl[p].runs);
   ck(!stuck, "no run ever reached a step with no legal action");
   ck(tl[READER].guards > 0 && tl[READER].swaps > 0, "the reader really guards and swaps");
+  ck(tl[READER].cancels > 0 && tl[READER].maxes > 0 && tl[READER].maxKos > 0,
+     "boss charges are really broken in some fights and land (and knock out) in others");
   ck(tl[GREEDY].guards == 0 && tl[SPAM].guards == 0, "...and the other two never guard");
   ck(win[GREEDY] >= win[SPAM], "minding STALE never loses to ignoring it");
   ck(win[READER] >= win[GREEDY] + 25, "reading the intents wins clearly more often than slamming the biggest move");
