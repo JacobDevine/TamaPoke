@@ -52,7 +52,7 @@ int main() {
        incoming = true, crossing = true, campCamp = true, reach = true, again = true,
        martMart = true, alphaLate = true, martEvery = true;
   uint32_t nodes = 0, camps = 0, campable = 0, doubles = 0, afterCamp = 0, maps = 0;
-  uint32_t marts = 0, alphas = 0, martable = 0, alphable = 0, afterMart = 0;
+  uint32_t marts = 0, alphas = 0, martable = 0, alphable = 0, afterMart = 0, events = 0, eventable = 0;
   uint32_t widthSeen[DEN_COLS + 1] = {};
   for (uint32_t s = 1; s <= SEEDS; s++)
     for (uint8_t layer = 0; layer < DEN_LAYERS; layer++) {
@@ -77,7 +77,9 @@ int main() {
           const DenNode &n = m.n[f][c];
           if (c >= w) { empties &= n.kind == DN_NONE && !n.next; continue; }
           nodes++;
-          kinds &= n.kind == DN_FIGHT || n.kind == DN_CAMP || n.kind == DN_ALPHA || n.kind == DN_MART;
+          kinds &= n.kind == DN_FIGHT || n.kind == DN_CAMP || n.kind == DN_ALPHA || n.kind == DN_MART ||
+                   n.kind == DN_EVENT;
+          if (f > 0 && f < DEN_FLOORS - 1) { eventable++; events += n.kind == DN_EVENT; }
           if (f == 0) first &= n.kind == DN_FIGHT;
           if (f == DEN_FLOORS - 1) last &= n.kind == DN_CAMP && n.next == 1;
           if (f == DEN_FLOORS - 2) last &= n.kind != DN_CAMP;   // floor 8's CAMP never follows one
@@ -119,7 +121,7 @@ int main() {
   ck(widths, "every floor holds 2-4 nodes");
   ck(widthSeen[2] && widthSeen[3] && widthSeen[4], "...and all three widths occur");
   ck(empties, "columns past a floor's width are empty");
-  ck(kinds, "every node is a FIGHT, a CAMP, an ALPHA or a MART");
+  ck(kinds, "every node is a FIGHT, a CAMP, an ALPHA, a MART or an EVENT");
   ck(first, "floor 1 is always a FIGHT");
   ck(last, "floor 8 is always a CAMP linking to the boss, after a floor with no CAMP");
   ck(degree, "every node links to 1-2 nodes on the floor above, and only to nodes that exist");
@@ -143,6 +145,9 @@ int main() {
   printf("      floors 2-7 are %.1f%% MART, floors 3-7 %.1f%% ALPHA\n", martShare, alphaShare);
   ck(martShare > DEN_MART_PCT - 4 && martShare < DEN_MART_PCT + 4, "MARTs near DEN_MART_PCT (the one a layer is promised included)");
   ck(alphaShare > DEN_ALPHA_PCT - 3 && alphaShare < DEN_ALPHA_PCT + 2, "ALPHAs near DEN_ALPHA_PCT");
+  const double eventShare = 100.0 * events / eventable;
+  printf("      floors 2-7 are %.1f%% EVENT\n", eventShare);
+  ck(eventShare > DEN_EVENT_PCT - 3 && eventShare < DEN_EVENT_PCT + 2, "EVENTs near DEN_EVENT_PCT, on floors 2-7 only (first and last are checked above)");
 
   // Different seeds, and different layers of one seed, make different maps.
   {

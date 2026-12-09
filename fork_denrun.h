@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include "fork_den.h"
 #include "fork_denloot.h"
+#include "fork_denevent.h"
 
 // The Deep Den's RUN: the map, the partner, levels, hearts, the camp, and the
 // saved record (android/ROGUELIKE_PLAN.md section 4 and 9, build-order phase
@@ -21,12 +22,15 @@
 //   CAMP     one action: REST (everyone +40%), EVOLVE one creature, TUTOR a
 //            move from its own learnset, or DIG for dust
 //   MART     Kecleon's: buy with dust, or STEAL one ware and likely fight
+//   EVENT    a story card (fork_denevent.h): take one of its options; some
+//            start a fight, which then ends like any other
 //   OVER     the run ended, won or lost: keep ONE creature, or none
 //
 // Each layer is DEN_FLOORS rows of 2-4 nodes, then a boss. Floor 1 is always
 // a FIGHT and floor 8 always a CAMP; a CAMP never links to another CAMP, nor a
 // MART to a MART; every layer has a MART; ALPHAs (a stronger foe with shields
-// and rare spoils) never stand on floors 1-2. Every node links to 1-2 nodes on
+// and rare spoils) never stand on floors 1-2; EVENTs (story cards) stand
+// on floors 2-7. Every node links to 1-2 nodes on
 // the next floor, links never cross, and every node is reachable from floor
 // 1, so every path reaches the boss (denmap_test).
 //
@@ -76,7 +80,7 @@
 #define DEN_WALK_PCT     15    // every step onto a node heals the standing this much
 #define DEN_RECRUIT_LAG  2     // a recruit joins this far below the team's best (or at its own level)
 #define DEN_CATCH_UP     1     // extra level a win for a creature below the foe's level
-#define DEN_CAMP_PCT     25    // a floor (2-7) node is a CAMP this often
+#define DEN_CAMP_PCT     15    // a floor (2-7) node is a CAMP this often
 #define DEN_BOSS_HP_PCT  150
 #define DEN_BOSS_SHIELDS 2
 #define DEN_BOSS_HEARTS  1     // hearts a beaten boss gives back (up to DEN_HEARTS)
@@ -112,12 +116,11 @@
 #define DEN_REROLL_STEP  10
 #define DEN_TUTOR_MAX    16
 
-// Node kinds. APPEND-ONLY: a saved map stores them raw. Events and loot
-// (phase 5) go after DN_MART.
-enum : uint8_t { DN_NONE, DN_FIGHT, DN_CAMP, DN_ALPHA, DN_MART, DN_KINDS };
+// Node kinds. APPEND-ONLY: a saved map stores them raw.
+enum : uint8_t { DN_NONE, DN_FIGHT, DN_CAMP, DN_ALPHA, DN_MART, DN_EVENT, DN_KINDS };
 // Phases, stored raw. DR_SPOILS took phase 3's DR_RECRUIT's place (4): that
 // record never left its branch.
-enum : uint8_t { DR_IDLE, DR_PARTNER, DR_MAP, DR_FIGHT, DR_SPOILS, DR_CAMP, DR_OVER, DR_MART, DR_PHASES };
+enum : uint8_t { DR_IDLE, DR_PARTNER, DR_MAP, DR_FIGHT, DR_SPOILS, DR_CAMP, DR_OVER, DR_MART, DR_EVENT, DR_PHASES };
 enum : uint8_t { DEN_CAMP_REST, DEN_CAMP_EVOLVE, DEN_CAMP_TUTOR, DEN_CAMP_DIG };
 // Draft cards, stored raw.
 enum : uint8_t { DC_NONE, DC_RECRUIT, DC_MOVE, DC_CHARM, DC_KINDS };
@@ -165,6 +168,20 @@ struct DenRun {
   DenCard card[DEN_CARDS];          // SPOILS: this draft's
   uint8_t rerolls = 0;              // SPOILS: rerolls bought for this draft
   DenWare ware[DEN_WARES];          // MART: this one's shelf
+  uint8_t story = 0;                // EVENT (and a fight it started): DEN_STORIES' row
+  uint8_t prize = 0;                // ...the charm it holds (0: none left to give)
+  uint8_t gift = 0;                 // ...and the common charm a gift gives
+  uint32_t seen = 0;                // a bit per story met this run: none repeats until all have
+};
+
+// What taking an event's option did, for a screen to narrate.
+struct DenOutcome {
+  bool lucky = false;     // a snatch or a bet that came off
+  int32_t dust = 0;       // dust won (or lost, below 0)
+  uint8_t got = 0;        // a charm gained
+  uint8_t lost = 0;       // a charm washed away
+  uint8_t hurt = 0;       // a bit per team member that lost HP
+  bool fight = false;     // it started a fight (the run is in FIGHT)
 };
 
 extern DenRun gDen;
@@ -243,6 +260,21 @@ bool denBuy(uint8_t i, uint8_t who = 0, uint8_t slot = 0);
 bool denSteal(uint8_t i, uint8_t who = 0, uint8_t slot = 0);
 // MART: back to the map.
 bool denLeave();
+// EVENT: whether option `i` of the story may be taken (`arg` as denChoose()).
+bool denOptionOpen(const DenRun &r, uint8_t i, uint8_t arg = 0);
+// EVENT: the team member a TEAM ONLY option names (the first standing one
+// of its type), or DEN_KEEP_NONE.
+uint8_t denOptionWho(const DenRun &r, uint8_t i);
+// EVENT: option `i`'s label and description, filled in, in the current
+// language. A TEAM ONLY label names the member who would take it, or, when
+// nobody can, the TYPE it needs (so the player learns what to bring).
+void denOptionText(const DenRun &r, uint8_t i, char *label, size_t labelCap, char *desc, size_t descCap);
+// EVENT: the charm option `i` gives (its description's %s), or 0.
+uint8_t denOptionCharm(const DenRun &r, uint8_t i);
+// EVENT: take option `i`. `arg` is the charm slot a BATHE washes away.
+// Rolls are seeded by the place and the option, so quitting cannot reroll
+// a coin.
+bool denChoose(uint8_t i, uint8_t arg = 0, DenOutcome *out = nullptr);
 // Whether ware `i` could be bought (or stolen) now for `who` / `slot`,
 // leaving dust aside: the rule denBuy() itself checks.
 bool denWareUsable(const DenRun &r, uint8_t i, uint8_t who, uint8_t slot);
@@ -264,7 +296,7 @@ bool denRunSave();
 uint16_t denEncode(const DenRun &r, uint8_t *buf, size_t cap, uint32_t generation);
 bool denDecode(const uint8_t *buf, uint16_t n, DenRun &out);
 #define DEN_MAGIC    0x4E445054u   // "TPDN"
-#define DEN_VERSION  2
+#define DEN_VERSION  3
 #define DEN_BLOB_CAP 2048
 
 // The serial console's DEN RUN commands (phase 3's way in, before a screen):
@@ -274,6 +306,7 @@ bool denDecode(const uint8_t *buf, uint16_t n, DenRun &out);
 //   DEN RUN CAMP REST | DEN RUN CAMP EVOLVE <who 1-4> [option 1-8]
 //   DEN RUN CAMP TUTOR <who> <option> <slot> | DEN RUN CAMP DIG
 //   DEN RUN BUY <ware 1-6> [who] [slot] | DEN RUN STEAL <ware> [who] [slot] | DEN RUN LEAVE
+//   DEN RUN PICK <option 1-4> [charm 1-8]
 //   DEN RUN QUIT | DEN RUN            (DEN RUN KEEP is the sketch's: it banks)
 // `day` is today, for the free run. True if `line` was one (it then also
 // printed DONE).

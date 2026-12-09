@@ -46,7 +46,7 @@ uint32_t DenRng::below(uint32_t n) { return n <= 1 ? 0 : next() % n; }
 
 // Salts, so two kinds of roll at one place never share a stream.
 enum : uint32_t { SALT_MAP = 1, SALT_PARTNER, SALT_BOSS, SALT_NODE, SALT_FIGHT, SALT_SPOILS, SALT_MART,
-                   SALT_STEAL, SALT_MARTSPOT };
+                   SALT_STEAL, SALT_MARTSPOT, SALT_EVENT, SALT_CHOICE };
 
 // The dice inside a fight turn are battleAct()'s and aiChooseMove()'s own
 // random(). Around one Den action they are reseeded from the run's seed and
@@ -119,7 +119,7 @@ void denMakeMap(uint32_t seed, uint8_t layer, DenNode map[DEN_FLOORS][DEN_COLS],
   for (uint8_t i = 0; i < width[DEN_FLOORS - 1]; i++) map[DEN_FLOORS - 1][i].next = 1;   // the boss
   // Kinds: a FIGHT first and a CAMP before the boss; a CAMP never follows a
   // CAMP nor a MART a MART; no ALPHA on floors 1-2. One roll a node picks
-  // among CAMP, MART and ALPHA by their shares, so each keeps its own.
+  // among CAMP, MART, ALPHA and EVENT by their shares, so each keeps its own.
   bool mart = false;
   for (uint8_t f = 0; f < DEN_FLOORS; f++)
     for (uint8_t i = 0; i < width[f]; i++) {
@@ -139,6 +139,8 @@ void denMakeMap(uint32_t seed, uint8_t layer, DenNode map[DEN_FLOORS][DEN_COLS],
           if (!afterMart) k = DN_MART;
         } else if (roll < DEN_CAMP_PCT + DEN_MART_PCT + DEN_ALPHA_PCT) {
           if (f >= 2) k = DN_ALPHA;
+        } else if (roll < DEN_CAMP_PCT + DEN_MART_PCT + DEN_ALPHA_PCT + DEN_EVENT_PCT) {
+          k = DN_EVENT;
         }
       }
       mart |= k == DN_MART;
@@ -281,6 +283,8 @@ uint16_t denDustFor(const DenRun &r, uint16_t base) {
   const uint32_t v = (uint32_t)base * (100 + denFxSum(r.charms, denCharmCount(r), r.trait, FX_DUST)) / 100;
   return (uint16_t)(v > 0xFFFF ? 0xFFFF : v);
 }
+
+static bool addCharm(DenRun &r, uint8_t id);
 
 static void addDust(DenRun &r, uint16_t base) {
   const uint32_t v = (uint32_t)r.dust + denDustFor(r, base);
@@ -448,8 +452,10 @@ static bool charmOk(const DenRun &r, uint8_t id, bool rare, uint8_t avoid) {
   return c.fx != FX_TYPE || teamUsesType(r, c.param);
 }
 
-static uint8_t rollCharm(const DenRun &r, DenRng &g, bool rare, uint8_t avoid = 0) {
-  if (denCharmCount(r) >= DEN_CHARMS_MAX) return 0;
+// `anyRoom`: roll one even when the bag is full (an event shows its prize
+// whether or not it would fit).
+static uint8_t rollCharm(const DenRun &r, DenRng &g, bool rare, uint8_t avoid = 0, bool anyRoom = false) {
+  if (!anyRoom && denCharmCount(r) >= DEN_CHARMS_MAX) return 0;
   if (!rare && g.below(10) == 0) rare = true;
   for (uint8_t pass = 0; pass < 2; pass++, rare = !rare) {
     uint16_t n = 0;
@@ -474,7 +480,8 @@ static uint32_t placeOf(const DenRun &r) { return (uint32_t)r.floor * DEN_COLS +
 // the charms are full). Alphas, Kecleon and bosses draft from the rare shelf.
 static void rollCards(DenRun &r) {
   DenRng g(r.seed, SALT_SPOILS, r.layer, placeOf(r), r.rerolls);
-  const bool rare = r.floor >= DEN_FLOORS || nodeKind(r) == DN_ALPHA || nodeKind(r) == DN_MART;
+  const bool rare = r.floor >= DEN_FLOORS || nodeKind(r) == DN_ALPHA || nodeKind(r) == DN_MART ||
+                    nodeKind(r) == DN_EVENT;
   for (DenCard &c : r.card) c = DenCard();
   r.card[0].kind = DC_RECRUIT;
   r.card[0].id = (uint16_t)r.foe.dex;
@@ -505,6 +512,31 @@ static void rollWares(DenRun &r) {
   r.ware[5].hidden = true;
   for (uint8_t i : { 0, 2, 5 })
     if (!r.ware[i].id) r.ware[i] = DenWare();   // nothing left to offer
+}
+
+// An event: a story not met yet this run (any, once all have been), seeded
+// by the place. Its prize is its own charm unless the team holds it, else a
+// rare one; its gift a common one.
+static void rollStory(DenRun &r) {
+  DenRng g(r.seed, SALT_EVENT, r.layer, placeOf(r));
+  uint8_t n = 0;
+  for (uint8_t i = 1; i < DEN_STORY_COUNT; i++) n += (r.seen >> i) & 1 ? 0 : 1;
+  const bool fresh = n > 0;
+  if (!fresh) n = (uint8_t)(DEN_STORY_COUNT - 1);
+  uint32_t k = g.below(n);
+  r.story = 0;
+  for (uint8_t i = 1; i < DEN_STORY_COUNT && !r.story; i++)
+    if ((!fresh || !((r.seen >> i) & 1)) && k-- == 0) r.story = i;
+  r.seen |= 1u << r.story;
+  const DenStory &s = DEN_STORIES[r.story];
+  r.prize = s.prize && !hasCharm(r, s.prize) ? s.prize : rollCharm(r, g, true, 0, true);
+  r.gift = rollCharm(r, g, false, r.prize, true);
+}
+
+static void clearStory(DenRun &r) {
+  r.story = 0;
+  r.prize = 0;
+  r.gift = 0;
 }
 
 // --- the run ---
@@ -600,6 +632,9 @@ bool denGo(uint8_t col) {
     } else if (kind == DN_MART) {
       rollWares(r);
       r.phase = DR_MART;
+    } else if (kind == DN_EVENT) {
+      rollStory(r);
+      r.phase = DR_EVENT;
     } else {
       const bool alpha = kind == DN_ALPHA;
       r.foeLevel = denFoeLevel(r.layer, r.floor);
@@ -654,6 +689,12 @@ bool denRunAct(uint8_t kind, uint8_t arg, DenTurn &out) {
   r.hearts = lost >= r.hearts ? 0 : (uint8_t)(r.hearts - lost);
   const bool boss = r.floor == DEN_FLOORS;
   const bool won = f.state == DEN_WON;
+  // A fight an event started: winning it gives the story's prize (if the
+  // bag has room); either way the story is over once the fight is.
+  if (!boss && nodeKind(r) == DN_EVENT && (won || f.state == DEN_LOST || !r.hearts)) {
+    if (won && r.hearts) addCharm(r, r.prize);
+    clearStory(r);
+  }
   if (!r.hearts) {
     // The knockout that spends the last heart ends the run, even on the
     // action that won the fight; only the last boss falling makes it a win.
@@ -904,6 +945,161 @@ bool denLeave() {
   return true;
 }
 
+// --- events ---
+
+static const DenOption *optionOf(const DenRun &r, uint8_t i) {
+  if (r.phase != DR_EVENT || !r.story || r.story >= DEN_STORY_COUNT) return nullptr;
+  const DenStory &s = DEN_STORIES[r.story];
+  return i < s.options && i < DEN_OPTIONS ? &s.opt[i] : nullptr;
+}
+
+uint8_t denOptionWho(const DenRun &r, uint8_t i) {
+  const DenOption *o = optionOf(r, i);
+  if (!o || o->tag != DT_TEAM) return DEN_KEEP_NONE;
+  for (uint8_t k = 0; k < DEN_TEAM; k++) {
+    const DenMember &t = r.team[k];
+    if (t.present() && t.c.hp && (DEX_TBL[t.m.dex].type1 == o->needType || DEX_TBL[t.m.dex].type2 == o->needType))
+      return k;
+  }
+  return DEN_KEEP_NONE;
+}
+
+uint8_t denOptionCharm(const DenRun &r, uint8_t i) {
+  const DenOption *o = optionOf(r, i);
+  if (!o) return 0;
+  switch (o->outcome) {
+    case EO_FIGHT: case EO_SNATCH: case EO_LIFT: case EO_WISH: return r.prize;
+    case EO_GIFT: return r.gift;
+    default: return 0;
+  }
+}
+
+void denOptionText(const DenRun &r, uint8_t i, char *label, size_t labelCap, char *desc, size_t descCap) {
+  const DenOption *o = optionOf(r, i);
+  if (label && labelCap) label[0] = 0;
+  if (desc && descCap) desc[0] = 0;
+  if (!o) return;
+  const uint8_t who = denOptionWho(r, i), ch = denOptionCharm(r, i);
+  const char *name = who < DEN_TEAM ? DEX_TBL[r.team[who].m.dex].name : typeName(o->needType);
+  if (label && labelCap) snprintf(label, labelCap, FT(o->label), name);
+  if (desc && descCap) snprintf(desc, descCap, FT(o->desc), DEN_CHARMS[ch < DEN_CHARM_COUNT ? ch : 0].name);
+}
+
+static uint16_t stakeOf(const DenRun &r, const DenOption &o) {
+  return (uint16_t)((uint32_t)r.dust * o.param / 100);
+}
+
+bool denOptionOpen(const DenRun &r, uint8_t i, uint8_t arg) {
+  const DenOption *o = optionOf(r, i);
+  if (!o) return false;
+  if (o->tag == DT_TEAM && denOptionWho(r, i) == DEN_KEEP_NONE) return false;
+  const uint8_t ch = denOptionCharm(r, i);
+  const bool fits = ch && ch < DEN_CHARM_COUNT && !hasCharm(r, ch) && denCharmCount(r) < DEN_CHARMS_MAX;
+  switch (o->outcome) {
+    case EO_LEAVE: case EO_SOAK: case EO_FIGHT: return true;
+    case EO_SNATCH: case EO_LIFT: case EO_GIFT: return fits;
+    case EO_WISH: return fits && r.hearts >= 2;   // a wish never spends the last heart
+    case EO_BET: case EO_BET_SURE: return stakeOf(r, *o) >= 1;
+    case EO_BATHE: return o->param || !denCharmCount(r) || arg < denCharmCount(r);
+    default: return false;
+  }
+}
+
+// The fight an event starts: its creature, as an alpha a little above the
+// floor; a story with no creature (or none drawable) rolls a wild one.
+static void storyFight(DenRun &r, DenRng &g) {
+  const DenStory &s = DEN_STORIES[r.story];
+  r.foeLevel = (uint8_t)(denFoeLevel(r.layer, r.floor) + DEN_ALPHA_LEVELS);
+  r.foe = AdvMon();
+  if (s.dex > 0 && s.dex <= DEX_COUNT && advDrawable(s.dex)) {
+    r.foe.dex = s.dex;
+    rollIvs(r.foe, g, 15, 17);
+  } else {
+    rollFoe(r.foe, g, r.foeLevel);
+  }
+  beginFight(r, FOE_ALPHA);
+}
+
+static void hurtStanding(DenRun &r, uint8_t pct, DenOutcome &out) {
+  for (uint8_t k = 0; k < DEN_TEAM; k++) {
+    Combatant &c = r.team[k].c;
+    if (!r.team[k].present() || !c.hp) continue;
+    const uint32_t cut = (uint32_t)c.maxHp * pct / 100;
+    c.hp = (uint16_t)(c.hp > cut + 1 ? c.hp - cut : 1);   // an event never knocks anyone out
+    out.hurt |= (uint8_t)(1u << k);
+  }
+}
+
+bool denChoose(uint8_t i, uint8_t arg, DenOutcome *outp) {
+  DenRun &r = gDen;
+  if (!denOptionOpen(r, i, arg)) return false;
+  DenOutcome out;
+  const DenOption &o = *optionOf(r, i);
+  DenRng g(r.seed, SALT_CHOICE, r.layer, placeOf(r), i);
+  switch (o.outcome) {
+    case EO_FIGHT:
+      out.fight = true;
+      break;
+    case EO_SNATCH:
+      if (g.below(DEN_SNATCH_OF) == 0) {
+        out.lucky = true;
+        addCharm(r, r.prize);
+        out.got = r.prize;
+      } else {
+        hurtStanding(r, DEN_SNATCH_HURT, out);
+        out.fight = true;
+      }
+      break;
+    case EO_LIFT: case EO_WISH: case EO_GIFT: {
+      const uint8_t ch = denOptionCharm(r, i);
+      addCharm(r, ch);
+      out.got = ch;
+      if (o.outcome == EO_WISH) r.hearts--;
+      break;
+    }
+    case EO_BET: case EO_BET_SURE: {
+      const uint16_t stake = stakeOf(r, o);
+      if (o.outcome == EO_BET_SURE || g.below(DEN_BET_OF) == 0) {
+        out.lucky = true;
+        const uint32_t d = (uint32_t)r.dust + stake;
+        r.dust = (uint16_t)(d > 0xFFFF ? 0xFFFF : d);
+        out.dust = stake;
+      } else {
+        r.dust -= stake;
+        out.dust = -(int32_t)stake;
+      }
+      break;
+    }
+    case EO_BATHE: {
+      const uint8_t n = denCharmCount(r);
+      if (!o.param && n) {
+        out.lost = r.charms[arg];
+        for (uint8_t k = arg; k + 1 < DEN_CHARMS_MAX; k++) r.charms[k] = r.charms[k + 1];
+        r.charms[DEN_CHARMS_MAX - 1] = 0;
+      }
+      for (DenMember &t : r.team)
+        if (t.present()) t.c.hp = t.c.maxHp;
+      break;
+    }
+    case EO_SOAK:
+      for (DenMember &t : r.team)
+        if (t.present() && t.c.hp) {
+          const uint32_t hp = t.c.hp + (uint32_t)t.c.maxHp * DEN_SOAK_PCT / 100;
+          t.c.hp = (uint16_t)(hp > t.c.maxHp ? t.c.maxHp : hp);
+        }
+      break;
+    default: break;
+  }
+  if (out.fight) storyFight(r, g);   // the story stays until the fight ends: it holds the prize
+  else {
+    clearStory(r);
+    r.phase = DR_MAP;
+  }
+  if (outp) *outp = out;
+  denRunSave();
+  return true;
+}
+
 bool denForfeit() {
   DenRun &r = gDen;
   if (r.phase == DR_IDLE || r.phase == DR_OVER) return false;
@@ -943,11 +1139,15 @@ bool denFinish() {
 #define DEN_WARE_B    4    // kind u16 id flags(hidden 1, sold 2)
 
 // Phase 4's block (dust, the trait, charms, the draft, the shelf, and what
-// each creature spent of its once-a-fight charms) follows phase 3's body.
+// each creature spent of its once-a-fight charms) follows phase 3's body,
+// and phase 5's (the event) follows that. A record without phase 5's block
+// reads as one with no story met.
+#define DEN_EVENT_B   8    // story prize gift pad | u32 seen
 
 struct DenLayout {
   size_t partner, team, teamStride, width, map, boss, foe, fight, fmon, ffoe, foeCmb, end;
   size_t loot, charms, cards, wares, once, lootEnd;
+  size_t event, eventEnd;
 };
 
 static DenLayout denLayout(size_t mon, size_t cmb) {
@@ -970,12 +1170,14 @@ static DenLayout denLayout(size_t mon, size_t cmb) {
   L.wares = L.cards + DEN_CARDS * DEN_CARD_B;
   L.once = L.wares + DEN_WARES * DEN_WARE_B;
   L.lootEnd = L.once + DEN_TEAM;
+  L.event = L.lootEnd;
+  L.eventEnd = L.event + DEN_EVENT_B;
   return L;
 }
 
 uint16_t denEncode(const DenRun &r, uint8_t *buf, size_t cap, uint32_t generation) {
   const DenLayout L = denLayout(ADV_MON_BYTES, ADV_CMB_BYTES);
-  const size_t bodyEnd = CKPT_HDR + L.lootEnd;
+  const size_t bodyEnd = CKPT_HDR + L.eventEnd;
   if (cap < bodyEnd + CKPT_CRC) return 0;
   memset(buf, 0, bodyEnd + CKPT_CRC);
   uint8_t *b = buf + CKPT_HDR;
@@ -1037,6 +1239,9 @@ uint16_t denEncode(const DenRun &r, uint8_t *buf, size_t cap, uint32_t generatio
   }
   for (int i = 0; i < DEN_TEAM; i++)
     b[L.once + i] = (uint8_t)((f.team[i].sashUsed ? 1 : 0) | (f.team[i].sitrusUsed ? 2 : 0));
+  uint8_t *e = b + L.event;
+  e[0] = r.story; e[1] = r.prize; e[2] = r.gift;
+  ckptWr32(e + 4, r.seen);
   return ckptSeal(buf, bodyEnd, DEN_MAGIC, DEN_VERSION, generation);
 }
 
@@ -1159,16 +1364,25 @@ bool denDecode(const uint8_t *buf, uint16_t n, DenRun &out) {
     if (d.kind == DW_DISC) ok &= d.id && d.id < MOVE_COUNT;
     if (d.kind == DW_CHARM) ok &= d.id && d.id < DEN_CHARM_COUNT;
   }
+  if (L.eventEnd <= body) {
+    const uint8_t *e = b + L.event;
+    r.story = e[0]; r.prize = e[1]; r.gift = e[2];
+    r.seen = ckptRd32(e + 4);
+    ok &= r.story < DEN_STORY_COUNT && r.prize < DEN_CHARM_COUNT && r.gift < DEN_CHARM_COUNT;
+  }
   // The fight's charms are not stored: they are the run's, rebuilt.
   f.mods = denRunMods(r);
   // A run that needs something it does not have is not a run.
   if (r.phase != DR_IDLE && r.phase != DR_OVER) ok &= r.seed != 0 && r.hearts > 0;
   if (r.phase == DR_PARTNER) ok &= r.partner[0].dex != 0;
-  if ((r.phase >= DR_MAP && r.phase <= DR_CAMP) || r.phase == DR_MART)
+  if ((r.phase >= DR_MAP && r.phase <= DR_CAMP) || r.phase == DR_MART || r.phase == DR_EVENT)
     ok &= r.team[0].present() && mapOk(r) && r.boss.dex;
-  if (r.phase == DR_MAP || r.phase == DR_CAMP || r.phase == DR_SPOILS || r.phase == DR_MART)
+  if (r.phase == DR_MAP || r.phase == DR_CAMP || r.phase == DR_SPOILS || r.phase == DR_MART ||
+      r.phase == DR_EVENT)
     ok &= r.floor == DEN_AT_ENTRANCE || r.floor >= DEN_FLOORS || r.col < r.width[r.floor];
   if (r.phase == DR_MART) ok &= r.floor < DEN_FLOORS && r.map[r.floor][r.col].kind == DN_MART;
+  if (r.phase == DR_EVENT)
+    ok &= r.story != 0 && r.floor < DEN_FLOORS && r.map[r.floor][r.col].kind == DN_EVENT;
   if (r.phase == DR_SPOILS) ok &= r.card[0].kind == DC_RECRUIT;
   if (r.phase == DR_FIGHT) ok &= k.mon.dex != 0 && (f.state == DEN_ON || f.state == DEN_REPLACE);
   if (r.phase == DR_FIGHT) ok &= f.team[f.active].present();
@@ -1217,7 +1431,8 @@ bool denRunSave() {
 
 // --- the serial console ---
 
-static const char *const PHASE_WORD[DR_PHASES] = { "IDLE", "PARTNER", "MAP", "FIGHT", "SPOILS", "CAMP", "OVER", "MART" };
+static const char *const PHASE_WORD[DR_PHASES] = { "IDLE", "PARTNER", "MAP", "FIGHT", "SPOILS", "CAMP", "OVER", "MART",
+                                                   "EVENT" };
 
 static void printMember(uint8_t i, const DenMember &t) {
   Serial.printf(" %u %s L%u hp %u/%u", i + 1, DEX_TBL[t.m.dex].name, t.c.level, t.c.hp, t.c.maxHp);
@@ -1230,7 +1445,7 @@ static void printMember(uint8_t i, const DenMember &t) {
   Serial.println("]");
 }
 
-static const char NODE_CH[DN_KINDS] = { ' ', 'F', 'C', 'A', 'M' };
+static const char NODE_CH[DN_KINDS] = { ' ', 'F', 'C', 'A', 'M', 'E' };
 
 void denRunPrint() {
   const DenRun &r = gDen;
@@ -1296,6 +1511,18 @@ void denRunPrint() {
       Serial.printf("  %u %s  %u dust%s\n", i + 1, denWareName(w), denWarePrice(w), w.sold ? "  (sold)" : "");
     }
   }
+  if (r.phase == DR_EVENT && r.story && r.story < DEN_STORY_COUNT) {
+    const DenStory &s = DEN_STORIES[r.story];
+    Serial.printf(" EVENT: %s\n  %s\n", FT(s.title), FT(s.body));
+    Serial.println(" DEN RUN PICK <option> [charm, for a BATHE]");
+    for (uint8_t i = 0; i < s.options && i < DEN_OPTIONS; i++) {
+      const DenOption &o = s.opt[i];
+      char label[64], desc[192];
+      denOptionText(r, i, label, sizeof(label), desc, sizeof(desc));
+      Serial.printf("  %u %s [%s]%s\n     %s\n", i + 1, label, denTagWord(o.tag),
+                    denOptionOpen(r, i, 0) ? "" : "  (closed)", desc);
+    }
+  }
   if (r.phase == DR_CAMP) {
     Serial.println(" camp: DEN RUN CAMP REST | EVOLVE <who> [opt] | TUTOR <who> <opt> <slot> | DIG");
     for (uint8_t i = 0; i < DEN_TEAM; i++) {
@@ -1353,6 +1580,18 @@ bool denRunSerial(const char *line, uint32_t day) {
     ok = denReroll();
   } else if (!strncmp(a, "LEAVE", 5)) {
     ok = denLeave();
+  } else if (!strncmp(a, "PICK", 4)) {
+    int i = 0, ch = 1;
+    sscanf(a + 4, "%d %d", &i, &ch);
+    DenOutcome o;
+    ok = denChoose((uint8_t)(i - 1), (uint8_t)(ch - 1), &o);
+    if (ok) {
+      if (o.lucky) Serial.println("it came off!");
+      if (o.dust) Serial.printf("dust %+ld\n", (long)o.dust);
+      if (o.got) Serial.printf("got %s\n", DEN_CHARMS[o.got].name);
+      if (o.lost) Serial.printf("%s washed away\n", DEN_CHARMS[o.lost].name);
+      if (o.hurt) Serial.println("the team got hurt");
+    }
   } else if (!strncmp(a, "CAMP", 4)) {
     const char *s = a + 4;
     while (*s == ' ') s++;
@@ -1373,6 +1612,7 @@ bool denRunSerial(const char *line, uint32_t day) {
   } else if (*a) {
     Serial.println("DEN RUN START [seed] | PARTNER <n> | GO <col> | MOVE <n> | GUARD | SWAP <n> |");
     Serial.println("        TAKE <card> [who] [slot] | SKIP | REROLL | BUY|STEAL <ware> [who] [slot] | LEAVE |");
+    Serial.println("        PICK <option> [charm] |");
     Serial.println("        CAMP REST|DIG | CAMP EVOLVE <who> [opt] | CAMP TUTOR <who> <opt> <slot> | QUIT | KEEP <n>|NONE");
     Serial.println("DONE");
     return true;

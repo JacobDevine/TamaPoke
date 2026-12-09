@@ -164,6 +164,7 @@ static bool walkTo(uint8_t phase, uint8_t kind = DN_NONE, int limit = 400) {
       }
       case DR_CAMP: denCamp(DEN_CAMP_REST); break;
       case DR_MART: denLeave(); break;
+      case DR_EVENT: denChoose((uint8_t)(DEN_STORIES[r.story].options - 1)); break;
       default: return false;
     }
   }

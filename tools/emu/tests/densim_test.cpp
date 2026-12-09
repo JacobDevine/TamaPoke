@@ -245,8 +245,44 @@ static bool stepGreedy(DenTurn &t, bool blind) {
         if (denWareUsable(r, i, 0, MOVE_SLOTS - 1) && r.dust >= denWarePrice(r.ware[i]))
           return denBuy(i, 0, MOVE_SLOTS - 1);
       return denLeave();
+    case DR_EVENT:   // the first option it may take: the boldest, as the table lists them
+      for (uint8_t i = 0; i < DEN_OPTIONS; i++)
+        if (denOptionOpen(r, i, 0)) return denChoose(i, 0);
+      return false;
     default: return false;
   }
+}
+
+// The reader at an event: a TEAM ONLY option whenever it has one (they are
+// the reward for the team it built); a fight when the team is healthy and
+// more than one; the spring's full heal when hurt or someone is down; a wish
+// with hearts to spare; never Meowth's coin (it pays nothing on average).
+static bool eventReader(const DenRun &r) {
+  const DenStory &s = DEN_STORIES[r.story];
+  const uint32_t hp = teamHpPct(r);
+  bool down = false;
+  for (const DenMember &m : r.team) down |= m.present() && !m.c.hp;
+  int best = -1, bs = -1000;
+  for (uint8_t i = 0; i < s.options; i++) {
+    const uint8_t n = denCharmCount(r);
+    if (!denOptionOpen(r, i, n ? (uint8_t)(n - 1) : 0)) continue;
+    const DenOption &o = s.opt[i];
+    int v = 0;
+    switch (o.outcome) {
+      case EO_LIFT: case EO_GIFT: case EO_BET_SURE: v = 100; break;
+      case EO_BATHE: v = o.param ? 100 : (hp < 50 || down ? 60 : -10); break;
+      case EO_FIGHT: v = hp > 70 && denTeamCount(r) >= 2 ? 40 : -20; break;
+      case EO_SNATCH: v = hp > 85 && denTeamCount(r) >= 2 ? 30 : -30; break;
+      case EO_WISH: v = r.hearts >= 3 ? 50 : -50; break;
+      case EO_SOAK: v = 20; break;
+      case EO_BET: v = -5; break;
+      default: v = 0; break;
+    }
+    if (v > bs) { bs = v; best = i; }
+  }
+  if (best < 0) return false;
+  const uint8_t n = denCharmCount(r);
+  return denChoose((uint8_t)best, n ? (uint8_t)(n - 1) : 0);   // a bath washes the newest charm away
 }
 
 static bool stepReader(DenTurn &t) {
@@ -266,6 +302,7 @@ static bool stepReader(DenTurn &t) {
           case DN_CAMP: s = hp < 60 ? 50 : 5; break;
           case DN_MART: s = r.dust >= 60 ? 40 : 0; break;
           case DN_ALPHA: s = hp > 75 && denTeamCount(r) >= 2 ? 30 : -20; break;
+          case DN_EVENT: s = 25; break;
           default: s = 20; break;
         }
         if (s > bs) { bs = s; best = c; }
@@ -323,6 +360,7 @@ static bool stepReader(DenTurn &t) {
         return denBuy(2, who, slot);
       return denLeave();
     }
+    case DR_EVENT: return eventReader(r);
     default: return false;
   }
 }
@@ -350,7 +388,8 @@ static void play(int policy, uint32_t seed, Tally &tl) {
     const uint8_t phBefore = r.phase;
     const uint8_t heartsBefore = r.hearts;
     const uint8_t where = r.floor >= DEN_FLOORS ? 2 : r.floor == DEN_AT_ENTRANCE ? 0 :
-                          r.map[r.floor][r.col].kind == DN_ALPHA ? 1 : r.map[r.floor][r.col].kind == DN_MART ? 3 : 0;
+                          r.map[r.floor][r.col].kind == DN_ALPHA || r.map[r.floor][r.col].kind == DN_EVENT ? 1 :
+                          r.map[r.floor][r.col].kind == DN_MART ? 3 : 0;
     const uint8_t layerBefore = r.layer;
     const bool ok = policy == READER ? stepReader(t) : stepGreedy(t, policy == SPAM);
     if (getenv("DEN_SIM_TRACE") && seed == (uint32_t)atoi(getenv("DEN_SIM_TRACE")) * 7919 &&

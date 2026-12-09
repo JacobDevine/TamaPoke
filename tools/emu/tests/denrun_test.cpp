@@ -19,6 +19,7 @@
 #include "ckpt.h"
 #include "pet.h"
 #include "moves.h"
+#include "types.h"
 #include <cstdio>
 #include <cstring>
 
@@ -130,9 +131,22 @@ static bool botStep(DenTurn *turn = nullptr) {
       for (uint8_t i = 0; i < DEN_TEAM; i++)
         if (denCanEvolve(r.team[i])) return denCamp(DEN_CAMP_EVOLVE, i, 0);
       return denCamp(DEN_CAMP_REST);
+    case DR_EVENT: {
+      // the first open option from one that moves with the run, so the
+      // resume test meets fights, snatches and bets, not only the way out
+      const uint8_t n = DEN_STORIES[r.story].options;
+      for (uint8_t k = 0; k < n; k++) {
+        const uint8_t i = (uint8_t)((r.fightsWon + r.layer + k) % n);
+        if (denOptionOpen(r, i, 0)) return denChoose(i, 0);
+      }
+      return false;
+    }
     default: return false;
   }
 }
+
+// An event's last option is SAFE and always open: the way past it.
+static bool passEvent() { return denChoose((uint8_t)(DEN_STORIES[gDen.story].options - 1)); }
 
 // Steps until `phase` (or the run is over). False if it got stuck.
 static bool stepUntil(uint8_t phase, int limit = 3000) {
@@ -299,6 +313,7 @@ int main() {
       if (r.phase == DR_FIGHT) { foeAtOneHp(); botStep(); continue; }
       if (r.phase == DR_SPOILS) { denSkip(); continue; }
       if (r.phase == DR_MART) { denLeave(); continue; }
+      if (r.phase == DR_EVENT) { passEvent(); continue; }
       break;
     }
     ck(r.phase == DR_CAMP, "the path reaches a camp");
@@ -321,6 +336,7 @@ int main() {
       if (r.phase == DR_FIGHT) { foeAtOneHp(); botStep(); continue; }
       if (r.phase == DR_SPOILS) { denSkip(); continue; }
       if (r.phase == DR_MART) { denLeave(); continue; }
+      if (r.phase == DR_EVENT) { passEvent(); continue; }
     }
     const int16_t was = r.team[0].m.dex;
     setLevel(0, 5);
@@ -352,12 +368,17 @@ int main() {
       if (r.phase == DR_FIGHT) { foeAtOneHp(); botStep(); continue; }
       if (r.phase == DR_SPOILS) { denSkip(); continue; }
       if (r.phase == DR_MART) { denLeave(); continue; }
+      if (r.phase == DR_EVENT) { passEvent(); continue; }
       if (r.phase == DR_CAMP) { denCamp(DEN_CAMP_REST); continue; }
     }
     ck(denChoices(r) == 1, "after floor 8 the one way on is the boss");
     const uint8_t hearts = r.hearts;
     ck(denGo(0) && r.phase == DR_FIGHT && r.floor == DEN_FLOORS && r.foe.dex == r.boss.dex, "the boss fight");
-    ck(r.fight.foe.alpha && r.fight.foe.shieldsMax == DEN_BOSS_SHIELDS && r.foeLevel == denFoeLevel(0, DEN_FLOORS),
+    // whichever layer the walk reached: the camp sections above stop at the
+    // first CAMP they meet, which on some maps is floor 8's, past a boss
+    const uint8_t layer0 = r.layer;
+    ck(layer0 + 1 < DEN_LAYERS, "(the boss checks start below the last layer)");
+    ck(r.fight.foe.alpha && r.fight.foe.shieldsMax == DEN_BOSS_SHIELDS && r.foeLevel == denFoeLevel(layer0, DEN_FLOORS),
        "...an alpha with shields, at the boss's level");
     // a team of two at level 1
     const uint8_t team = denTeamCount(r);
@@ -393,11 +414,28 @@ int main() {
       }
       r.team[0].c.hp = r.fight.team[0].mon.hp = 1;   // one left, at 1 HP
       r.fight.active = 0;
+      // a hit that cannot miss and the foe is not immune to (whatever the lead
+      // happened to know once made this blow a miss on some maps)
+      const DexEntry &fe = DEX_TBL[r.fight.foe.mon.dex];
+      for (uint8_t mv = 1; mv < MOVE_COUNT; mv++)
+        if (MOVE_TBL[mv].effect == EF_NEVER_MISS && MOVE_TBL[mv].cat != MC_STATUS &&
+            typeEffPct(MOVE_TBL[mv].type, fe.type1, fe.type2) > 0) {
+          r.fight.team[0].mon.moves[0] = mv;
+          break;
+        }
+      r.fight.team[0].cool[0] = 0;
+      r.fight.team[0].streak = 0;
+      r.fight.team[0].lastMv = 0;
       r.fight.mods.orbCost = 50;                     // a LIFE ORB that will finish it
       r.fight.foe.shields = 0;
       r.fight.foe.mon.hp = 1;
       memset(r.fight.foe.mon.moves, 0, MOVE_SLOTS);
       r.fight.foe.mon.moves[0] = MV_GROWL;
+      // ...and its shown intent too: the foe keeps the promise it made before
+      // the turn (a QUICK ATTACK there once struck first and lost the fight)
+      for (RaidIntent &in : r.fight.foe.intent) in = RaidIntent();
+      r.fight.foe.intent[0].kind = INTENT_MOVE;
+      r.fight.foe.intent[0].mv = MV_GROWL;
       DenTurn t;
       denRunAct(DEN_ACT_MOVE, 0, t);
       bool up = true;
@@ -405,7 +443,7 @@ int main() {
       ck(r.phase == DR_SPOILS && r.hearts == h - DEN_FIGHT_HEARTS + DEN_BOSS_HEARTS,
          "a boss won on the blow that downed the last of yours is still won (a heart lost, the boss's heart back)");
       ck(up, "...and with nobody standing, the team gets up at about 25% (the level up adds a little)");
-      ck(denSkip() && r.phase == DR_MAP && r.layer == 1, "...and walks on to the next layer");
+      ck(denSkip() && r.phase == DR_MAP && r.layer == layer0 + 1, "...and walks on to the next layer");
       uint8_t c = 0;
       while (!((denChoices(r) >> c) & 1)) c++;
       ck(denGo(c) && r.phase == DR_FIGHT && r.fight.state == DEN_ON && denAlive(r.fight) == team,
@@ -417,6 +455,7 @@ int main() {
       if (r.phase == DR_FIGHT) { foeAtOneHp(); botStep(); continue; }
       if (r.phase == DR_SPOILS) { denSkip(); continue; }
       if (r.phase == DR_MART) { denLeave(); continue; }
+      if (r.phase == DR_EVENT) { passEvent(); continue; }
       if (r.phase == DR_CAMP) { denCamp(DEN_CAMP_REST); continue; }
     }
     // and the last heart ends the run at once
@@ -489,7 +528,7 @@ int main() {
   // two end byte for byte the same.
   {
     static const uint32_t SEEDS[] = { 2026, 7, 99, 1234, 4321, 555, 31, 8080 };
-    uint32_t steps = 0, turns = 0, drafts = 0, marts = 0, steals = 0;
+    uint32_t steps = 0, turns = 0, drafts = 0, marts = 0, steals = 0, events = 0, storyFights = 0;
     bool same = true;
     for (uint32_t seed : SEEDS) {
       uint32_t st[2] = {};
@@ -502,9 +541,11 @@ int main() {
           if (!pass && gDen.phase == DR_FIGHT) turns++;
           if (!pass && gDen.phase == DR_SPOILS) drafts++;
           if (!pass && gDen.phase == DR_MART) marts++;
+          if (!pass && gDen.phase == DR_EVENT) events++;
           const uint8_t ph = gDen.phase;
           if (!botStep()) break;
           if (!pass && ph == DR_MART && gDen.phase == DR_FIGHT) steals++;
+          if (!pass && ph == DR_EVENT && gDen.phase == DR_FIGHT) storyFights++;
           st[pass]++;
           if (pass) {
             reload();
@@ -519,11 +560,12 @@ int main() {
       steps += st[0];
       same &= st[0] == st[1] && n[0] == n[1] && !memcmp(buf, buf2, n[0]);
     }
-    printf("      %u runs, %u steps (%u fight turns, %u draft steps, %u mart steps, %u caught stealing),\n"
-           "      each killed after every step\n", (unsigned)(sizeof(SEEDS) / sizeof(SEEDS[0])), steps, turns,
-           drafts, marts, steals);
+    printf("      %u runs, %u steps (%u fight turns, %u draft steps, %u mart steps, %u caught stealing,\n"
+           "      %u events, %u of them fights), each killed after every step\n",
+           (unsigned)(sizeof(SEEDS) / sizeof(SEEDS[0])), steps, turns, drafts, marts, steals, events, storyFights);
     ck(turns > 100 && drafts > 10 && marts > 2, "the resumed runs are real ones: fights, drafts and marts");
     ck(steals > 0, "...and a theft that Kecleon caught");
+    ck(events > 3 && storyFights > 0, "...and events, one of which started a fight");
     ck(same, "a run killed after every step ends exactly like one never interrupted");
   }
 

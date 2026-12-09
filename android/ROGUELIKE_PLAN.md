@@ -638,6 +638,59 @@ board shots byte-identical and an S24 check.
    bosses little (0.3): boss phases and charges (phase 6) are where the
    tension should move.
 5. **Events** (start with 4, English first, then the other six languages).
+
+   **Built** on `feat/den-events` (`fork_denevent.h`, `fork_denrun.h`). What
+   was settled while building it:
+   - **Four stories, in all seven languages at once**: THE SLEEPER (the
+     mockup's SNORLAX), MEOWTH'S COIN, THE HOT SPRING and A FALLEN STAR
+     (JIRACHI). A story is a table row plus its `FS_EV*` strings; what an
+     option DOES is one of ten outcomes (fight, snatch, lift, bet, sure bet,
+     bathe, soak, wish, gift, leave), so the next story is usually data.
+   - **Every story has a TEAM ONLY option, keyed to a TYPE, not a species**:
+     a DARK type lifts SNORLAX's charm, a PSYCHIC reads MEOWTH's coin, a GRASS
+     type nets the spring's outflow so no charm washes away, a FAIRY sings
+     JIRACHI a lullaby for a free charm. The mockup's ZOROARK would almost
+     never be on a team, so the option would almost never be seen. It needs a
+     STANDING member; a closed one names the type it needs ("FAIRY: sing a
+     lullaby"), so the player learns what to bring.
+   - **A fifth tag, COSTS**, for a certain price (the bath's charm, the wish's
+     heart), kept apart from RISKY (a coin flip).
+   - **The prize is rolled on arrival and named on the button**: the story's
+     own charm (SNORLAX's LEFTOVERS), or a rare one when the team already has
+     it; a gift is a common charm. Winning a story's FIGHT gives the prize and
+     then the usual draft from the rare shelf (with the creature as the
+     recruit), and pays alpha dust. The SNATCH works 1 time in 2; otherwise
+     everyone standing loses a quarter of their HP and the fight starts.
+   - **An event never knocks anyone out** (1 HP stays 1) and **a wish never
+     spends the last heart**, so no event can end a run by itself.
+   - **No story repeats until every story has come once**, and the coin is
+     seeded by the place and the option: a killed app cannot re-flip it.
+   - **Map:** an EVENT is 18% of floors 2-7. CAMP went from 25% to **15%**
+     (the plan said ~10%), so events take their share mostly from camps, not
+     only from fights. The record gained an 8-byte block (story, prize, gift,
+     stories met); `DEN_VERSION` 3. A record without it reads as one with no
+     story met.
+   - Try it in the emulator (`--fork`): walk onto an `E`, then
+     `DEN RUN PICK <option> [charm]` (the charm is the one a bath washes away).
+   - Not in yet: YOUR PET'S ECHO (it needs the live pet's bond, section 10),
+     and the screen.
+
+   **What `den_sim` says.** Heat 0, 240 runs a policy:
+
+   | | wins (phase 4) | events at 18%, camps 25% | events 18%, camps 15% |
+   |---|---|---|---|
+   | spam | 12% | 9% | 6% |
+   | greedy | 22% | 13% | 15% |
+   | reader | 62% | 45% | **51%** |
+
+   The drop is FEWER FIGHTS, not the events themselves: plain fights a run
+   went from 15.4 to 12.3, and levels come from fights. A reader that never
+   fights, snatches or wishes at an event wins 53%, so the options are close
+   to fair. The suite still requires the reader in 40-85% and 25 points
+   ahead of greedy (it is 36). **For the owner:** accept this (Heat 0's
+   final number is phase 7's job), or move levels from fights to FLOORS (a
+   level for every floor walked, as a Mystery Dungeon partner grows), which
+   would make an event as good as a fight for growth.
 6. **Bosses with phases and charges; three layers.**
 7. **Heat 0-10, explorer rank, unlocks, journal, Daily Dive.**
 8. **Screens to the mockup's look** (if not done step by step), README's
