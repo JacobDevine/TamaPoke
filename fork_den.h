@@ -148,3 +148,7 @@ uint8_t denAlive(const DenFight &f);
 // Prints the turn and the fight as the screen would show it. True if `line`
 // was a DEN command (it then also printed DONE).
 bool denSerial(const char *line, const int16_t *team, uint8_t n);
+// The fight as the console shows it, and one turn of it (the run's console
+// prints with these too, fork_denrun.h).
+void denPrint(const DenFight &f);
+void denPrintTurn(const DenFight &f, const DenTurn &t);

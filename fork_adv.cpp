@@ -930,15 +930,14 @@ bool advIsBoxLegend(int16_t dex) {
 }
 
 // Can be drawn and is in an installed region: the rule every pool starts from.
-static bool advDrawable(int16_t dex) {
+bool advDrawable(int16_t dex) {
   return dex >= 1 && dex <= DEX_COUNT && speciesHasArt(dex) && regionAvailable(regionOfDex(dex));
 }
 
 // It can fight at every difficulty: an attacking move unlocked by the easiest
 // one's level, by the same gate the moveset is built with. DITTO has none in
 // this game's table (no TRANSFORM), and a loan or a foe without one never acts.
-static bool advCanAttack(int16_t dex) {
-  const uint8_t lvl = raidRules(RAID_EASY).level;
+bool advCanAttackAt(int16_t dex, uint8_t lvl) {
   for (uint8_t i = 0; i < learnCount(dex); i++) {
     const uint8_t mv = learnMove(dex, i);
     if (mv && mv < MOVE_COUNT && MOVE_TBL[mv].cat != MC_STATUS && moveUnlockLevel(dex, i) <= lvl)
@@ -946,6 +945,8 @@ static bool advCanAttack(int16_t dex) {
   }
   return false;
 }
+
+static bool advCanAttack(int16_t dex) { return advCanAttackAt(dex, raidRules(RAID_EASY).level); }
 
 bool advStageOk(int16_t dex) {
   if (!advDrawable(dex)) return false;
@@ -1363,17 +1364,15 @@ bool advFinish() {
 // 4 seats, 2 doors, 5 catches) are the game's shape: changing one is a MAGIC
 // bump, never a quiet reinterpretation.
 
-#define ADV_MON_BYTES 8
-#define ADV_CMB_BYTES 47
 #define ADV_HDR 12   // phase diff stage hearts | u32 freeDay | won caughtN monSize cmbSize
 
-static void wrMon(uint8_t *p, const AdvMon &m) {
+void advWrMon(uint8_t *p, const AdvMon &m) {
   ckptWr16(p, (uint16_t)m.dex);
   p[2] = m.form;
   p[3] = m.shiny ? 1 : 0;
   memcpy(p + 4, m.iv, 4);
 }
-static bool rdMon(const uint8_t *p, AdvMon &m) {
+bool advRdMon(const uint8_t *p, AdvMon &m) {
   m.dex = (int16_t)ckptRd16(p);
   m.form = p[2];
   m.shiny = p[3] & 1;
@@ -1385,7 +1384,7 @@ static bool rdMon(const uint8_t *p, AdvMon &m) {
   return !m.form || (forkForm(m.form) && FORM_TBL[m.form].dex == m.dex);
 }
 
-static void wrCmb(uint8_t *p, const Combatant &c) {
+void advWrCmb(uint8_t *p, const Combatant &c) {
   ckptWr16(p, (uint16_t)c.dex);
   p[2] = c.level;
   ckptWr16(p + 3, c.maxHp);
@@ -1402,7 +1401,7 @@ static void wrCmb(uint8_t *p, const Combatant &c) {
 static bool typeOk(uint8_t t) { return t <= T_FAIRY || t == T_NONE; }
 
 // Nothing off a record is trusted to index a table, as link.cpp does.
-static bool rdCmb(const uint8_t *p, Combatant &c) {
+bool advRdCmb(const uint8_t *p, Combatant &c) {
   c = Combatant();
   c.dex = (int16_t)ckptRd16(p);
   c.level = p[2];
@@ -1467,23 +1466,23 @@ uint16_t advEncode(const AdvRun &r, uint8_t *buf, size_t cap, uint32_t generatio
   b[0] = r.phase; b[1] = r.diff; b[2] = r.stage; b[3] = r.hearts;
   ckptWr32(b + 4, r.freeDay);
   b[8] = r.won ? 1 : 0; b[9] = r.caughtN; b[10] = ADV_MON_BYTES; b[11] = ADV_CMB_BYTES;
-  for (int i = 0; i < ADV_LOANS; i++) wrMon(b + L.loan + i * ADV_MON_BYTES, r.loan[i]);
-  for (int i = 0; i < RAID_SEATS; i++) wrMon(b + L.seatMon + i * ADV_MON_BYTES, r.seatMon[i]);
-  for (int i = 0; i < RAID_SEATS; i++) wrCmb(b + L.seat + i * ADV_CMB_BYTES, r.seat[i]);
-  wrMon(b + L.boss, r.boss);
-  for (int i = 0; i < ADV_DOORS; i++) wrMon(b + L.door + i * ADV_MON_BYTES, r.door[i]);
-  for (int i = 0; i < ADV_STAGES; i++) wrMon(b + L.caught + i * ADV_MON_BYTES, r.caught[i]);
+  for (int i = 0; i < ADV_LOANS; i++) advWrMon(b + L.loan + i * ADV_MON_BYTES, r.loan[i]);
+  for (int i = 0; i < RAID_SEATS; i++) advWrMon(b + L.seatMon + i * ADV_MON_BYTES, r.seatMon[i]);
+  for (int i = 0; i < RAID_SEATS; i++) advWrCmb(b + L.seat + i * ADV_CMB_BYTES, r.seat[i]);
+  advWrMon(b + L.boss, r.boss);
+  for (int i = 0; i < ADV_DOORS; i++) advWrMon(b + L.door + i * ADV_MON_BYTES, r.door[i]);
+  for (int i = 0; i < ADV_STAGES; i++) advWrMon(b + L.caught + i * ADV_MON_BYTES, r.caught[i]);
   const RaidBattle &t = r.battle;
   uint8_t *p = b + L.bat;
   p[0] = r.doorPicked; p[1] = t.diff; p[2] = t.state; ckptWr16(p + 3, t.turn);
   p[5] = t.boss.form; p[6] = t.boss.final ? 1 : 0; p[7] = t.boss.actions;
   p[8] = t.boss.shields; p[9] = t.boss.shieldsMax; p[10] = t.boss.barrier;
   memcpy(p + 11, t.boss.barrierPct, RAID_BARRIERS_MAX);
-  wrCmb(b + L.batBoss, t.boss.mon);
+  advWrCmb(b + L.batBoss, t.boss.mon);
   for (int i = 0; i < RAID_SEATS; i++) {
     uint8_t *s = b + L.batSeats + i * L.seatStride;
     s[0] = t.seat[i].chooser; s[1] = t.seat[i].form; s[2] = t.seat[i].formed ? 1 : 0;
-    wrCmb(s + 3, t.seat[i].mon);
+    advWrCmb(s + 3, t.seat[i].mon);
   }
   uint8_t *q = b + L.end;
   q[0] = r.net.role; q[1] = r.net.seat; q[2] = r.net.remote;
@@ -1528,12 +1527,12 @@ bool advDecode(const uint8_t *buf, uint16_t n, AdvRun &out) {
       r.hearts > RAID_HEARTS || r.caughtN > ADV_STAGES)
     return false;
   bool ok = true;
-  for (int i = 0; i < ADV_LOANS; i++) ok &= rdMon(b + L.loan + i * mon, r.loan[i]);
-  for (int i = 0; i < RAID_SEATS; i++) ok &= rdMon(b + L.seatMon + i * mon, r.seatMon[i]);
-  for (int i = 0; i < RAID_SEATS; i++) ok &= rdCmb(b + L.seat + i * cmb, r.seat[i]);
-  ok &= rdMon(b + L.boss, r.boss);
-  for (int i = 0; i < ADV_DOORS; i++) ok &= rdMon(b + L.door + i * mon, r.door[i]);
-  for (int i = 0; i < ADV_STAGES; i++) ok &= rdMon(b + L.caught + i * mon, r.caught[i]);
+  for (int i = 0; i < ADV_LOANS; i++) ok &= advRdMon(b + L.loan + i * mon, r.loan[i]);
+  for (int i = 0; i < RAID_SEATS; i++) ok &= advRdMon(b + L.seatMon + i * mon, r.seatMon[i]);
+  for (int i = 0; i < RAID_SEATS; i++) ok &= advRdCmb(b + L.seat + i * cmb, r.seat[i]);
+  ok &= advRdMon(b + L.boss, r.boss);
+  for (int i = 0; i < ADV_DOORS; i++) ok &= advRdMon(b + L.door + i * mon, r.door[i]);
+  for (int i = 0; i < ADV_STAGES; i++) ok &= advRdMon(b + L.caught + i * mon, r.caught[i]);
   const uint8_t *p = b + L.bat;
   RaidBattle &t = r.battle;
   r.doorPicked = p[0];
@@ -1542,13 +1541,13 @@ bool advDecode(const uint8_t *buf, uint16_t n, AdvRun &out) {
   t.boss.shields = p[8]; t.boss.shieldsMax = p[9]; t.boss.barrier = p[10];
   memcpy(t.boss.barrierPct, p + 11, RAID_BARRIERS_MAX);
   ok &= r.doorPicked < ADV_DOORS && t.diff < RAID_DIFFS && t.state <= RAID_LOST;
-  ok &= t.boss.barrier <= RAID_BARRIERS_MAX && rdCmb(b + L.batBoss, t.boss.mon);
+  ok &= t.boss.barrier <= RAID_BARRIERS_MAX && advRdCmb(b + L.batBoss, t.boss.mon);
   ok &= !t.boss.form || (forkForm(t.boss.form) && FORM_TBL[t.boss.form].dex == t.boss.mon.dex);
   for (int i = 0; i < RAID_SEATS; i++) {
     const uint8_t *s = b + L.batSeats + i * L.seatStride;
     RaidSeat &st = t.seat[i];
     st.chooser = s[0]; st.form = s[1]; st.formed = s[2] & 1;
-    ok &= st.chooser <= SEAT_REMOTE && rdCmb(s + 3, st.mon);
+    ok &= st.chooser <= SEAT_REMOTE && advRdCmb(s + 3, st.mon);
     ok &= !st.form || (forkForm(st.form) && FORM_TBL[st.form].dex == st.mon.dex);
   }
   // A record from before the block ends exactly where it would begin (a solo

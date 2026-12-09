@@ -47,6 +47,7 @@
 #include "fork.h"   // the Android fork's own state; inert on the board
 #include "fork_adv.h"   // the fork's adventures (android/FEATURES_PLAN.md, Phase 12)
 #include "fork_den.h"   // the Deep Den's 1v1 fight (android/ROGUELIKE_PLAN.md)
+#include "fork_denrun.h"   // the Deep Den's run: map, partner, hearts, its record
 #include "fork_raidnet.h"   // ...with other players (plan step 12e)
 #include "evo_rules.h"   // the fork's evolution conditions (EVC_*)
 #include "fork_i18n.h"   // the fork's strings
@@ -2714,6 +2715,7 @@ void setup() {
   forkMythicalBind(&pet);   // fork.h section 21: whose Pokedex the boss pool asks
   forkKeptBegin();    // fork_adv.h: the adventures' kept forms; likewise phone-only
   advBegin();         // fork_adv.h: a run in progress resumes; likewise phone-only
+  denRunBegin();      // fork_denrun.h: a Den run in progress resumes; likewise phone-only
   // AFTER pet.begin(), because it compares against the pet checkpoint's loaded
   // generation, and BEFORE syncClock() below, so offline progression is applied
   // to whichever creature the swap actually settled on.
@@ -3122,6 +3124,10 @@ enum Biome : uint8_t {
 // Debug override set by the BIOME console command; -1 = follow the species.
 int8_t gBiomeOverride = -1;
 
+static uint32_t advToday();
+PartyMon caughtPartyMon(int16_t dex, uint8_t lvl, const uint8_t iv[4], bool shiny, const uint8_t moves[MOVE_SLOTS]);
+bool storeCaughtMon(const PartyMon &m);
+
 void handleSerial() {
   if (!Serial.available()) return;
   String line = Serial.readStringUntil('\n');
@@ -3481,6 +3487,28 @@ void handleSerial() {
     }
     Serial.println();
     Serial.println("DONE");
+  } else if (forkFeatures() && line.startsWith("DEN RUN KEEP")) {
+    // ANDROID FORK (the Deep Den, phase 3): the run is OVER; bank one team
+    // creature at the level it reached, with its moves, THEN end the run, so
+    // a cut between the two repeats nothing and loses nothing.
+    const char *s = line.c_str() + 12;
+    while (*s == ' ') s++;
+    const int pick = strncmp(s, "NONE", 4) ? atoi(s) - 1 : -1;
+    if (gDen.phase != DR_OVER || pick >= DEN_TEAM || (pick >= 0 && !gDen.team[pick].present())) {
+      Serial.println("not now: DEN RUN KEEP <1-4> | NONE once the run is over");
+    } else {
+      bool kept = true;
+      if (pick >= 0) {
+        const DenMember &t = gDen.team[pick];
+        kept = storeCaughtMon(caughtPartyMon(t.m.dex, t.c.level, t.m.iv, t.m.shiny, t.c.moves));
+        Serial.println(kept ? "kept" : "PARTY AND BOX FULL");
+      }
+      if (kept) denFinish();
+    }
+    denRunPrint();
+    Serial.println("DONE");
+  } else if (forkFeatures() && line.startsWith("DEN RUN")) {
+    denRunSerial(line.c_str(), advToday());
   } else if (forkFeatures() && line.startsWith("DEN")) {
     // ANDROID FORK (the Deep Den, phase 2): a 1v1 fight with the live pet and
     // the party as the team, before any screen exists. `DEN` alone prints help.

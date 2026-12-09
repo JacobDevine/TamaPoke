@@ -446,7 +446,7 @@ static void printIntent(const char *label, const RaidIntent &in, const DenFight 
   Serial.println();
 }
 
-static void printDen(const DenFight &f) {
+void denPrint(const DenFight &f) {
   const DenFoe &k = f.foe;
   Serial.printf("turn %u  state %s\n", f.turn,
                 f.state == DEN_ON ? "ON" : f.state == DEN_REPLACE ? "REPLACE" :
@@ -481,7 +481,7 @@ static void printDen(const DenFight &f) {
   }
 }
 
-static void printTurn(const DenFight &f, const DenTurn &t) {
+void denPrintTurn(const DenFight &f, const DenTurn &t) {
   for (uint8_t i = 0; i < t.n; i++) {
     const DenEvent &e = t.ev[i];
     const char *who = e.mine ? DEX_TBL[f.team[e.who].mon.dex].name : DEX_TBL[f.foe.mon.dex].name;
@@ -552,8 +552,8 @@ bool denSerial(const char *line, const int16_t *team, uint8_t n) {
     return true;
   }
   if (!ok) Serial.println("not now");
-  printTurn(gDenSerial, t);
-  printDen(gDenSerial);
+  denPrintTurn(gDenSerial, t);
+  denPrint(gDenSerial);
   Serial.println("DONE");
   return true;
 }

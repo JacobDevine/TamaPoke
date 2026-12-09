@@ -511,6 +511,50 @@ board shots byte-identical and an S24 check.
 3. **The run skeleton:** map generation, nodes FIGHT/CAMP only, partner pick,
    levels, hearts, saved record, seeded rolls. `denmap_test` (every path
    reaches the boss, the placement rules hold), save/resume test.
+
+   **Built** on `feat/den-run` (`fork_denrun.h`). What was settled while
+   building it:
+   - **Hearts: every knockout costs one, and a lost fight costs no more.**
+     Section 4 read as both "a creature at 0 HP costs a heart" and "all down
+     costs a heart"; charging both would make a team wipe cost five of four.
+     A lost fight revives the team at 25% and the run moves past that node;
+     a lost BOSS is fought again. The knockout that spends the last heart ends
+     the run at once, even on the blow that won the fight (unless it was the
+     last boss).
+   - **Downed creatures stay down until a CAMP**, where they come back at 25%
+     on arrival, before the camp's one action (REST +40% to everyone, or
+     EVOLVE one creature, fully healing it).
+   - **Every creature gains a level a won fight** (two for a boss), downed
+     ones too. A level up keeps the moves; a newly unlocked move only fills an
+     EMPTY slot. The replace prompt arrives with the move draft in phase 4.
+   - **Until spoils exist, a won fight offers its foe as a RECRUIT**, at its
+     own level and full HP (take, replace one, or skip). Phase 4's draft
+     turns this into one of its three cards.
+   - **Foes are a line's first form, evolved as far as the floor's level
+     allows**, and capped by base stat total (300 + 8 a level; bosses 360 +
+     8). The first console run drew a single-stage MARACTUS (461) against a
+     level-12 partner on floor 1, which is why the cap exists. Bosses are
+     final forms, no legendaries. Layer themes and weather are phase 6.
+   - **Foe levels** run 10 on the first floor to 36 on the last, and the
+     last boss is 40 (`denFoeLevel()`). The partner starts at 12.
+   - **Seeded by PLACE, not by order.** Partners, maps, bosses and each
+     node's foe come from the seed and where they are rolled. The dice inside
+     a fight turn (`battleAct()`'s and the AI's own `random()`) are reseeded
+     from the seed, the fight number and the turn around each action, then
+     put back on a stream drawn from the old one. `denrun_test` kills a run
+     after every step, scrambles `random()` in between, and checks that it
+     ends byte for byte like one that was never interrupted.
+   - **Its own record**, `denA`/`denB` ("TPDN"), in `SAVE_FIELDS`. It is
+     653 bytes mid-fight against a 2 KB cap. The team, floor and column counts
+     travel in the header and must match. Changing one means bumping the MAGIC.
+   - **Its own free day**, separate from the raid's, kept through the end of
+     a run as `advA` keeps it.
+   - Partner TRAITS are not in yet; they come with the charms (phase 4).
+   - Try it in the emulator (`--fork`): `DEN RUN START [seed]`, `DEN RUN
+     PARTNER 1`, `DEN RUN GO 1`, `DEN RUN MOVE 1` / `GUARD` / `SWAP n`,
+     `DEN RUN RECRUIT 2` / `SKIP`, `DEN RUN CAMP REST` / `CAMP EVOLVE 1`,
+     `DEN RUN QUIT`, then `DEN RUN KEEP n` / `NONE`, which banks the creature
+     at its run level with its moves.
 4. **Spoils, charms, dust, mart.** `den_sim` arrives here: from now on every
    balance change is measured.
 5. **Events** (start with 4, English first, then the other six languages).

@@ -462,6 +462,11 @@ bool advIsBoxLegend(int16_t dex);
 // usable G-Max, else 0.
 uint8_t advSeatFormOf(int16_t dex);
 
+// Can be drawn (art) and is in an installed region: every pool's first rule.
+bool advDrawable(int16_t dex);
+// Has an attacking move unlocked by `lvl`, by the gate the moveset is built with.
+bool advCanAttackAt(int16_t dex, uint8_t lvl);
+
 // Builds a combatant for an AdvMon at a level: through Pet, as raidMon() does,
 // with the form applied when it is one the creature IS (not a seat's
 // permission; pass applyForm false for that).
@@ -533,3 +538,13 @@ bool advDecode(const uint8_t *buf, uint16_t n, AdvRun &out);
 #define ADV_VERSION   3   // 2: the seat-ownership block (12e); 3: the fight-rules block (12m)
 #define ADV_BLOB_CAP  2048
 #define ADV_DEN_BYTES 32   // 12m: the fight-rules block, the last thing in the body
+
+// The two entry codecs, shared with the Den's run record (fork_denrun.h) so a
+// creature is written one way everywhere. The read side validates everything
+// that could index a table, and is false for a creature no build wrote.
+#define ADV_MON_BYTES 8
+#define ADV_CMB_BYTES 47
+void advWrMon(uint8_t *p, const AdvMon &m);
+bool advRdMon(const uint8_t *p, AdvMon &m);
+void advWrCmb(uint8_t *p, const Combatant &c);
+bool advRdCmb(const uint8_t *p, Combatant &c);
