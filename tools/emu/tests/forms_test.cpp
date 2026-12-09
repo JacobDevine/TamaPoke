@@ -63,14 +63,15 @@ int main() {
     if (!f.bHp || !f.bAtk || !f.bDef || !f.bSpe || !f.bSpA || !f.bSpD) statsOk = false;
     if (f.type1 >= 18 || (f.type2 != T_NONE && (f.type2 >= 18 || f.type2 == f.type1)))
       typesOk = false;
-    if (f.kind == FK_NONE || f.kind > FK_FUSION) kindOk = false;
+    if (f.kind == FK_NONE || f.kind > FK_COLOR) kindOk = false;
     // "WHITE" is also Basculin's stripe and Flabebe's flower: colours, not fusions.
     if (f.kind == FK_FUSION && f.dex != 646 && f.dex != 800 && f.dex != 898) fusionOk = false;
     if (f.shinyArt && !f.art) shinyOk = false;
     // A Mega with its base species' exact stats means gen_forms.py matched the
-    // base variety instead of the form. G-Max really does keep the base stats.
+    // base variety instead of the form. G-Max really does keep the base stats,
+    // and a colourway is nothing BUT the base species (checked below).
     const DexEntry &d = DEX_TBL[f.dex];
-    if (f.kind != FK_GMAX && f.bHp == d.bHp && f.bAtk == d.bAtk && f.bDef == d.bDef &&
+    if (f.kind != FK_GMAX && f.kind != FK_COLOR && f.bHp == d.bHp && f.bAtk == d.bAtk && f.bDef == d.bDef &&
         f.bSpe == d.bSpe && f.bSpA == d.bSpA && f.bSpD == d.bSpD && f.type1 == d.type1 &&
         f.type2 == d.type2)
       differsOk = false;
@@ -148,6 +149,58 @@ int main() {
          forkFormIsState(FK_ULTRA),
      "Mega, Primal, G-Max and Ultra are battle states");
   ck(!forkFormIsState(FK_FUSION) && !forkFormIsState(FK_NONE), "a fusion is a creature, not a state");
+
+  // --- colourways (FK_COLOR) --------------------------------------------------
+  // A look, nothing else: the base species' typing; picked from the key, never
+  // stored; and carried through evolution.
+  bool colorTyped = true;
+  uint16_t colors = 0;
+  for (uint16_t id = 1; id <= FORM_COUNT; id++) {
+    const FormEntry &f = FORM_TBL[id];
+    if (f.kind != FK_COLOR) continue;
+    colors++;
+    if (f.type1 != DEX_TBL[f.dex].type1 || f.type2 != DEX_TBL[f.dex].type2) colorTyped = false;
+    if (forkFormIsState(f.kind)) colorTyped = false;
+  }
+  ck(colors > 0 && colorTyped, "every colourway keeps its species' typing and is no battle state");
+  ck(forkFormIsColor(rowOf(666, "MARINE")) && !forkFormIsColor(rowOf(6, "MEGA X")) && !forkFormIsColor(0),
+     "forkFormIsColor(): VIVILLON's Marine is one, a Mega is not, nor is no form");
+
+  forkSetFeatures(false);
+  ck(forkColorOf(0x80001234u, 666) == 0, "the board (features off) never picks a colour");
+  forkSetFeatures(true);
+  ck(forkColorOf(0, 666) == 0, "an egg (key 0) has no colour");
+  ck(forkColorOf(0x80001234u, 6) == 0, "a species with no colourways draws plain");
+
+  // Every key a creature can have: 21 bits of IVs and shiny. Sampled densely.
+  std::set<uint8_t> viv;
+  bool deterministic = true, ownSpecies = true, lineKeeps = true;
+  const int16_t lines[][3] = { { 669, 670, 671 }, { 585, 586, 0 }, { 422, 423, 0 } };
+  for (uint32_t bits = 0; bits < (1u << 21); bits += 97) {
+    const uint32_t key = bits | 0x80000000u;
+    const uint8_t v = forkColorOf(key, 666);
+    viv.insert(v);
+    if (v != forkColorOf(key, 666)) deterministic = false;
+    if (v && FORM_TBL[v].dex != 666) ownSpecies = false;
+    for (const auto &ln : lines) {
+      const uint8_t a = forkColorOf(key, ln[0]);
+      for (int i = 1; i < 3 && ln[i]; i++) {
+        const uint8_t b = forkColorOf(key, ln[i]);
+        // the same colour: both plain, or the same SpriteCollab subfolder
+        if ((a == 0) != (b == 0) || (a && FORM_TBL[a].sub != FORM_TBL[b].sub)) lineKeeps = false;
+      }
+    }
+  }
+  ck(deterministic && ownSpecies, "a creature's colour is fixed by its key, and is its own species'");
+  ck(viv.count(0) && viv.size() == (size_t)forkFormsOf(666, FK_COLOR, nullptr, 0) + 1,
+     "VIVILLON reaches every pattern it has art for, and the plain one");
+  ck(forkFormsOf(669, FK_COLOR, nullptr, 0) == 4 && forkFormsOf(671, FK_COLOR, nullptr, 0) == 4,
+     "the FLABEBE line has its four other flowers at both ends");
+  ck(lineKeeps, "FLABEBE->FLOETTE->FLORGES, DEERLING->SAWSBUCK, SHELLOS->GASTRODON keep their colour");
+  // The drawn form falls through to the colour when nothing is kept.
+  forkKeptClear();
+  const uint32_t someKey = 0x80000000u | 12345u;
+  ck(forkDrawnForm(someKey, 666) == forkColorOf(someKey, 666), "with nothing kept, a creature draws as its colour");
 
   // --- mythicals ------------------------------------------------------------
   // The rule: every mythical is in dex.h's legendary tier, or is reached by

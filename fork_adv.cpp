@@ -173,8 +173,29 @@ uint8_t forkKeptCount() { return gKeptN; }
 uint8_t forkDrawnForm(uint32_t key, int16_t dex) {
   if (!forkFeatures() || !key) return 0;
   const uint8_t f = forkKeptForm(key, dex);
-  if (!forkFormUsable(f) || FORM_TBL[f].dex != dex || forkFormIsState(FORM_TBL[f].kind)) return 0;
-  return f;
+  if (forkFormUsable(f) && FORM_TBL[f].dex == dex && !forkFormIsState(FORM_TBL[f].kind)) return f;
+  return forkColorOf(key, dex);
+}
+
+bool forkFormIsColor(uint8_t id) {
+  const FormEntry *f = forkForm(id);
+  return f && f->kind == FK_COLOR;
+}
+
+bool forkFormed(const Combatant &c) { return c.form && !forkFormIsColor(c.form); }
+
+uint8_t forkColorOf(uint32_t key, int16_t dex) {
+  if (!forkFeatures() || !key || dex < 1 || dex > DEX_COUNT) return 0;
+  uint8_t ids[40];
+  uint8_t n = forkFormsOf(dex, FK_COLOR, ids, sizeof(ids));
+  if (n > sizeof(ids)) n = sizeof(ids);
+  if (!n) return 0;
+  // The key's 21 IV/shiny bits, mixed so neighbouring IVs do not walk the
+  // colours in order. Not the species: an evolution must land on the same pick.
+  uint32_t h = (key & 0x1FFFFFu) * 2654435761u;
+  h ^= h >> 16;
+  const uint32_t pick = h % (uint32_t)(n + 1);   // 0 is the plain look
+  return pick ? ids[pick - 1] : 0;
 }
 
 // --- 12a/12b. a form in a fight ----------------------------------------------
@@ -225,7 +246,10 @@ void forkSquadForm(Combatant &c, uint32_t key) {
   if (!forkFeatures() || !key) return;
   // A fusion fights as itself: the same rule that draws it as itself.
   const uint8_t drawn = forkDrawnForm(key, c.dex);
-  if (drawn) { forkApplyForm(c, drawn); return; }
+  if (drawn && !forkFormIsColor(drawn)) { forkApplyForm(c, drawn); return; }
+  // A colourway is only its picture: no stats, no typing, and it may still
+  // transform (FLOETTE's Mega) -- forkFormed() does not count it.
+  c.form = drawn;
   // A state form is only permission, used (once) by forkTransform().
   const uint8_t f = forkKeptForm(key, c.dex);
   if (forkFormUsable(f) && FORM_TBL[f].dex == c.dex && forkFormIsState(FORM_TBL[f].kind))
@@ -233,7 +257,7 @@ void forkSquadForm(Combatant &c, uint32_t key) {
 }
 
 bool forkTransform(Combatant &c) {
-  if (!forkFeatures() || !c.canForm || c.form || c.fainted()) return false;
+  if (!forkFeatures() || !c.canForm || forkFormed(c) || c.fainted()) return false;
   return forkApplyForm(c, c.canForm);
 }
 

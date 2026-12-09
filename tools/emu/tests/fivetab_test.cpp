@@ -223,7 +223,10 @@ int main() {
     CHECK(medalsOpen, "tapping the lit MEDALS pill keeps the screen");
     tapPill(0);
     CHECK(playerOpen && !strcmp(scr(), "player"), "the trainer pill goes back (%s)", scr());
-    CHECK(uiScrollBandRect(&t, &b) && t >= uiSubTabsBot(), "the trainer column scrolls under the pills too (%d)", t);
+    // One overview now (the medals are the other pill), which fits a tall
+    // phone unscrolled; a shorter one scrolls, and then under the pills.
+    t = uiSubTabsBot();
+    CHECK(!uiScrollBandRect(&t, &b) || t >= uiSubTabsBot(), "the trainer column, if it scrolls, scrolls under the pills (%d)", t);
     // the gap between the pills is split, no dead pixel
     int x0, y0, w0, h0, x1, y1, w1, h1;
     uiSubTabRect(0, &x0, &y0, &w0, &h0);

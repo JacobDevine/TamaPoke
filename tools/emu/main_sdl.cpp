@@ -584,6 +584,12 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   else if (!strcmp(screen, "battle2")) { startBattle(9, 50); }
   else if (!strcmp(screen, "wild")) { startWildBattle(currentExploreRegion(), false); }
   else if (!strcmp(screen, "btlmenu")) { startTrainerBattle(3, false); }
+  else if (!strcmp(screen, "btlbag") || !strcmp(screen, "btlbag2")) {   // more battle items than one page holds
+    for (ItemKey k = IT_POKEBALL; k < ITEM_COUNT; k++) bag.add(k, (uint8_t)(k * 3 % 7 + 1));
+    startWildBattle(currentExploreRegion(), false); btlMenu = 3;
+    extern uint8_t btlMsgCount; btlMsgCount = 0;   // past "A wild X appeared!"
+    extern uint8_t btlBagPage; if (!strcmp(screen, "btlbag2")) btlBagPage = 1;
+  }
   else if (!strcmp(screen, "btlswitch")) { startTrainerBattle(3, false); btlMenu = 2; }
   else if (!strcmp(screen, "btlmoves")) { startTrainerBattle(3, false); btlMenu = 1; }
   else if (!strcmp(screen, "battleanim")) {

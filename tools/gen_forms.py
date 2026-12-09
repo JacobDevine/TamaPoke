@@ -44,7 +44,7 @@ POKEAPI = 'https://pokeapi.co/api/v2'
 # Kinds. A battle STATE (Mega, Primal, G-Max, Ultra Burst) is carried by a kept
 # creature as permission to transform; a FUSION is kept as itself. Order is
 # persisted with the rows, so append-only too.
-KINDS = ['FK_NONE', 'FK_MEGA', 'FK_PRIMAL', 'FK_GMAX', 'FK_ULTRA', 'FK_FUSION']
+KINDS = ['FK_NONE', 'FK_MEGA', 'FK_PRIMAL', 'FK_GMAX', 'FK_ULTRA', 'FK_FUSION', 'FK_COLOR']
 
 # SpriteCollab subgroup name -> (kind, PokeAPI variety suffix, label).
 # Alternate colours, Sky Temple variants and the like are not forms and are
@@ -68,6 +68,36 @@ SUFFIX = {
 # "White" is also Basculin's stripe and Flabebe's flower, which are colours,
 # not fusions. Fusions are these three species and no others.
 FUSION_DEX = {646, 800, 898}   # Kyurem, Necrozma, Calyrex
+
+# COLOURWAYS (FK_COLOR): alternate looks that change nothing but the sprite --
+# same stats, same typing. A creature is never "given" one: the firmware picks
+# it from the creature's own IVs (forkColorOf()), so it needs no save field and
+# a FLABEBE keeps its flower through FLORGES. That only holds if every stage of
+# a line lists the SAME colours in the SAME subfolder order, which SpriteCollab
+# does for each line below.
+#
+# Species -> the SpriteCollab subgroup names that count, or None for every
+# subgroup the species has. Deliberately absent: forms whose stats or typing
+# differ (WORMADAM's cloaks, BASCULIN's white stripe, ORICORIO, ROTOM), the
+# Eternal FLOETTE, and MINIOR's cores (its look is the shell). ALCREMIE is its
+# six sweets on vanilla cream: all 63 would outgrow the uint8_t form id.
+COLOR = {
+    201: None,                                     # Unown, A is the plain one
+    412: ['Sand', 'Trash'],                        # Burmy (Mothim has one look)
+    422: ['East'], 423: ['East'],                  # Shellos, Gastrodon
+    550: ['Blue'],                                 # Basculin, blue stripe
+    585: ['Summer', 'Autumn', 'Winter'],           # Deerling
+    586: ['Summer', 'Autumn', 'Winter'],           # Sawsbuck
+    666: None,                                     # Vivillon, Meadow is plain
+    669: ['Yellow', 'Orange', 'Blue', 'White'],    # Flabebe, red is plain
+    670: ['Yellow', 'Orange', 'Blue', 'White'],    # Floette
+    671: ['Yellow', 'Orange', 'Blue', 'White'],    # Florges
+    676: None,                                     # Furfrou's trims
+    869: ['Berry_Sweet', 'Love_Sweet', 'Star_Sweet', 'Clover_Sweet',
+          'Flower_Sweet', 'Ribbon_Sweet'],         # Alcremie
+    925: ['Three'],                                # Maushold, family of three
+    978: ['Stretchy', 'Droopy'],                   # Tatsugiri
+}
 
 
 def curl(args):
@@ -126,7 +156,20 @@ def candidates(tracker):
             continue
         for subs, g in e.get('subgroups', {}).items():
             name = g.get('name', '')
-            if subs == '0000' or name not in SUFFIX:
+            if subs == '0000':
+                continue
+            # FLOETTE's Mega is still a Mega; FLABEBE's "White" is no fusion
+            if dex in COLOR and (name not in SUFFIX or
+                                 (SUFFIX[name][0] == 'FK_FUSION' and dex not in FUSION_DEX)):
+                if name.lower() in ('shiny', 'female') or \
+                        (COLOR[dex] is not None and name not in COLOR[dex]):
+                    continue
+                shiny_sub = next((k for k, sg in g.get('subgroups', {}).items()
+                                  if sg.get('name', '').lower() == 'shiny'), None)
+                out.append({'dex': dex, 'sub': int(subs), 'name': name, 'color': True,
+                            'species': e['name'], 'shiny_sub': shiny_sub})
+                continue
+            if name not in SUFFIX:
                 continue
             kind = SUFFIX[name][0]
             if kind == 'FK_FUSION' and dex not in FUSION_DEX:
@@ -166,6 +209,25 @@ def main():
     # the only reliable way to the variety's slug (MR. MIME, FLABEBE...).
     rows, no_api = {}, []
     for c in cands:
+        if c.get('color'):
+            # The plain species' own numbers: a colourway changes nothing else.
+            p = get_json(f"{POKEAPI}/pokemon/{c['dex']}",
+                         os.path.join(API_CACHE, f"default_{c['dex']:04d}.json"))
+            if p is None:
+                raise RuntimeError(f"pokemon/{c['dex']} failed")
+            st = {s['stat']['name']: s['base_stat'] for s in p['stats']}
+            ty = [types[t['type']['name']] for t in sorted(p['types'], key=lambda t: t['slot'])]
+            label = re.sub(r'[^A-Z0-9!? ]', '', c['name'].replace('_', ' ').upper())
+            rows[(c['dex'], c['sub'])] = {
+                'dex': c['dex'], 'sub': c['sub'], 'kind': 'FK_COLOR',
+                'label': label, 'species': c['species'],
+                'var': f"{p['name']}-{c['name'].lower().replace('_', '-')}",
+                'stats': [st['hp'], st['attack'], st['defense'], st['speed'],
+                          st['special-attack'], st['special-defense']],
+                't1': ty[0], 't2': ty[1] if len(ty) > 1 else 'T_NONE',
+                'art': c['art'], 'shiny': c['shiny'],
+            }
+            continue
         sp = get_json(f"{POKEAPI}/pokemon-species/{c['dex']}",
                       os.path.join(API_CACHE, f"species_{c['dex']:04d}.json"))
         if sp is None:
