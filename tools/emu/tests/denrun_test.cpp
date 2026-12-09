@@ -105,10 +105,27 @@ static bool botStep(DenTurn *turn = nullptr) {
       }
       return denRunAct(DEN_ACT_MOVE, (uint8_t)best, turn ? *turn : t);
     }
-    case DR_RECRUIT: {
+    case DR_SPOILS: {
+      // every third draft is rerolled once, when affordable (the resume test
+      // then covers a reroll's dice); recruits while there is room, then a
+      // charm, then the dust
+      if (!r.rerolls && r.fightsWon % 3 == 0 && r.dust >= denRerollCost(r)) return denReroll();
       const uint8_t n = denTeamCount(r);
-      return denRecruit(n < DEN_TEAM ? n : DEN_KEEP_NONE);
+      if (n < DEN_TEAM) return denTake(0, n);
+      for (uint8_t i = 0; i < DEN_CARDS; i++)
+        if (r.card[i].kind == DC_CHARM && denTake(i)) return true;
+      return denSkip();
     }
+    case DR_MART:
+      // the first ware it can afford and use (a disc into the lead's last slot)
+      for (uint8_t i = 0; i < DEN_WARES; i++)
+        if (denWareUsable(r, i, 0, MOVE_SLOTS - 1) && r.dust >= denWarePrice(r.ware[i]))
+          return denBuy(i, 0, MOVE_SLOTS - 1);
+      // nothing affordable: on an odd number of wins, steal the first it can use
+      if (r.fightsWon & 1)
+        for (uint8_t i = 0; i < DEN_WARES; i++)
+          if (denWareUsable(r, i, 0, MOVE_SLOTS - 1)) return denSteal(i, 0, MOVE_SLOTS - 1);
+      return denLeave();
     case DR_CAMP:
       for (uint8_t i = 0; i < DEN_TEAM; i++)
         if (denCanEvolve(r.team[i])) return denCamp(DEN_CAMP_EVOLVE, i, 0);
@@ -218,15 +235,17 @@ int main() {
     ck(r.foeLevel == denFoeLevel(0, 0) && r.fight.foe.mon.level == r.foeLevel, "the foe is at its floor's level");
     ck(r.fight.foe.mon.dex == r.foe.dex && !r.fight.foe.alpha, "an ordinary foe, no shields");
     const int16_t foe = r.foe.dex;
-    ck(!denGo(0) && !denRecruit(1) && !denCamp(DEN_CAMP_REST), "nothing else while fighting");
+    ck(!denGo(0) && !denTake(0, 1) && !denCamp(DEN_CAMP_REST), "nothing else while fighting");
     reload();
     ck(gDen.phase == DR_FIGHT && gDen.fight.foe.mon.dex == foe, "a fight survives a killed app");
     ck(winFight(), "a strong team wins");
-    ck(r.phase == DR_RECRUIT && r.hearts == DEN_HEARTS, "a won fight offers its foe, and costs no heart");
+    ck(r.phase == DR_SPOILS && r.hearts == DEN_HEARTS, "a won fight offers its foe, and costs no heart");
     ck(r.team[0].c.level == 100, "(the level-100 test team stays capped)");
-    ck(!denRecruit(2), "recruiting past the team's end is refused");
-    ck(denRecruit(1) && denTeamCount(r) == 2 && r.team[1].m.dex == foe, "the foe joins in the next slot");
-    ck(r.team[1].c.level == r.foeLevel && r.team[1].c.hp == r.team[1].c.maxHp, "...at its own level, at full HP");
+    ck(!denTake(0, 2), "recruiting past the team's end is refused");
+    const uint8_t joins = denRecruitLevel(r);
+    ck(joins == 100 - DEN_RECRUIT_LAG, "a recruit joins near the team's best level, not its own floor's");
+    ck(denTake(0, 1) && denTeamCount(r) == 2 && r.team[1].m.dex == foe, "the foe joins in the next slot");
+    ck(r.team[1].c.level == joins && r.team[1].c.hp == r.team[1].c.maxHp, "...at that level, at full HP");
     ck(r.phase == DR_MAP && r.floor == 0 && denChoices(r) == r.map[0][0].next, "back on the map, onward from that node only");
   }
 
@@ -254,7 +273,7 @@ int main() {
     // win it outright: knock the foe's HP to almost nothing
     foeAtOneHp();
     for (int k = 0; k < 50 && r.phase == DR_FIGHT; k++) botStep();
-    ck(r.phase == DR_RECRUIT, "a one-HP foe falls");
+    ck(r.phase == DR_SPOILS, "a one-HP foe falls");
     ck(r.team[0].c.level == 21 && r.team[1].c.level == 21, "every creature gains a level for a won fight, the downed one too");
     bool kept = true;
     for (uint8_t m : keep)
@@ -267,7 +286,7 @@ int main() {
     ck(r.team[0].c.maxHp > max0 && r.team[0].c.hp > 0 && r.team[0].c.hp < r.team[0].c.maxHp,
        "HP rises with the maximum but is not healed");
     ck(r.team[1].c.hp == 0, "a downed creature stays down after a level up");
-    denRecruit(DEN_KEEP_NONE);
+    denSkip();
     ck(denTeamCount(r) == 2 && r.phase == DR_MAP, "a recruit may be declined");
   }
 
@@ -278,7 +297,8 @@ int main() {
     while (r.phase != DR_CAMP) {
       if (r.phase == DR_MAP) { botStep(); continue; }
       if (r.phase == DR_FIGHT) { foeAtOneHp(); botStep(); continue; }
-      if (r.phase == DR_RECRUIT) { denRecruit(DEN_KEEP_NONE); continue; }
+      if (r.phase == DR_SPOILS) { denSkip(); continue; }
+      if (r.phase == DR_MART) { denLeave(); continue; }
       break;
     }
     ck(r.phase == DR_CAMP, "the path reaches a camp");
@@ -299,7 +319,8 @@ int main() {
     while (r.phase != DR_CAMP && r.phase != DR_OVER) {
       if (r.phase == DR_MAP) { botStep(); continue; }
       if (r.phase == DR_FIGHT) { foeAtOneHp(); botStep(); continue; }
-      if (r.phase == DR_RECRUIT) { denRecruit(DEN_KEEP_NONE); continue; }
+      if (r.phase == DR_SPOILS) { denSkip(); continue; }
+      if (r.phase == DR_MART) { denLeave(); continue; }
     }
     const int16_t was = r.team[0].m.dex;
     setLevel(0, 5);
@@ -329,7 +350,8 @@ int main() {
     while (!(r.phase == DR_MAP && r.floor == DEN_FLOORS - 1)) {
       if (r.phase == DR_MAP) { botStep(); continue; }
       if (r.phase == DR_FIGHT) { foeAtOneHp(); botStep(); continue; }
-      if (r.phase == DR_RECRUIT) { denRecruit(DEN_KEEP_NONE); continue; }
+      if (r.phase == DR_SPOILS) { denSkip(); continue; }
+      if (r.phase == DR_MART) { denLeave(); continue; }
       if (r.phase == DR_CAMP) { denCamp(DEN_CAMP_REST); continue; }
     }
     ck(denChoices(r) == 1, "after floor 8 the one way on is the boss");
@@ -351,12 +373,52 @@ int main() {
       kos += h - r.hearts;
     }
     ck(r.phase == DR_MAP, "losing a fight with hearts left goes on");
-    ck(kos == team && r.hearts == DEN_HEARTS - team, "every knockout cost one heart, and the loss no more");
+    ck(team >= 2 && kos == DEN_FIGHT_HEARTS && r.hearts == DEN_HEARTS - DEN_FIGHT_HEARTS,
+       "a lost fight cost one heart, however many of the team fell");
     bool back = true;
     for (uint8_t i = 0; i < team; i++) back &= r.team[i].c.hp == (uint16_t)(r.team[i].c.maxHp * DEN_REVIVE_PCT / 100);
     ck(back, "the team is back at 25%");
     ck(r.floor == DEN_FLOORS - 1 && denChoices(r) == 1, "a lost boss is fought again");
     (void)hearts;
+    // a fight won on the blow that downs the last of yours: everybody is
+    // down, so the team gets up as after a loss, and the next fight can be
+    // fought (it once began lost, with no action left to take)
+    {
+      const uint8_t h = r.hearts;
+      denGo(0);
+      for (uint8_t i = 0; i < team; i++) {
+        setLevel(i, 50);
+        r.team[i].c.hp = 0;
+        r.fight.team[i].mon = r.team[i].c;
+      }
+      r.team[0].c.hp = r.fight.team[0].mon.hp = 1;   // one left, at 1 HP
+      r.fight.active = 0;
+      r.fight.mods.orbCost = 50;                     // a LIFE ORB that will finish it
+      r.fight.foe.shields = 0;
+      r.fight.foe.mon.hp = 1;
+      memset(r.fight.foe.mon.moves, 0, MOVE_SLOTS);
+      r.fight.foe.mon.moves[0] = MV_GROWL;
+      DenTurn t;
+      denRunAct(DEN_ACT_MOVE, 0, t);
+      bool up = true;
+      for (uint8_t i = 0; i < team; i++) up &= r.team[i].c.hp > 0 && r.team[i].c.hp * 100 <= r.team[i].c.maxHp * 35;
+      ck(r.phase == DR_SPOILS && r.hearts == h - DEN_FIGHT_HEARTS + DEN_BOSS_HEARTS,
+         "a boss won on the blow that downed the last of yours is still won (a heart lost, the boss's heart back)");
+      ck(up, "...and with nobody standing, the team gets up at about 25% (the level up adds a little)");
+      ck(denSkip() && r.phase == DR_MAP && r.layer == 1, "...and walks on to the next layer");
+      uint8_t c = 0;
+      while (!((denChoices(r) >> c) & 1)) c++;
+      ck(denGo(c) && r.phase == DR_FIGHT && r.fight.state == DEN_ON && denAlive(r.fight) == team,
+         "...where the next fight begins with everyone able to act");
+    }
+    // back to the end of layer 1 for the last-heart check
+    for (int k = 0; k < 3000 && !(r.phase == DR_MAP && r.floor == DEN_FLOORS - 1); k++) {
+      if (r.phase == DR_MAP) { botStep(); continue; }
+      if (r.phase == DR_FIGHT) { foeAtOneHp(); botStep(); continue; }
+      if (r.phase == DR_SPOILS) { denSkip(); continue; }
+      if (r.phase == DR_MART) { denLeave(); continue; }
+      if (r.phase == DR_CAMP) { denCamp(DEN_CAMP_REST); continue; }
+    }
     // and the last heart ends the run at once
     r.hearts = 1;
     denGo(0);
@@ -426,30 +488,43 @@ int main() {
   // the run's state, so if every roll comes from the seed and the place, the
   // two end byte for byte the same.
   {
-    uint32_t steps[2] = {}, turns[2] = {};
-    uint16_t n[2] = {};
-    uint8_t *out[2] = { buf, buf2 };
-    for (int pass = 0; pass < 2; pass++) {
-      randomSeed(pass ? 999 : 5);
-      denStart(DAY + 10 + pass, 2026);
-      for (int k = 0; k < 4000 && gDen.phase != DR_OVER; k++) {
-        if (gDen.phase == DR_FIGHT) turns[pass]++;
-        if (!botStep()) break;
-        steps[pass]++;
-        if (pass) {
-          reload();
-          randomSeed(12345 + k * 7);
-          for (int j = 0; j < k % 5; j++) random(100);
+    static const uint32_t SEEDS[] = { 2026, 7, 99, 1234, 4321, 555, 31, 8080 };
+    uint32_t steps = 0, turns = 0, drafts = 0, marts = 0, steals = 0;
+    bool same = true;
+    for (uint32_t seed : SEEDS) {
+      uint32_t st[2] = {};
+      uint16_t n[2] = {};
+      uint8_t *out[2] = { buf, buf2 };
+      for (int pass = 0; pass < 2; pass++) {
+        randomSeed(pass ? 999 : 5);
+        denStart(DAY + 10 + pass, seed);
+        for (int k = 0; k < 4000 && gDen.phase != DR_OVER; k++) {
+          if (!pass && gDen.phase == DR_FIGHT) turns++;
+          if (!pass && gDen.phase == DR_SPOILS) drafts++;
+          if (!pass && gDen.phase == DR_MART) marts++;
+          const uint8_t ph = gDen.phase;
+          if (!botStep()) break;
+          if (!pass && ph == DR_MART && gDen.phase == DR_FIGHT) steals++;
+          st[pass]++;
+          if (pass) {
+            reload();
+            randomSeed(12345 + k * 7);
+            for (int j = 0; j < k % 5; j++) random(100);
+          }
         }
+        gDen.freeDay = 0;   // the only field the two runs set differently on purpose
+        bytesOf(out[pass], n[pass]);
+        endRun();
       }
-      gDen.freeDay = 0;   // the only field the two runs set differently on purpose
-      bytesOf(out[pass], n[pass]);
-      endRun();
+      steps += st[0];
+      same &= st[0] == st[1] && n[0] == n[1] && !memcmp(buf, buf2, n[0]);
     }
-    printf("      a run of %u steps (%u fight turns) killed after each one\n", steps[0], turns[0]);
-    ck(steps[0] > 30 && turns[0] > 20, "the resumed run is a real one");
-    ck(steps[0] == steps[1] && turns[0] == turns[1] && n[0] == n[1] && !memcmp(buf, buf2, n[0]),
-       "a run killed after every step ends exactly like one never interrupted");
+    printf("      %u runs, %u steps (%u fight turns, %u draft steps, %u mart steps, %u caught stealing),\n"
+           "      each killed after every step\n", (unsigned)(sizeof(SEEDS) / sizeof(SEEDS[0])), steps, turns,
+           drafts, marts, steals);
+    ck(turns > 100 && drafts > 10 && marts > 2, "the resumed runs are real ones: fights, drafts and marts");
+    ck(steals > 0, "...and a theft that Kecleon caught");
+    ck(same, "a run killed after every step ends exactly like one never interrupted");
   }
 
   // --- the record -----------------------------------------------------------

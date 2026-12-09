@@ -49,8 +49,10 @@ int main() {
   forkSetFeatures(true);
   const uint32_t SEEDS = 3000;
   bool widths = true, empties = true, first = true, last = true, kinds = true, degree = true,
-       incoming = true, crossing = true, campCamp = true, reach = true, again = true;
+       incoming = true, crossing = true, campCamp = true, reach = true, again = true,
+       martMart = true, alphaLate = true, martEvery = true;
   uint32_t nodes = 0, camps = 0, campable = 0, doubles = 0, afterCamp = 0, maps = 0;
+  uint32_t marts = 0, alphas = 0, martable = 0, alphable = 0, afterMart = 0;
   uint32_t widthSeen[DEN_COLS + 1] = {};
   for (uint32_t s = 1; s <= SEEDS; s++)
     for (uint8_t layer = 0; layer < DEN_LAYERS; layer++) {
@@ -64,6 +66,7 @@ int main() {
         for (int c = 0; c < DEN_COLS; c++)
           again &= m.n[f][c].kind == m2.n[f][c].kind && m.n[f][c].next == m2.n[f][c].next;
       bool seen[DEN_FLOORS][DEN_COLS] = {};
+      bool hasMart = false;
       for (uint8_t c = 0; c < m.w[0]; c++) seen[0][c] = true;
       for (uint8_t f = 0; f < DEN_FLOORS; f++) {
         const uint8_t w = m.w[f];
@@ -74,11 +77,15 @@ int main() {
           const DenNode &n = m.n[f][c];
           if (c >= w) { empties &= n.kind == DN_NONE && !n.next; continue; }
           nodes++;
-          kinds &= n.kind == DN_FIGHT || n.kind == DN_CAMP;
+          kinds &= n.kind == DN_FIGHT || n.kind == DN_CAMP || n.kind == DN_ALPHA || n.kind == DN_MART;
           if (f == 0) first &= n.kind == DN_FIGHT;
           if (f == DEN_FLOORS - 1) last &= n.kind == DN_CAMP && n.next == 1;
-          if (f == DEN_FLOORS - 2) last &= n.kind == DN_FIGHT;   // floor 8's CAMP never follows one
+          if (f == DEN_FLOORS - 2) last &= n.kind != DN_CAMP;   // floor 8's CAMP never follows one
           if (f > 0 && f < DEN_FLOORS - 2) { campable++; camps += n.kind == DN_CAMP; }
+          if (f > 0 && f < DEN_FLOORS - 1) { martable++; marts += n.kind == DN_MART; }
+          if (f >= 2 && f < DEN_FLOORS - 1) { alphable++; alphas += n.kind == DN_ALPHA; }
+          if (f < 2) alphaLate &= n.kind != DN_ALPHA;
+          hasMart |= n.kind == DN_MART;
           degree &= outs(n) >= 1 && outs(n) <= 2 && !(n.next >> above);
           doubles += outs(n) == 2 && f + 1 < DEN_FLOORS;
           if (f + 1 < DEN_FLOORS)
@@ -88,6 +95,10 @@ int main() {
               if (n.kind == DN_CAMP) {
                 afterCamp++;
                 campCamp &= m.n[f + 1][j].kind != DN_CAMP;
+              }
+              if (n.kind == DN_MART) {
+                afterMart++;
+                martMart &= m.n[f + 1][j].kind != DN_MART;
               }
               for (uint8_t c2 = 0; c2 < w; c2++)
                 for (uint8_t j2 = 0; j2 < above; j2++)
@@ -103,25 +114,35 @@ int main() {
       }
       for (uint8_t f = 0; f < DEN_FLOORS; f++)
         for (uint8_t c = 0; c < m.w[f]; c++) reach &= seen[f][c];
+      martEvery &= hasMart;
     }
   ck(widths, "every floor holds 2-4 nodes");
   ck(widthSeen[2] && widthSeen[3] && widthSeen[4], "...and all three widths occur");
   ck(empties, "columns past a floor's width are empty");
-  ck(kinds, "every node is a FIGHT or a CAMP (phase 3's two kinds)");
+  ck(kinds, "every node is a FIGHT, a CAMP, an ALPHA or a MART");
   ck(first, "floor 1 is always a FIGHT");
-  ck(last, "floor 8 is always a CAMP linking to the boss, after a floor of FIGHTs");
+  ck(last, "floor 8 is always a CAMP linking to the boss, after a floor with no CAMP");
   ck(degree, "every node links to 1-2 nodes on the floor above, and only to nodes that exist");
   ck(incoming, "every node above floor 1 has a way in");
   ck(reach, "every node is reachable from floor 1 (so every path reaches the boss)");
   ck(crossing, "no two links cross");
   ck(campCamp, "a CAMP never links to another CAMP");
   ck(afterCamp > 1000, "...and that rule was exercised: CAMPs with links out were common");
+  ck(martMart, "a MART never links to another MART");
+  ck(afterMart > 1000, "...and that rule was exercised");
+  ck(martEvery, "every layer has a MART");
+  ck(alphaLate, "no ALPHA on floors 1-2");
+  ck(alphas > 1000, "...while ALPHAs are common above them");
   ck(again, "the same seed and layer always make the same map");
   const double campShare = 100.0 * camps / campable, dbl = 100.0 * doubles / nodes;
   printf("      %u maps, %u nodes: floors 2-6 are %.1f%% CAMP, %.1f%% of nodes link twice\n",
          maps, nodes, campShare, dbl);
   ck(campShare > 12 && campShare < DEN_CAMP_PCT + 1, "CAMPs on floors 2-6 near DEN_CAMP_PCT, less the no-two-in-a-row rule");
   ck(dbl > 10 && dbl < 60, "a fair share of nodes offer a choice of two");
+  const double martShare = 100.0 * marts / martable, alphaShare = 100.0 * alphas / alphable;
+  printf("      floors 2-7 are %.1f%% MART, floors 3-7 %.1f%% ALPHA\n", martShare, alphaShare);
+  ck(martShare > DEN_MART_PCT - 4 && martShare < DEN_MART_PCT + 4, "MARTs near DEN_MART_PCT (the one a layer is promised included)");
+  ck(alphaShare > DEN_ALPHA_PCT - 3 && alphaShare < DEN_ALPHA_PCT + 2, "ALPHAs near DEN_ALPHA_PCT");
 
   // Different seeds, and different layers of one seed, make different maps.
   {

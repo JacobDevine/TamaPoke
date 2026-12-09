@@ -309,7 +309,9 @@ void raidUsedMove(uint8_t moves[MOVE_SLOTS], uint8_t cool[MOVE_SLOTS], uint8_t &
 bool raidSlotReady(const RaidSeat &s, uint8_t slot);
 // The threat word for `mv` from the boss on `target`: battleDamage() at the
 // mean roll against its CURRENT HP. Under 35% LIGHT, under 100% HEAVY, else KO.
-uint8_t raidThreatOf(const Combatant &boss, const Combatant &target, uint8_t mv);
+// `pct` is the share of its damage the hit will deal (the Den's defensive
+// charms), applied exactly as battleAct() applies Combatant::dmgPct.
+uint8_t raidThreatOf(const Combatant &boss, const Combatant &target, uint8_t mv, uint8_t pct = 100);
 // Chooses the boss's actions for the coming turn into boss.intent[]. Called
 // by raidSetBoss() (seat the team first) and at the end of every turn.
 void raidPlanIntents(RaidBattle &b, RaidRoll roll = nullptr);

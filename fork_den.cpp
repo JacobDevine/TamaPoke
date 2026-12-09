@@ -116,11 +116,14 @@ static void struggleIfEmpty(Combatant &c) {
 }
 
 void denBegin(DenFight &f, const Combatant team[], uint8_t n, const Combatant &foe,
-              bool smart, RaidRoll) {
+              bool smart, RaidRoll, const DenMods *mods) {
   f = DenFight();
+  if (mods) f.mods = *mods;
+  const uint16_t guards = DEN_GUARDS + f.mods.guards;
   for (uint8_t i = 0; i < n && i < DEN_TEAM; i++) {
     f.team[i].mon = team[i];
     f.team[i].mon.dmgPct = 100;
+    f.team[i].guards = (uint8_t)(guards > DEN_GUARDS_MAX ? DEN_GUARDS_MAX : guards);
     if (f.team[i].present()) struggleIfEmpty(f.team[i].mon);
   }
   f.active = DEN_TEAM;
@@ -169,10 +172,50 @@ bool denCanSwap(const DenFight &f, uint8_t to) {
   return f.state == DEN_ON && !denLocked(f);
 }
 
+// STALE needs a CHOICE. A creature whose only ready damaging move is this
+// one is not punished for using it: a level-12 partner often knows one
+// attack, and halving it taught nothing but losing (den_sim's first run).
+static uint8_t staleOf(const DenMon &m, uint8_t mv) {
+  const uint8_t p = raidStaleFor(m.lastMv, m.streak, mv);
+  if (p == 100) return p;
+  for (uint8_t s = 0; s < MOVE_SLOTS; s++) {
+    const uint8_t o = m.mon.moves[s];
+    if (validMove(o) && o != mv && MOVE_TBL[o].cat != MC_STATUS && !m.cool[s]) return p;
+  }
+  return 100;
+}
+
+// Your hit's share of its damage: STALE, EXPOSED and the attacking charms.
+// The one place they meet, read by the button (denMovePct) and the hit.
 static uint8_t pctFor(const DenFight &f, const DenMon &m, uint8_t mv) {
-  uint32_t p = raidStaleFor(m.lastMv, m.streak, mv);
+  uint32_t p = staleOf(m, mv);
   if (f.foe.exposed) p = p * DEN_EXPOSE_PCT / 100;
+  if (validMove(mv) && MOVE_TBL[mv].cat != MC_STATUS) {
+    const DenMods &d = f.mods;
+    const MoveEntry &e = MOVE_TBL[mv];
+    if (e.type < TYPE_COUNT) p = p * d.typePct[e.type] / 100;
+    p = p * (e.cat == MC_PHYS ? d.physPct : d.specPct) / 100;
+    if (battleEffVs(e.type, f.foe.mon) > 100) p = p * d.sePct / 100;
+    p = p * d.orbPct / 100;
+  }
   return (uint8_t)(p > 255 ? 255 : p);
+}
+
+// A hit on team slot `i`: the defensive charms (GUARD is the caller's).
+static uint8_t takenFor(const DenFight &f, const DenMon &m, uint8_t mv) {
+  if (!validMove(mv) || MOVE_TBL[mv].cat == MC_STATUS) return 100;
+  const DenMods &d = f.mods;
+  const MoveEntry &e = MOVE_TBL[mv];
+  uint32_t p = d.takenPct;
+  if (DEX_TBL[m.mon.dex].evolvesTo) p = p * d.evioPct / 100;   // EEVEE's branches too
+  if (e.cat == MC_SPEC) p = p * d.specTakenPct / 100;
+  if (battleEffVs(e.type, m.mon) > 100) p = p * d.seTakenPct / 100;
+  return (uint8_t)(p > 255 ? 255 : p);
+}
+
+uint8_t denTakenPct(const DenFight &f, uint8_t i, uint8_t mv) {
+  if (i >= DEN_TEAM || !f.team[i].present()) return 100;
+  return takenFor(f, f.team[i], mv);
 }
 
 uint8_t denMovePct(const DenFight &f, uint8_t slot) {
@@ -186,7 +229,8 @@ uint8_t denThreatFor(const DenFight &f, uint8_t i) {
   if (i >= DEN_TEAM || !f.team[i].present()) return THREAT_LIGHT;
   const RaidIntent &in = f.foe.intent[0];
   if (in.kind != INTENT_MOVE) return THREAT_LIGHT;
-  return raidThreatOf(f.foe.mon, f.team[i].mon, in.mv);
+  const uint8_t mv = f.foe.mon.charging ? f.foe.mon.charging : in.mv;
+  return raidThreatOf(f.foe.mon, f.team[i].mon, mv, takenFor(f, f.team[i], mv));
 }
 
 // --- stat changes ---
@@ -230,6 +274,17 @@ static void settleFoe(DenFoe &k, uint16_t hpBefore, DenEvent &e) {
   e.log.targetFainted = false;
 }
 
+// SITRUS BERRY: the first time a creature of yours ends an action at half
+// HP or under (and standing), it heals.
+static void berry(DenFight &f, DenMon &m, DenEvent &e) {
+  if (!f.mods.sitrus || m.sitrusUsed || m.mon.fainted() || m.mon.hp * 2 > m.mon.maxHp) return;
+  m.sitrusUsed = true;
+  const uint16_t was = m.mon.hp;
+  const uint32_t hp = m.mon.hp + (uint32_t)m.mon.maxHp * f.mods.sitrus / 100;
+  m.mon.hp = (uint16_t)(hp > m.mon.maxHp ? m.mon.maxHp : hp);
+  e.healed += m.mon.hp - was;
+}
+
 static void iAttack(DenCtx &x, uint8_t slot) {
   DenFight &f = x.f;
   DenFoe &k = f.foe;
@@ -238,7 +293,7 @@ static void iAttack(DenCtx &x, uint8_t slot) {
   const uint8_t mv = slot < MOVE_SLOTS ? m.mon.moves[slot] : 0;
   const uint8_t fires = m.mon.charging ? m.mon.charging : mv;
   const uint8_t pct = pctFor(f, m, fires);
-  const bool stale = raidStaleFor(m.lastMv, m.streak, fires) < 100;
+  const bool stale = staleOf(m, fires) < 100;
   const Combatant before = k.mon;
   m.mon.dmgPct = pct;
   battleAct(m.mon, k.mon, mv, e.log);
@@ -274,7 +329,22 @@ static void iAttack(DenCtx &x, uint8_t slot) {
     }
   } else {
     settleFoe(k, before.hp, e);
+    const DenMods &d = f.mods;
+    const uint16_t dealt = before.hp - k.mon.hp;
+    if (d.bellDiv && dealt && !m.mon.fainted()) {   // SHELL BELL
+      const uint16_t was = m.mon.hp;
+      const uint32_t hp = m.mon.hp + (uint32_t)(dealt / d.bellDiv ? dealt / d.bellDiv : 1);
+      m.mon.hp = (uint16_t)(hp > m.mon.maxHp ? m.mon.maxHp : hp);
+      e.healed += m.mon.hp - was;
+    }
   }
+  if (landed && f.mods.orbCost && !m.mon.fainted()) {   // LIFE ORB, shields or not
+    const uint16_t cost = (uint16_t)((uint32_t)m.mon.maxHp * f.mods.orbCost / 100);
+    const uint16_t c = cost ? cost : 1;
+    e.charmHurt = c >= m.mon.hp ? m.mon.hp : c;
+    m.mon.hp -= e.charmHurt;
+  }
+  berry(f, m, e);
   x.stamp(e);
 }
 
@@ -305,13 +375,33 @@ static void foeActs(DenCtx &x, bool guarding) {
   const uint8_t mv = in.kind == INTENT_MOVE ? in.mv : 0;
   const uint8_t wound = k.mon.charging;
   const uint16_t hpBefore = k.mon.hp;
-  if (guarding) k.mon.dmgPct = DEN_GUARD_PCT;
+  const uint16_t mineBefore = m.mon.hp;
+  uint32_t pct = takenFor(f, m, wound ? wound : mv);
+  if (guarding) pct = pct * DEN_GUARD_PCT / 100;
+  k.mon.dmgPct = (uint8_t)(pct > 255 ? 255 : pct);
   battleAct(k.mon, m.mon, mv, e.log);
   k.mon.dmgPct = 100;
   e.guarded = guarding && e.log.damage && !e.log.hurtSelf;
   // A wind-up lost to sleep, freeze, paralysis or confusion is lost (12m).
   if (wound && (e.log.skipped || e.log.hurtSelf)) k.mon.charging = 0;
+  const bool hit = e.log.damage && !e.log.hurtSelf && !e.log.skipped && m.mon.hp < mineBefore;
+  // FOCUS SASH: a blow that would have knocked it out from full leaves 1 HP.
+  if (hit && f.mods.sash && !m.sashUsed && m.mon.fainted() && mineBefore == m.mon.maxHp) {
+    m.mon.hp = 1;
+    m.sashUsed = true;
+    e.sash = true;
+    e.log.targetFainted = false;
+  }
+  // ROCKY HELMET: a foe that hurts you hurts itself, unless its shields are up.
+  if (hit && f.mods.helmetDiv && !k.shields && !k.mon.fainted()) {
+    const uint16_t c = k.mon.maxHp / f.mods.helmetDiv;
+    const uint16_t before = k.mon.hp;
+    e.charmHurt = c ? (c >= k.mon.hp ? k.mon.hp : c) : 1;
+    k.mon.hp -= e.charmHurt;
+    settleFoe(k, before, e);
+  }
   settleFoe(k, hpBefore, e);   // its own recoil may cross a barrier
+  berry(f, m, e);
   x.stamp(e);
 }
 
@@ -364,7 +454,9 @@ bool denAct(DenFight &f, uint8_t kind, uint8_t arg, DenTurn &out, RaidRoll roll)
     const uint8_t mine = m.mon.charging ? m.mon.charging : m.mon.moves[arg];
     const RaidIntent &in = f.foe.intent[0];
     bool first = true;
-    if (in.kind == INTENT_MOVE && !f.foe.stunned) {
+    if (f.mods.quick && f.turn == 0) {
+      first = true;   // QUICK CLAW: the opening blow is yours
+    } else if (in.kind == INTENT_MOVE && !f.foe.stunned) {
       const uint8_t theirs = f.foe.mon.charging ? f.foe.mon.charging : in.mv;
       const int8_t pa = battlePriority(mine), pb = battlePriority(theirs);
       if (pa != pb) first = pa > pb;
@@ -383,7 +475,17 @@ bool denAct(DenFight &f, uint8_t kind, uint8_t arg, DenTurn &out, RaidRoll roll)
     if (!m.mon.fainted()) {
       TurnLog l;
       battleEndTurn(m.mon, l);
-      if (l.damage) { DenEvent &e = x.next(true, f.active); e.log = l; e.endTurn = true; x.stamp(e); }
+      if (l.damage) { DenEvent &e = x.next(true, f.active); e.log = l; e.endTurn = true; berry(f, m, e); x.stamp(e); }
+    }
+    if (f.mods.leftovers && !m.mon.fainted() && m.mon.hp < m.mon.maxHp) {   // LEFTOVERS
+      DenEvent &e = x.next(true, f.active);
+      e.endTurn = true;
+      const uint16_t was = m.mon.hp;
+      const uint32_t add = (uint32_t)m.mon.maxHp * f.mods.leftovers / 100;
+      const uint32_t hp = m.mon.hp + (add ? add : 1);
+      m.mon.hp = (uint16_t)(hp > m.mon.maxHp ? m.mon.maxHp : hp);
+      e.healed = m.mon.hp - was;
+      x.stamp(e);
     }
     if (!f.foe.shields) {
       TurnLog l;
@@ -407,7 +509,15 @@ bool denAct(DenFight &f, uint8_t kind, uint8_t arg, DenTurn &out, RaidRoll roll)
   f.turn++;
 
   if (f.team[f.active].mon.fainted()) f.koCount++;
-  if (f.foe.mon.fainted()) f.state = DEN_WON;   // even on the hit that downed yours
+  if (f.foe.mon.fainted()) {
+    f.state = DEN_WON;   // even on the hit that downed yours
+    if (f.mods.koHeal)   // the KO heals everyone still standing
+      for (DenMon &m : f.team) {
+        if (!monUp(m)) continue;
+        const uint32_t hp = m.mon.hp + (uint32_t)m.mon.maxHp * f.mods.koHeal / 100;
+        m.mon.hp = (uint16_t)(hp > m.mon.maxHp ? m.mon.maxHp : hp);
+      }
+  }
   else if (!denAlive(f)) f.state = DEN_LOST;
   else if (f.team[f.active].mon.fainted()) f.state = DEN_REPLACE;
   if (f.state == DEN_ON || f.state == DEN_REPLACE) replan(f);

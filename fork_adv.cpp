@@ -369,9 +369,13 @@ void raidUsedMove(uint8_t moves[MOVE_SLOTS], uint8_t cool[MOVE_SLOTS], uint8_t &
     if (moves[s] == mv) { cool[s] = cd + 1; break; }   // the turn's end takes one off
 }
 
-uint8_t raidThreatOf(const Combatant &boss, const Combatant &target, uint8_t mv) {
+uint8_t raidThreatOf(const Combatant &boss, const Combatant &target, uint8_t mv, uint8_t pct) {
   if (!mv || mv >= MOVE_COUNT || MOVE_TBL[mv].cat == MC_STATUS) return THREAT_LIGHT;
-  const uint16_t dmg = battleDamage(boss, target, mv, false, 236);
+  uint16_t dmg = battleDamage(boss, target, mv, false, 236);
+  if (pct != 100) {
+    const uint32_t v = (uint32_t)dmg * pct / 100;
+    dmg = v ? (uint16_t)v : 1;
+  }
   const uint32_t hp = target.hp ? target.hp : 1;
   if (dmg >= hp) return THREAT_KO;
   return (uint32_t)dmg * 100 < hp * 35 ? THREAT_LIGHT : THREAT_HEAVY;

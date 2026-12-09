@@ -557,6 +557,86 @@ board shots byte-identical and an S24 check.
      at its run level with its moves.
 4. **Spoils, charms, dust, mart.** `den_sim` arrives here: from now on every
    balance change is measured.
+
+   **Built** on `feat/den-spoils` (`fork_denloot.h`, `fork_denrun.h`). What
+   was settled while building it:
+   - **The draft is always recruit / move / charm.** Card 1 is the foe you
+     beat, card 2 a move, card 3 a charm (a second move when the bag of
+     `DEN_CHARMS_MAX` = 8 is full). REROLL changes cards 2 and 3 for 15 dust,
+     +10 each time in one draft; SKIP pays 20. Alphas, Kecleon and bosses
+     draft from the rare shelf. A drafted move goes into any team member's
+     slot it chooses, from outside the learnset too. Cards are seeded by the
+     place and the reroll count, so quitting cannot reroll them.
+   - **Moves on offer** come from three pools: the team's own types (most
+     often), any type (coverage), and self-boosts or heals (setup, which
+     STALE makes worth a turn), with a power band that rises by layer.
+   - **33 charms**: 15 effects (SHELL BELL, LEFTOVERS, EXPERT BELT, MUSCLE
+     BAND, WISE GLASSES, QUICK CLAW, FOCUS SASH, AMULET COIN, SOOTHE BELL,
+     LIFE ORB, ROCKY HELMET, EVIOLITE, ASSAULT VEST, PROTECTOR, SITRUS BERRY)
+     and the 18 type boosters (+20%). A type booster is only offered for a
+     type the team attacks with. RED CARD, SCOPE LENS, LUCKY PUNCH and ODD
+     KEYSTONE wait: the first needs foe benches, the crit ones a crit hook in
+     `battleAct()` (upstream's), the last a map screen.
+   - **Charms reach the fight as one `DenMods`**, applied in one place each;
+     the move button (`denMovePct()`) and the threat word (`denThreatFor()`,
+     via `raidThreatOf()`'s new `pct`) ask the same functions the hit uses.
+     Boosts multiply and cap at 255% (`Combatant::dmgPct` is a byte).
+   - **Partner TRAITS are per TYPE** (the partner's first type when picked):
+     18 rows, each one of the charm effects (BLAZE, TORRENT, OVERGROW, STURDY,
+     SOUL SIPHON...). A trait is a charm you start with and cannot lose.
+   - **Kecleon's Mart**: a charm, a REVIVAL HERB (+1 heart), a move disc, a
+     RARE CANDY (+2 levels), a POTION (+50%) and a MYSTERY CHARM (rare one
+     time in two, name hidden until bought). A ware that would do nothing is
+     refused (a herb at full hearts, a potion on a full or downed creature).
+     STEAL takes one ware free; Kecleon notices 3 times in 4 and you fight it
+     as an alpha 4 levels above the floor. Either way the mart then closes.
+   - **Map**: MART about 10% of floors 2-7, never two in a row, at least one
+     a layer; ALPHA about 12% of floors 3-7. An alpha is 2 levels up, has
+     1.5x HP, 2 shields and its next move shown, and pays double dust.
+   - **Camp** gained TUTOR (a move from the creature's own learnset up to its
+     level, into a slot you choose: phase 3's missing replace prompt) and DIG
+     (30 dust, +10 a layer).
+   - The record grew a block (dust, trait, charms, draft, shelf, the
+     once-a-fight charm flags); `DEN_VERSION` 2. A phase-3 record never left
+     its branch, so it is not read.
+
+   **What `den_sim` changed.** Its first run had a greedy bot winning 0% and
+   an intent-reading one 2%, dying after about two won fights. Each fix below
+   is a rule, not a number, and each was measured:
+   - **STALE needs a choice.** A creature with no OTHER ready damaging move
+     hits in full: a level-12 partner often knows one attack, and halving it
+     taught nothing but losing.
+   - **A fight costs at most ONE heart**, however many fall in it (they still
+     stay down until a camp). Phase 3's "every knockout costs one" made a
+     team of four a liability: one lost fight took all four hearts.
+   - **Species decide early fights, not levels.** Stats here are base +
+     level (`calcStat()`), so a level-12 TYROGUE lost to a level-6 FRIGIBAX.
+     Partners need a base stat total of 270+; wild foes are capped at
+     260 + 8 a level, bosses at 300 + 8.
+   - **Foes start further down the curve** (floor 1 at level 6, the last
+     floor 36), **recruits join 2 below the team's best** rather than at
+     their floor's level, and a creature below the foe it beat gains an
+     extra level.
+   - **Every step heals the standing 15%**, and **a beaten boss gives a
+     heart back**. Bosses are 1.5x HP with 2 shields.
+   - **A fight won with nobody left standing** now gets the team up at 25%,
+     as a loss does. It used to begin the next fight already lost with no
+     legal action: a softlock since phase 3, found by `den_sim` and now
+     asserted there ("no run ever reached a step with no legal action").
+
+   Heat 0 now, 240 runs a policy (`densim_test`):
+
+   | policy | wins | reach boss 1/2/3 | hearts lost |
+   |---|---|---|---|
+   | spam (ignores STALE) | 12% | 89 / 38 / 16% | 3.6 |
+   | greedy (biggest hit, minds STALE) | 22% | 96 / 58 / 28% | 3.3 |
+   | reader (intents, GUARD, SWAP, shields) | 62% | 98 / 78 / 65% | 1.8 |
+
+   Reading the intents is worth 40 points; minding STALE 10. The suite fails
+   if the reader's lead drops under 25 points or its rate leaves 40-85%.
+   Plain fights still cost the reader most of its hearts (1.5 a run) and
+   bosses little (0.3): boss phases and charges (phase 6) are where the
+   tension should move.
 5. **Events** (start with 4, English first, then the other six languages).
 6. **Bosses with phases and charges; three layers.**
 7. **Heat 0-10, explorer rank, unlocks, journal, Daily Dive.**

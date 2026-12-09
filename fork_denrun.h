@@ -2,6 +2,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "fork_den.h"
+#include "fork_denloot.h"
 
 // The Deep Den's RUN: the map, the partner, levels, hearts, the camp, and the
 // saved record (android/ROGUELIKE_PLAN.md section 4 and 9, build-order phase
@@ -15,27 +16,41 @@
 //   MAP      pick the next node: any on floor 1 of a layer, then only those
 //            the node you stand on links to; after floor 8, the layer's boss
 //   FIGHT    a 1v1 Den fight (denAct()) against the node's foe
-//   RECRUIT  you won an ordinary fight: take the foe into the team, or not
-//   CAMP     one action: REST (everyone +40%), or EVOLVE one creature
+//   SPOILS   you won: draft ONE of three cards (the foe as a recruit, a move,
+//            a charm), REROLL them for dust, or SKIP for dust
+//   CAMP     one action: REST (everyone +40%), EVOLVE one creature, TUTOR a
+//            move from its own learnset, or DIG for dust
+//   MART     Kecleon's: buy with dust, or STEAL one ware and likely fight
 //   OVER     the run ended, won or lost: keep ONE creature, or none
 //
 // Each layer is DEN_FLOORS rows of 2-4 nodes, then a boss. Floor 1 is always
-// a FIGHT and floor 8 always a CAMP; a CAMP never links to another CAMP. Every
-// node links to 1-2 nodes on the next floor, links never cross, and every node
-// is reachable from floor 1, so every path reaches the boss (denmap_test).
+// a FIGHT and floor 8 always a CAMP; a CAMP never links to another CAMP, nor a
+// MART to a MART; every layer has a MART; ALPHAs (a stronger foe with shields
+// and rare spoils) never stand on floors 1-2. Every node links to 1-2 nodes on
+// the next floor, links never cross, and every node is reachable from floor
+// 1, so every path reaches the boss (denmap_test).
+//
+// DUST is the run's own money, lost when it ends: from every won fight (more
+// from alphas and bosses), a skipped draft and a camp's DIG; spent at the mart
+// and on rerolls. CHARMS (fork_denloot.h) are held by the team, up to
+// DEN_CHARMS_MAX, and the partner brings a TRAIT that works like one.
 //
 // LEVELS. The team starts at DEN_START_LEVEL and every creature gains one
-// level a won fight (two for a boss), fainted or not. Foes follow the FLOOR
+// level a won fight (two for a boss), fainted or not, and one more if it
+// was below the foe's level (DEN_CATCH_UP). Foes follow the FLOOR
 // (denFoeLevel()), never the team, so falling behind is felt. A level up keeps
 // the moves; a move newly unlocked fills an EMPTY slot only (the replace prompt
-// comes with the move draft, phase 4).
+// is a camp's TUTOR, and the draft adds moves from outside the learnset).
 //
-// HEARTS. Every knockout of one of yours costs a heart, recoil included. A
+// HEARTS. A fight costs ONE heart when the first of yours is knocked out in
+// it (recoil included), and no more however many follow. A
 // knocked-out creature sits at 0 HP until the next CAMP, where it comes back at
-// DEN_REVIVE_PCT before the camp's own action. A lost fight (everyone down)
+// DEN_REVIVE_PCT before the camp's own action. Every step onto a node heals
+// the creatures still standing DEN_WALK_PCT. A lost fight (everyone down)
 // revives the team at DEN_REVIVE_PCT and the run goes on past that node; a
-// lost BOSS fight is fought again. The knockout that spends the last heart
-// ends the run at once.
+// lost BOSS fight is fought again; a fight WON with nobody left standing gets
+// the team up the same way. The knockout that spends the last heart ends the
+// run at once.
 //
 // SEEDED. Everything rolled (partners, maps, foes, bosses, and the dice inside
 // each fight turn) comes from the run's seed and WHERE it is rolled, never
@@ -53,26 +68,64 @@
 #define DEN_COLS         4     // nodes a row holds at most
 #define DEN_COLS_MIN     2
 #define DEN_HEARTS       4
+#define DEN_FIGHT_HEARTS 1     // the most hearts one fight can cost
 #define DEN_PARTNERS     3
 #define DEN_START_LEVEL  12
 #define DEN_REVIVE_PCT   25
 #define DEN_REST_PCT     40
+#define DEN_WALK_PCT     15    // every step onto a node heals the standing this much
+#define DEN_RECRUIT_LAG  2     // a recruit joins this far below the team's best (or at its own level)
+#define DEN_CATCH_UP     1     // extra level a win for a creature below the foe's level
 #define DEN_CAMP_PCT     25    // a floor (2-7) node is a CAMP this often
-#define DEN_BOSS_HP_MULT 2
-#define DEN_BOSS_SHIELDS 3
+#define DEN_BOSS_HP_PCT  150
+#define DEN_BOSS_SHIELDS 2
+#define DEN_BOSS_HEARTS  1     // hearts a beaten boss gives back (up to DEN_HEARTS)
 #define DEN_BOSS_LEVELS  2     // a boss is this far above its floor
-#define DEN_BST_BASE      300   // a foe's base stat total may reach this + 8 a level
-#define DEN_BST_BOSS      360   // ...and a boss's this + 8 a level
+#define DEN_FOE_LAG      6     // floor 1's foes are this far below DEN_START_LEVEL...
+#define DEN_FOE_RAMP     30    // ...and climb this many levels to the last floor
+#define DEN_BST_BASE      260   // a foe's base stat total may reach this + 8 a level
+#define DEN_BST_BOSS      300   // ...and a boss's this + 8 a level
 #define DEN_BST_PER_LEVEL 8
+// A partner's base stat total is at least this. Stats here are base + level
+// (pet.cpp calcStat()), so the SPECIES decides an early fight far more than a
+// level does: a TYROGUE (210) lost to a FRIGIBAX (320) six levels below it.
+#define DEN_PARTNER_BST  270
 #define DEN_EVO_MAX      8     // branches a creature may evolve into (EEVEE's 8)
 #define DEN_AT_ENTRANCE  0xFF  // `floor` before the first node of a layer
 #define DEN_KEEP_NONE    0xFF
 
-// Node kinds. APPEND-ONLY: a saved map stores them raw. Spoils, events, the
-// mart and loot (phases 4-5) go after DN_CAMP.
-enum : uint8_t { DN_NONE, DN_FIGHT, DN_CAMP };
-enum : uint8_t { DR_IDLE, DR_PARTNER, DR_MAP, DR_FIGHT, DR_RECRUIT, DR_CAMP, DR_OVER, DR_PHASES };
-enum : uint8_t { DEN_CAMP_REST, DEN_CAMP_EVOLVE };
+#define DEN_MART_PCT     10    // a floor (2-7) node is a MART this often...
+#define DEN_ALPHA_PCT    12    // ...and (floors 3-7) an ALPHA this often
+#define DEN_ALPHA_LEVELS 2     // an alpha is this far above its floor
+#define DEN_ALPHA_HP_PCT 150
+#define DEN_ALPHA_SHIELDS 2
+#define DEN_KECLEON_LEVELS 4   // a thief's Kecleon is this far above its floor
+#define DEN_CHARMS_MAX   8
+#define DEN_CARDS        3
+#define DEN_DUST_FIGHT   10    // a won fight: this + DEN_DUST_LAYER a layer...
+#define DEN_DUST_LAYER   4
+#define DEN_DUST_ALPHA   2     // ...times this for an alpha
+#define DEN_DUST_BOSS    40    // a boss: this + 10 a layer
+#define DEN_SKIP_DUST    20
+#define DEN_DIG_DUST     30    // a camp's DIG: this + 10 a layer
+#define DEN_REROLL_DUST  15    // a draft's first reroll; each one after +DEN_REROLL_STEP
+#define DEN_REROLL_STEP  10
+#define DEN_TUTOR_MAX    16
+
+// Node kinds. APPEND-ONLY: a saved map stores them raw. Events and loot
+// (phase 5) go after DN_MART.
+enum : uint8_t { DN_NONE, DN_FIGHT, DN_CAMP, DN_ALPHA, DN_MART, DN_KINDS };
+// Phases, stored raw. DR_SPOILS took phase 3's DR_RECRUIT's place (4): that
+// record never left its branch.
+enum : uint8_t { DR_IDLE, DR_PARTNER, DR_MAP, DR_FIGHT, DR_SPOILS, DR_CAMP, DR_OVER, DR_MART, DR_PHASES };
+enum : uint8_t { DEN_CAMP_REST, DEN_CAMP_EVOLVE, DEN_CAMP_TUTOR, DEN_CAMP_DIG };
+// Draft cards, stored raw.
+enum : uint8_t { DC_NONE, DC_RECRUIT, DC_MOVE, DC_CHARM, DC_KINDS };
+
+struct DenCard {
+  uint8_t kind = DC_NONE;
+  uint16_t id = 0;     // RECRUIT: the foe's dex (gDen.foe is the creature); MOVE: the move; CHARM: the charm
+};
 
 struct DenNode {
   uint8_t kind = DN_NONE;
@@ -106,6 +159,12 @@ struct DenRun {
   uint16_t fightNo = 0;             // fights started this run: salts each fight's dice
   uint16_t fightsWon = 0;
   DenFight fight;                   // FIGHT
+  uint16_t dust = 0;
+  uint8_t trait = 0;                // the partner's (fork_denloot.h), 0 = none
+  uint8_t charms[DEN_CHARMS_MAX] = {};   // packed from slot 0, no repeats
+  DenCard card[DEN_CARDS];          // SPOILS: this draft's
+  uint8_t rerolls = 0;              // SPOILS: rerolls bought for this draft
+  DenWare ware[DEN_WARES];          // MART: this one's shelf
 };
 
 extern DenRun gDen;
@@ -156,12 +215,42 @@ bool denGo(uint8_t col);
 // FIGHT: one action (fork_den.h's denAct()), then the run moves on if the
 // fight ended: RECRUIT, MAP, the next layer, or OVER.
 bool denRunAct(uint8_t kind, uint8_t arg, DenTurn &out);
-// RECRUIT: take the foe into the empty slot (`slot` = the team count), in
-// place of team member `slot`, or not at all (DEN_KEEP_NONE).
-bool denRecruit(uint8_t slot);
-// CAMP: DEN_CAMP_REST, or DEN_CAMP_EVOLVE team member `who` into option `opt`
-// of denEvoOptions().
-bool denCamp(uint8_t kind, uint8_t who = 0, uint8_t opt = 0);
+// SPOILS: take card `i`. A RECRUIT goes into team slot `who` (the team count
+// for an empty slot, or a member it replaces); a MOVE into move slot `slot`
+// of team member `who` (one it does not know already); a CHARM needs room.
+bool denTake(uint8_t i, uint8_t who = 0, uint8_t slot = 0);
+// SPOILS: none of them, for DEN_SKIP_DUST.
+bool denSkip();
+// SPOILS: three new cards (the recruit stays) for denRerollCost() dust.
+bool denReroll();
+uint16_t denRerollCost(const DenRun &r);
+// The level a recruit joins at: its foe's, or DEN_RECRUIT_LAG below the
+// team's best, whichever is higher.
+uint8_t denRecruitLevel(const DenRun &r);
+// CAMP: DEN_CAMP_REST; DEN_CAMP_EVOLVE team member `who` into option `opt`
+// of denEvoOptions(); DEN_CAMP_TUTOR `who` option `opt` of denTutorOptions()
+// into move slot `slot`; or DEN_CAMP_DIG.
+bool denCamp(uint8_t kind, uint8_t who = 0, uint8_t opt = 0, uint8_t slot = 0);
+// The moves a camp's TUTOR offers `t`: its own learnset up to its level,
+// less what it knows. Up to `max` into `out` (may be null); returns how many.
+uint8_t denTutorOptions(const DenMember &t, uint8_t *out, uint8_t max);
+// MART: buy ware `i` (`who` / `slot` as denTake() for a move disc; `who` for
+// a candy or a potion). False if it is sold, unaffordable or of no use.
+bool denBuy(uint8_t i, uint8_t who = 0, uint8_t slot = 0);
+// MART: take ware `i` for nothing, once. Kecleon notices DEN_STEAL_SEEN times
+// in DEN_STEAL_OF (seeded by the place) and you fight it as an alpha;
+// either way the mart is closed to you after.
+bool denSteal(uint8_t i, uint8_t who = 0, uint8_t slot = 0);
+// MART: back to the map.
+bool denLeave();
+// Whether ware `i` could be bought (or stolen) now for `who` / `slot`,
+// leaving dust aside: the rule denBuy() itself checks.
+bool denWareUsable(const DenRun &r, uint8_t i, uint8_t who, uint8_t slot);
+// The charms held, and the fight's numbers from them and the trait.
+uint8_t denCharmCount(const DenRun &r);
+DenMods denRunMods(const DenRun &r);
+// `base` dust after the AMULET COIN (and PICKUP).
+uint16_t denDustFor(const DenRun &r, uint16_t base);
 // Give up: straight to OVER, as a loss.
 bool denForfeit();
 // OVER: the run ends. The caller banks the creature it keeps FIRST (from
@@ -175,14 +264,16 @@ bool denRunSave();
 uint16_t denEncode(const DenRun &r, uint8_t *buf, size_t cap, uint32_t generation);
 bool denDecode(const uint8_t *buf, uint16_t n, DenRun &out);
 #define DEN_MAGIC    0x4E445054u   // "TPDN"
-#define DEN_VERSION  1
+#define DEN_VERSION  2
 #define DEN_BLOB_CAP 2048
 
 // The serial console's DEN RUN commands (phase 3's way in, before a screen):
 //   DEN RUN START [seed] | DEN RUN PARTNER <1-3> | DEN RUN GO <col 1-4>
 //   DEN RUN MOVE <1-4> | DEN RUN GUARD | DEN RUN SWAP <1-4>
-//   DEN RUN RECRUIT <slot 1-4> | DEN RUN RECRUIT SKIP
+//   DEN RUN TAKE <card 1-3> [who 1-4] [slot 1-4] | DEN RUN SKIP | DEN RUN REROLL
 //   DEN RUN CAMP REST | DEN RUN CAMP EVOLVE <who 1-4> [option 1-8]
+//   DEN RUN CAMP TUTOR <who> <option> <slot> | DEN RUN CAMP DIG
+//   DEN RUN BUY <ware 1-6> [who] [slot] | DEN RUN STEAL <ware> [who] [slot] | DEN RUN LEAVE
 //   DEN RUN QUIT | DEN RUN            (DEN RUN KEEP is the sketch's: it banks)
 // `day` is today, for the free run. True if `line` was one (it then also
 // printed DONE).

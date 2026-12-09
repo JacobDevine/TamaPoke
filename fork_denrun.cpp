@@ -7,6 +7,7 @@
 #include "moves.h"
 #include "evo_rules.h"
 #include "wild.h"
+#include "types.h"
 #include <Preferences.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,7 +45,8 @@ uint32_t DenRng::next() {   // xorshift32
 uint32_t DenRng::below(uint32_t n) { return n <= 1 ? 0 : next() % n; }
 
 // Salts, so two kinds of roll at one place never share a stream.
-enum : uint32_t { SALT_MAP = 1, SALT_PARTNER, SALT_BOSS, SALT_NODE, SALT_FIGHT };
+enum : uint32_t { SALT_MAP = 1, SALT_PARTNER, SALT_BOSS, SALT_NODE, SALT_FIGHT, SALT_SPOILS, SALT_MART,
+                   SALT_STEAL, SALT_MARTSPOT };
 
 // The dice inside a fight turn are battleAct()'s and aiChooseMove()'s own
 // random(). Around one Den action they are reseeded from the run's seed and
@@ -115,30 +117,54 @@ void denMakeMap(uint32_t seed, uint8_t layer, DenNode map[DEN_FLOORS][DEN_COLS],
     }
   }
   for (uint8_t i = 0; i < width[DEN_FLOORS - 1]; i++) map[DEN_FLOORS - 1][i].next = 1;   // the boss
-  // Kinds: a FIGHT first and a CAMP before the boss; a CAMP never follows a CAMP.
+  // Kinds: a FIGHT first and a CAMP before the boss; a CAMP never follows a
+  // CAMP nor a MART a MART; no ALPHA on floors 1-2. One roll a node picks
+  // among CAMP, MART and ALPHA by their shares, so each keeps its own.
+  bool mart = false;
   for (uint8_t f = 0; f < DEN_FLOORS; f++)
     for (uint8_t i = 0; i < width[f]; i++) {
       uint8_t k = DN_FIGHT;
       if (f == DEN_FLOORS - 1) k = DN_CAMP;
-      else if (f > 0 && f < DEN_FLOORS - 2) {
-        bool afterCamp = false;
+      else if (f > 0) {
+        bool afterCamp = false, afterMart = false;
         for (uint8_t p = 0; p < width[f - 1]; p++)
-          if (map[f - 1][p].kind == DN_CAMP && ((map[f - 1][p].next >> i) & 1)) afterCamp = true;
-        if (!afterCamp && g.below(100) < DEN_CAMP_PCT) k = DN_CAMP;
+          if ((map[f - 1][p].next >> i) & 1) {
+            afterCamp |= map[f - 1][p].kind == DN_CAMP;
+            afterMart |= map[f - 1][p].kind == DN_MART;
+          }
+        const uint32_t roll = g.below(100);
+        if (roll < DEN_CAMP_PCT) {
+          if (f < DEN_FLOORS - 2 && !afterCamp) k = DN_CAMP;
+        } else if (roll < DEN_CAMP_PCT + DEN_MART_PCT) {
+          if (!afterMart) k = DN_MART;
+        } else if (roll < DEN_CAMP_PCT + DEN_MART_PCT + DEN_ALPHA_PCT) {
+          if (f >= 2) k = DN_ALPHA;
+        }
       }
+      mart |= k == DN_MART;
       map[f][i].kind = k;
     }
+  // Every layer has a MART: if none was rolled, one node on floors 3-6
+  // becomes one (nothing it replaces can break a rule: there are no MARTs to
+  // follow, and removing a CAMP never puts two in a row).
+  if (!mart) {
+    DenRng h(seed, SALT_MARTSPOT, layer);
+    const uint8_t f = (uint8_t)(2 + h.below(4));
+    map[f][h.below(width[f])].kind = DN_MART;
+  }
 }
 
 uint8_t denFoeLevel(uint8_t layer, uint8_t floor) {
   const uint16_t span = DEN_LAYERS * (DEN_FLOORS + 1) - 1;
   const uint16_t at = (uint16_t)layer * (DEN_FLOORS + 1) + (floor > DEN_FLOORS ? DEN_FLOORS : floor);
-  uint16_t lvl = (DEN_START_LEVEL - 2) + at * 28 / span;
+  uint16_t lvl = (DEN_START_LEVEL - DEN_FOE_LAG) + at * DEN_FOE_RAMP / span;
   if (floor >= DEN_FLOORS) lvl += DEN_BOSS_LEVELS;
   return (uint8_t)(lvl > MAX_LEVEL ? MAX_LEVEL : lvl);
 }
 
 // --- who may appear ---
+
+static uint16_t bst(int16_t d);
 
 static bool notSpecial(int16_t dex) {
   return DEX_TBL[dex].rarity != R_LEGENDARIO && !forkIsMythical(dex) && !advIsBoxLegend(dex);
@@ -151,7 +177,7 @@ static bool baseForm(int16_t dex) {
 
 bool denPartnerOk(int16_t dex) {
   return dex >= 1 && dex <= DEX_COUNT && baseForm(dex) && DEX_TBL[dex].evolvesTo != 0 &&
-         advCanAttackAt(dex, DEN_START_LEVEL);
+         bst(dex) >= DEN_PARTNER_BST && advCanAttackAt(dex, DEN_START_LEVEL);
 }
 
 uint8_t denEvoOptions(int16_t dex, int16_t *out, uint8_t max) {
@@ -241,6 +267,32 @@ static void rollBoss(DenRun &r) {
   rollIvs(r.boss, g, 10, 22);
 }
 
+// --- charms, dust ---
+
+uint8_t denCharmCount(const DenRun &r) {
+  uint8_t n = 0;
+  while (n < DEN_CHARMS_MAX && r.charms[n]) n++;
+  return n;
+}
+
+DenMods denRunMods(const DenRun &r) { return denModsFor(r.charms, denCharmCount(r), r.trait); }
+
+uint16_t denDustFor(const DenRun &r, uint16_t base) {
+  const uint32_t v = (uint32_t)base * (100 + denFxSum(r.charms, denCharmCount(r), r.trait, FX_DUST)) / 100;
+  return (uint16_t)(v > 0xFFFF ? 0xFFFF : v);
+}
+
+static void addDust(DenRun &r, uint16_t base) {
+  const uint32_t v = (uint32_t)r.dust + denDustFor(r, base);
+  r.dust = (uint16_t)(v > 0xFFFF ? 0xFFFF : v);
+}
+
+static bool hasCharm(const DenRun &r, uint8_t id) {
+  for (uint8_t c : r.charms)
+    if (c == id) return true;
+  return false;
+}
+
 static void newLayer(DenRun &r) {
   denMakeMap(r.seed, r.layer, r.map, r.width);
   rollBoss(r);
@@ -301,12 +353,25 @@ static void rebuild(DenMember &t, int16_t dex, uint8_t lvl, bool heal) {
   t.c = c;
 }
 
+// A won fight's levels, and one more for a creature below the foe it beat:
+// recruits join at their foe's level, and the floors climb faster than one
+// level a fight, so without it a team falls hopelessly behind (den_sim).
 static void levelUp(DenRun &r, uint8_t n) {
   for (DenMember &t : r.team) {
     if (!t.present()) continue;
-    const uint16_t lvl = t.c.level + n;
+    const uint16_t lvl = t.c.level + n + (t.c.level < r.foeLevel ? DEN_CATCH_UP : 0);
     rebuild(t, t.m.dex, (uint8_t)(lvl > MAX_LEVEL ? MAX_LEVEL : lvl), false);
   }
+}
+
+// A step onto any node: the creatures standing heal DEN_WALK_PCT, as in a
+// Mystery Dungeon, so one lost fight is not every fight after it.
+static void walkHeal(DenRun &r) {
+  for (DenMember &t : r.team)
+    if (t.present() && t.c.hp) {
+      const uint32_t hp = t.c.hp + (uint32_t)t.c.maxHp * DEN_WALK_PCT / 100;
+      t.c.hp = (uint16_t)(hp > t.c.maxHp ? t.c.maxHp : hp);
+    }
 }
 
 static void reviveDown(DenRun &r) {
@@ -315,6 +380,131 @@ static void reviveDown(DenRun &r) {
       const uint32_t hp = (uint32_t)t.c.maxHp * DEN_REVIVE_PCT / 100;
       t.c.hp = (uint16_t)(hp ? hp : 1);
     }
+}
+
+// --- the draft and the mart's shelf ---
+
+static bool anyoneLacks(const DenRun &r, uint8_t mv) {
+  for (const DenMember &t : r.team)
+    if (t.present() && !known(t.c, mv)) return true;
+  return false;
+}
+
+static bool teamHasType(const DenRun &r, uint8_t type) {
+  for (const DenMember &t : r.team)
+    if (t.present() && (DEX_TBL[t.m.dex].type1 == type || DEX_TBL[t.m.dex].type2 == type)) return true;
+  return false;
+}
+
+static bool teamUsesType(const DenRun &r, uint8_t type) {
+  for (const DenMember &t : r.team)
+    if (t.present())
+      for (uint8_t m : t.c.moves)
+        if (m && m < MOVE_COUNT && MOVE_TBL[m].cat != MC_STATUS && MOVE_TBL[m].type == type) return true;
+  return false;
+}
+
+// A move worth drafting: deeper layers and rare drafts reach harder hitters.
+// Pools, by the roll: a move of the team's own types (most often), any type
+// (coverage), or a self-boost or a heal (a setup move, which STALE makes
+// worth a turn). Never one everyone already knows, never STRUGGLE.
+enum : uint8_t { POOL_STAB, POOL_ANY, POOL_SETUP };
+static bool movePool(const DenRun &r, uint8_t mv, uint8_t pool, bool rare, uint8_t avoid) {
+  if (!mv || mv >= MOVE_COUNT || mv == MV_STRUGGLE || mv == avoid || !anyoneLacks(r, mv)) return false;
+  const MoveEntry &e = MOVE_TBL[mv];
+  if (pool == POOL_SETUP)
+    return e.cat == MC_STATUS && ((e.effect == EF_STAGE && e.target == TG_SELF && e.stages > 0) ||
+                                  e.effect == EF_HEAL);
+  if (e.cat == MC_STATUS || !e.power) return false;
+  static const uint8_t LO[DEN_LAYERS] = { 40, 55, 65 }, HI[DEN_LAYERS] = { 80, 100, 150 };
+  const uint8_t L = r.layer < DEN_LAYERS ? r.layer : DEN_LAYERS - 1;
+  const uint16_t lo = LO[L] + (rare ? 15 : 0), hi = HI[L] + (rare ? 30 : 0);
+  if (e.power < lo || e.power > hi) return false;
+  return pool == POOL_ANY || teamHasType(r, e.type);
+}
+
+static uint8_t rollMove(const DenRun &r, DenRng &g, bool rare, uint8_t avoid) {
+  const uint32_t roll = g.below(6);
+  uint8_t order[3] = { POOL_STAB, POOL_ANY, POOL_SETUP };
+  if (roll == 4) { order[0] = POOL_ANY; order[1] = POOL_STAB; }
+  if (roll == 5) { order[0] = POOL_SETUP; order[2] = POOL_STAB; }
+  for (uint8_t pool : order) {
+    uint16_t n = 0;
+    for (uint8_t mv = 1; mv < MOVE_COUNT; mv++) n += movePool(r, mv, pool, rare, avoid) ? 1 : 0;
+    if (!n) continue;
+    uint32_t k = g.below(n);
+    for (uint8_t mv = 1; mv < MOVE_COUNT; mv++)
+      if (movePool(r, mv, pool, rare, avoid) && k-- == 0) return mv;
+  }
+  return 0;
+}
+
+// A charm not held yet; a type booster only for a type the team attacks
+// with. `rare` draws from the rare shelf if it has anything left; a common
+// draw is rare one time in ten.
+static bool charmOk(const DenRun &r, uint8_t id, bool rare, uint8_t avoid) {
+  if (!id || id >= DEN_CHARM_COUNT || id == avoid || hasCharm(r, id) || DEN_CHARMS[id].rare != rare) return false;
+  const DenCharm &c = DEN_CHARMS[id];
+  return c.fx != FX_TYPE || teamUsesType(r, c.param);
+}
+
+static uint8_t rollCharm(const DenRun &r, DenRng &g, bool rare, uint8_t avoid = 0) {
+  if (denCharmCount(r) >= DEN_CHARMS_MAX) return 0;
+  if (!rare && g.below(10) == 0) rare = true;
+  for (uint8_t pass = 0; pass < 2; pass++, rare = !rare) {
+    uint16_t n = 0;
+    for (uint8_t id = 1; id < DEN_CHARM_COUNT; id++) n += charmOk(r, id, rare, avoid) ? 1 : 0;
+    if (!n) continue;
+    uint32_t k = g.below(n);
+    for (uint8_t id = 1; id < DEN_CHARM_COUNT; id++)
+      if (charmOk(r, id, rare, avoid) && k-- == 0) return id;
+  }
+  return 0;
+}
+
+static uint8_t nodeKind(const DenRun &r) {
+  if (r.floor >= DEN_FLOORS) return DN_NONE;   // the boss
+  if (r.floor == DEN_AT_ENTRANCE) return DN_NONE;
+  return r.map[r.floor][r.col].kind;
+}
+
+static uint32_t placeOf(const DenRun &r) { return (uint32_t)r.floor * DEN_COLS + r.col; }
+
+// The draft: the foe as a recruit, a move, and a charm (a second move when
+// the charms are full). Alphas, Kecleon and bosses draft from the rare shelf.
+static void rollCards(DenRun &r) {
+  DenRng g(r.seed, SALT_SPOILS, r.layer, placeOf(r), r.rerolls);
+  const bool rare = r.floor >= DEN_FLOORS || nodeKind(r) == DN_ALPHA || nodeKind(r) == DN_MART;
+  for (DenCard &c : r.card) c = DenCard();
+  r.card[0].kind = DC_RECRUIT;
+  r.card[0].id = (uint16_t)r.foe.dex;
+  const uint8_t mv = rollMove(r, g, rare, 0);
+  if (mv) { r.card[1].kind = DC_MOVE; r.card[1].id = mv; }
+  const uint8_t ch = rollCharm(r, g, rare);
+  if (ch) { r.card[2].kind = DC_CHARM; r.card[2].id = ch; }
+  else {
+    const uint8_t mv2 = rollMove(r, g, rare, mv);
+    if (mv2) { r.card[2].kind = DC_MOVE; r.card[2].id = mv2; }
+  }
+}
+
+// Kecleon's shelf: a charm, a revival herb, a move disc, a rare candy, a
+// potion, and a MYSTERY charm (rare one time in two), seeded by the place.
+static void rollWares(DenRun &r) {
+  DenRng g(r.seed, SALT_MART, r.layer, placeOf(r));
+  for (DenWare &w : r.ware) w = DenWare();
+  r.ware[0].kind = DW_CHARM;
+  r.ware[0].id = rollCharm(r, g, false);
+  r.ware[1].kind = DW_HERB;
+  r.ware[2].kind = DW_DISC;
+  r.ware[2].id = rollMove(r, g, false, 0);
+  r.ware[3].kind = DW_CANDY;
+  r.ware[4].kind = DW_POTION;
+  r.ware[5].kind = DW_CHARM;
+  r.ware[5].id = rollCharm(r, g, g.below(2) == 0, (uint8_t)r.ware[0].id);
+  r.ware[5].hidden = true;
+  for (uint8_t i : { 0, 2, 5 })
+    if (!r.ware[i].id) r.ware[i] = DenWare();   // nothing left to offer
 }
 
 // --- the run ---
@@ -352,6 +542,7 @@ bool denPickPartner(uint8_t i) {
   DenRun &r = gDen;
   if (r.phase != DR_PARTNER || i >= DEN_PARTNERS || !r.partner[i].dex) return false;
   setMember(r.team[0], r.partner[i], DEN_START_LEVEL);
+  r.trait = denTraitFor(r.partner[i].dex);
   r.phase = DR_MAP;
   denRunSave();
   return true;
@@ -364,7 +555,9 @@ uint8_t denChoices(const DenRun &r) {
   return r.map[r.floor][r.col].next;
 }
 
-static void beginFight(DenRun &r, bool boss) {
+enum : uint8_t { FOE_PLAIN, FOE_ALPHA, FOE_BOSS };
+
+static void beginFight(DenRun &r, uint8_t kind) {
   r.fightNo++;
   Combatant team[DEN_TEAM];
   for (uint8_t i = 0; i < DEN_TEAM; i++)
@@ -372,12 +565,16 @@ static void beginFight(DenRun &r, bool boss) {
     else team[i].dex = 0;
   Combatant foe;
   advBuild(foe, r.foe, r.foeLevel, false);
-  if (boss) foe.maxHp = foe.hp = (uint16_t)(foe.maxHp * DEN_BOSS_HP_MULT);
+  uint32_t hp = foe.maxHp;
+  if (kind == FOE_BOSS) hp = hp * DEN_BOSS_HP_PCT / 100;
+  if (kind == FOE_ALPHA) hp = hp * DEN_ALPHA_HP_PCT / 100;
+  foe.maxHp = foe.hp = (uint16_t)(hp > 0xFFFF ? 0xFFFF : hp);
+  const DenMods mods = denRunMods(r);
   diceOn(r, 0xFFFF);
-  denBegin(r.fight, team, DEN_TEAM, foe, false);
-  if (boss) {
+  denBegin(r.fight, team, DEN_TEAM, foe, false, nullptr, &mods);
+  if (kind != FOE_PLAIN) {
     static const uint8_t BAR[RAID_BARRIERS_MAX] = { 50, 0, 0 };
-    denMakeAlpha(r.fight, DEN_BOSS_SHIELDS, BAR);
+    denMakeAlpha(r.fight, kind == FOE_BOSS ? DEN_BOSS_SHIELDS : DEN_ALPHA_SHIELDS, BAR);
   }
   diceOff();
   r.phase = DR_FIGHT;
@@ -386,32 +583,43 @@ static void beginFight(DenRun &r, bool boss) {
 bool denGo(uint8_t col) {
   DenRun &r = gDen;
   if (r.phase != DR_MAP || col >= DEN_COLS || !((denChoices(r) >> col) & 1)) return false;
+  walkHeal(r);
   if (r.floor != DEN_AT_ENTRANCE && r.floor >= DEN_FLOORS - 1) {
     r.floor = DEN_FLOORS;
     r.col = 0;
     r.foe = r.boss;
     r.foeLevel = denFoeLevel(r.layer, DEN_FLOORS);
-    beginFight(r, true);
+    beginFight(r, FOE_BOSS);
   } else {
     r.floor = r.floor == DEN_AT_ENTRANCE ? 0 : (uint8_t)(r.floor + 1);
     r.col = col;
-    if (r.map[r.floor][col].kind == DN_CAMP) {
+    const uint8_t kind = r.map[r.floor][col].kind;
+    if (kind == DN_CAMP) {
       reviveDown(r);
       r.phase = DR_CAMP;
+    } else if (kind == DN_MART) {
+      rollWares(r);
+      r.phase = DR_MART;
     } else {
+      const bool alpha = kind == DN_ALPHA;
       r.foeLevel = denFoeLevel(r.layer, r.floor);
+      if (alpha) r.foeLevel = (uint8_t)(r.foeLevel + DEN_ALPHA_LEVELS);
       DenRng g(r.seed, SALT_NODE, r.layer, r.floor, col);
       rollFoe(r.foe, g, r.foeLevel);
-      beginFight(r, false);
+      beginFight(r, alpha ? FOE_ALPHA : FOE_PLAIN);
     }
   }
   denRunSave();
   return true;
 }
 
-static uint8_t downCount(const DenFight &f) {
+// Knockouts this fight: creatures that came into it standing and are down
+// now. The run's own copy of the team is only written back when the fight
+// ends, so it still holds who was standing at the start.
+static uint8_t knockedOut(const DenRun &r) {
   uint8_t n = 0;
-  for (const DenMon &m : f.team) n += m.present() && m.mon.fainted() ? 1 : 0;
+  for (uint8_t i = 0; i < DEN_TEAM; i++)
+    n += r.team[i].present() && r.team[i].c.hp && r.fight.team[i].mon.fainted() ? 1 : 0;
   return n;
 }
 
@@ -430,12 +638,19 @@ bool denRunAct(uint8_t kind, uint8_t arg, DenTurn &out) {
   DenRun &r = gDen;
   if (r.phase != DR_FIGHT) return false;
   DenFight &f = r.fight;
-  const uint8_t downBefore = downCount(f);
+  const uint8_t koBefore = knockedOut(r);
   diceOn(r, (uint32_t)f.turn * 2 + (f.state == DEN_REPLACE ? 1 : 0));
   const bool ok = denAct(f, kind, arg, out);
   diceOff();
   if (!ok) return false;
-  const uint8_t lost = (uint8_t)(downCount(f) - downBefore);
+  // A fight costs ONE heart the moment the first of yours falls in it, and
+  // no more however many follow (they stay down until a camp, which is
+  // their cost). Every knockout costing one made a team of four a liability:
+  // one lost fight took all four hearts (den_sim).
+  const uint8_t ko = knockedOut(r);
+  const uint8_t was = koBefore < DEN_FIGHT_HEARTS ? koBefore : DEN_FIGHT_HEARTS;
+  const uint8_t now = ko < DEN_FIGHT_HEARTS ? ko : DEN_FIGHT_HEARTS;
+  const uint8_t lost = (uint8_t)(now - was);
   r.hearts = lost >= r.hearts ? 0 : (uint8_t)(r.hearts - lost);
   const bool boss = r.floor == DEN_FLOORS;
   const bool won = f.state == DEN_WON;
@@ -446,14 +661,28 @@ bool denRunAct(uint8_t kind, uint8_t arg, DenTurn &out) {
     endRun(r, won && boss && r.layer + 1 == DEN_LAYERS);
   } else if (won) {
     copyBack(r);
+    // Won on the blow that downed the last of yours: nobody is standing, and
+    // a step heals only the standing, so the next fight would begin lost with
+    // no action to take. The team gets up as it does after a loss.
+    bool standing = false;
+    for (const DenMember &t : r.team) standing |= t.present() && t.c.hp;
+    if (!standing) reviveDown(r);
     r.fightsWon++;
     levelUp(r, boss ? 2 : 1);
-    if (!boss) r.phase = DR_RECRUIT;
-    else if (r.layer + 1 == DEN_LAYERS) endRun(r, true);
+    if (boss) {
+      addDust(r, (uint16_t)(DEN_DUST_BOSS + 10 * r.layer));
+      const uint16_t h = r.hearts + DEN_BOSS_HEARTS;   // a layer cleared gives hearts back
+      r.hearts = (uint8_t)(h > DEN_HEARTS ? DEN_HEARTS : h);
+    }
     else {
-      r.layer++;
-      newLayer(r);
-      r.phase = DR_MAP;
+      const uint16_t d = (uint16_t)(DEN_DUST_FIGHT + DEN_DUST_LAYER * r.layer);
+      addDust(r, nodeKind(r) == DN_FIGHT ? d : (uint16_t)(d * DEN_DUST_ALPHA));
+    }
+    if (boss && r.layer + 1 == DEN_LAYERS) endRun(r, true);
+    else {
+      r.rerolls = 0;
+      rollCards(r);
+      r.phase = DR_SPOILS;
     }
   } else if (f.state == DEN_LOST) {
     copyBack(r);
@@ -465,29 +694,121 @@ bool denRunAct(uint8_t kind, uint8_t arg, DenTurn &out) {
   return true;
 }
 
-bool denRecruit(uint8_t slot) {
-  DenRun &r = gDen;
-  if (r.phase != DR_RECRUIT) return false;
-  const uint8_t n = denTeamCount(r);
-  if (slot != DEN_KEEP_NONE) {
-    if (slot > n || slot >= DEN_TEAM || !r.foe.dex) return false;
-    setMember(r.team[slot], r.foe, r.foeLevel);
-  }
+// A move into team member `who`'s slot `slot`, if it has room to learn it.
+static bool canTeach(const DenRun &r, uint8_t who, uint8_t slot, uint8_t mv) {
+  return who < DEN_TEAM && r.team[who].present() && slot < MOVE_SLOTS && mv && mv < MOVE_COUNT &&
+         !known(r.team[who].c, mv);
+}
+
+// Out of the draft: on to the map, or after a boss, to the next layer.
+static void leaveSpoils(DenRun &r) {
+  for (DenCard &c : r.card) c = DenCard();
+  r.rerolls = 0;
   r.foe = AdvMon();
+  if (r.floor >= DEN_FLOORS) {
+    r.layer++;
+    newLayer(r);
+  }
   r.phase = DR_MAP;
+}
+
+static bool addCharm(DenRun &r, uint8_t id) {
+  const uint8_t n = denCharmCount(r);
+  if (!id || id >= DEN_CHARM_COUNT || n >= DEN_CHARMS_MAX || hasCharm(r, id)) return false;
+  r.charms[n] = id;
+  return true;
+}
+
+bool denTake(uint8_t i, uint8_t who, uint8_t slot) {
+  DenRun &r = gDen;
+  if (r.phase != DR_SPOILS || i >= DEN_CARDS) return false;
+  const DenCard c = r.card[i];
+  if (c.kind == DC_RECRUIT) {
+    if (who > denTeamCount(r) || who >= DEN_TEAM || !r.foe.dex) return false;
+    setMember(r.team[who], r.foe, denRecruitLevel(r));
+  } else if (c.kind == DC_MOVE) {
+    if (!canTeach(r, who, slot, (uint8_t)c.id)) return false;
+    r.team[who].c.moves[slot] = (uint8_t)c.id;
+  } else if (c.kind == DC_CHARM) {
+    if (!addCharm(r, (uint8_t)c.id)) return false;
+  } else {
+    return false;
+  }
+  leaveSpoils(r);
   denRunSave();
   return true;
 }
 
-bool denCamp(uint8_t kind, uint8_t who, uint8_t opt) {
+// A recruit joins at the foe's level or DEN_RECRUIT_LAG below the team's
+// best, whichever is higher. At the foe's own level it would stay level with
+// the floors for good, and an even 1v1 is a coin flip a heart rides on.
+uint8_t denRecruitLevel(const DenRun &r) {
+  uint8_t top = 0;
+  for (const DenMember &t : r.team)
+    if (t.present() && t.c.level > top) top = t.c.level;
+  const int lvl = (int)top - DEN_RECRUIT_LAG;
+  return (uint8_t)(lvl > r.foeLevel ? lvl : r.foeLevel);
+}
+
+uint16_t denRerollCost(const DenRun &r) { return (uint16_t)(DEN_REROLL_DUST + DEN_REROLL_STEP * r.rerolls); }
+
+bool denSkip() {
+  DenRun &r = gDen;
+  if (r.phase != DR_SPOILS) return false;
+  addDust(r, DEN_SKIP_DUST);
+  leaveSpoils(r);
+  denRunSave();
+  return true;
+}
+
+bool denReroll() {
+  DenRun &r = gDen;
+  const uint16_t cost = denRerollCost(r);
+  if (r.phase != DR_SPOILS || r.dust < cost || r.rerolls == 0xFF) return false;
+  r.dust -= cost;
+  r.rerolls++;
+  rollCards(r);
+  denRunSave();
+  return true;
+}
+
+uint8_t denTutorOptions(const DenMember &t, uint8_t *out, uint8_t max) {
+  if (!t.present()) return 0;
+  uint8_t k = 0;
+  for (uint8_t i = 0; i < learnCount(t.m.dex); i++) {
+    const uint8_t mv = learnMove(t.m.dex, i);
+    if (!mv || mv >= MOVE_COUNT || mv == MV_STRUGGLE || moveUnlockLevel(t.m.dex, i) > t.c.level ||
+        known(t.c, mv))
+      continue;
+    bool seen = false;
+    for (uint8_t j = 0; j < k && j < max; j++) seen |= out && out[j] == mv;
+    if (seen) continue;
+    if (k >= max) break;
+    if (out) out[k] = mv;
+    k++;
+  }
+  return k;
+}
+
+bool denCamp(uint8_t kind, uint8_t who, uint8_t opt, uint8_t slot) {
   DenRun &r = gDen;
   if (r.phase != DR_CAMP) return false;
   if (kind == DEN_CAMP_REST) {
+    const uint16_t soothe = denFxSum(r.charms, denCharmCount(r), r.trait, FX_CAMP);
+    const uint16_t pct = soothe > DEN_REST_PCT ? soothe : DEN_REST_PCT;
     for (DenMember &t : r.team) {
       if (!t.present()) continue;
-      const uint32_t hp = t.c.hp + (uint32_t)t.c.maxHp * DEN_REST_PCT / 100;
+      const uint32_t hp = t.c.hp + (uint32_t)t.c.maxHp * pct / 100;
       t.c.hp = (uint16_t)(hp > t.c.maxHp ? t.c.maxHp : hp);
     }
+  } else if (kind == DEN_CAMP_TUTOR) {
+    if (who >= DEN_TEAM) return false;
+    uint8_t mv[DEN_TUTOR_MAX];
+    const uint8_t n = denTutorOptions(r.team[who], mv, DEN_TUTOR_MAX);
+    if (opt >= n || opt >= DEN_TUTOR_MAX || !canTeach(r, who, slot, mv[opt])) return false;
+    r.team[who].c.moves[slot] = mv[opt];
+  } else if (kind == DEN_CAMP_DIG) {
+    addDust(r, (uint16_t)(DEN_DIG_DUST + 10 * r.layer));
   } else if (kind == DEN_CAMP_EVOLVE) {
     if (who >= DEN_TEAM || !denCanEvolve(r.team[who])) return false;
     int16_t to[DEN_EVO_MAX];
@@ -497,6 +818,87 @@ bool denCamp(uint8_t kind, uint8_t who, uint8_t opt) {
   } else {
     return false;
   }
+  r.phase = DR_MAP;
+  denRunSave();
+  return true;
+}
+
+// --- the mart ---
+
+bool denWareUsable(const DenRun &r, uint8_t i, uint8_t who, uint8_t slot) {
+  if (r.phase != DR_MART || i >= DEN_WARES) return false;
+  const DenWare &w = r.ware[i];
+  if (w.sold) return false;
+  const bool member = who < DEN_TEAM && r.team[who].present();
+  switch (w.kind) {
+    case DW_CHARM:
+      return w.id && w.id < DEN_CHARM_COUNT && !hasCharm(r, (uint8_t)w.id) && denCharmCount(r) < DEN_CHARMS_MAX;
+    case DW_HERB: return r.hearts < DEN_HEARTS;
+    case DW_DISC: return canTeach(r, who, slot, (uint8_t)w.id);
+    case DW_CANDY: return member && r.team[who].c.level < MAX_LEVEL;
+    case DW_POTION: return member && r.team[who].c.hp && r.team[who].c.hp < r.team[who].c.maxHp;
+    default: return false;
+  }
+}
+
+static void applyWare(DenRun &r, DenWare &w, uint8_t who, uint8_t slot) {
+  switch (w.kind) {
+    case DW_CHARM: addCharm(r, (uint8_t)w.id); break;
+    case DW_HERB: r.hearts++; break;
+    case DW_DISC: r.team[who].c.moves[slot] = (uint8_t)w.id; break;
+    case DW_CANDY: {
+      DenMember &t = r.team[who];
+      const uint16_t lvl = t.c.level + DEN_CANDY_LVLS;
+      rebuild(t, t.m.dex, (uint8_t)(lvl > MAX_LEVEL ? MAX_LEVEL : lvl), false);
+      break;
+    }
+    case DW_POTION: {
+      Combatant &c = r.team[who].c;
+      const uint32_t hp = c.hp + (uint32_t)c.maxHp * DEN_POTION_PCT / 100;
+      c.hp = (uint16_t)(hp > c.maxHp ? c.maxHp : hp);
+      break;
+    }
+    default: break;
+  }
+  w.sold = true;
+  w.hidden = false;
+}
+
+bool denBuy(uint8_t i, uint8_t who, uint8_t slot) {
+  DenRun &r = gDen;
+  if (!denWareUsable(r, i, who, slot)) return false;
+  const uint16_t price = denWarePrice(r.ware[i]);
+  if (r.dust < price) return false;
+  r.dust -= price;
+  applyWare(r, r.ware[i], who, slot);
+  denRunSave();
+  return true;
+}
+
+bool denSteal(uint8_t i, uint8_t who, uint8_t slot) {
+  DenRun &r = gDen;
+  if (!denWareUsable(r, i, who, slot)) return false;
+  applyWare(r, r.ware[i], who, slot);
+  for (DenWare &w : r.ware) w = DenWare();   // the mart is closed to a thief
+  DenRng g(r.seed, SALT_STEAL, r.layer, placeOf(r));
+  if (g.below(DEN_STEAL_OF) < DEN_STEAL_SEEN) {
+    r.foe = AdvMon();
+    r.foe.dex = advDrawable(DEN_KECLEON) ? DEN_KECLEON : 0;
+    r.foeLevel = (uint8_t)(denFoeLevel(r.layer, r.floor) + DEN_KECLEON_LEVELS);
+    if (!r.foe.dex) rollFoe(r.foe, g, r.foeLevel);
+    else rollIvs(r.foe, g, 20, 12);
+    beginFight(r, FOE_ALPHA);
+  } else {
+    r.phase = DR_MAP;
+  }
+  denRunSave();
+  return true;
+}
+
+bool denLeave() {
+  DenRun &r = gDen;
+  if (r.phase != DR_MART) return false;
+  for (DenWare &w : r.ware) w = DenWare();
   r.phase = DR_MAP;
   denRunSave();
   return true;
@@ -536,8 +938,16 @@ bool denFinish() {
 #define DEN_FFOE      15   // alpha smart shields shieldsMax barrier barrierPct[3]
                            // stunned exposed | intent kind mv (x2) | pad
 
+#define DEN_LOOT_HDR  8    // charmsMax cards wares team | u16 dust | trait rerolls
+#define DEN_CARD_B    3    // kind u16 id
+#define DEN_WARE_B    4    // kind u16 id flags(hidden 1, sold 2)
+
+// Phase 4's block (dust, the trait, charms, the draft, the shelf, and what
+// each creature spent of its once-a-fight charms) follows phase 3's body.
+
 struct DenLayout {
   size_t partner, team, teamStride, width, map, boss, foe, fight, fmon, ffoe, foeCmb, end;
+  size_t loot, charms, cards, wares, once, lootEnd;
 };
 
 static DenLayout denLayout(size_t mon, size_t cmb) {
@@ -554,12 +964,18 @@ static DenLayout denLayout(size_t mon, size_t cmb) {
   L.ffoe = L.fmon + DEN_TEAM * (DEN_FMON + cmb);
   L.foeCmb = L.ffoe + DEN_FFOE;
   L.end = L.foeCmb + cmb;
+  L.loot = L.end;
+  L.charms = L.loot + DEN_LOOT_HDR;
+  L.cards = L.charms + DEN_CHARMS_MAX;
+  L.wares = L.cards + DEN_CARDS * DEN_CARD_B;
+  L.once = L.wares + DEN_WARES * DEN_WARE_B;
+  L.lootEnd = L.once + DEN_TEAM;
   return L;
 }
 
 uint16_t denEncode(const DenRun &r, uint8_t *buf, size_t cap, uint32_t generation) {
   const DenLayout L = denLayout(ADV_MON_BYTES, ADV_CMB_BYTES);
-  const size_t bodyEnd = CKPT_HDR + L.end;
+  const size_t bodyEnd = CKPT_HDR + L.lootEnd;
   if (cap < bodyEnd + CKPT_CRC) return 0;
   memset(buf, 0, bodyEnd + CKPT_CRC);
   uint8_t *b = buf + CKPT_HDR;
@@ -603,6 +1019,24 @@ uint16_t denEncode(const DenRun &r, uint8_t *buf, size_t cap, uint32_t generatio
   q[8] = k.stunned ? 1 : 0; q[9] = k.exposed;
   for (int a = 0; a < DEN_INTENTS; a++) { q[10 + 2 * a] = k.intent[a].kind; q[11 + 2 * a] = k.intent[a].mv; }
   advWrCmb(b + L.foeCmb, k.mon);
+  uint8_t *o = b + L.loot;
+  o[0] = DEN_CHARMS_MAX; o[1] = DEN_CARDS; o[2] = DEN_WARES; o[3] = DEN_TEAM;
+  ckptWr16(o + 4, r.dust);
+  o[6] = r.trait; o[7] = r.rerolls;
+  memcpy(b + L.charms, r.charms, DEN_CHARMS_MAX);
+  for (int i = 0; i < DEN_CARDS; i++) {
+    uint8_t *c = b + L.cards + i * DEN_CARD_B;
+    c[0] = r.card[i].kind;
+    ckptWr16(c + 1, r.card[i].id);
+  }
+  for (int i = 0; i < DEN_WARES; i++) {
+    uint8_t *w = b + L.wares + i * DEN_WARE_B;
+    w[0] = r.ware[i].kind;
+    ckptWr16(w + 1, r.ware[i].id);
+    w[3] = (uint8_t)((r.ware[i].hidden ? 1 : 0) | (r.ware[i].sold ? 2 : 0));
+  }
+  for (int i = 0; i < DEN_TEAM; i++)
+    b[L.once + i] = (uint8_t)((f.team[i].sashUsed ? 1 : 0) | (f.team[i].sitrusUsed ? 2 : 0));
   return ckptSeal(buf, bodyEnd, DEN_MAGIC, DEN_VERSION, generation);
 }
 
@@ -614,7 +1048,7 @@ static bool mapOk(const DenRun &r) {
     for (uint8_t c = 0; c < DEN_COLS; c++) {
       const DenNode &n = r.map[f][c];
       if (c >= w) { if (n.kind || n.next) return false; continue; }
-      if (n.kind != DN_FIGHT && n.kind != DN_CAMP) return false;
+      if (n.kind == DN_NONE || n.kind >= DN_KINDS) return false;
       if (!n.next || (n.next >> above)) return false;
     }
   }
@@ -633,7 +1067,9 @@ bool denDecode(const uint8_t *buf, uint16_t n, DenRun &out) {
   if (mon < ADV_MON_BYTES || cmb < ADV_CMB_BYTES) return false;
   if (b[7] != DEN_TEAM || b[22] != DEN_FLOORS || b[23] != DEN_COLS) return false;
   const DenLayout L = denLayout(mon, cmb);
-  if (L.end > body) return false;
+  if (L.lootEnd > body) return false;
+  const uint8_t *o = b + L.loot;
+  if (o[0] != DEN_CHARMS_MAX || o[1] != DEN_CARDS || o[2] != DEN_WARES || o[3] != DEN_TEAM) return false;
   DenRun r;
   r.phase = b[0]; r.layer = b[1]; r.floor = b[2]; r.col = b[3];
   r.hearts = b[4]; r.won = b[5] & 1; r.foeLevel = b[6];
@@ -673,7 +1109,9 @@ bool denDecode(const uint8_t *buf, uint16_t n, DenRun &out) {
     memcpy(dm.cool, m, MOVE_SLOTS);
     dm.lastMv = m[4]; dm.streak = m[5]; dm.guards = m[6];
     for (uint8_t c : dm.cool) ok &= c <= 3;
-    ok &= dm.lastMv < MOVE_COUNT && dm.streak <= RAID_STALE_MAX && dm.guards <= DEN_GUARDS;
+    ok &= dm.lastMv < MOVE_COUNT && dm.streak <= RAID_STALE_MAX && dm.guards <= DEN_GUARDS_MAX;
+    dm.sashUsed = b[L.once + i] & 1;
+    dm.sitrusUsed = (b[L.once + i] >> 1) & 1;
     ok &= advRdCmb(m + DEN_FMON, dm.mon);
   }
   DenFoe &k = f.foe;
@@ -689,15 +1127,52 @@ bool denDecode(const uint8_t *buf, uint16_t n, DenRun &out) {
   }
   ok &= k.shields <= k.shieldsMax && k.barrier <= RAID_BARRIERS_MAX && k.exposed <= 2;
   ok &= advRdCmb(b + L.foeCmb, k.mon);
+  r.dust = ckptRd16(o + 4);
+  r.trait = o[6];
+  r.rerolls = o[7];
+  ok &= r.trait <= TYPE_COUNT;
+  memcpy(r.charms, b + L.charms, DEN_CHARMS_MAX);
+  bool gapC = false;
+  for (int i = 0; i < DEN_CHARMS_MAX; i++) {
+    const uint8_t c = r.charms[i];
+    if (!c) { gapC = true; continue; }
+    ok &= !gapC && c < DEN_CHARM_COUNT;   // packed, known
+    for (int j = 0; j < i; j++) ok &= r.charms[j] != c;   // no repeats
+  }
+  for (int i = 0; i < DEN_CARDS; i++) {
+    const uint8_t *c = b + L.cards + i * DEN_CARD_B;
+    DenCard &d = r.card[i];
+    d.kind = c[0];
+    d.id = ckptRd16(c + 1);
+    ok &= d.kind < DC_KINDS;
+    if (d.kind == DC_MOVE) ok &= d.id && d.id < MOVE_COUNT;
+    if (d.kind == DC_CHARM) ok &= d.id && d.id < DEN_CHARM_COUNT;
+  }
+  for (int i = 0; i < DEN_WARES; i++) {
+    const uint8_t *w = b + L.wares + i * DEN_WARE_B;
+    DenWare &d = r.ware[i];
+    d.kind = w[0];
+    d.id = ckptRd16(w + 1);
+    d.hidden = w[3] & 1;
+    d.sold = (w[3] >> 1) & 1;
+    ok &= d.kind < DW_KINDS;
+    if (d.kind == DW_DISC) ok &= d.id && d.id < MOVE_COUNT;
+    if (d.kind == DW_CHARM) ok &= d.id && d.id < DEN_CHARM_COUNT;
+  }
+  // The fight's charms are not stored: they are the run's, rebuilt.
+  f.mods = denRunMods(r);
   // A run that needs something it does not have is not a run.
   if (r.phase != DR_IDLE && r.phase != DR_OVER) ok &= r.seed != 0 && r.hearts > 0;
   if (r.phase == DR_PARTNER) ok &= r.partner[0].dex != 0;
-  if (r.phase >= DR_MAP && r.phase <= DR_CAMP) ok &= r.team[0].present() && mapOk(r) && r.boss.dex;
-  if (r.phase == DR_MAP || r.phase == DR_CAMP || r.phase == DR_RECRUIT)
+  if ((r.phase >= DR_MAP && r.phase <= DR_CAMP) || r.phase == DR_MART)
+    ok &= r.team[0].present() && mapOk(r) && r.boss.dex;
+  if (r.phase == DR_MAP || r.phase == DR_CAMP || r.phase == DR_SPOILS || r.phase == DR_MART)
     ok &= r.floor == DEN_AT_ENTRANCE || r.floor >= DEN_FLOORS || r.col < r.width[r.floor];
+  if (r.phase == DR_MART) ok &= r.floor < DEN_FLOORS && r.map[r.floor][r.col].kind == DN_MART;
+  if (r.phase == DR_SPOILS) ok &= r.card[0].kind == DC_RECRUIT;
   if (r.phase == DR_FIGHT) ok &= k.mon.dex != 0 && (f.state == DEN_ON || f.state == DEN_REPLACE);
   if (r.phase == DR_FIGHT) ok &= f.team[f.active].present();
-  if (r.phase == DR_RECRUIT) ok &= r.foe.dex != 0;
+  if (r.phase == DR_SPOILS) ok &= r.foe.dex != 0;
   if (!ok) return false;
   out = r;
   return true;
@@ -742,15 +1217,20 @@ bool denRunSave() {
 
 // --- the serial console ---
 
-static const char *const PHASE_WORD[DR_PHASES] = { "IDLE", "PARTNER", "MAP", "FIGHT", "RECRUIT", "CAMP", "OVER" };
+static const char *const PHASE_WORD[DR_PHASES] = { "IDLE", "PARTNER", "MAP", "FIGHT", "SPOILS", "CAMP", "OVER", "MART" };
 
 static void printMember(uint8_t i, const DenMember &t) {
   Serial.printf(" %u %s L%u hp %u/%u", i + 1, DEX_TBL[t.m.dex].name, t.c.level, t.c.hp, t.c.maxHp);
   if (t.m.shiny) Serial.print(" *");
   if (!t.c.hp) Serial.print(" (down)");
   if (denCanEvolve(t)) Serial.print(" (can evolve)");
-  Serial.println();
+  Serial.print("  [");
+  for (uint8_t s = 0; s < MOVE_SLOTS; s++)
+    Serial.printf("%s%s", s ? " / " : "", t.c.moves[s] && t.c.moves[s] < MOVE_COUNT ? MOVE_TBL[t.c.moves[s]].name : "-");
+  Serial.println("]");
 }
+
+static const char NODE_CH[DN_KINDS] = { ' ', 'F', 'C', 'A', 'M' };
 
 void denRunPrint() {
   const DenRun &r = gDen;
@@ -764,6 +1244,13 @@ void denRunPrint() {
   }
   for (uint8_t i = 0; i < DEN_TEAM; i++)
     if (r.team[i].present()) printMember(i, r.team[i]);
+  Serial.printf(" dust %u", r.dust);
+  if (r.trait) Serial.printf("  trait %s", DEN_TRAITS[r.trait - 1].name);
+  if (denCharmCount(r)) {
+    Serial.print("  charms:");
+    for (uint8_t i = 0; i < denCharmCount(r); i++) Serial.printf(" %s", DEN_CHARMS[r.charms[i]].name);
+  }
+  Serial.println();
   if (r.phase == DR_OVER) {
     Serial.println(r.won ? "the Den is cleared" : "the run is over");
     return;
@@ -777,7 +1264,7 @@ void denRunPrint() {
       const bool here = r.floor == f && r.col == c;
       const bool open = r.phase == DR_MAP && ((r.floor == DEN_AT_ENTRANCE && f == 0) ||
                         (r.floor != DEN_AT_ENTRANCE && f == r.floor + 1)) && ((ch >> c) & 1);
-      Serial.printf(" %c%c%c", here ? '[' : open ? '<' : ' ', n.kind == DN_CAMP ? 'C' : 'F',
+      Serial.printf(" %c%c%c", here ? '[' : open ? '<' : ' ', NODE_CH[n.kind % DN_KINDS],
                     here ? ']' : open ? '>' : ' ');
       Serial.print(f + 1 < DEN_FLOORS ? "->" : "  ");
       for (uint8_t j = 0; j < DEN_COLS; j++)
@@ -788,10 +1275,37 @@ void denRunPrint() {
   if (r.phase == DR_MAP && r.floor != DEN_AT_ENTRANCE && r.floor >= DEN_FLOORS - 1)
     Serial.println(" next: the boss (DEN RUN GO 1)");
   if (r.phase == DR_FIGHT) denPrint(r.fight);
-  if (r.phase == DR_RECRUIT)
-    Serial.printf(" recruit %s L%u? DEN RUN RECRUIT <slot> | SKIP\n", DEX_TBL[r.foe.dex].name, r.foeLevel);
+  if (r.phase == DR_SPOILS) {
+    Serial.printf(" spoils: DEN RUN TAKE <card> [who] [slot] | SKIP (+%u dust) | REROLL (%u dust)\n",
+                  denDustFor(r, DEN_SKIP_DUST), denRerollCost(r));
+    for (uint8_t i = 0; i < DEN_CARDS; i++) {
+      const DenCard &c = r.card[i];
+      if (c.kind == DC_RECRUIT) Serial.printf("  %u RECRUIT %s L%u\n", i + 1, DEX_TBL[r.foe.dex].name, r.foeLevel);
+      else if (c.kind == DC_MOVE) {
+        const MoveEntry &e = MOVE_TBL[c.id];
+        Serial.printf("  %u MOVE %s (%s, power %u)\n", i + 1, e.name, typeName(e.type), e.power);
+      } else if (c.kind == DC_CHARM)
+        Serial.printf("  %u CHARM %s%s\n", i + 1, DEN_CHARMS[c.id].name, DEN_CHARMS[c.id].rare ? " (rare)" : "");
+    }
+  }
+  if (r.phase == DR_MART) {
+    Serial.println(" Kecleon's Mart: DEN RUN BUY <ware> [who] [slot] | STEAL <ware> [who] [slot] | LEAVE");
+    for (uint8_t i = 0; i < DEN_WARES; i++) {
+      const DenWare &w = r.ware[i];
+      if (w.kind == DW_NONE) continue;
+      Serial.printf("  %u %s  %u dust%s\n", i + 1, denWareName(w), denWarePrice(w), w.sold ? "  (sold)" : "");
+    }
+  }
   if (r.phase == DR_CAMP) {
-    Serial.println(" camp: DEN RUN CAMP REST | CAMP EVOLVE <who> [option]");
+    Serial.println(" camp: DEN RUN CAMP REST | EVOLVE <who> [opt] | TUTOR <who> <opt> <slot> | DIG");
+    for (uint8_t i = 0; i < DEN_TEAM; i++) {
+      uint8_t mv[DEN_TUTOR_MAX];
+      const uint8_t n = denTutorOptions(r.team[i], mv, DEN_TUTOR_MAX);
+      if (!n) continue;
+      Serial.printf("  %u tutor:", i + 1);
+      for (uint8_t o = 0; o < n && o < DEN_TUTOR_MAX; o++) Serial.printf(" %u:%s", o + 1, MOVE_TBL[mv[o]].name);
+      Serial.println();
+    }
     for (uint8_t i = 0; i < DEN_TEAM; i++) {
       if (!denCanEvolve(r.team[i])) continue;
       int16_t to[DEN_EVO_MAX];
@@ -826,10 +1340,19 @@ bool denRunSerial(const char *line, uint32_t day) {
     ok = denRunAct(DEN_ACT_GUARD, 0, t);
   } else if (!strncmp(a, "SWAP", 4)) {
     ok = denRunAct(DEN_ACT_SWAP, (uint8_t)(atoi(a + 4) - 1), t);
-  } else if (!strncmp(a, "RECRUIT", 7)) {
-    const char *s = a + 7;
-    while (*s == ' ') s++;
-    ok = denRecruit(!strncmp(s, "SKIP", 4) ? DEN_KEEP_NONE : (uint8_t)(atoi(s) - 1));
+  } else if (!strncmp(a, "TAKE", 4) || !strncmp(a, "BUY", 3) || !strncmp(a, "STEAL", 5)) {
+    int i = 0, who = 1, slot = 1;
+    sscanf(a + (a[0] == 'B' ? 3 : 5), "%d %d %d", &i, &who, &slot);
+    const uint8_t I = (uint8_t)(i - 1), W = (uint8_t)(who - 1), S = (uint8_t)(slot - 1);
+    if (a[0] == 'T') ok = denTake(I, W, S);
+    else if (a[0] == 'B') ok = denBuy(I, W, S);
+    else ok = denSteal(I, W, S);
+  } else if (!strncmp(a, "SKIP", 4)) {
+    ok = denSkip();
+  } else if (!strncmp(a, "REROLL", 6)) {
+    ok = denReroll();
+  } else if (!strncmp(a, "LEAVE", 5)) {
+    ok = denLeave();
   } else if (!strncmp(a, "CAMP", 4)) {
     const char *s = a + 4;
     while (*s == ' ') s++;
@@ -838,12 +1361,19 @@ bool denRunSerial(const char *line, uint32_t day) {
       int who = 0, opt = 1;
       sscanf(s + 6, "%d %d", &who, &opt);
       ok = denCamp(DEN_CAMP_EVOLVE, (uint8_t)(who - 1), (uint8_t)(opt - 1));
+    } else if (!strncmp(s, "TUTOR", 5)) {
+      int who = 0, opt = 0, slot = 0;
+      sscanf(s + 5, "%d %d %d", &who, &opt, &slot);
+      ok = denCamp(DEN_CAMP_TUTOR, (uint8_t)(who - 1), (uint8_t)(opt - 1), (uint8_t)(slot - 1));
+    } else if (!strncmp(s, "DIG", 3)) {
+      ok = denCamp(DEN_CAMP_DIG);
     } else ok = false;
   } else if (!strncmp(a, "QUIT", 4)) {
     ok = denForfeit();
   } else if (*a) {
     Serial.println("DEN RUN START [seed] | PARTNER <n> | GO <col> | MOVE <n> | GUARD | SWAP <n> |");
-    Serial.println("        RECRUIT <slot>|SKIP | CAMP REST | CAMP EVOLVE <who> [opt] | QUIT | KEEP <n>|NONE");
+    Serial.println("        TAKE <card> [who] [slot] | SKIP | REROLL | BUY|STEAL <ware> [who] [slot] | LEAVE |");
+    Serial.println("        CAMP REST|DIG | CAMP EVOLVE <who> [opt] | CAMP TUTOR <who> <opt> <slot> | QUIT | KEEP <n>|NONE");
     Serial.println("DONE");
     return true;
   }
