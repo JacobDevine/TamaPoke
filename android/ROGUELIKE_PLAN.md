@@ -1,6 +1,7 @@
 # The Deep Den: Adventure as a roguelike
 
-**Status: PLAN ONLY (2026-12-07).** Nothing here is built. Mockups (11 phone
+**Status: phases 1-7 built (2026-12-09)**, on stacked branches; see section
+13. Phase 8 (the screens) is next. Mockups (11 phone
 screens in the approved "Den" look): https://claude.ai/artifact/HnvVUJ5NC8pPAfsHsdysXx
 
 ### Settled with the owner (2026-12-07, first round)
@@ -365,6 +366,9 @@ languages, ASCII only (the font rule). `fork_i18n`'s `FStrId` is already
 at launch and add more later; events are data rows, one `FS_*` per string.
 
 ## 8. Difficulty: Den Heat
+
+**Built in phase 7**, with three rows reread (1, 3 and 4) and a fourth
+phase at 10; see section 13, phase 7, for why. The table below is the plan.
 
 Replaces easy/normal/hard. Heat 0 is the easiest; each level adds ONE rule on
 top of the ones before, and is unlocked by clearing the one below. Rewards
@@ -763,6 +767,78 @@ board shots byte-identical and an S24 check.
    The tension moved to the bosses, as phase 4 asked: plain fights cost the
    reader about the same (1.28 hearts), bosses 40% more.
 7. **Heat 0-10, explorer rank, unlocks, journal, Daily Dive.**
+
+   **Built** on `feat/den-heat` (`fork_denmeta.h`, the Heat functions in
+   `fork_denrun.h`). What was settled while building it:
+   - **Every Heat rule is one function the run asks** (`denHeartsMax()`,
+     `denRunFoeLevel()`, `denWareCost()`, `denRestPct()`, `denBossPhases()`,
+     `denAlphaShields()`, `denMakeMapAt()`), so the price on a button and the
+     price charged, or the hearts drawn and the hearts a boss gives back,
+     cannot disagree. Three rows of section 8's table could not be built as
+     written and were reread:
+     - **Heat 1** said "alphas can appear on every layer", but they already
+       could. It is now **alphas twice as common, from floor 2**.
+     - **Heat 3** said "a second phase", but bosses have had two since phase
+       6. It is a **third** (barriers at 67% and 34%).
+     - **Heat 4** said "foes see YOUR intent and swap out", but a Den foe has
+       no bench to swap to. It is now **wild foes and alphas choose with the
+       hard-mode AI** (`aiChooseMove(.., true)`: they play the matchup
+       against whoever is in front), and Heat 7 gives the bosses the same.
+     - **Heat 10**'s legendary gets a **fourth** phase (75/50/25), since
+       Heat 3 already gave every boss three.
+   - **A Heat opens when the one below is WON**, not by rank.
+   - **XP**: 2 a floor walked, 5 an alpha, 15 a boss, 30 a clear, times
+     the Heat (x1.0 at 0 to x3.0 at 10). Won or lost, counted ONCE per run:
+     the meta record logs a run by its number, so a crash between the run's
+     record and the meta record can neither lose it nor count it twice
+     (`denheat_test` cuts exactly there).
+   - **Nine explorer ranks**, each opening one thing: A FALLEN STAR (60),
+     QUICK CLAW (150), partners from Sinnoh to Kalos (270), ROCKY HELMET
+     (420), partners from every generation (600), ASSAULT VEST (800), 30
+     starting dust (1050), a free reroll a run (1350). A new player's
+     partners come from Kanto to Hoenn. A run keeps the rank it started
+     with, so nothing it rolls can change halfway.
+   - **The journal** (`dmtA`/`dmtB`): runs, wins, Heats won, clears per
+     partner TYPE (the trait's type, as events key on types), alphas and
+     bosses beaten, the best hit (who, with what), the deepest run and the
+     deepest Daily Dive.
+   - **The Daily Dive** is today's seed, at Heat 0 and with every unlock
+     whatever the player's rank, so every player dives the same run. It is
+     one attempt a day and it spends the day's free run like any start (a
+     plain run after it costs coins, as today). It keeps today's depth and
+     the deepest dive ever.
+   - **Coins are not paid by the Den yet.** Section 8's "coins x1.0 to x3.0"
+     scales XP for now; `denHeatRewardPct()` is ready for coins if the owner
+     wants a run to pay them (the old Adventure did).
+   - The record gained a 16-byte block (Heat, Daily, rank, the run's
+     number, alphas, bosses, free rerolls, the best hit); `DEN_VERSION` 5.
+     A record without it reads as a Heat 0 run with every unlock, one the
+     meta record never counts. A record cut off mid-block is refused.
+   - Try it in the emulator (`--fork`): `DEN RUN START [seed] HEAT <n>`,
+     `DEN RUN DAILY`, `DEN RUN META`.
+
+   **What `den_sim` found: LIFE ORB is a trap.** The first rank table held
+   LIFE ORB back until rank 3, and the reader's Heat 0 rate fell from 76% to
+   55% the moment it opened. Every bot takes any charm, and at 10% of max HP
+   a landed hit (HP carries between fights) the orb costs more than its +30%
+   gives: at 5% it still costs 7 points, and only about 3% is neutral. It has
+   been in every pool since phase 4, so phases 4-6 were tuned with it. It is
+   NOT changed here (that would lift Heat 0 by ~20 points and undo the boss
+   tuning); QUICK CLAW is held back instead, and the ranks now leave the
+   rate flat (54-58%, rank 4 at 45% within noise). **Owner's call.**
+
+   The reader up the ladder, 120 runs a Heat, every unlock:
+
+   | Heat | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+   |---|---|---|---|---|---|---|---|---|---|---|---|
+   | win % | 55 | 50 | 53 | 32 | 18 | 10 | 11 | 5 | 5 | 4 | 1.7 |
+
+   Section 8's targets were a new PLAYER's (85 / 50 / 20 / single digits at
+   0 / 3 / 7 / 10). Scaled to the reader's 55% at Heat 0 they are about 32 /
+   13 / 2: Heat 3 and Heat 10 land on them, and 4-7 fall too fast (Heat 4's
+   AI alone is -14). `densim_test` checks the shape, not the numbers: Heats
+   4-6 clearly under 0-2, 8-10 under 4-6, Heat 10 under 10%, and a rank-1
+   player within reach of Heat 0.
 8. **Screens to the mockup's look** (if not done step by step), README's
    fork half, phone screenshots (`make_phone_screens.sh`).
 9. Later: co-op dive.

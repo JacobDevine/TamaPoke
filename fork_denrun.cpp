@@ -87,6 +87,16 @@ static bool linksInto(const DenNode map[DEN_FLOORS][DEN_COLS], uint8_t width, ui
 
 void denMakeMap(uint32_t seed, uint8_t layer, DenNode map[DEN_FLOORS][DEN_COLS],
                 uint8_t width[DEN_FLOORS]) {
+  denMakeMapAt(seed, layer, 0, map, width);
+}
+
+void denMakeMapAt(uint32_t seed, uint8_t layer, uint8_t heat, DenNode map[DEN_FLOORS][DEN_COLS],
+                  uint8_t width[DEN_FLOORS]) {
+  // DH_ALPHAS: twice the alphas, from floor 2. Only that share moves, and the
+  // base game's maps stay exactly as they were.
+  const bool moreAlphas = denHeatRule(heat, DH_ALPHAS);
+  const uint32_t alphaPct = moreAlphas ? 2 * DEN_ALPHA_PCT : DEN_ALPHA_PCT;
+  const uint8_t alphaFloor = moreAlphas ? 1 : 2;
   DenRng g(seed, SALT_MAP, layer);
   for (uint8_t f = 0; f < DEN_FLOORS; f++) {
     width[f] = (uint8_t)(DEN_COLS_MIN + g.below(DEN_COLS - DEN_COLS_MIN + 1));
@@ -138,9 +148,9 @@ void denMakeMap(uint32_t seed, uint8_t layer, DenNode map[DEN_FLOORS][DEN_COLS],
           if (f < DEN_FLOORS - 2 && !afterCamp) k = DN_CAMP;
         } else if (roll < DEN_CAMP_PCT + DEN_MART_PCT) {
           if (!afterMart) k = DN_MART;
-        } else if (roll < DEN_CAMP_PCT + DEN_MART_PCT + DEN_ALPHA_PCT) {
-          if (f >= 2) k = DN_ALPHA;
-        } else if (roll < DEN_CAMP_PCT + DEN_MART_PCT + DEN_ALPHA_PCT + DEN_EVENT_PCT) {
+        } else if (roll < DEN_CAMP_PCT + DEN_MART_PCT + alphaPct) {
+          if (f >= alphaFloor) k = DN_ALPHA;
+        } else if (roll < DEN_CAMP_PCT + DEN_MART_PCT + alphaPct + DEN_EVENT_PCT) {
           k = DN_EVENT;
         }
       }
@@ -269,7 +279,9 @@ uint16_t denBstCap(uint8_t lvl, bool boss) {
 }
 
 static bool baseOk(int16_t d, uint8_t) { return baseForm(d); }
-static bool partnerOk(int16_t d, uint8_t) { return denPartnerOk(d); }
+// The partners a run is offered: denPartnerOk(), from the generations its
+// explorer rank has opened.
+static bool partnerOk(int16_t d, uint8_t) { return denPartnerOk(d) && d <= denPartnerDexMax(gDen.rank); }
 static bool bossOk(int16_t d, uint8_t lvl) {
   return advDrawable(d) && DEX_TBL[d].evolvesTo == 0 && notSpecial(d) && advCanAttackAt(d, lvl) &&
          bst(d) <= denBstCap(lvl, true);
@@ -300,10 +312,21 @@ static void rollFoe(AdvMon &m, DenRng &g, uint8_t lvl, uint8_t layer) {
   wildApplyShiny(m.shiny, m.iv[0], m.iv[1], m.iv[2], m.iv[3]);
 }
 
+// DH_LEGEND's last boss: a box legendary that can be drawn and can attack.
+static bool legendOk(int16_t d, uint8_t lvl) { return advIsBoxLegend(d) && advDrawable(d) && advCanAttackAt(d, lvl); }
+
 static void rollBoss(DenRun &r) {
   DenRng g(r.seed, SALT_BOSS, r.layer);
   r.boss = AdvMon();
-  const uint8_t lvl = denFoeLevel(r.layer, DEN_FLOORS);
+  const uint8_t lvl = denRunFoeLevel(r, DEN_FLOORS);
+  if (denHeatRule(r.heat, DH_LEGEND) && r.layer + 1 == DEN_LAYERS) {
+    r.boss.dex = pickWhere(g, legendOk, lvl, r.layer);
+    if (!r.boss.dex) r.boss.dex = pickWhere(g, legendOk, lvl);
+    if (r.boss.dex) {
+      rollIvs(r.boss, g, 20, 12);
+      return;
+    }
+  }
   r.boss.dex = pickWhere(g, bossOk, lvl, r.layer);   // the layer's types, if any fits
   if (!r.boss.dex) r.boss.dex = pickWhere(g, bossOk, lvl);
   rollIvs(r.boss, g, 10, 22);
@@ -338,7 +361,7 @@ static bool hasCharm(const DenRun &r, uint8_t id) {
 }
 
 static void newLayer(DenRun &r) {
-  denMakeMap(r.seed, r.layer, r.map, r.width);
+  denMakeMapAt(r.seed, r.layer, r.heat, r.map, r.width);
   rollBoss(r);
   r.floor = DEN_AT_ENTRANCE;
   r.col = 0;
@@ -490,6 +513,7 @@ static uint8_t rollMove(const DenRun &r, DenRng &g, bool rare, uint8_t avoid) {
 // draw is rare one time in ten.
 static bool charmOk(const DenRun &r, uint8_t id, bool rare, uint8_t avoid) {
   if (!id || id >= DEN_CHARM_COUNT || id == avoid || hasCharm(r, id) || DEN_CHARMS[id].rare != rare) return false;
+  if (!denCharmOpen(r.rank, id)) return false;   // an explorer rank opens it
   const DenCharm &c = DEN_CHARMS[id];
   return c.fx != FX_TYPE || teamUsesType(r, c.param);
 }
@@ -561,14 +585,19 @@ static void rollWares(DenRun &r) {
 // rare one; its gift a common one.
 static void rollStory(DenRun &r) {
   DenRng g(r.seed, SALT_EVENT, r.layer, placeOf(r));
-  uint8_t n = 0;
-  for (uint8_t i = 1; i < DEN_STORY_COUNT; i++) n += (r.seen >> i) & 1 ? 0 : 1;
+  // Only the stories the run's explorer rank has opened.
+  uint8_t n = 0, open = 0;
+  for (uint8_t i = 1; i < DEN_STORY_COUNT; i++)
+    if (denStoryOpen(r.rank, i)) {
+      open++;
+      n += (r.seen >> i) & 1 ? 0 : 1;
+    }
   const bool fresh = n > 0;
-  if (!fresh) n = (uint8_t)(DEN_STORY_COUNT - 1);
+  if (!fresh) n = open;
   uint32_t k = g.below(n);
   r.story = 0;
   for (uint8_t i = 1; i < DEN_STORY_COUNT && !r.story; i++)
-    if ((!fresh || !((r.seen >> i) & 1)) && k-- == 0) r.story = i;
+    if (denStoryOpen(r.rank, i) && (!fresh || !((r.seen >> i) & 1)) && k-- == 0) r.story = i;
   r.seen |= 1u << r.story;
   const DenStory &s = DEN_STORIES[r.story];
   r.prize = s.prize && !hasCharm(r, s.prize) ? s.prize : rollCharm(r, g, true, 0, true);
@@ -585,13 +614,70 @@ static void clearStory(DenRun &r) {
 
 uint32_t denStartCost(uint32_t day) { return gDen.freeDay == day ? ADV_RUN_PRICE : 0; }
 
-bool denStart(uint32_t day, uint32_t seed) {
-  if (gDen.phase != DR_IDLE) return false;
+// --- Heat ---
+
+uint8_t denHeartsMax(const DenRun &r) { return denHeatRule(r.heat, DH_HEARTS) ? DEN_HEARTS - 1 : DEN_HEARTS; }
+
+uint8_t denRunFoeLevel(const DenRun &r, uint8_t floor) {
+  const uint16_t lvl = denFoeLevel(r.layer, floor) + (denHeatRule(r.heat, DH_LEVELS) ? 2 : 0);
+  return (uint8_t)(lvl > MAX_LEVEL ? MAX_LEVEL : lvl);
+}
+
+uint16_t denWareCost(const DenRun &r, uint8_t i) {
+  if (i >= DEN_WARES) return 0;
+  const uint32_t p = denWarePrice(r.ware[i]);
+  return (uint16_t)(denHeatRule(r.heat, DH_MART) ? (p * 125 + 99) / 100 : p);
+}
+
+uint8_t denRestPct(const DenRun &r) { return denHeatRule(r.heat, DH_CAMP) ? 25 : DEN_REST_PCT; }
+
+uint8_t denBossPhases(const DenRun &r, uint8_t layer) {
+  if (denHeatRule(r.heat, DH_LEGEND) && layer + 1 == DEN_LAYERS) return DEN_BOSS_PHASES + 2;
+  return denHeatRule(r.heat, DH_THIRD_PHASE) ? DEN_BOSS_PHASES + 1 : DEN_BOSS_PHASES;
+}
+
+uint8_t denAlphaShields(const DenRun &r) {
+  return denHeatRule(r.heat, DH_SHIELD) ? DEN_ALPHA_SHIELDS + 1 : DEN_ALPHA_SHIELDS;
+}
+
+uint8_t denDepth(const DenRun &r) {
+  if (r.won) return DEN_LAYERS * (DEN_FLOORS + 1);
+  const uint8_t on = r.floor == DEN_AT_ENTRANCE ? 0 : r.floor >= DEN_FLOORS ? DEN_FLOORS + 1 : (uint8_t)(r.floor + 1);
+  // a boss beaten and its draft not yet left: the layer has not ticked over
+  return (uint8_t)(r.layer * (DEN_FLOORS + 1) + (r.bosses > r.layer ? DEN_FLOORS + 1 : on));
+}
+
+DenRunSummary denSummary(const DenRun &r) {
+  DenRunSummary s;
+  s.runNo = r.runNo;
+  s.heat = r.heat;
+  s.daily = r.daily;
+  s.day = r.freeDay;
+  s.won = r.won;
+  s.depth = denDepth(r);
+  s.alphas = r.alphas;
+  s.bosses = r.bosses;
+  s.partnerType = r.trait;   // a trait id IS the partner's first type + 1 (fork_denloot.h)
+  s.bestHit = r.bestHit;
+  s.bestHitDex = r.bestHitDex;
+  s.bestHitMv = r.bestHitMv;
+  return s;
+}
+
+static bool startRun(uint32_t day, uint32_t seed, uint8_t heat, bool daily) {
+  if (gDen.phase != DR_IDLE || heat > DEN_HEAT_MAX) return false;
+  if (daily ? !denDailyOpen(gDenMeta, day) : heat > denHeatOpen(gDenMeta)) return false;
   DenRun &r = gDen;
   r = DenRun();
   r.freeDay = day;
   r.seed = seed ? seed : 1;
-  r.hearts = DEN_HEARTS;
+  r.heat = heat;
+  r.daily = daily;
+  // A Daily Dive opens everything, so every player draws the same run.
+  r.rank = daily ? (uint8_t)DEN_RANK_ALL : denRankFor(gDenMeta.xp);
+  r.hearts = denHeartsMax(r);
+  r.dust = denStartDust(r.rank);
+  r.freeRerolls = denFreeRerolls(r.rank);
   DenRng g(r.seed, SALT_PARTNER);
   for (uint8_t i = 0; i < DEN_PARTNERS; i++) {
     AdvMon &m = r.partner[i];
@@ -608,9 +694,14 @@ bool denStart(uint32_t day, uint32_t seed) {
   }
   newLayer(r);
   r.phase = DR_PARTNER;
+  r.runNo = denMetaStart(daily, day);
   denRunSave();
   return true;
 }
+
+bool denStart(uint32_t day, uint32_t seed, uint8_t heat) { return startRun(day, seed, heat, false); }
+
+bool denStartDaily(uint32_t day) { return startRun(day, denDailySeed(day), DEN_DAILY_HEAT, true); }
 
 bool denPickPartner(uint8_t i) {
   DenRun &r = gDen;
@@ -645,13 +736,15 @@ static void beginFight(DenRun &r, uint8_t kind) {
   foe.maxHp = foe.hp = (uint16_t)(hp > 0xFFFF ? 0xFFFF : hp);
   const DenMods mods = denRunMods(r);
   diceOn(r, 0xFFFF);
-  denBegin(r.fight, team, DEN_TEAM, foe, false, nullptr, &mods);
+  // DH_SMART_FOES / DH_SMART_BOSS: the hard-mode AI plays the matchup.
+  const bool smart = denHeatRule(r.heat, kind == FOE_BOSS ? DH_SMART_BOSS : DH_SMART_FOES);
+  denBegin(r.fight, team, DEN_TEAM, foe, smart, nullptr, &mods);
   if (kind == FOE_ALPHA) {
     static const uint8_t BAR[RAID_BARRIERS_MAX] = { 50, 0, 0 };
-    denMakeAlpha(r.fight, DEN_ALPHA_SHIELDS, BAR);
+    denMakeAlpha(r.fight, denAlphaShields(r), BAR);
   } else if (kind == FOE_BOSS) {
     uint8_t bar[RAID_BARRIERS_MAX];
-    denBossBarriers(DEN_BOSS_PHASES, bar);
+    denBossBarriers(denBossPhases(r, r.layer), bar);
     denMakeAlpha(r.fight, DEN_BOSS_SHIELDS, bar);
     denMakeBoss(r.fight, denWeatherFor(r.fight.foe.mon, DEN_LAYER_TBL[r.layer].weather));
   }
@@ -669,7 +762,7 @@ bool denGo(uint8_t col) {
     r.floor = DEN_FLOORS;
     r.col = 0;
     r.foe = r.boss;
-    r.foeLevel = denFoeLevel(r.layer, DEN_FLOORS);
+    r.foeLevel = denRunFoeLevel(r, DEN_FLOORS);
     beginFight(r, FOE_BOSS);
   } else {
     r.floor = r.floor == DEN_AT_ENTRANCE ? 0 : (uint8_t)(r.floor + 1);
@@ -687,7 +780,7 @@ bool denGo(uint8_t col) {
       r.phase = DR_EVENT;
     } else {
       const bool alpha = kind == DN_ALPHA;
-      r.foeLevel = denFoeLevel(r.layer, r.floor);
+      r.foeLevel = denRunFoeLevel(r, r.floor);
       if (alpha) r.foeLevel = (uint8_t)(r.foeLevel + DEN_ALPHA_LEVELS);
       DenRng g(r.seed, SALT_NODE, r.layer, r.floor, col);
       rollFoe(r.foe, g, r.foeLevel, r.layer);
@@ -714,9 +807,13 @@ static void copyBack(DenRun &r) {
   r.fight = DenFight();
 }
 
+// The run's end goes into the meta record once (denMetaLog() is keyed by the
+// run's number), so a crash before the run's own record is written cannot
+// count it twice, and denRunBegin() counts an OVER run that never was.
 static void endRun(DenRun &r, bool won) {
   r.won = won;
   r.phase = DR_OVER;
+  denMetaLog(denSummary(r));
 }
 
 bool denRunAct(uint8_t kind, uint8_t arg, DenTurn &out) {
@@ -728,6 +825,15 @@ bool denRunAct(uint8_t kind, uint8_t arg, DenTurn &out) {
   const bool ok = denAct(f, kind, arg, out);
   diceOff();
   if (!ok) return false;
+  // The journal's best hit: a move of yours, on the foe.
+  for (uint8_t i = 0; i < out.n; i++) {
+    const DenEvent &e = out.ev[i];
+    if (!e.mine || e.guard || e.swapIn || e.endTurn || !e.log.move || e.log.damage <= r.bestHit) continue;
+    r.bestHit = e.log.damage;
+    r.bestHitMv = e.log.move;
+    r.bestHitDex = (uint16_t)f.team[e.who < DEN_TEAM ? e.who : 0].mon.dex;
+  }
+  const bool alphaFoe = f.foe.alpha && !f.foe.boss;
   // A fight costs ONE heart the moment the first of yours falls in it, and
   // no more however many follow (they stay down until a camp, which is
   // their cost). Every knockout costing one made a team of four a liability:
@@ -739,6 +845,10 @@ bool denRunAct(uint8_t kind, uint8_t arg, DenTurn &out) {
   r.hearts = lost >= r.hearts ? 0 : (uint8_t)(r.hearts - lost);
   const bool boss = r.floor == DEN_FLOORS;
   const bool won = f.state == DEN_WON;
+  // Counted before anything can end the run: a last boss beaten on the blow
+  // that spends the last heart is still a boss beaten.
+  if (won && boss && r.bosses < 0xFF) r.bosses++;
+  if (won && alphaFoe && r.alphas < 0xFF) r.alphas++;
   // A fight an event started: winning it gives the story's prize (if the
   // bag has room); either way the story is over once the fight is.
   if (!boss && nodeKind(r) == DN_EVENT && (won || f.state == DEN_LOST || !r.hearts)) {
@@ -763,7 +873,7 @@ bool denRunAct(uint8_t kind, uint8_t arg, DenTurn &out) {
     if (boss) {
       addDust(r, (uint16_t)(DEN_DUST_BOSS + 10 * r.layer));
       const uint16_t h = r.hearts + DEN_BOSS_HEARTS;   // a layer cleared gives hearts back
-      r.hearts = (uint8_t)(h > DEN_HEARTS ? DEN_HEARTS : h);
+      r.hearts = (uint8_t)(h > denHeartsMax(r) ? denHeartsMax(r) : h);
     }
     else {
       const uint16_t d = (uint16_t)(DEN_DUST_FIGHT + DEN_DUST_LAYER * r.layer);
@@ -841,7 +951,9 @@ uint8_t denRecruitLevel(const DenRun &r) {
   return (uint8_t)(lvl > r.foeLevel ? lvl : r.foeLevel);
 }
 
-uint16_t denRerollCost(const DenRun &r) { return (uint16_t)(DEN_REROLL_DUST + DEN_REROLL_STEP * r.rerolls); }
+uint16_t denRerollCost(const DenRun &r) {
+  return r.freeRerolls ? 0 : (uint16_t)(DEN_REROLL_DUST + DEN_REROLL_STEP * r.rerolls);
+}
 
 bool denSkip() {
   DenRun &r = gDen;
@@ -857,6 +969,7 @@ bool denReroll() {
   const uint16_t cost = denRerollCost(r);
   if (r.phase != DR_SPOILS || r.dust < cost || r.rerolls == 0xFF) return false;
   r.dust -= cost;
+  if (r.freeRerolls) r.freeRerolls--;   // an explorer rank's, once a run
   r.rerolls++;
   rollCards(r);
   denRunSave();
@@ -886,7 +999,8 @@ bool denCamp(uint8_t kind, uint8_t who, uint8_t opt, uint8_t slot) {
   if (r.phase != DR_CAMP) return false;
   if (kind == DEN_CAMP_REST) {
     const uint16_t soothe = denFxSum(r.charms, denCharmCount(r), r.trait, FX_CAMP);
-    const uint16_t pct = soothe > DEN_REST_PCT ? soothe : DEN_REST_PCT;
+    const uint16_t rest = denRestPct(r);
+    const uint16_t pct = soothe > rest ? soothe : rest;
     for (DenMember &t : r.team) {
       if (!t.present()) continue;
       const uint32_t hp = t.c.hp + (uint32_t)t.c.maxHp * pct / 100;
@@ -924,7 +1038,7 @@ bool denWareUsable(const DenRun &r, uint8_t i, uint8_t who, uint8_t slot) {
   switch (w.kind) {
     case DW_CHARM:
       return w.id && w.id < DEN_CHARM_COUNT && !hasCharm(r, (uint8_t)w.id) && denCharmCount(r) < DEN_CHARMS_MAX;
-    case DW_HERB: return r.hearts < DEN_HEARTS;
+    case DW_HERB: return r.hearts < denHeartsMax(r);
     case DW_DISC: return canTeach(r, who, slot, (uint8_t)w.id);
     case DW_CANDY: return member && r.team[who].c.level < MAX_LEVEL;
     case DW_POTION: return member && r.team[who].c.hp && r.team[who].c.hp < r.team[who].c.maxHp;
@@ -958,7 +1072,7 @@ static void applyWare(DenRun &r, DenWare &w, uint8_t who, uint8_t slot) {
 bool denBuy(uint8_t i, uint8_t who, uint8_t slot) {
   DenRun &r = gDen;
   if (!denWareUsable(r, i, who, slot)) return false;
-  const uint16_t price = denWarePrice(r.ware[i]);
+  const uint16_t price = denWareCost(r, i);
   if (r.dust < price) return false;
   r.dust -= price;
   applyWare(r, r.ware[i], who, slot);
@@ -975,7 +1089,7 @@ bool denSteal(uint8_t i, uint8_t who, uint8_t slot) {
   if (g.below(DEN_STEAL_OF) < DEN_STEAL_SEEN) {
     r.foe = AdvMon();
     r.foe.dex = advDrawable(DEN_KECLEON) ? DEN_KECLEON : 0;
-    r.foeLevel = (uint8_t)(denFoeLevel(r.layer, r.floor) + DEN_KECLEON_LEVELS);
+    r.foeLevel = (uint8_t)(denRunFoeLevel(r, r.floor) + DEN_KECLEON_LEVELS);
     if (!r.foe.dex) rollFoe(r.foe, g, r.foeLevel, r.layer);
     else rollIvs(r.foe, g, 20, 12);
     beginFight(r, FOE_ALPHA);
@@ -1059,7 +1173,7 @@ bool denOptionOpen(const DenRun &r, uint8_t i, uint8_t arg) {
 // floor; a story with no creature (or none drawable) rolls a wild one.
 static void storyFight(DenRun &r, DenRng &g) {
   const DenStory &s = DEN_STORIES[r.story];
-  r.foeLevel = (uint8_t)(denFoeLevel(r.layer, r.floor) + DEN_ALPHA_LEVELS);
+  r.foeLevel = (uint8_t)(denRunFoeLevel(r, r.floor) + DEN_ALPHA_LEVELS);
   r.foe = AdvMon();
   if (s.dex > 0 && s.dex <= DEX_COUNT && advDrawable(s.dex)) {
     r.foe.dex = s.dex;
@@ -1199,6 +1313,7 @@ struct DenLayout {
   size_t loot, charms, cards, wares, once, lootEnd;
   size_t event, eventEnd;
   size_t bossB, bossEnd;
+  size_t meta, metaEnd;
 };
 
 static DenLayout denLayout(size_t mon, size_t cmb) {
@@ -1225,12 +1340,14 @@ static DenLayout denLayout(size_t mon, size_t cmb) {
   L.eventEnd = L.event + DEN_EVENT_B;
   L.bossB = L.eventEnd;
   L.bossEnd = L.bossB + DEN_BOSS_B;
+  L.meta = L.bossEnd;
+  L.metaEnd = L.meta + DEN_META_B;
   return L;
 }
 
 uint16_t denEncode(const DenRun &r, uint8_t *buf, size_t cap, uint32_t generation) {
   const DenLayout L = denLayout(ADV_MON_BYTES, ADV_CMB_BYTES);
-  const size_t bodyEnd = CKPT_HDR + L.bossEnd;
+  const size_t bodyEnd = CKPT_HDR + L.metaEnd;
   if (cap < bodyEnd + CKPT_CRC) return 0;
   memset(buf, 0, bodyEnd + CKPT_CRC);
   uint8_t *b = buf + CKPT_HDR;
@@ -1297,6 +1414,12 @@ uint16_t denEncode(const DenRun &r, uint8_t *buf, size_t cap, uint32_t generatio
   ckptWr32(e + 4, r.seen);
   uint8_t *w = b + L.bossB;
   w[0] = f.weather; w[1] = k.boss ? 1 : 0; w[2] = k.maxMv; w[3] = k.phaseWx; w[4] = k.charge;
+  uint8_t *x = b + L.meta;
+  x[0] = r.heat; x[1] = r.daily ? 1 : 0; x[2] = r.rank; x[3] = r.alphas;
+  x[4] = r.bosses; x[5] = r.freeRerolls; x[6] = r.bestHitMv;
+  ckptWr32(x + 8, r.runNo);
+  ckptWr16(x + 12, r.bestHit);
+  ckptWr16(x + 14, r.bestHitDex);
   return ckptSeal(buf, bodyEnd, DEN_MAGIC, DEN_VERSION, generation);
 }
 
@@ -1328,6 +1451,9 @@ bool denDecode(const uint8_t *buf, uint16_t n, DenRun &out) {
   if (b[7] != DEN_TEAM || b[22] != DEN_FLOORS || b[23] != DEN_COLS) return false;
   const DenLayout L = denLayout(mon, cmb);
   if (L.lootEnd > body) return false;
+  // An older record ends where one of its blocks ends, a newer one past
+  // ours: anything else was cut off mid-block.
+  if (body != L.lootEnd && body != L.eventEnd && body != L.bossEnd && body < L.metaEnd) return false;
   const uint8_t *o = b + L.loot;
   if (o[0] != DEN_CHARMS_MAX || o[1] != DEN_CARDS || o[2] != DEN_WARES || o[3] != DEN_TEAM) return false;
   DenRun r;
@@ -1432,6 +1558,17 @@ bool denDecode(const uint8_t *buf, uint16_t n, DenRun &out) {
           k.charge <= DEN_CHG_WOUND;
     ok &= !k.charge || (k.boss && k.maxMv);   // only a boss charges, and only a move it has
   }
+  if (L.metaEnd <= body) {
+    const uint8_t *x = b + L.meta;
+    r.heat = x[0]; r.daily = x[1] & 1; r.rank = x[2]; r.alphas = x[3];
+    r.bosses = x[4]; r.freeRerolls = x[5]; r.bestHitMv = x[6];
+    r.runNo = ckptRd32(x + 8);
+    r.bestHit = ckptRd16(x + 12);
+    r.bestHitDex = ckptRd16(x + 14);
+    ok &= r.heat <= DEN_HEAT_MAX && r.rank < DEN_RANKS && r.bosses <= DEN_LAYERS && r.bestHitMv < MOVE_COUNT &&
+          r.bestHitDex <= DEX_COUNT;
+    ok &= r.hearts <= denHeartsMax(r);
+  }
   // A charge shown needs the charge behind it.
   for (const RaidIntent &in : k.intent)
     if ((in.kind == INTENT_WINDUP || in.kind == INTENT_MAX) && in.mv) ok &= k.boss;
@@ -1464,6 +1601,7 @@ static uint32_t gDenGen = 0;
 void denRunBegin() {
   gDen = DenRun();
   gDenGen = 0;
+  denMetaBegin();
   if (!forkFeatures()) return;
   if (!gDenOpen) gDenOpen = gDenPrefs.begin("tamapoke", false);
   if (!gDenOpen) {
@@ -1477,6 +1615,9 @@ void denRunBegin() {
   // A record this build cannot read loses the run, never the day's free run.
   if (!denDecode(buf, n, gDen))
     Serial.println("save: the Den record did not decode; the run is dropped");
+  // A run that ended without reaching the meta record (a cut between the
+  // two writes) is counted now; one already counted is not (denMetaLog()).
+  if (gDen.phase == DR_OVER) denMetaLog(denSummary(gDen));
 }
 
 bool denRunSave() {
@@ -1515,8 +1656,10 @@ static const char NODE_CH[DN_KINDS] = { ' ', 'F', 'C', 'A', 'M', 'E' };
 void denRunPrint() {
   const DenRun &r = gDen;
   Serial.printf("den run: %s  layer %u  hearts %u/%u  seed %lu\n", PHASE_WORD[r.phase % DR_PHASES],
-                r.layer + 1, r.hearts, DEN_HEARTS, (unsigned long)r.seed);
+                r.layer + 1, r.hearts, denHeartsMax(r), (unsigned long)r.seed);
   if (r.phase == DR_IDLE) return;
+  Serial.printf("  heat %u%s  explorer rank %u  depth %u\n", r.heat, r.daily ? "  DAILY DIVE" : "", r.rank + 1,
+                denDepth(r));
   if (r.phase == DR_PARTNER) {
     for (uint8_t i = 0; i < DEN_PARTNERS; i++)
       Serial.printf(" partner %u: %s\n", i + 1, DEX_TBL[r.partner[i].dex].name);
@@ -1537,7 +1680,7 @@ void denRunPrint() {
   }
   // the boss's name is the screen's call; the map gives its types as they show
   Serial.printf(" %s  boss: %s L%u  types %s", FT((FStrId)DEN_LAYER_TBL[r.layer].name), DEX_TBL[r.boss.dex].name,
-                denFoeLevel(r.layer, DEN_FLOORS), typeName(DEX_TBL[r.boss.dex].type1));
+                denRunFoeLevel(r, DEN_FLOORS), typeName(DEX_TBL[r.boss.dex].type1));
   if (DEX_TBL[r.boss.dex].type2 != T_NONE)
     Serial.printf("/%s", denBossTypesShown(r) > 1 ? typeName(DEX_TBL[r.boss.dex].type2) : "?");
   Serial.println();
@@ -1580,7 +1723,7 @@ void denRunPrint() {
     for (uint8_t i = 0; i < DEN_WARES; i++) {
       const DenWare &w = r.ware[i];
       if (w.kind == DW_NONE) continue;
-      Serial.printf("  %u %s  %u dust%s\n", i + 1, denWareName(w), denWarePrice(w), w.sold ? "  (sold)" : "");
+      Serial.printf("  %u %s  %u dust%s\n", i + 1, denWareName(w), denWareCost(r, i), w.sold ? "  (sold)" : "");
     }
   }
   if (r.phase == DR_EVENT && r.story && r.story < DEN_STORY_COUNT) {
@@ -1626,9 +1769,17 @@ bool denRunSerial(const char *line, uint32_t day) {
   bool ok = true;
   if (!strncmp(a, "START", 5)) {
     unsigned long seed = 0;
+    const char *h = strstr(a, "HEAT");
+    const int heat = h ? atoi(h + 4) : 0;
     if (sscanf(a + 5, "%lu", &seed) != 1 || !seed)
       seed = ((uint32_t)random(65536) << 16) | (uint32_t)random(65536);
-    ok = denStart(day, (uint32_t)seed);
+    ok = heat >= 0 && denStart(day, (uint32_t)seed, (uint8_t)heat);
+  } else if (!strncmp(a, "DAILY", 5)) {
+    ok = denStartDaily(day);
+  } else if (!strncmp(a, "META", 4)) {
+    denMetaPrint();
+    Serial.println("DONE");
+    return true;
   } else if (!strncmp(a, "PARTNER", 7)) {
     ok = denPickPartner((uint8_t)(atoi(a + 7) - 1));
   } else if (!strncmp(a, "GO", 2)) {

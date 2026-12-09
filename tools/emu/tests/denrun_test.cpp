@@ -120,7 +120,7 @@ static bool botStep(DenTurn *turn = nullptr) {
     case DR_MART:
       // the first ware it can afford and use (a disc into the lead's last slot)
       for (uint8_t i = 0; i < DEN_WARES; i++)
-        if (denWareUsable(r, i, 0, MOVE_SLOTS - 1) && r.dust >= denWarePrice(r.ware[i]))
+        if (denWareUsable(r, i, 0, MOVE_SLOTS - 1) && r.dust >= denWareCost(r, i))
           return denBuy(i, 0, MOVE_SLOTS - 1);
       // nothing affordable: on an odd number of wins, steal the first it can use
       if (r.fightsWon & 1)
@@ -547,6 +547,7 @@ int main() {
       uint8_t *out[2] = { buf, buf2 };
       for (int pass = 0; pass < 2; pass++) {
         randomSeed(pass ? 999 : 5);
+        gDenMeta.xp = 0;   // the first pass's XP would open more partners and charms to the second
         denStart(DAY + 10 + pass, seed);
         for (int k = 0; k < 4000 && gDen.phase != DR_OVER; k++) {
           if (!pass && gDen.phase == DR_FIGHT) turns++;
@@ -564,7 +565,8 @@ int main() {
             for (int j = 0; j < k % 5; j++) random(100);
           }
         }
-        gDen.freeDay = 0;   // the only field the two runs set differently on purpose
+        gDen.freeDay = 0;   // the two fields the two runs set differently on purpose:
+        gDen.runNo = 0;     // the day, and the meta record's count of runs started
         bytesOf(out[pass], n[pass]);
         endRun();
       }

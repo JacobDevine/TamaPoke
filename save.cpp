@@ -48,6 +48,8 @@ const SaveField SAVE_FIELDS[] = {
   {"advA", SK_BYTES}, {"advB", SK_BYTES},
   // ...and the Deep Den's run in progress (fork_denrun.h), likewise.
   {"denA", SK_BYTES}, {"denB", SK_BYTES},
+  // ...and its meta record: explorer rank, Heat, the journal (fork_denmeta.h).
+  {"dmtA", SK_BYTES}, {"dmtB", SK_BYTES},
 };
 const uint16_t SAVE_FIELD_COUNT = sizeof(SAVE_FIELDS) / sizeof(SAVE_FIELDS[0]);
 static constexpr size_t MAX_VAL = COLLECTION_MAX_BYTES;

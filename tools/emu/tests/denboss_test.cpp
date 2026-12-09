@@ -352,7 +352,7 @@ int main() {
        out.fight.foe.charge == DEN_CHG_WOUND && out.fight.foe.maxMv == f.foe.maxMv &&
        out.fight.foe.phaseWx == f.foe.phaseWx && out.fight.foe.intent[0].kind == INTENT_MAX,
        "a boss mid-charge, and its weather, survive the record");
-    uint8_t *w = buf + n - CKPT_CRC - DEN_BOSS_B;
+    uint8_t *w = buf + n - CKPT_CRC - (DEN_BOSS_B + DEN_META_B);
     w[4] = DEN_CHG_WOUND + 1;
     ckptSeal(buf, n - CKPT_CRC, DEN_MAGIC, DEN_VERSION, 1);
     ck(!denDecode(buf, n, out), "a charge of no kind is refused");
@@ -372,8 +372,8 @@ int main() {
     r.phase = DR_MAP;
     r.floor = DEN_FLOORS - 1;
     n = denEncode(r, buf, sizeof(buf), 1);
-    ckptSeal(buf, n - CKPT_CRC - DEN_BOSS_B, DEN_MAGIC, 3, 1);
-    ck(denDecode(buf, n - DEN_BOSS_B, out) && out.phase == DR_MAP && !out.fight.foe.boss &&
+    ckptSeal(buf, n - CKPT_CRC - (DEN_BOSS_B + DEN_META_B), DEN_MAGIC, 3, 1);
+    ck(denDecode(buf, n - (DEN_BOSS_B + DEN_META_B), out) && out.phase == DR_MAP && !out.fight.foe.boss &&
        out.fight.weather == DEN_WX_NONE, "a record from before bosses reads, with no boss and no weather");
   }
 

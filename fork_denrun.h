@@ -4,6 +4,7 @@
 #include "fork_den.h"
 #include "fork_denloot.h"
 #include "fork_denevent.h"
+#include "fork_denmeta.h"
 
 // The Deep Den's RUN: the map, the partner, levels, hearts, the camp, and the
 // saved record (android/ROGUELIKE_PLAN.md section 4 and 9, build-order phase
@@ -182,6 +183,18 @@ struct DenRun {
   uint8_t prize = 0;                // ...the charm it holds (0: none left to give)
   uint8_t gift = 0;                 // ...and the common charm a gift gives
   uint32_t seen = 0;                // a bit per story met this run: none repeats until all have
+  // Phase 7: the Heat it was started at, a Daily Dive, the explorer rank it
+  // was started with (its unlocks hold for the whole run, whatever the meta
+  // record does meanwhile), and what the journal and the XP will read.
+  uint8_t heat = 0;
+  bool daily = false;
+  uint8_t rank = DEN_RANK_ALL;
+  uint32_t runNo = 0;               // gDenMeta.started when it began; 0: not counted
+  uint8_t alphas = 0;               // alphas (Kecleon, a story's fight) beaten
+  uint8_t bosses = 0;               // layer bosses beaten
+  uint8_t freeRerolls = 0;          // left this run (an explorer rank's)
+  uint16_t bestHit = 0, bestHitDex = 0;
+  uint8_t bestHitMv = 0;
 };
 
 // What taking an event's option did, for a screen to narrate.
@@ -257,9 +270,35 @@ uint8_t denTeamCount(const DenRun &r);
 uint8_t denChoices(const DenRun &r);
 // What starting a run costs today: 0 for the day's free one.
 uint32_t denStartCost(uint32_t day);
-// Starts a run (none may be on). Marks the free run taken; the caller pays
-// any price. False if a run is on or no partner can be found.
-bool denStart(uint32_t day, uint32_t seed);
+// Starts a run (none may be on) at `heat`, which must be open
+// (denHeatOpen()). Marks the free run taken; the caller pays any price.
+// False if a run is on, the Heat is locked or no partner can be found.
+bool denStart(uint32_t day, uint32_t seed, uint8_t heat = 0);
+// Starts today's DAILY DIVE: denDailySeed(day), Heat 0, every unlock open.
+// Once a day (denDailyOpen()); it spends the free run like any start.
+bool denStartDaily(uint32_t day);
+
+// --- Heat (phase 7): every rule asks one of these ---
+uint8_t denHeartsMax(const DenRun &r);
+// The foes' level on `floor` (DEN_FLOORS: the boss) of this run: the curve
+// (denFoeLevel()) plus the Heat's levels.
+uint8_t denRunFoeLevel(const DenRun &r, uint8_t floor);
+// Ware `i`'s price at this run's Heat.
+uint16_t denWareCost(const DenRun &r, uint8_t i);
+// A camp's REST at this run's Heat (before SOOTHE BELL).
+uint8_t denRestPct(const DenRun &r);
+// A layer boss's phases, and an alpha's shields.
+uint8_t denBossPhases(const DenRun &r, uint8_t layer);
+uint8_t denAlphaShields(const DenRun &r);
+// The layer map for a Heat: alphas are twice as common, and from floor 2,
+// at DH_ALPHAS.
+void denMakeMapAt(uint32_t seed, uint8_t layer, uint8_t heat, DenNode map[DEN_FLOORS][DEN_COLS],
+                  uint8_t width[DEN_FLOORS]);
+// What the run is worth to the meta record (fork_denmeta.h).
+DenRunSummary denSummary(const DenRun &r);
+// How deep a run has gone: floors walked over every layer, the bosses counted
+// as floors (27 for a clear).
+uint8_t denDepth(const DenRun &r);
 bool denPickPartner(uint8_t i);
 // MAP: walk to column `col` of the next floor (0 for the boss).
 bool denGo(uint8_t col);
@@ -330,15 +369,20 @@ bool denRunSave();
 uint16_t denEncode(const DenRun &r, uint8_t *buf, size_t cap, uint32_t generation);
 bool denDecode(const uint8_t *buf, uint16_t n, DenRun &out);
 #define DEN_MAGIC    0x4E445054u   // "TPDN"
-#define DEN_VERSION  4
+#define DEN_VERSION  5
 #define DEN_BLOB_CAP 2048
 // Phase 6's block (the fight's weather and its boss: weather boss maxMv
 // phaseWx charge pad) is the record's LAST, after phase 5's event block. A
 // record without it reads as a fight in clear weather against no boss.
 #define DEN_BOSS_B   6
+// Phase 7's block (heat daily rank alphas bosses freeRerolls bestHitMv pad |
+// u32 runNo | u16 bestHit bestHitDex) follows phase 6's. A record without it
+// reads as a Heat 0 run with every unlock, one the meta record never counts.
+#define DEN_META_B   16
 
 // The serial console's DEN RUN commands (phase 3's way in, before a screen):
-//   DEN RUN START [seed] | DEN RUN PARTNER <1-3> | DEN RUN GO <col 1-4>
+//   DEN RUN START [seed] [HEAT n] | DEN RUN DAILY | DEN META
+//   DEN RUN PARTNER <1-3> | DEN RUN GO <col 1-4>
 //   DEN RUN MOVE <1-4> | DEN RUN GUARD | DEN RUN SWAP <1-4>
 //   DEN RUN TAKE <card 1-3> [who 1-4] [slot 1-4] | DEN RUN SKIP | DEN RUN REROLL
 //   DEN RUN CAMP REST | DEN RUN CAMP EVOLVE <who 1-4> [option 1-8]

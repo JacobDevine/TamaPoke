@@ -194,6 +194,9 @@ int main() {
   gRegionArt = 0xFFFF;
   nvs().clear();
   denRunBegin();
+  // Every story open: an explorer rank holds one back (fork_denmeta.h), and
+  // denheat_test checks that gate.
+  gDenMeta.xp = DEN_RANK_TBL[DEN_RANK_ALL].xp;
 
   // --- the table ---------------------------------------------------------------
   {
@@ -544,8 +547,8 @@ int main() {
     DenRun out;
     ck(n && denDecode(buf, n, out) && out.story == gAt.story && out.prize == gAt.prize && out.gift == gAt.gift &&
        out.seen == gAt.seen, "an event's story, prize, gift and the stories met survive the record");
-    // the block's offsets: story prize gift pad | seen, before phase 6's block
-    uint8_t *e = buf + n - CKPT_CRC - DEN_BOSS_B - 8;
+    // the block's offsets: story prize gift pad | seen, before phase 6's and 7's blocks
+    uint8_t *e = buf + n - CKPT_CRC - (DEN_BOSS_B + DEN_META_B) - 8;
     const uint8_t story = e[0];
     e[0] = DEN_STORY_COUNT;
     ckptSeal(buf, n - CKPT_CRC, DEN_MAGIC, DEN_VERSION, 1);
@@ -568,8 +571,8 @@ int main() {
     gDen.phase = DR_MAP;
     gDen.story = gDen.prize = gDen.gift = 0;
     n = denEncode(gDen, buf, sizeof(buf), 1);
-    ckptSeal(buf, n - CKPT_CRC - 8 - DEN_BOSS_B, DEN_MAGIC, 2, 1);
-    ck(denDecode(buf, n - 8 - DEN_BOSS_B, out) && out.seen == 0 && out.story == 0 && out.phase == DR_MAP,
+    ckptSeal(buf, n - CKPT_CRC - 8 - (DEN_BOSS_B + DEN_META_B), DEN_MAGIC, 2, 1);
+    ck(denDecode(buf, n - 8 - (DEN_BOSS_B + DEN_META_B), out) && out.seen == 0 && out.story == 0 && out.phase == DR_MAP,
        "a record from before events reads, with no story met");
   }
 

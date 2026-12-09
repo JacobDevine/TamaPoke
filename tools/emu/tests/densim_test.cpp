@@ -22,7 +22,9 @@
 //
 // DEN_SIM_RUNS sets the runs per policy (default 240). For tuning:
 // DEN_SIM_TRACE=<n> [DEN_SIM_POLICY=0|1|2] prints run n's fights blow by blow,
-// and DEN_SIM_LOSSES=1 lists every plain fight that cost a heart.
+// DEN_SIM_LOSSES=1 lists every plain fight that cost a heart, DEN_SIM_RANKS=1
+// plays Heat 0 at every explorer rank, and DEN_SIM_HEAT_RUNS sets the runs a
+// Heat (default 120).
 #include "Arduino.h"
 #include "Preferences.h"
 #include "fork.h"
@@ -258,7 +260,7 @@ static bool stepGreedy(DenTurn &t, bool blind) {
       return denCamp(DEN_CAMP_REST);
     case DR_MART:
       for (uint8_t i = 0; i < DEN_WARES; i++)
-        if (denWareUsable(r, i, 0, MOVE_SLOTS - 1) && r.dust >= denWarePrice(r.ware[i]))
+        if (denWareUsable(r, i, 0, MOVE_SLOTS - 1) && r.dust >= denWareCost(r, i))
           return denBuy(i, 0, MOVE_SLOTS - 1);
       return denLeave();
     case DR_EVENT:   // the first option it may take: the boldest, as the table lists them
@@ -357,9 +359,9 @@ static bool stepReader(DenTurn &t) {
       return denCamp(DEN_CAMP_DIG);
     case DR_MART: {
       // a heart, a charm, a potion on the most hurt, a candy on the lowest level, a disc
-      if (r.hearts < DEN_HEARTS && r.dust >= denWarePrice(r.ware[1]) && denBuy(1)) return true;
+      if (r.hearts < denHeartsMax(r) && r.dust >= denWareCost(r, 1) && denBuy(1)) return true;
       for (uint8_t i : { 0, 5 })
-        if (denWareUsable(r, i, 0, 0) && r.dust >= denWarePrice(r.ware[i])) return denBuy(i);
+        if (denWareUsable(r, i, 0, 0) && r.dust >= denWareCost(r, i)) return denBuy(i);
       uint8_t hurt = 0, low = 0;
       for (uint8_t i = 1; i < denTeamCount(r); i++) {
         if (r.team[i].c.hp * 100 / r.team[i].c.maxHp < r.team[hurt].c.hp * 100 / r.team[hurt].c.maxHp && r.team[i].c.hp)
@@ -367,12 +369,12 @@ static bool stepReader(DenTurn &t) {
         if (r.team[i].c.level < r.team[low].c.level) low = i;
       }
       if (denWareUsable(r, 4, hurt, 0) && r.team[hurt].c.hp * 2 < r.team[hurt].c.maxHp &&
-          r.dust >= denWarePrice(r.ware[4]))
+          r.dust >= denWareCost(r, 4))
         return denBuy(4, hurt);
-      if (denWareUsable(r, 3, low, 0) && r.dust >= denWarePrice(r.ware[3])) return denBuy(3, low);
+      if (denWareUsable(r, 3, low, 0) && r.dust >= denWareCost(r, 3)) return denBuy(3, low);
       uint8_t who = 0, slot = 0;
       if (r.ware[2].kind == DW_DISC && bestLearner(r, (uint8_t)r.ware[2].id, who, slot) &&
-          denWareUsable(r, 2, who, slot) && r.dust >= denWarePrice(r.ware[2]))
+          denWareUsable(r, 2, who, slot) && r.dust >= denWareCost(r, 2))
         return denBuy(2, who, slot);
       return denLeave();
     }
@@ -389,8 +391,13 @@ struct Tally {
   uint32_t phases = 0, cancels = 0, maxes = 0, maxKos = 0;   // boss charges begun, broken, landed
 };
 
-static void play(int policy, uint32_t seed, Tally &tl) {
-  denStart(1000 + seed, seed);
+// `rank`: the explorer rank the run starts at (its unlocks); `heat` its Heat.
+// Both are pinned for every run, or the sim's own XP would open more as it
+// went and drift its numbers.
+static void play(int policy, uint32_t seed, Tally &tl, uint8_t heat = 0, uint8_t rank = DEN_RANK_ALL) {
+  gDenMeta.xp = DEN_RANK_TBL[rank].xp;
+  gDenMeta.heatWon = 0x7FF;
+  denStart(1000 + seed, seed, heat);
   DenRun &r = gDen;
   uint8_t deepest = 0;
   bool reached[DEN_LAYERS] = {};
@@ -474,7 +481,7 @@ static void play(int policy, uint32_t seed, Tally &tl) {
   tl.wins += r.won ? 1 : 0;
   tl.layers += deepest + 1;
   tl.fights += r.fightsWon;
-  tl.hearts += DEN_HEARTS - r.hearts;
+  tl.hearts += denHeartsMax(r) - r.hearts;
   tl.charms += denCharmCount(r);
   tl.dust += r.dust;
   denForfeit();
@@ -496,7 +503,7 @@ int main() {
       play(p, s * 7919, tl[p]);
     }
 
-  printf("      %u runs a policy, Heat 0 (the only Heat yet)\n", RUNS);
+  printf("      %u runs a policy, Heat 0, every explorer unlock\n", RUNS);
   printf("      policy  win%%  boss1 boss2 boss3  layers  fights  turns/fight  guards  swaps  hearts lost  charms\n");
   double win[POLICIES];
   for (int p = 0; p < POLICIES; p++) {
@@ -517,6 +524,42 @@ int main() {
     printf("      %-6s  boss phases %.2f a run: %.2f charges broken, %.2f MAX moves landed, %.2f knockouts by them\n",
            NAME[p], (double)tl[p].phases / tl[p].runs, (double)tl[p].cancels / tl[p].runs,
            (double)tl[p].maxes / tl[p].runs, (double)tl[p].maxKos / tl[p].runs);
+  // --- the Heat ladder (phase 7): the reader at every Heat, and at Heat 0
+  // with a new player's explorer rank ---
+  const char *henv = getenv("DEN_SIM_HEAT_RUNS");
+  const uint32_t HRUNS = henv && atoi(henv) > 0 ? (uint32_t)atoi(henv) : 120;
+  double heatWin[DEN_HEAT_MAX + 1];
+  printf("      the reader up the Heat ladder, %u runs a Heat:\n", HRUNS);
+  for (uint8_t h = 0; h <= DEN_HEAT_MAX; h++) {
+    Tally t;
+    for (uint32_t s = 1; s <= HRUNS; s++) {
+      randomSeed(s * 31 + 7 + h);
+      play(READER, s * 7919 + 13 * h, t, h);
+    }
+    heatWin[h] = 100.0 * t.wins / t.runs;
+    printf("      heat %2u  win %5.1f%%  boss1 %3.0f%% boss2 %3.0f%% boss3 %3.0f%%  hearts lost %.2f\n", h, heatWin[h],
+           100.0 * t.reachedBoss[0] / t.runs, 100.0 * t.reachedBoss[1] / t.runs, 100.0 * t.reachedBoss[2] / t.runs,
+           (double)t.hearts / t.runs);
+  }
+  Tally novice;
+  for (uint32_t s = 1; s <= HRUNS; s++) {
+    randomSeed(s * 31 + 7);
+    play(READER, s * 7919 + 13 * 0, novice, 0, 0);
+  }
+  const double noviceWin = 100.0 * novice.wins / novice.runs;
+  // DEN_SIM_RANKS=1: the reader at Heat 0 at every explorer rank, to see
+  // what each unlock does to the odds.
+  if (getenv("DEN_SIM_RANKS"))
+    for (uint8_t k = 0; k < DEN_RANKS; k++) {
+      Tally t;
+      for (uint32_t s = 1; s <= HRUNS; s++) {
+        randomSeed(s * 31 + 7);
+        play(READER, s * 7919, t, 0, k);
+      }
+      printf("      rank %u  win %5.1f%%\n", k + 1, 100.0 * t.wins / t.runs);
+    }
+  printf("      heat  0 at explorer rank 1 (a new player's unlocks): win %.1f%%\n", noviceWin);
+
   ck(!stuck, "no run ever reached a step with no legal action");
   ck(tl[READER].guards > 0 && tl[READER].swaps > 0, "the reader really guards and swaps");
   ck(tl[READER].cancels > 0 && tl[READER].maxes > 0 && tl[READER].maxKos > 0,
@@ -526,6 +569,15 @@ int main() {
   ck(win[READER] >= win[GREEDY] + 25, "reading the intents wins clearly more often than slamming the biggest move");
   ck(win[READER] >= 40 && win[READER] <= 85, "Heat 0 is beatable and not a formality, for a careful bot");
   ck(win[GREEDY] <= 40, "...and not for a bot that only slams");
+  // The ladder: each band of Heat is harder than the one below it, and the
+  // top is a real wall. Bands, not single steps: one rule alone moves the
+  // rate by less than 120 runs can resolve.
+  const double low = (heatWin[0] + heatWin[1] + heatWin[2]) / 3, mid = (heatWin[4] + heatWin[5] + heatWin[6]) / 3,
+               high = (heatWin[8] + heatWin[9] + heatWin[10]) / 3;
+  ck(low > mid + 10 && mid > high + 5, "the Heat ladder climbs: Heats 4-6 are clearly harder than 0-2, 8-10 than 4-6");
+  ck(heatWin[DEN_HEAT_MAX] < 10, "Heat 10 is a wall even for a careful bot");
+  ck(heatWin[DEN_HEAT_MAX] < heatWin[0] - 30, "...and far from Heat 0");
+  ck(noviceWin >= 30, "a new player's explorer rank still wins Heat 0 often (unlocks are variety, not power)");
   printf("%s\n", bad ? "densim_test: FAILED" : "densim_test: all passed");
   return bad ? 1 : 0;
 }
