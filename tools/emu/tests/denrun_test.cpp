@@ -273,22 +273,33 @@ int main() {
     const uint8_t keep[MOVE_SLOTS] = { r.team[0].c.moves[0], r.team[0].c.moves[1],
                                        r.team[0].c.moves[2], r.team[0].c.moves[3] };
     const uint16_t max0 = r.team[0].c.maxHp;
-    // walk to the next fight and win it at these levels
+    // walk to the next fight and win it at these levels: every floor walked
+    // onto is a level, whatever stands on it, and a fight won against a
+    // weaker foe adds none
     uint8_t c = 0;
     while (!((denChoices(r) >> c) & 1)) c++;
-    // force the node: if it is a CAMP, rest there and go on until a FIGHT
+    uint8_t walked = 0;
+    bool perFloor = true;
     while (true) {
+      const uint8_t before = r.team[0].c.level;
       denGo(c);
+      walked++;
+      perFloor &= r.team[0].c.level == before + DEN_FLOOR_LEVELS;
       if (r.phase == DR_FIGHT) break;
-      denCamp(DEN_CAMP_REST);
+      if (r.phase == DR_CAMP) denCamp(DEN_CAMP_REST);
+      else if (r.phase == DR_MART) denLeave();
+      else if (r.phase == DR_EVENT) passEvent();
       c = 0;
       while (!((denChoices(r) >> c) & 1)) c++;
     }
+    ck(perFloor && r.team[0].c.level == 20 + walked * DEN_FLOOR_LEVELS && r.team[1].c.level == r.team[0].c.level,
+       "every floor walked onto is a level for every creature, the downed one too");
+    const uint8_t atFight = r.team[0].c.level;
     // win it outright: knock the foe's HP to almost nothing
     foeAtOneHp();
     for (int k = 0; k < 50 && r.phase == DR_FIGHT; k++) botStep();
     ck(r.phase == DR_SPOILS, "a one-HP foe falls");
-    ck(r.team[0].c.level == 21 && r.team[1].c.level == 21, "every creature gains a level for a won fight, the downed one too");
+    ck(r.foeLevel < atFight && r.team[0].c.level == atFight, "...and beating a weaker foe adds no level of its own");
     bool kept = true;
     for (uint8_t m : keep)
       if (m) {

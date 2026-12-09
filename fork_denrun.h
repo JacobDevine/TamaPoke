@@ -39,9 +39,12 @@
 // and on rerolls. CHARMS (fork_denloot.h) are held by the team, up to
 // DEN_CHARMS_MAX, and the partner brings a TRAIT that works like one.
 //
-// LEVELS. The team starts at DEN_START_LEVEL and every creature gains one
-// level a won fight (two for a boss), fainted or not, and one more if it
-// was below the foe's level (DEN_CATCH_UP). Foes follow the FLOOR
+// LEVELS. The team starts at DEN_START_LEVEL and every creature gains
+// DEN_FLOOR_LEVELS for every FLOOR it walks onto, whatever the node holds,
+// fainted or not (as a Mystery Dungeon partner grows on the way down, so an
+// event or a camp is as good for growth as a fight). Beating a boss gives
+// DEN_BOSS_LEVELUP more, and winning any fight one more to a creature below
+// the foe's level (DEN_CATCH_UP). Foes follow the FLOOR
 // (denFoeLevel()), never the team, so falling behind is felt. A level up keeps
 // the moves; a move newly unlocked fills an EMPTY slot only (the replace prompt
 // is a camp's TUTOR, and the draft adds moves from outside the learnset).
@@ -80,13 +83,15 @@
 #define DEN_WALK_PCT     15    // every step onto a node heals the standing this much
 #define DEN_RECRUIT_LAG  2     // a recruit joins this far below the team's best (or at its own level)
 #define DEN_CATCH_UP     1     // extra level a win for a creature below the foe's level
+#define DEN_FLOOR_LEVELS 1     // levels for every floor walked onto
+#define DEN_BOSS_LEVELUP 2     // levels for beating a boss
 #define DEN_CAMP_PCT     15    // a floor (2-7) node is a CAMP this often
 #define DEN_BOSS_HP_PCT  150
 #define DEN_BOSS_SHIELDS 2
 #define DEN_BOSS_HEARTS  1     // hearts a beaten boss gives back (up to DEN_HEARTS)
 #define DEN_BOSS_LEVELS  2     // a boss is this far above its floor
 #define DEN_FOE_LAG      6     // floor 1's foes are this far below DEN_START_LEVEL...
-#define DEN_FOE_RAMP     30    // ...and climb this many levels to the last floor
+#define DEN_FOE_RAMP     34    // ...and climb this many levels to the last floor
 #define DEN_BST_BASE      260   // a foe's base stat total may reach this + 8 a level
 #define DEN_BST_BOSS      300   // ...and a boss's this + 8 a level
 #define DEN_BST_PER_LEVEL 8

@@ -434,7 +434,7 @@ static void play(int policy, uint32_t seed, Tally &tl) {
         tl.swaps += t.ev[i].mine && t.ev[i].swapIn;
       }
     }
-    if (fight) tl.lostAt[where] += heartsBefore - r.hearts;
+    if (fight && r.hearts < heartsBefore) tl.lostAt[where] += heartsBefore - r.hearts;   // a boss gives one back
     if (getenv("DEN_SIM_LOSSES") && fight && where == 0 && heartsBefore != r.hearts) {
       const DenFight &f = r.phase == DR_FIGHT ? r.fight : r.fight;
       printf("LOSS seed#%u %s L%u F%u foe %s L%u (%u/%u) | ", seed / 7919, NAME[policy], r.layer, r.floor, DEX_TBL[r.foe.dex].name, r.foeLevel,

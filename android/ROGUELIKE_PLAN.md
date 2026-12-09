@@ -141,8 +141,8 @@ its place, and Back offers SUSPEND (the run is saved anyway, section 9).
   table, so it is data, not code per creature.
 - **Up to 4 on the team** (owner's call; playtest it against 3), recruited
   from spoils (the foe you just beat) or events. A fifth means releasing one.
-- **Levels:** the team starts at Lv 12 and gains levels after each fight
-  (~1 per fight, more for alphas and bosses), reaching ~40 by the last boss.
+- **Levels:** the team starts at Lv 12 and gains a level for every floor
+  walked (settled in phase 5), two for a boss, reaching ~42 by the last boss.
   Foe level follows the FLOOR, not your team, from a curve table, so falling
   behind is felt and a strong build is rewarded.
 - **Moves:** level-ups follow the normal learnset (`relearnFromLevel()`), and
@@ -684,13 +684,26 @@ board shots byte-identical and an S24 check.
    | reader | 62% | 45% | **51%** |
 
    The drop is FEWER FIGHTS, not the events themselves: plain fights a run
-   went from 15.4 to 12.3, and levels come from fights. A reader that never
+   went from 15.4 to 12.3, and levels came from fights. A reader that never
    fights, snatches or wishes at an event wins 53%, so the options are close
-   to fair. The suite still requires the reader in 40-85% and 25 points
-   ahead of greedy (it is 36). **For the owner:** accept this (Heat 0's
-   final number is phase 7's job), or move levels from fights to FLOORS (a
-   level for every floor walked, as a Mystery Dungeon partner grows), which
-   would make an event as good as a fight for growth.
+   to fair.
+
+   **Settled with the owner (2026-12-09): levels come from FLOORS.** Every
+   floor walked onto is a level for every creature, whatever stands on it (as
+   a Mystery Dungeon partner grows on the way down), so an event or a camp
+   is as good for growth as a fight. A beaten boss still gives two, and a
+   creature below a foe it beats still gets the catch-up level. Alone that
+   overshot (reader 80%, spam 25%: the team reached ~42 against a last boss
+   of 40), so the foe curve climbs 34 levels instead of 30 (6 to 38, last
+   boss 42), which puts every policy back where phase 4 had it:
+
+   | | phase 4 | events, levels per floor, ramp 34 |
+   |---|---|---|
+   | spam | 12% | 12.5% |
+   | greedy | 22% | 20% |
+   | reader | 62% | 63% |
+
+   The owner also confirmed TEAM ONLY options keyed by type.
 6. **Bosses with phases and charges; three layers.**
 7. **Heat 0-10, explorer rank, unlocks, journal, Daily Dive.**
 8. **Screens to the mockup's look** (if not done step by step), README's

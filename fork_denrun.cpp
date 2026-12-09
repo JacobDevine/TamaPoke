@@ -357,13 +357,15 @@ static void rebuild(DenMember &t, int16_t dex, uint8_t lvl, bool heal) {
   t.c = c;
 }
 
-// A won fight's levels, and one more for a creature below the foe it beat:
-// recruits join at their foe's level, and the floors climb faster than one
-// level a fight, so without it a team falls hopelessly behind (den_sim).
-static void levelUp(DenRun &r, uint8_t n) {
+// `n` levels for everyone (a floor walked, a boss beaten), and with
+// `catchUp`, one more for a creature below the foe it just beat: recruits
+// can join below the floors, and without it they fall hopelessly behind
+// (den_sim).
+static void levelUp(DenRun &r, uint8_t n, bool catchUp) {
   for (DenMember &t : r.team) {
     if (!t.present()) continue;
-    const uint16_t lvl = t.c.level + n + (t.c.level < r.foeLevel ? DEN_CATCH_UP : 0);
+    const uint16_t lvl = t.c.level + n + (catchUp && t.c.level < r.foeLevel ? DEN_CATCH_UP : 0);
+    if (lvl == t.c.level) continue;
     rebuild(t, t.m.dex, (uint8_t)(lvl > MAX_LEVEL ? MAX_LEVEL : lvl), false);
   }
 }
@@ -625,6 +627,7 @@ bool denGo(uint8_t col) {
   } else {
     r.floor = r.floor == DEN_AT_ENTRANCE ? 0 : (uint8_t)(r.floor + 1);
     r.col = col;
+    levelUp(r, DEN_FLOOR_LEVELS, false);   // growth comes with the floors, not only the fights
     const uint8_t kind = r.map[r.floor][col].kind;
     if (kind == DN_CAMP) {
       reviveDown(r);
@@ -709,7 +712,7 @@ bool denRunAct(uint8_t kind, uint8_t arg, DenTurn &out) {
     for (const DenMember &t : r.team) standing |= t.present() && t.c.hp;
     if (!standing) reviveDown(r);
     r.fightsWon++;
-    levelUp(r, boss ? 2 : 1);
+    levelUp(r, boss ? DEN_BOSS_LEVELUP : 0, true);
     if (boss) {
       addDust(r, (uint16_t)(DEN_DUST_BOSS + 10 * r.layer));
       const uint16_t h = r.hearts + DEN_BOSS_HEARTS;   // a layer cleared gives hearts back
