@@ -630,23 +630,14 @@ int main() {
   // The player card: one view for you and every region's badges.
   uiTileGo(T_PLAYER);   // PLAYER
   pump(5);
-  CHECK(playerOpen && uiTall() && uiRimPages() >= 2 && uiRimPages() <= 3,
+  // One view: the medals and today's goals live on the MEDALS tab, not here too.
+  CHECK(playerOpen && uiTall() && uiRimPages() <= 1,
         "the player card is full height with %u views", uiRimPages());
   const uint8_t av = pet.avatar;
   int ax, ay;
   uiPlayerTallAvatar(&ax, &ay);
   click(ax, ay);
   CHECK(playerOpen && pet.avatar != av, "the avatar answers where the overview draws it");
-  {
-    int bt, bb;
-    CHECK(uiScrollBandRect(&bt, &bb), "the player card scrolls");
-    held(233, 800, 233, 200);
-    held(233, 800, 233, 200);
-    CHECK(playerOpen && uiStackScrollPos() > 0 && uiStackPageOy(uiGymRegions()) < bb - 100,
-          "scrolling down brings up the medals (pos %.0f)", uiStackScrollPos());
-  }
-  click(ax, ay);
-  CHECK(!playerOpen && pet.avatar != av, "the avatar spot does nothing past the overview (it backs out)");
 
   // The party: a 2x3 grid of cards. Each cell answers over its WHOLE
   // rectangle, so the taps aim near corners -- a centred tap would also land

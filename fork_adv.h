@@ -94,6 +94,23 @@ uint8_t forkKeptCount();
 // the sketch's creatureThumb() -- never forkKeptForm() itself (CLAUDE.md trap 1).
 uint8_t forkDrawnForm(uint32_t key, int16_t dex);
 
+// --- colourways ---------------------------------------------------------------
+//
+// VIVILLON's wing patterns, the FLABEBE line's flowers, UNOWN's letters and the
+// like (FK_COLOR rows, tools/gen_forms.py's COLOR list): a look and nothing
+// else. Never stored: the colour is picked from the creature's key, so it is
+// the same on every screen and after every move between pet, party, box and
+// trade, and an evolution keeps it (every stage of a line lists the same
+// colours in the same order). The plain look is one of the choices. A kept
+// form of its own (a fusion) outranks it, through forkDrawnForm().
+//
+// If upstream draws another colour of a species, that species' count changes
+// and its creatures may change colour once. Harmless, and the price of no save.
+uint8_t forkColorOf(uint32_t key, int16_t dex);
+bool forkFormIsColor(uint8_t id);
+// In a form that changed it: a Mega, a fusion -- not merely a colourway.
+bool forkFormed(const Combatant &c);
+
 // For tests: the record without the store.
 uint16_t forkKeptEncode(uint8_t *buf, size_t cap, uint32_t generation);
 bool forkKeptDecode(const uint8_t *buf, uint16_t n);

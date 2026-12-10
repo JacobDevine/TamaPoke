@@ -1856,15 +1856,28 @@ static BtlLayout btlLayout() {
 // false on the board: canForm is only ever set with forkFeatures() on. Draw and
 // tap both ask this, so a hidden button can never still be pressed.
 bool btlCanTransform() {
-  return forkFeatures() && btlYou.canForm && !btlYou.form && !btlYou.fainted() &&
+  return forkFeatures() && btlYou.canForm && !forkFormed(btlYou) && !btlYou.fainted() &&
          !btlFormUsed && !btlLink && !(btlTrainer >= 0 && btlHard) && !btlOver;
 }
 // The BACK bar, and beside it the TRANSFORM toggle when there is one. Only the
 // move screen ever splits the bar, so every other screen -- and the board,
 // always -- keeps it exactly where it was.
 static bool btlFormShown() { return btlMenu == 1 && btlCanTransform(); }
+// ANDROID FORK: the battle bag's page arrows, either side of BACK. The rim
+// drag still pages it, but on a phone that strip sits over the battle scene,
+// far from the bag, and nobody found it: the bag looked like four items.
+static bool btlBagPagerShown() {
+  return btlMenu == 3 && !gPanelRound && uiBattleTall() && btlBagPages() > 1;
+}
+#define BTL_PAGER_W 96
+#define BTL_PAGER_GAP 10
 static void btlBackRectNow(int *x, int *y, int *w, int *h) {
   *x = BTL_BACK_X; *y = BTL_BACK_Y; *w = BTL_BACK_W; *h = BTL_BACK_H;
+  if (btlBagPagerShown()) {
+    *x = 233 - BTL_GRID_W / 2 + BTL_PAGER_W + BTL_PAGER_GAP;
+    *w = BTL_GRID_W - 2 * (BTL_PAGER_W + BTL_PAGER_GAP);
+    return;
+  }
   if (!btlFormShown()) return;
   // Tall: the grid's own width, halved. Square: 210 px, what the round glass
   // allows at the bar's bottom edge (half-chord 107 at y=440).
@@ -1875,6 +1888,12 @@ static void btlBackRectNow(int *x, int *y, int *w, int *h) {
 void uiBtlFormRect(int *x, int *y, int *w, int *h) {
   btlBackRectNow(x, y, w, h);
   *x += *w + 10;
+}
+// dir -1: the previous page's arrow, left of BACK; +1: the next, right of it.
+void uiBtlBagPagerRect(int dir, int *x, int *y, int *w, int *h) {
+  btlBackRectNow(x, y, w, h);
+  *x = dir < 0 ? 233 - BTL_GRID_W / 2 : 233 + BTL_GRID_W / 2 - BTL_PAGER_W;
+  *w = BTL_PAGER_W;
 }
 #define BTL_HIT_X0(i) (BTL_CELL_X(i) - BTL_HIT_PAD)
 // The far edges stop one pixel short so the four boxes TILE: the gap between
@@ -5203,9 +5222,9 @@ void uiBoxDrawL(int x, int y, int w, int h, int r, uint16_t fill, uint16_t line)
   gfx->fillRoundRect(x, y, w, h, r, fill);
   gfx->drawRoundRect(x, y, w, h, r, line);
 }
-// A bar with the same outline: track, fill, and (unless `edge` is false) a dark
-// edge where the fill stops. The level bars go without it.
-void uiChunkyBar(int x, int y, int w, int h, float pct, uint16_t fill, bool edge) {
+// A bar with the same outline: track, then fill. No dark edge where the fill
+// stops: against the outline it read as a stray black line after the bar.
+void uiChunkyBar(int x, int y, int w, int h, float pct, uint16_t fill) {
   const int r = h / 2;
   gfx->fillRoundRect(x, y, w, h, r, UI_INK);
   const int ix = x + 2, iy = y + 2, iw = w - 4, ih = h - 4;
@@ -5215,7 +5234,6 @@ void uiChunkyBar(int x, int y, int w, int h, float pct, uint16_t fill, bool edge
   const int fw = (int)(iw * pct / 100.0f + 0.5f);
   if (fw <= 0) return;
   gfx->fillRoundRect(ix, iy, fw < ih ? ih : fw, ih, ih / 2, fill);
-  if (edge && fw < iw - 2) gfx->fillRect(ix + (fw < ih ? ih : fw) - 1, iy, 2, ih, UI_INK);
 }
 
 void drawPmdActZ(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bool loop, bool sil,
@@ -7080,10 +7098,9 @@ static uint8_t uiRimViewStarts(uint8_t n, uint8_t *starts) {
       starts[k++] = 0;
       return k;
     case SCR_PLAYER:
-      // every region's badges in the overview, then the medals, then the goals
+      // every region's badges in the overview. The medals and today's goals
+      // used to follow, but the MEDALS tab beside it shows both.
       starts[k++] = 0;
-      starts[k++] = GYM_REGIONS;
-      starts[k++] = GYM_REGIONS + 1;
       return k;
     default: return 0;
   }
@@ -8480,7 +8497,7 @@ static void advSeatChip(const Combatant &c, int x, int y, int w, int h, uint16_t
   if (down) advSinkPx = 5 * sink / 255;
   const float pct = c.maxHp ? 100.0f * c.hp / c.maxHp : 0;
   const uint16_t col = c.hp * 4 > c.maxHp * 2 ? UI_BAR_OK : (c.hp * 4 > c.maxHp ? UI_BAR_WARN : UI_BAR_BAD);
-  uiChunkyBar(x + 8, barY, w - 16, barH, pct, col, false);
+  uiChunkyBar(x + 8, barY, w - 16, barH, pct, col);
   // The doors' warning: WEAK on a pill in each door's colour whose type hits
   // this one super-effectively, stacked down its right side.
   int py = y + 4 + (owner && owner[0] ? 10 : 0);
@@ -8567,7 +8584,7 @@ static void advMonCard(const Combatant &c, uint8_t form, int x, int y, int w, in
     gfx->setTextColor(UI_INK_SOFT);
     const int hw = uiTextW(2, hp);
     advText(x + w - 12 - hw, by - 2, 2, hp);
-    uiChunkyBar(tx, by, x + w - 12 - hw - 10 - tx, 14, pct, col, false);
+    uiChunkyBar(tx, by, x + w - 12 - hw - 10 - tx, 14, pct, col);
   }
 }
 
@@ -15510,6 +15527,20 @@ static void drawBtlBack() {
   const char *bk = gPanelRound ? T(S_BACK) : T(S_BACK_BTN);
   gfx->setCursor(bx + bw / 2 - (int)strlen(bk) * 6, by + (bh - 16) / 2);
   gfx->print(bk);
+  if (btlBagPagerShown()) {   // ANDROID FORK: the bag's page arrows
+    const uint8_t n = btlBagPages();
+    const uint8_t pg = btlBagPage < n ? btlBagPage : n - 1;
+    for (int d = -1; d <= 1; d += 2) {
+      int ax, ay, aw, ah;
+      uiBtlBagPagerRect(d, &ax, &ay, &aw, &ah);
+      const bool live = d < 0 ? pg > 0 : pg + 1 < n;
+      uiChunkyBox(ax, ay, aw, ah - UI_CHUNK_SHADOW, 14, live ? UI_BG_DAY : UI_TRACK, false);
+      const int cx = ax + aw / 2, cy = ay + (ah - UI_CHUNK_SHADOW) / 2, r = 12;
+      const uint16_t ink = live ? UI_INK : UI_INK_SOFT;
+      if (d < 0) gfx->fillTriangle(cx - r, cy, cx + r / 2 + 2, cy - r, cx + r / 2 + 2, cy + r, ink);
+      else       gfx->fillTriangle(cx + r, cy, cx - r / 2 - 2, cy - r, cx - r / 2 - 2, cy + r, ink);
+    }
+  }
   // ANDROID FORK (12f): the TRANSFORM toggle beside it, lit while armed.
   if (btlFormShown()) {
     int fx, fy, fw, fh;
@@ -15614,6 +15645,18 @@ void battleTap(int16_t x, int16_t y) {
   if (btlMenu == 3) {
     if (btlBackTap(x, y)) return;
     if (btlBagPage >= btlBagPages()) btlBagPage = btlBagPages() - 1;   // as the draw does
+    if (btlBagPagerShown()) {   // ANDROID FORK: the page arrows beside BACK
+      for (int d = -1; d <= 1; d += 2) {
+        int ax, ay, aw, ah;
+        uiBtlBagPagerRect(d, &ax, &ay, &aw, &ah);
+        if (x < ax || x > ax + aw || y < ay || y > ay + ah) continue;
+        const int to = (int)btlBagPage + d;
+        if (to < 0 || to >= btlBagPages()) { sfxPlay(SFX_DENY); return; }
+        btlBagPage = (uint8_t)to;
+        sfxPlay(SFX_TAP);
+        return;
+      }
+    }
     uint8_t shown = 0;
     uint8_t n = bag.distinctCount();
     for (uint8_t idx = 0; idx < n; idx++) {
@@ -18608,7 +18651,7 @@ static void cardFactTile(int x, int y, int w, int h, const char *label, const ch
   gfx->setTextColor(UI_INK);
   btlTextAt(x + 22, y + 42, 3, value);
   if (barPct >= 0) {
-    uiChunkyBar(x + 22, y + h - 32, w - 44, 16, (float)barPct, barCol, true);
+    uiChunkyBar(x + 22, y + h - 32, w - 44, 16, (float)barPct, barCol);
   } else if (sub && *sub) {
     gfx->setTextColor(UI_INK_SOFT);
     btlTextAt(x + 22, y + h - 30, 2, sub);
@@ -18709,7 +18752,7 @@ static void renderCardGrowthPhone() {
   gfx->setTextColor(UI_INK);
   btlTextAt(CARD_PX + CARD_PW - 22 - uiTextW(3, lv), 20, 3, lv);
   const uint8_t into = pet.ageMinutes % MINUTES_PER_LEVEL;
-  uiChunkyBar(CARD_PX + 20, 62, CARD_PW - 40, 30, 100.0f * into / MINUTES_PER_LEVEL, UI_BAR_OK, false);
+  uiChunkyBar(CARD_PX + 20, 62, CARD_PW - 40, 30, 100.0f * into / MINUTES_PER_LEVEL, UI_BAR_OK);
   char nx[26];
   snprintf(nx, sizeof(nx), T(S_NEXT_LVL_FMT), (unsigned)pet.realMinutesToNextLevel(), pet.level() + 1);
   gfx->setTextColor(UI_INK);
@@ -18806,7 +18849,7 @@ static uint8_t stackItems(uint8_t scr) {
       else n = cardPageCount();
       break;
     case SCR_MEDALS: n = medalsPageCount(); break;
-    case SCR_PLAYER: n = 3; break;   // the overview (every region's badges), medals, goals
+    case SCR_PLAYER: n = 1; break;   // the overview (every region's badges); medals are their own tab
     case SCR_CLOCK:  n = CLOCK_PAGES + (setPhoneItem() ? 1 : 0); break;   // + the phone's block
   }
   return n > STACK_MAX ? STACK_MAX : n;
@@ -18837,11 +18880,7 @@ static void stackItemDraw(uint8_t scr, int i) {
       else renderCardPage((uint8_t)i);
       break;
     case SCR_MEDALS: renderMedalsPage((uint8_t)i); break;
-    case SCR_PLAYER:
-      if (i == 0) renderPlayerOverviewTall();
-      else if (i == 1) renderPlayerMedals();
-      else renderPlayerGoals();
-      break;
+    case SCR_PLAYER: renderPlayerOverviewTall(); break;
     case SCR_CLOCK:   // upstream's page order: options, clock, game
       if (i == 0) renderClockOptions();
       else if (i == 1) renderClockTime();
@@ -20140,6 +20179,8 @@ bool startWildBattle(uint8_t region, bool hard) {
   foe.relearnFromLevel();
   combatantFromPet(btlFoe, foe);
   btlFoe.shiny = wildShiny;
+  // ANDROID FORK: its colourway, so what you catch is what you saw (0 on the board)
+  btlFoe.form = forkColorOf(forkKeyOf(wildIv[0], wildIv[1], wildIv[2], wildIv[3], wildShiny), dex);
 
   btlWild = true;
   btlLink = false;
@@ -20212,8 +20253,17 @@ static uint8_t trainPct(uint8_t cur, uint8_t cap) {
 }
 
 void renderTrain() {
-  for (int y = uiCanvasTop(); y < uiCanvasBot(); y += 2)
-    gfx->drawFastHLine(0, y, 466, gNight ? 0x0000 : 0x2104);
+  if (!gPanelRound) {
+    // ANDROID FORK: a real dim, as the menu's shade and the dialogs use. The
+    // board's stripes read as black lines across a phone's sharp screen.
+    const int16_t oy = gGfxOriginY;   // canvas rows, whatever the origin
+    uiOrigin(0);
+    uiDimRows(0, gPanelH, MENU_DIM);
+    uiOrigin(oy);
+  } else {
+    for (int y = uiCanvasTop(); y < uiCanvasBot(); y += 2)
+      gfx->drawFastHLine(0, y, 466, gNight ? 0x0000 : 0x2104);
+  }
 
   const TrainLayout L = trainLayout();
   uiBoxDraw(L.x, L.y, L.w, L.h, 18, UI_WHITE);
@@ -21999,7 +22049,7 @@ void drawPetPlate() {
   const float pct = still ? 100.0f : 100.0f * (pet.ageMinutes % MINUTES_PER_LEVEL) / MINUTES_PER_LEVEL;
   int bx, by, bw, bh;
   uiPlateBarRect(&bx, &by, &bw, &bh);
-  uiChunkyBar(bx, by - petTall().hdrOy, bw, bh, pct, UI_BAR_OK, false);
+  uiChunkyBar(bx, by - petTall().hdrOy, bw, bh, pct, UI_BAR_OK);
   if (!still) {
     char nx[28];
     snprintf(nx, sizeof(nx), T(S_NEXT_LVL_FMT), (unsigned)pet.realMinutesToNextLevel(), pet.level() + 1);
