@@ -189,7 +189,8 @@ static void dnDustIcon(int cx, int cy, int r) {
 
 static void dnHpBar(int x, int y, int w, int h, uint16_t hp, uint16_t maxHp) {
   const float p = maxHp ? (float)hp / maxHp : 0;
-  uiChunkyBar(x, y, w, h, p, p > 0.5f ? UI_BAR_OK : p > 0.2f ? UI_BAR_WARN : UI_BAR_BAD, true);
+  // uiChunkyBar() takes a PERCENT (0-100), not a fraction
+  uiChunkyBar(x, y, w, h, p * 100.0f, p > 0.5f ? UI_BAR_OK : p > 0.2f ? UI_BAR_WARN : UI_BAR_BAD);
 }
 
 // A creature's portrait: its thumbnail, or its silhouette.
@@ -303,7 +304,7 @@ static void renderDenLobby() {
     const int rts = dnFit(3, b, L.w - 32 - uiTextW(2, xp) - 12);
     dnTxt(L.x + 16, y + 12 + (24 - 8 * rts) / 2, rts, b, UI_INK);
     const uint32_t lo = DEN_RANK_TBL[rk].xp, hi = top ? lo + 1 : DEN_RANK_TBL[rk + 1].xp;
-    uiChunkyBar(L.x + 16, y + 46, L.w - 32, 16, top ? 1.0f : (float)(m.xp - lo) / (float)(hi - lo), C565(181, 156, 255), true);
+    uiChunkyBar(L.x + 16, y + 46, L.w - 32, 16, top ? 100.0f : 100.0f * (m.xp - lo) / (float)(hi - lo), C565(181, 156, 255));
     if (!top) {
       char u[40];
       dnUnlockText(rk + 1, u, sizeof(u));
