@@ -255,8 +255,16 @@ int main() {
   ck(forkRaidOn(), "plugged in, the phone can play with others");
 
   // ==== the sketch HOSTS =============================================================
-  tapRect(R_FRIEND, 0);
-  ck(gAdv.phase == ADV_LOAN && gAdv.net.role == ADV_HOSTED, "HOST starts a run and hosts it");
+  // On the den START hosts (android/ROGUELIKE_PLAN.md section 12): the solo
+  // run is gone there, so there is no HOST button, and JOIN takes its row.
+  {
+    int sx, sy, sw, sh, jx, jy, jw, jh;
+    uiAdvRect(R_START, 0, &sx, &sy, &sw, &sh);
+    uiAdvRect(R_FRIEND, 1, &jx, &jy, &jw, &jh);
+    ck(jw > sw / 2, "JOIN is the friends' row alone, no HOST beside it");
+  }
+  tapRect(R_START, 0);
+  ck(gAdv.phase == ADV_LOAN && gAdv.net.role == ADV_HOSTED, "START starts a run and hosts it");
   ck(gRaid.state == RNET_IN && gRaid.isHost && netHosting() && netKind() == NET_RAID,
      "on the raid socket, as its host");
   ck(gAdv.net.player[0] == 0x1111 && !strcmp(gAdv.net.name[0], "ASH"), "under this phone's number and trainer name");

@@ -8809,10 +8809,16 @@ static void advDiffRect(uint8_t i, int *x, int *y, int *w, int *h) {
 // HOST and JOIN, side by side above the difficulties: only on a phone with a
 // network to play over (forkRaidOn()), so the board and the tests draw the
 // tab exactly as before.
+// On the den, the solo adventure is gone (android/ROGUELIKE_PLAN.md section
+// 12): START hosts the raid -- open to friends, and alone if none join, as
+// HOST always ran -- so there is no separate HOST button, only JOIN. With no
+// network START runs it alone, as it always did.
+static bool advDenStartHosts() { return advDen() && forkRaidOn(); }
 static void advFriendRect(uint8_t i, int *x, int *y, int *w, int *h) {
   const ExploreLayout E = exploreLayout();
   *h = 80; *w = (E.regW - 12) / 2;
   *x = E.regX + i * (*w + 12); *y = E.regY - 24 - *h;
+  if (advDenStartHosts() && i == 1) { *x = E.regX; *w = E.regW; }   // JOIN alone, the row's width
 }
 
 static void dnModeSwitch();   // fork_denui.h, included further down
@@ -8880,11 +8886,13 @@ static void renderAdvIdle() {
   uiBoxDrawL(E.btnX, E.btnY, E.btnW, E.btnH, 16, live ? UI_BAR_OK : UI_TRACK, live ? UI_INK : UI_INK_SOFT);
   gfx->setTextColor(live ? UI_WHITE : UI_INK_SOFT);
   const bool asking = cost && deadlinePending(advPayUntil);
-  const char *go = !live ? FT(FS_NO_COINS) : (asking && advPayFor == 0 ? FT(FS_ADV_SURE) : FT(FS_ADV_START));
+  const uint8_t startIs = advDenStartHosts() ? 1 : 0;   // what START does: run (0) or host (1)
+  const char *go = !live ? FT(FS_NO_COINS) : (asking && advPayFor == startIs ? FT(FS_ADV_SURE) : FT(FS_ADV_START));
   if (den) advTextC(CX, E.btnY + (E.btnH - 24) / 2, 3, go, E.btnW - 24);
   else forkExpLine(go, E.btnY + (E.btnH - 24) / 2, 3, E.btnW - 24);
   if (forkRaidOn()) {
     for (uint8_t i = 0; i < 2; i++) {
+      if (i == 0 && advDenStartHosts()) continue;   // START is HOST there
       int x, y, w, h;
       advFriendRect(i, &x, &y, &w, &h);
       uiBoxDrawL(x, y, w, h, 16, live ? UI_BG_DAY : UI_TRACK, live ? UI_INK : UI_INK_SOFT);
@@ -8899,7 +8907,7 @@ static void renderAdvIdle() {
       gfx->print(lab);
     }
     int x, y, w, h;
-    advFriendRect(0, &x, &y, &w, &h);
+    advFriendRect(1, &x, &y, &w, &h);
     gfx->setTextColor(UI_WHITE);
     if (den) advTextC(CX, y - 24, 2, FT(FS_RAID_FRIENDS), E.regW);
     else forkExpLine(FT(FS_RAID_FRIENDS), y - 24, 2, E.regW);
@@ -8924,9 +8932,10 @@ static bool advIdleTap(int16_t x, int16_t y) {
   int8_t which = -1;   // 0 START, 1 HOST
   if (x >= E.btnX - EXPLORE_BTN_PAD && x <= E.btnX + E.btnW + EXPLORE_BTN_PAD &&
       y >= E.btnY - EXPLORE_BTN_PAD && y <= E.btnY + E.btnH + EXPLORE_BTN_PAD)
-    which = 0;
+    which = advDenStartHosts() ? 1 : 0;   // on the den, START hosts
   if (forkRaidOn()) {
     for (uint8_t i = 0; i < 2; i++) {
+      if (i == 0 && advDenStartHosts()) continue;   // no HOST button there
       int bx, by, bw, bh;
       advFriendRect(i, &bx, &by, &bw, &bh);
       if (x < bx || x > bx + bw || y < by || y > by + bh) continue;
@@ -15538,6 +15547,9 @@ void renderBattle() {
       int x = BTL_CELL_X(cell), y = BTL_CELL_Y(cell);
       bool live = !itemIsBall(k) || btlWild;   // a ball needs a wild target
       btlCellBg(x, y, live);
+      // ANDROID FORK: its icon at the right, in the phone's tall cells only
+      // (the board's are 54 px and forkDrawIcon() is off there anyway).
+      if (BTL_CELL_H >= 80) forkDrawIcon(k, x + BTL_CELL_W - 8 - 24, y + BTL_CELL_H / 2, 48);
       y += BTL_CELL_PAD_Y;
       gfx->setTextColor(live ? UI_INK : 0x8410);
       gfx->setTextSize(strlen(itemEntry(k).name) <= 11 ? 2 : 1);

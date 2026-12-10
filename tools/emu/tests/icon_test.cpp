@@ -10,7 +10,9 @@
 //
 //   - the bag: every item row and the two medicine rows
 //   - the Den's spoils: a charm card and a NEW MOVE card (its type's TM)
+//   - the battle bag's cells (the phone's tall ones)
 //   - Kecleon's mart: each kind of ware, and none for the MYSTERY ITEM
+//   - the STATS sheet: the charms you carry, and no others
 //   - without the file: no icon, and the screens still draw
 //   - on the board (forkFeatures() off): never an icon, file or not
 #include "Arduino.h"
@@ -54,6 +56,10 @@ bool uiDenHit(uint8_t id, uint8_t arg, int *x, int *y, int *w, int *h, bool *on)
 const uint8_t *forkIcon(uint8_t id);
 bool forkDrawIcon(uint8_t id, int cx, int cy, int box);
 void uiIconsReset();
+void startTrainerBattle(uint8_t idx, bool hard);
+void uiBtlCellRect(int i, int *x, int *y, int *w, int *h);
+extern bool battleOpen;
+extern uint8_t btlMenu, btlBagPage;
 uint8_t bagPerPage();
 extern uint8_t bagPage;
 void rtcSetEpoch(uint32_t e);
@@ -193,6 +199,31 @@ int main() {
   bagPage = 0;
   bagOpen = false;
 
+  // --- the battle bag: four cells a page, the battle-usable items in key order ---
+  bag.clear();
+  for (ItemKey k = IT_POKEBALL; k <= IT_FULLHEAL; k++) bag.add(k, 2);
+  if (pet.isEgg()) pet.dbgHatchAs(6, false);   // an egg cannot battle
+  startTrainerBattle(3, false);
+  ck(battleOpen, "(premise: a gym battle is open)");
+  btlMenu = 3;
+  {
+    bool cells = true;
+    for (uint8_t pg = 0; pg < 2; pg++) {
+      btlBagPage = pg;
+      render();
+      for (int c = 0; c < 4; c++) {
+        int x, y, w, h;
+        uiBtlCellRect(c, &x, &y, &w, &h);
+        const uint8_t want = (uint8_t)(IT_POKEBALL + pg * 4 + c);
+        if (!only(x, y, w, h, want)) { cells = false; printf("      page %u cell %d is not icon %u alone\n", pg, c, want); }
+      }
+    }
+    ck(cells, "the battle bag: each of the 8 cells shows its own item's icon and no other");
+  }
+  battleOpen = false;
+  btlMenu = 0;
+  btlBagPage = 0;
+
   // --- the Den: spoils and mart ---
   exploreOpen = true;
   {
@@ -240,10 +271,42 @@ int main() {
     }
   }
 
+  // --- the STATS sheet: the charms carried, and nothing else on the page ---
+  gDen = DenRun();   // the mart's run is still on, and denStart() refuses over one
+  ck(denStart(1, 7u, 0) && denPickPartner(0), "(premise: a fresh run starts)");
+  {
+    uint8_t c = 0;
+    while (c < DEN_COLS - 1 && !(denChoices(gDen) >> c & 1)) c++;
+    gDen.map[0][c].kind = DN_FIGHT;
+    denGo(c);
+  }
+  ck(gDen.phase == DR_FIGHT, "(premise: a Den fight is on)");
+  for (uint8_t i = 0; i < DEN_CHARMS_MAX; i++) gDen.charms[i] = 0;
+  gDen.charms[0] = 2;    // LEFTOVERS
+  gDen.charms[1] = 33;   // FAIRY FEATHER
+  render();
+  {
+    int x, y, w, h;
+    uiDenHit(DNH_STATS, 0, &x, &y, &w, &h, nullptr);
+    onTap((int16_t)(x + w / 2), (int16_t)(y + h / 2));
+    render();
+    const std::vector<bool> got = iconsIn(0, 0, 466, H);
+    bool ok = got[ICON_CHARM1 + 1] && got[ICON_CHARM1 + 32];
+    for (uint8_t i = 1; i < ICON_COUNT; i++)
+      if (got[i] && i != ICON_CHARM1 + 1 && i != ICON_CHARM1 + 32) ok = false;
+    ck(uiDenHit(DNH_CLOSE, 0, &x, &y, &w, &h, nullptr) && ok,
+       "the STATS sheet shows the two charms carried, and no other icon");
+    onTap((int16_t)(x + w / 2), (int16_t)(y + h / 2));
+  }
+
   // --- without the file: nothing, and the screens still draw ---
   emuSetSpriteDir("/nonexistent/mons");
   uiIconsReset();
   ck(forkIcon(ICON_POTION) == nullptr, "without items.bin there is no icon");
+  gDen.phase = DR_MART;
+  gDen.ware[0] = DenWare();
+  gDen.ware[0].kind = DW_CHARM;
+  gDen.ware[0].id = 2;
   render();
   {
     int x, y, w, h;

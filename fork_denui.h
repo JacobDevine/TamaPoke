@@ -599,6 +599,27 @@ static void renderDenMap() {
   dnTxtC(L.x + qw + 10 + (L.w - qw - 10) / 2, quitY + (quitH - UI_CHUNK_SHADOW - 16) / 2, 2, FT(FS_DN_TAP_NODE), L.w - qw - 30, UI_WHITE);
 }
 
+// --- item icons (fork_items.h) --------------------------------------------------------
+
+static uint8_t dnCharmIcon(uint8_t id) {
+  return id >= 1 && id < DEN_CHARM_COUNT ? (uint8_t)(ICON_CHARM1 + id - 1) : ICON_NONE;
+}
+static uint8_t dnTmIcon(uint8_t mv) {
+  return mv && mv < MOVE_COUNT && MOVE_TBL[mv].type < FORK_ICON_TMS ? (uint8_t)(ICON_TM + MOVE_TBL[mv].type) : ICON_NONE;
+}
+// A ware's icon; none for a MYSTERY ITEM, whose point is that it is hidden.
+static uint8_t dnWareIcon(const DenWare &w) {
+  if (w.hidden) return ICON_NONE;
+  switch (w.kind) {
+    case DW_CHARM:  return dnCharmIcon(w.id);
+    case DW_HERB:   return ICON_HERB;
+    case DW_DISC:   return dnTmIcon(w.id);
+    case DW_CANDY:  return ICON_CANDY;
+    case DW_POTION: return ICON_POTION;
+    default:        return ICON_NONE;
+  }
+}
+
 // --- FIGHT -------------------------------------------------------------------------
 
 // A turn being played back: the fight as it was before the turn, and what
@@ -1049,7 +1070,16 @@ static void dnStatsSheet(const DenFight &f, int top, int bot) {
   y = dnStatsSide(f, true, L.x + 16, y, L.w - 32) + 8;
   gfx->drawFastHLine(L.x + 16, y, L.w - 32, UI_TRACK);
   y = dnStatsSide(f, false, L.x + 16, y + 10, L.w - 32) + 4;
-  // the charms on your side
+  // the charms on your side: their icons in a row (fork_items.h), then their names
+  {
+    const uint8_t nc = denCharmCount(gDen);
+    int ix = L.x + 16;
+    bool any = false;
+    for (uint8_t i = 0; i < nc && ix + 48 <= L.x + L.w - 16; i++) {
+      if (forkDrawIcon(dnCharmIcon(gDen.charms[i]), ix + 24, y + 28, 48)) { ix += 54; any = true; }
+    }
+    if (any) y += 56;
+  }
   char b[96] = "";
   snprintf(b, sizeof(b), "%s: ", FT(FS_DN_ST_CHARMS));
   const uint8_t n = denCharmCount(gDen);
@@ -1397,27 +1427,6 @@ static void dnPickTap(uint8_t row) {
   sfxPlay(ok ? SFX_TAP : SFX_DENY);
   if (done || !ok) dnPickClose();
   if (ok && done) dnCardSel = -1;
-}
-
-// --- item icons (fork_items.h) --------------------------------------------------------
-
-static uint8_t dnCharmIcon(uint8_t id) {
-  return id >= 1 && id < DEN_CHARM_COUNT ? (uint8_t)(ICON_CHARM1 + id - 1) : ICON_NONE;
-}
-static uint8_t dnTmIcon(uint8_t mv) {
-  return mv && mv < MOVE_COUNT && MOVE_TBL[mv].type < FORK_ICON_TMS ? (uint8_t)(ICON_TM + MOVE_TBL[mv].type) : ICON_NONE;
-}
-// A ware's icon; none for a MYSTERY ITEM, whose point is that it is hidden.
-static uint8_t dnWareIcon(const DenWare &w) {
-  if (w.hidden) return ICON_NONE;
-  switch (w.kind) {
-    case DW_CHARM:  return dnCharmIcon(w.id);
-    case DW_HERB:   return ICON_HERB;
-    case DW_DISC:   return dnTmIcon(w.id);
-    case DW_CANDY:  return ICON_CANDY;
-    case DW_POTION: return ICON_POTION;
-    default:        return ICON_NONE;
-  }
 }
 
 // --- SPOILS: one of three ------------------------------------------------------------

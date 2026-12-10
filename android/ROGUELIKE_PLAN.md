@@ -24,6 +24,28 @@ screens in the approved "Den" look): https://claude.ai/artifact/HnvVUJ5NC8pPAfsH
   opens a sheet, like the newer games (section 5.8).
 - **Items get real icons** (section 15).
 
+### Settled with the owner (2026-12-10, third round)
+
+Every rule the simulations forced in phases 4-8 was put to the owner, and all
+were approved as built:
+
+- **Phase 4:** STALE only counts while another damaging move is ready; one
+  heart at most per fight; partners need a base stat total of 270 (a filter
+  on who is offered, not a change to anyone's stats); recruits join two
+  levels below the team's best; walking a floor heals 15%; a layer boss gives
+  a heart back.
+- **Phase 6:** boss shields 3, the MAX charge hits for 75%, boss HP 100%;
+  POISON in Mossy Hollow; Heat 3 adds a THIRD phase (bosses already have two).
+- **Phase 7:** Heat 1 doubles alphas, Heat 4's harder AI reads as foes that
+  choose better (they have no bench), Heat 10 bosses have four phases; LIFE
+  ORB stays as it is and QUICK CLAW is the rank-gated charm; Heat 4-7 falling
+  faster than section 8's targets is left until real play says otherwise.
+- **Phase 8:** the README's spoils screenshot may show the real icons; the
+  battle bag and the STATS sheet get icons too.
+- **Open questions:** START hosts the raid on the phone (question 2); only the
+  creature and its moves come home (question 1); the Den pays no coins; the
+  team of 4 stays "to be confirmed by playtesting".
+
 ### Settled with the owner (2026-12-07, second round)
 
 - **Daily Dive: yes.** The shared daily seed is the second way to spend the
@@ -857,8 +879,9 @@ board shots byte-identical and an S24 check.
      stays). Drawing them over the page left its labels underneath, which
      `denscreen_test`'s overlap check caught in every language.
    - **The lobby keeps a DEN RAID switch** with the raid's own lobby under
-     it. It still shows the raid's solo START beside HOST / JOIN; section 12
-     says the solo screens go. See open question 2.
+     it. There START hosts (section 12: the solo run is gone): the run opens
+     to friends, and goes on alone if none join, as HOST always did. So there
+     is no HOST button, only JOIN. Without a network START runs it alone.
    - **KEEP is one function**, `denKeepAndFinish()`, for the screen and the
      console's `DEN RUN KEEP`: bank, then end the run.
    - `denscreen_test` plays a whole run by taps, from the lobby to KEEP ONE,
@@ -869,25 +892,9 @@ board shots byte-identical and an S24 check.
 
 ## 14. Open questions for the owner
 
-1. **"Something from the build" (was question 4), explained.** A run builds
-   more than a creature: drafted and tutored moves, charms, dust. Today's
-   rule, which this plan keeps, is that ONE creature comes home with the
-   moves it ended on, so a move drafted in the run (even one outside its
-   learnset) comes home with it. The question was whether anything ELSE
-   should, for example a charm becoming a real held item. Recommendation: no,
-   just the creature and its moves. Charms are what make each run different,
-   and carrying them out would turn the Den into a farm for the rest of the
-   game.
-2. **The raid's solo START.** Section 12 says the solo screens go and the
-   raid keeps HOST / JOIN. The DEN RAID page still shows START, because
-   HOST already runs the same raid alone when nobody joins, and nine raid
-   suites drive the raid through START. Recommendation: on the phone, make
-   START host (one button, alone or with friends) and move those suites to
-   it, in its own change.
-
-Questions 2-4 of the previous round (Daily Dive, item art, partner pool)
-are settled above. Question 1 stands as the recommended default unless the
-owner says otherwise.
+None. Both questions of the last round were settled on 2026-12-10 (see the
+third round at the top): only the creature and its moves come home, and START
+hosts the raid. The team of 4 is still to be confirmed by playtesting.
 
 ## 15. Item icons
 
@@ -920,8 +927,8 @@ the board's bag is unchanged.
 - The sketch loads it as `<sprites>/../items/items.bin`, the cries' route,
   and draws at whole-number scales. Icons show in the bag (both medicine
   rows too), on the spoils' charm and NEW MOVE cards, and on the mart's
-  rows. The MYSTERY ITEM keeps no icon. The battle bag and the STATS
-  sheet's charm list have none yet.
+  rows, in the battle bag's tall cells, and as a row over the STATS sheet's
+  charm list. The MYSTERY ITEM keeps no icon.
 - `release_android.sh` runs the script and refuses an APK without the pack.
 - `icon_test` writes its own `items.bin`, with every icon in a different
   colour, and checks each bag row, card and ware shows its own icon and no
