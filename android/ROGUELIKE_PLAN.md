@@ -1,8 +1,8 @@
 # The Deep Den: Adventure as a roguelike
 
 **Status: phases 1-8 built (2026-12-10)**, on stacked branches; see section
-13. Mockups (11 phone
-screens in the approved "Den" look): https://claude.ai/artifact/HnvVUJ5NC8pPAfsHsdysXx
+13. The mockups (11 phone
+screens in the approved "Den" look) are private to the owner.
 
 ### Settled with the owner (2026-12-07, first round)
 
@@ -246,7 +246,7 @@ charm or a scouting event can bring a hidden part back for a layer.
 
 **The intent must be the action taken.** The foe's choice is made ONE turn
 ahead by `aiChooseMove()` and stored; the next turn plays the stored choice.
-Never predict with one function and act with another (CLAUDE.md trap 1). The
+Never predict with one function and act with another (one rule, one function). The
 only things that may change it: it is stunned by a BREAK, it faints, or you
 swap (then it re-aims at the newcomer with the same move, and the threat word
 updates). `intent_test` plays 500 fights and asserts every shown intent was
@@ -903,8 +903,8 @@ mockup used `*`, `+` and `^` as placeholders. The mockup now uses the real
 item sprites (the 30x30 icons PokeAPI serves) in the mart, the spoils, the
 send-off charm and the event.
 
-The licensing is the same trade-off as `avatars.h` (CLAUDE.md, "Trainer
-avatars"): unlicensed Nintendo art, unlike the CC BY-NC PMD sprites. **Settled: use
+The licensing is the same trade-off as `avatars.h` (recorded in
+`CREDITS.md`): unlicensed Nintendo art, unlike the CC BY-NC PMD sprites. **Settled: use
 them**, in the same arrangement: a `tools/gen_item_icons.py` that fetches them with
 `curl` and packs them into a fork pack, recorded in `CREDITS.md`, rather than
 committing the art.

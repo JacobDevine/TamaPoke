@@ -8,7 +8,7 @@
 // the board never builds a DenFight.
 //
 // It keeps the raid's fight rules (fork_adv.h 12m) and asks the SAME functions
-// for them, never its own copy (CLAUDE.md trap 1):
+// for them, never its own copy (one rule, one function):
 //
 //  - INTENTS. The foe chooses its action a turn ahead, and an alpha shows the
 //    one after it as well. The next turn plays exactly intent[0]. A SWAP

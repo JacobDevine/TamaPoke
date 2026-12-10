@@ -1,8 +1,7 @@
 # TamaPoke Android: the "chunky" redesign
 
-Started 2026-12-05. The mockups are a Claude Design canvas, "TamaPoke — modern
-redesign concepts" (https://claude.ai/artifact/WG9W3bD6TxMFAtiTAk8P7G, private
-to the owner). This file is the working state, so a new session can continue
+Started 2026-12-05. The mockups are a design canvas, "TamaPoke — modern
+redesign concepts", private to the owner. This file is the working state, so a new session can continue
 without that conversation.
 
 ## The look, in one paragraph
@@ -304,8 +303,7 @@ The mockup's screens are all done.
 `renderAdv*` functions) was never in the first mockup, so it kept the old
 flat cream pages: plain white move tiles, four tall seat rows, and names that
 the type chips ran into on the 44 px fight rows. The owner approved a second
-canvas, "TamaPoke Adventure redesign"
-(https://claude.ai/artifact/TKgVfCZCoVvPpayPBzXJ22, private to the owner):
+canvas, "TamaPoke Adventure redesign" (private to the owner):
 five screens, a cave theme, and the battle's coloured moves.
 
 **Gate.** `advDen()`: `forkFeatures()` and a tall Explore screen. The
