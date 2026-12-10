@@ -181,6 +181,31 @@ bool forkTransform(Combatant &c);
 #define RAID_BOSS_ACTOR   RAID_SEATS
 #define RAID_EVENTS_MAX   32
 
+// 12m. the Den's fight rules (android/ROGUELIKE_PLAN.md 5.1-5.3, 5.5), so
+// pressing the same move every turn stops being the answer:
+//
+//  - INTENTS. The boss chooses each action ONE turn ahead and the screen shows
+//    it: the move, its target and a threat word. The next turn plays exactly
+//    that choice. Only a BREAK stun, a recharge that never came (the move
+//    missed), or the target being down (it re-aims, same move) change it.
+//  - STALE. A seat using the same move again in a row hits for 100 -> 80 ->
+//    65 -> 50 percent, and stays at 50 until it uses another.
+//  - COOLDOWNS, derived from the move: power >= 100 or a recharge / charge
+//    move sits out 2 turns, 80-99 sits out 1, a status move 2.
+//  - SHIELDS. A super-effective hit breaks 2, any other 1, a STALE hit at most
+//    1. Breaking the last one STUNS the boss: it loses its next action.
+// The boss itself is exempt from STALE and cooldowns.
+#define RAID_INTENTS 2
+enum : uint8_t { INTENT_NONE, INTENT_MOVE, INTENT_RECHARGE, INTENT_STUNNED };
+enum : uint8_t { THREAT_LIGHT, THREAT_HEAVY, THREAT_KO };
+#define RAID_STALE_MAX 3   // the streak stops counting here (50%)
+
+struct RaidIntent {
+  uint8_t kind = INTENT_NONE;
+  uint8_t mv = 0;                  // INTENT_MOVE: the move it will use
+  uint8_t target = RAID_SEATS;     // a seat; RAID_SEATS = whoever is live then
+};
+
 enum : uint8_t { RAID_EASY, RAID_NORMAL, RAID_HARD, RAID_DIFFS };
 enum : uint8_t { SEAT_EMPTY, SEAT_LOCAL, SEAT_AI, SEAT_REMOTE };
 enum : uint8_t { RAID_ON, RAID_WON, RAID_LOST };
@@ -204,6 +229,10 @@ struct RaidSeat {
   uint8_t form = 0;          // a form this creature MAY become (Mega...), 0 none
   bool formed = false;       // already transformed this battle
   bool down = false;         // fainted this turn; revives at its end
+  // 12m: turns each slot still sits out (0 = ready), and the STALE streak:
+  // the move used last and how many times in a row (capped).
+  uint8_t cool[MOVE_SLOTS] = { 0, 0, 0, 0 };
+  uint8_t lastMv = 0, streak = 0;
   bool occupied() const { return chooser != SEAT_EMPTY; }
 };
 
@@ -216,6 +245,8 @@ struct RaidBoss {
   uint8_t shieldsMax = 0;    // raised at each barrier
   uint8_t barrier = 0;       // index of the next barrier to cross
   uint8_t barrierPct[RAID_BARRIERS_MAX] = { 0, 0, 0 };
+  RaidIntent intent[RAID_INTENTS];   // 12m: what its actions this turn will be
+  bool stunned = false;              // 12m: loses its next action
 };
 
 struct RaidBattle {
@@ -240,6 +271,8 @@ struct RaidEvent {
   bool staggered = false;    // this hit broke the last shield
   uint8_t heartsLost = 0;    // seats this action knocked out (recoil included)
   bool revived = false;      // end of turn: `actor` came back
+  bool stunned = false;      // 12m: the boss lost this action to a BREAK
+  uint8_t stalePct = 100;    // 12m: the share of its damage a seat's hit dealt
   // The state the moment this event is over, so a screen can play a turn back
   // one event at a time rather than jumping to where it ended. A guest only
   // ever holds the end state, so these travel with the event (fork_raidnet).
@@ -269,8 +302,36 @@ void raidSetBoss(RaidBattle &b, const Combatant &mon, uint8_t form, bool final);
 
 // The barrier's HP for a percent of maxHp, never 0 (a barrier cannot be a KO).
 uint16_t raidBarrierHp(uint16_t maxHp, uint8_t pct);
-// Shields one damaging hit breaks at this effectiveness: 2 super effective, 1 otherwise.
-uint8_t raidShieldBreak(uint16_t effPct);
+// Shields one damaging hit breaks at this effectiveness: 2 super effective, 1
+// otherwise, and a STALE hit (12m) never more than 1.
+uint8_t raidShieldBreak(uint16_t effPct, bool stale = false);
+
+// --- 12m ---
+// Turns a move sits out after it is used: 2 for power >= 100, a recharge or a
+// charge move, and any status move; 1 for power 80-99; else 0.
+uint8_t raidMoveCooldown(uint8_t mv);
+// The share of its damage `mv` deals if this seat uses it now (100/80/65/50).
+uint8_t raidStalePct(const RaidSeat &s, uint8_t mv);
+// The same two rules over bare arrays, for every fight that keeps them (the
+// raid's seats and the Den's 1v1, fork_den.h): one rule, one function.
+uint8_t raidStaleFor(uint8_t lastMv, uint8_t streak, uint8_t mv);
+bool raidReadyFor(const uint8_t moves[MOVE_SLOTS], const uint8_t cool[MOVE_SLOTS], uint8_t slot);
+// A move was USED (a miss counts; a wind-up, a skipped turn or a confused
+// self-hit does not): the STALE streak moves on and its slot starts cooling.
+void raidUsedMove(uint8_t moves[MOVE_SLOTS], uint8_t cool[MOVE_SLOTS], uint8_t &lastMv,
+                  uint8_t &streak, uint8_t mv);
+// Whether the seat may choose this slot: a real move that is off cooldown. If
+// EVERY move is cooling down, the one closest to ready (lowest slot on a tie)
+// may be used, so a seat is never left with nothing to press.
+bool raidSlotReady(const RaidSeat &s, uint8_t slot);
+// The threat word for `mv` from the boss on `target`: battleDamage() at the
+// mean roll against its CURRENT HP. Under 35% LIGHT, under 100% HEAVY, else KO.
+// `pct` is the share of its damage the hit will deal (the Den's defensive
+// charms), applied exactly as battleAct() applies Combatant::dmgPct.
+uint8_t raidThreatOf(const Combatant &boss, const Combatant &target, uint8_t mv, uint8_t pct = 100);
+// Chooses the boss's actions for the coming turn into boss.intent[]. Called
+// by raidSetBoss() (seat the team first) and at the end of every turn.
+void raidPlanIntents(RaidBattle &b, RaidRoll roll = nullptr);
 // Who the boss hits: a live seat. Smart (the rules' `focus`) picks the one its best move hurts most
 // relative to what it has left (so a KO first); otherwise the roll picks among
 // the live seats. RAID_SEATS if none is live.
@@ -420,6 +481,11 @@ bool advIsBoxLegend(int16_t dex);
 // usable G-Max, else 0.
 uint8_t advSeatFormOf(int16_t dex);
 
+// Can be drawn (art) and is in an installed region: every pool's first rule.
+bool advDrawable(int16_t dex);
+// Has an attacking move unlocked by `lvl`, by the gate the moveset is built with.
+bool advCanAttackAt(int16_t dex, uint8_t lvl);
+
 // Builds a combatant for an AdvMon at a level: through Pet, as raidMon() does,
 // with the form applied when it is one the creature IS (not a seat's
 // permission; pass applyForm false for that).
@@ -488,5 +554,16 @@ bool advSave();
 uint16_t advEncode(const AdvRun &r, uint8_t *buf, size_t cap, uint32_t generation);
 bool advDecode(const uint8_t *buf, uint16_t n, AdvRun &out);
 #define ADV_MAGIC     0x52415054u   // "TPAR"
-#define ADV_VERSION   2   // 2: the seat-ownership block (12e)
+#define ADV_VERSION   3   // 2: the seat-ownership block (12e); 3: the fight-rules block (12m)
 #define ADV_BLOB_CAP  2048
+#define ADV_DEN_BYTES 32   // 12m: the fight-rules block, the last thing in the body
+
+// The two entry codecs, shared with the Den's run record (fork_denrun.h) so a
+// creature is written one way everywhere. The read side validates everything
+// that could index a table, and is false for a creature no build wrote.
+#define ADV_MON_BYTES 8
+#define ADV_CMB_BYTES 47
+void advWrMon(uint8_t *p, const AdvMon &m);
+bool advRdMon(const uint8_t *p, AdvMon &m);
+void advWrCmb(uint8_t *p, const Combatant &c);
+bool advRdCmb(const uint8_t *p, Combatant &c);

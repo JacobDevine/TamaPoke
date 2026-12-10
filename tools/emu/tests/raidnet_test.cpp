@@ -139,11 +139,13 @@ static void relaunch(Phone &p) {
   as(p, [] { gAdv = AdvRun(); advBegin(); });
 }
 
-static uint8_t firstMove(const Combatant &c) {
+// The first attack the seat may press now (12m: not one cooling down).
+static uint8_t firstMove(const RaidSeat &st) {
+  const Combatant &c = st.mon;
   for (uint8_t s = 0; s < MOVE_SLOTS; s++)
-    if (c.moves[s] && c.moves[s] < MOVE_COUNT && MOVE_TBL[c.moves[s]].cat != MC_STATUS) return s;
+    if (raidSlotReady(st, s) && MOVE_TBL[c.moves[s]].cat != MC_STATUS) return s;
   for (uint8_t s = 0; s < MOVE_SLOTS; s++)
-    if (c.moves[s] && c.moves[s] < MOVE_COUNT) return s;
+    if (raidSlotReady(st, s)) return s;
   return 0;
 }
 
@@ -161,7 +163,7 @@ static void everyoneActs() {
       const RaidSeat &s = gAdv.battle.seat[0];
       if (!s.mon.hp) return;
       if (p.net.isHost ? s.pick != 0 : (p.net.pickMask & 1) || p.net.pendN) return;
-      p.net.act(firstMove(s.mon), false);
+      p.net.act(firstMove(s), false);
     });
   }
 }
@@ -275,11 +277,12 @@ int main() {
     AdvRun old;
     // the block is the last thing in the body: a record from before it ends
     // where the block begins, and must read as the solo run it was
-    const bool dec = advDecode(buf, (uint16_t)(n - (8 + 4 * RAID_SEATS + ADV_NET_NAME * RAID_SEATS)), old);
+    // (12m appended its own block after it; a record from before both ends here)
+    const bool dec = advDecode(buf, (uint16_t)(n - (8 + 4 * RAID_SEATS + ADV_NET_NAME * RAID_SEATS) - ADV_DEN_BYTES), old);
     ck(dec && old.net.role == ADV_SOLO && !old.net.runId && old.phase == saved.phase,
        "a record written before the seat block reads as a solo run");
     AdvRun mangled;
-    buf[n - 2 - (ADV_NET_NAME * RAID_SEATS + 4 * RAID_SEATS + 8)] = 9;   // role 9
+    buf[n - 2 - ADV_DEN_BYTES - (ADV_NET_NAME * RAID_SEATS + 4 * RAID_SEATS + 8)] = 9;   // role 9
     ck(!advDecode(buf, n, mangled), "a record with a role that does not exist is refused");
   }
 
@@ -410,16 +413,16 @@ int main() {
     ck(lobby(3) && startRun(3) && hostDoor(), "four players reach a fight");
     const uint16_t t0 = hostRun().battle.turn;
     // everyone but CAL
-    as(ph[0], [&] { ph[0].net.act(firstMove(gAdv.battle.seat[0].mon), false); });
+    as(ph[0], [&] { ph[0].net.act(firstMove(gAdv.battle.seat[0]), false); });
     for (int i = 1; i <= 2; i++)
-      as(ph[i], [&] { ph[i].net.act(firstMove(gAdv.battle.seat[0].mon), false); });
+      as(ph[i], [&] { ph[i].net.act(firstMove(gAdv.battle.seat[0]), false); });
     pump(2000);
     const AdvRun h = hostRun();
     ck(h.battle.turn == t0, "the turn waits for every player, however long one takes");
     ck((ph[1].net.pickMask & 1) && (ph[1].net.pickMask & (1u << seatOf(ph[1]))) &&
        !(ph[3].net.pickMask & 1), "every phone sees who has chosen (its own pick as seat 0)");
     ck(ph[1].net.pendN == 0, "a choice the host took is no longer resent");
-    as(ph[3], [&] { ph[3].net.act(firstMove(gAdv.battle.seat[0].mon), false); });
+    as(ph[3], [&] { ph[3].net.act(firstMove(gAdv.battle.seat[0]), false); });
     const bool moved = pumpUntil([&] { return hostRun().battle.turn == t0 + 1 &&
                                               runOf(ph[3]).battle.turn == t0 + 1; }, 3000);
     ck(moved, "the last choice resolves the turn, on the host and in the mirrors");
@@ -477,13 +480,13 @@ int main() {
     ck(pl == 3, "the others see one player fewer");
     // the turn no longer waits for it, and the AI plans its seat only once
     // the people have chosen (the 12d team rules plan around their picks)
-    as(ph[0], [&] { ph[0].net.act(firstMove(gAdv.battle.seat[0].mon), false); });
-    as(ph[1], [&] { ph[1].net.act(firstMove(gAdv.battle.seat[0].mon), false); });
+    as(ph[0], [&] { ph[0].net.act(firstMove(gAdv.battle.seat[0]), false); });
+    as(ph[1], [&] { ph[1].net.act(firstMove(gAdv.battle.seat[0]), false); });
     pump(1000);
     const AdvRun mid = hostRun();
     ck(mid.battle.turn == t0 && mid.battle.seat[k].pick == 0 && mid.battle.seat[0].pick,
        "the AI does not choose for the dropped seat until every person has chosen");
-    as(ph[3], [&] { ph[3].net.act(firstMove(gAdv.battle.seat[0].mon), false); });
+    as(ph[3], [&] { ph[3].net.act(firstMove(gAdv.battle.seat[0]), false); });
     const bool on = pumpUntil([&] { return hostRun().battle.turn == t0 + 1; }, 3000);
     ck(on, "the turn resolves without it, the AI choosing for its seat");
     // back, from a new address (a restarted app gets a new port)
@@ -504,11 +507,11 @@ int main() {
     ck(!ph[2].net.turnNew && ph[0].net.turn.n > 0,
        "the turn the host last resolved is history to a rejoiner, not narrated as news");
     const uint16_t t1 = h2.battle.turn;
-    as(ph[0], [&] { ph[0].net.act(firstMove(gAdv.battle.seat[0].mon), false); });
-    for (int i : { 1, 3 }) as(ph[i], [&] { ph[i].net.act(firstMove(gAdv.battle.seat[0].mon), false); });
+    as(ph[0], [&] { ph[0].net.act(firstMove(gAdv.battle.seat[0]), false); });
+    for (int i : { 1, 3 }) as(ph[i], [&] { ph[i].net.act(firstMove(gAdv.battle.seat[0]), false); });
     pump(1500);
     ck(hostRun().battle.turn == t1, "the turn waits for it again");
-    as(ph[2], [&] { ph[2].net.act(firstMove(gAdv.battle.seat[0].mon), false); });
+    as(ph[2], [&] { ph[2].net.act(firstMove(gAdv.battle.seat[0]), false); });
     ck(pumpUntil([&] { return hostRun().battle.turn == t1 + 1; }, 3000), "and its choice resolves the turn");
   }
 

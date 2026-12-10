@@ -92,7 +92,12 @@ static void tapBagRow(uint8_t row) {
   bagOpen = true;   // a miss would have closed it; the checks below say whether it hit
 }
 
+// The Explore page's lobby opens on the Deep Den (fork_denui.h); these
+// checks are the raid's, so they set its DEN RAID mode.
+extern bool denLobbyRaid;
+
 int main() {
+  denLobbyRaid = true;
   gRegionArt = 0xFFFF;
 
   // ---- the switch off: the board ------------------------------------------------

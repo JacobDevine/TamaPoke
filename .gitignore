@@ -51,3 +51,8 @@ tamapoke.nvs
 tamapoke.nvs.*
 tools/_*.svg
 backups/
+
+# ANDROID FORK: the item icons are fetched by tools/gen_item_icons.py, never
+# committed (unlicensed Nintendo art; CREDITS.md).
+tools/sdcard/items/
+android/packs/items.pak

@@ -18,6 +18,13 @@
 #include "battle.h"
 #include "fork.h"
 #include "fork_adv.h"
+// 12m: a move may be cooling down, so a test starts a turn on the first move
+// the player may actually press (the screen refuses the others).
+static uint8_t readyMove() {
+  for (uint8_t i = 0; i < MOVE_SLOTS; i++)
+    if (raidSlotReady(gAdv.battle.seat[0], i)) return i;
+  return 0;
+}
 #include "fork_raidnet.h"
 #include "phone_net.h"
 #include <arpa/inet.h>
@@ -163,7 +170,7 @@ template <typename F> static bool stepUntil(F done, int frames) {
 static bool hostPick() {
   for (int t = 0; t < 30; t++) {
     if (gAdv.battle.seat[0].pick) return true;
-    tapRect(R_MOVE, 0);
+    tapRect(R_MOVE, readyMove());
   }
   return gAdv.battle.seat[0].pick != 0;
 }
@@ -206,7 +213,12 @@ static void plug() {
 }
 
 uint8_t uiAdvFx();
+// The Explore page's lobby opens on the Deep Den (fork_denui.h); these
+// checks are the raid's, so they set its DEN RAID mode.
+extern bool denLobbyRaid;
+
 int main() {
+  denLobbyRaid = true;
   gRegionArt = 0xFFFF;
   gfx->resize(466, H);
   gPanelH = H;
@@ -243,8 +255,16 @@ int main() {
   ck(forkRaidOn(), "plugged in, the phone can play with others");
 
   // ==== the sketch HOSTS =============================================================
-  tapRect(R_FRIEND, 0);
-  ck(gAdv.phase == ADV_LOAN && gAdv.net.role == ADV_HOSTED, "HOST starts a run and hosts it");
+  // On the den START hosts (android/ROGUELIKE_PLAN.md section 12): the solo
+  // run is gone there, so there is no HOST button, and JOIN takes its row.
+  {
+    int sx, sy, sw, sh, jx, jy, jw, jh;
+    uiAdvRect(R_START, 0, &sx, &sy, &sw, &sh);
+    uiAdvRect(R_FRIEND, 1, &jx, &jy, &jw, &jh);
+    ck(jw > sw / 2, "JOIN is the friends' row alone, no HOST beside it");
+  }
+  tapRect(R_START, 0);
+  ck(gAdv.phase == ADV_LOAN && gAdv.net.role == ADV_HOSTED, "START starts a run and hosts it");
   ck(gRaid.state == RNET_IN && gRaid.isHost && netHosting() && netKind() == NET_RAID,
      "on the raid socket, as its host");
   ck(gAdv.net.player[0] == 0x1111 && !strcmp(gAdv.net.name[0], "ASH"), "under this phone's number and trainer name");
@@ -420,7 +440,7 @@ int main() {
   as([] { tanky(); });
   step(5);
   turn = gAdv.battle.turn;
-  tapRect(R_MOVE, 0);
+  tapRect(R_MOVE, readyMove());
   ck(!forkRaidMyTurn() && gRaid.pendN, "our move is sent");
   ck(flushes(), "and the screen waits");
   as([] { O.net.act(0, false); });
@@ -434,7 +454,7 @@ int main() {
   ck(gRaid.state == RNET_LOST && forkRaidView() == RAIDV_AWAY, "a silent host leaves us AWAY");
   ck(gAdv.phase == ADV_FIGHT && gAdv.net.role == ADV_GUEST, "with the mirror kept");
   ck(flushes(), "AWAY flushes");
-  tapRect(R_MOVE, 0);
+  tapRect(R_MOVE, readyMove());
   ck(forkRaidView() == RAIDV_AWAY, "the moves under it take no taps");
   O.silent = false;
   tapRect(R_REJOIN);

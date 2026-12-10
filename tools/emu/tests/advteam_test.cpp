@@ -13,6 +13,13 @@
 #include "items.h"
 #include "fork.h"
 #include "fork_adv.h"
+// 12m: a move may be cooling down, so a test starts a turn on the first move
+// the player may actually press (the screen refuses the others).
+static uint8_t readyMove() {
+  for (uint8_t i = 0; i < MOVE_SLOTS; i++)
+    if (raidSlotReady(gAdv.battle.seat[0], i)) return i;
+  return 0;
+}
 #include "fork_i18n.h"
 #include <cstdio>
 #include <cstring>
@@ -117,7 +124,7 @@ static uint8_t downMask(const RaidEvent &e) {
 // event is then tapped through.
 static bool stuckPlaying = false;
 template <class F> static void playTurn(F at) {
-  tapRect(R_MOVE, 0);
+  tapRect(R_MOVE, readyMove());
   for (int ev = 0; ev < RAID_EVENTS_MAX + 2 && uiAdvPlaying(); ev++) {
     const RaidEvent *ep = uiAdvEvent();
     if (ep) {
@@ -127,13 +134,18 @@ template <class F> static void playTurn(F at) {
       at(e, hit, dur);
     }
     render();
-    if (uiAdvPlaying()) tapRect(R_MOVE, 0);
+    if (uiAdvPlaying()) tapRect(R_MOVE, readyMove());
   }
-  for (int p = 0; p < RAID_EVENTS_MAX + 2 && uiAdvPlaying(); p++) { emuAdvanceMs(50); render(); if (uiAdvPlaying()) tapRect(R_MOVE, 0); }
+  for (int p = 0; p < RAID_EVENTS_MAX + 2 && uiAdvPlaying(); p++) { emuAdvanceMs(50); render(); if (uiAdvPlaying()) tapRect(R_MOVE, readyMove()); }
   stuckPlaying |= uiAdvPlaying();
 }
 
+// The Explore page's lobby opens on the Deep Den (fork_denui.h); these
+// checks are the raid's, so they set its DEN RAID mode.
+extern bool denLobbyRaid;
+
 int main() {
+  denLobbyRaid = true;
   gRegionArt = 0xFFFF;
   gfx->resize(466, H);
   gPanelH = H;

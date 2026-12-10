@@ -67,9 +67,13 @@ All screenshots come straight from the game at phone size
 |---|---|---|
 | <img src="docs/screens/phone/profile.png" width="180"> | <img src="docs/screens/phone/moves.png" width="180"> | <img src="docs/screens/phone/progress.png" width="180"> |
 
-| Exploring | Expeditions | Adventures | An adventure's fight |
+| Exploring | Expeditions | A den raid | A raid's fight |
 |---|---|---|---|
 | <img src="docs/screens/phone/explore.png" width="180"> | <img src="docs/screens/phone/expedition.png" width="180"> | <img src="docs/screens/phone/adventure.png" width="180"> | <img src="docs/screens/phone/advfight.png" width="180"> |
+
+| The Deep Den | Its map | A Den fight | The spoils |
+|---|---|---|---|
+| <img src="docs/screens/phone/den.png" width="180"> | <img src="docs/screens/phone/denmap.png" width="180"> | <img src="docs/screens/phone/denfight.png" width="180"> | <img src="docs/screens/phone/denspoils.png" width="180"> |
 
 | Gym ladders | A battle | The Pokédex | Standby clock while charging |
 |---|---|---|---|
@@ -119,10 +123,23 @@ Everything in the board game is here. On top of it, only in the app:
 - **Expeditions.** Send it to the coast, a volcano and other places for 15, 30
   or 60 minutes, and it comes back with items. Walking while it's out brings
   back more.
-- **Adventures.** A five-stage run with a loan creature and four hearts. Catch
-  what you beat, swap it in, face a giant boss at the end (Megas, G-Max and
-  legendaries), and keep one creature you caught. On easy, normal and hard,
-  one free run a day.
+- **The Deep Den.** A roguelike under the Explore tab. Pick one of three
+  partners, each with a trait from its type, and go down three layers of eight
+  floors, each with a boss at the bottom. You choose your path on a map of
+  fights, alphas, camps, Kecleon's mart and events, and you have four hearts.
+  After a fight, take one of three spoils: a recruit (up to four on the team),
+  a new move or a charm. At the end, keep one creature from the team. Your
+  explorer rank opens new stories and partners, Heat 1 to 10 makes each run
+  harder for more XP, and the Daily Dive is the same map for everyone that day.
+  One free run a day.
+- **Den raids.** The older five-stage run, still on the Den's DEN RAID
+  switch: a loan creature, a giant boss at the end (Megas, G-Max and
+  legendaries) and one catch to keep. Up to four phones can play it together.
+- **Fights that ask for a plan.** The foe shows what it will do next turn: the
+  move, who it's aimed at, and whether that hit is LIGHT, HEAVY or CAN KO.
+  Using the same move again in a row hits softer each time (80%, 65%, then
+  50%), big moves need a turn or two to come back, and breaking the boss's
+  last shield stuns it for its next action.
 - **Fights you can watch.** Gym, wild and LAN battles play each turn out move
   by move: the attacker lunges, the hit bursts in the move's type colour, a
   super-effective blow shakes the screen, and a knocked-out creature sinks

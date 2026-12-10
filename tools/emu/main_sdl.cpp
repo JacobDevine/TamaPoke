@@ -11,6 +11,10 @@
 #include "battle.h"
 #include "fork.h"
 #include "fork_adv.h"
+#include "fork_denrun.h"
+void uiDenOpen(uint8_t what);
+extern bool denLobbyRaid;
+void uiDenShowTurn(const DenTurn &t);
 #include "link_radio.h"
 #include "phone_net.h"   // android/app/src/main/cpp: the app's own UDP transport
 #include "audio.h"
@@ -595,6 +599,11 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   }
   else if (!strcmp(screen, "btlswitch")) { startTrainerBattle(3, false); btlMenu = 2; }
   else if (!strcmp(screen, "btlmoves")) { startTrainerBattle(3, false); btlMenu = 1; }
+  else if (!strcmp(screen, "btlbag")) {   // the battle bag: medicine (balls need a wild foe)
+    for (ItemKey k = IT_POKEBALL; k <= IT_FULLHEAL; k++) bag.add(k, 3);
+    startTrainerBattle(3, false);
+    btlMenu = 3;
+  }
   else if (!strcmp(screen, "battleanim")) {
     startBattle(9, 50);
     btlFoe.hp = btlFoe.maxHp / 3;      // bar mid-drain
@@ -611,12 +620,79 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   // expedition tab on the volcano, and the pet screen with the creature out.
   else if (!strcmp(screen, "expedition")) { exploreOpen = true; forkExpMode = true; forkExpSite = FORK_EXP_VOLCANO; }
   else if (!strcmp(screen, "away")) forkExpSend(pet, FORK_EXP_COAST, 1, rtcEpoch());
+  // ANDROID FORK (android/ROGUELIKE_PLAN.md, phase 8), with --fork: the Deep
+  // Den's pages, from a fixed seed so the shots are the same every time. A
+  // shot is a picture, not a run: the node under the first step is set to
+  // the kind wanted, and the team is filled out with raidMon()'s creatures.
+  else if (!strncmp(screen, "den", 3)) {
+    exploreOpen = true;
+    forkAdvMode = true;
+    randomSeed(5);
+    gAdv = AdvRun();
+    gDen = DenRun();
+    if (strcmp(screen, "den")) {
+      denStart(1, 20261209u, 0);
+      if (strcmp(screen, "denpartner")) {
+        denPickPartner(0);
+        static const int16_t MATES[3] = { 134, 571, 0 };   // VAPOREON, ZOROARK
+        for (uint8_t i = 0; i < 2; i++) {
+          DenMember &t = gDen.team[i + 1];
+          t.m = AdvMon();
+          t.m.dex = MATES[i];
+          for (uint8_t k = 0; k < 4; k++) t.m.iv[k] = 15;
+          advBuild(t.c, t.m, (uint8_t)(DEN_START_LEVEL + 2), false);
+        }
+        gDen.dust = 56;
+        gDen.charms[0] = 1;
+        uint8_t kind = DN_FIGHT;
+        if (!strcmp(screen, "dencamp")) kind = DN_CAMP;
+        if (!strcmp(screen, "denmart")) kind = DN_MART;
+        if (!strcmp(screen, "denevent")) kind = DN_EVENT;
+        if (!strcmp(screen, "denalpha") || !strcmp(screen, "denstats")) kind = DN_ALPHA;
+        if (!strcmp(screen, "denboss") || !strcmp(screen, "denover")) {
+          gDen.floor = DEN_FLOORS - 1;
+          gDen.col = 0;
+          gDen.phase = DR_MAP;
+          denGo(0);
+        } else if (strcmp(screen, "denmap")) {
+          gDen.map[0][0].kind = kind;
+          denGo(0);
+        } else {   // the map a few floors down
+          for (uint8_t f = 0; f < 3 && gDen.phase == DR_MAP; f++) {
+            uint8_t c = 0;
+            while (!(denChoices(gDen) >> c & 1)) c++;
+            gDen.map[f][c].kind = DN_CAMP;
+            denGo(c);
+            if (gDen.phase == DR_CAMP) denCamp(DEN_CAMP_DIG);
+          }
+        }
+        if (!strcmp(screen, "denspoils")) {   // a fight won, one hit from the end
+          DenTurn t;
+          for (int k = 0; k < 30 && gDen.phase == DR_FIGHT; k++) {
+            gDen.fight.foe.mon.hp = 1; gDen.fight.foe.shields = 0;
+            for (uint8_t m = 0; m < MOVE_SLOTS; m++) if (denRunAct(DEN_ACT_MOVE, m, t)) break;
+          }
+        }
+        if (!strcmp(screen, "denstats") || !strcmp(screen, "denalpha") || !strcmp(screen, "denboss")) {
+          DenTurn t;   // a turn in, so the bars and the last line have something to say
+          for (uint8_t m = 0; m < MOVE_SLOTS; m++) if (denRunAct(DEN_ACT_MOVE, m, t)) break;
+          gDen.fight.team[gDen.fight.active].mon.stage[SI_ATK] = 2;
+          gDen.fight.foe.mon.stage[SI_DEF] = -1;
+          uiDenShowTurn(t);
+        }
+        if (!strcmp(screen, "denstats")) uiDenOpen(1);
+        if (!strcmp(screen, "denswap")) uiDenOpen(2);
+        if (!strcmp(screen, "denover")) denForfeit();
+      }
+    }
+  }
   // ANDROID FORK (fork_adv.h, plan Phase 12c), with --fork: the adventure tab
   // in each phase of a run, which is rolled from a fixed seed so the shots
   // are the same every time. advstage5 is the boss fight.
   else if (!strncmp(screen, "adv", 3)) {
     exploreOpen = true;
     forkAdvMode = true;
+    denLobbyRaid = true;   // the raid's lobby, not the Deep Den's (fork_denui.h)
     randomSeed(5);
     gAdv = AdvRun();
     if (strcmp(screen, "adventure")) {

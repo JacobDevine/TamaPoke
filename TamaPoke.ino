@@ -46,6 +46,9 @@
 #include "audio.h"
 #include "fork.h"   // the Android fork's own state; inert on the board
 #include "fork_adv.h"   // the fork's adventures (android/FEATURES_PLAN.md, Phase 12)
+#include "fork_den.h"   // the Deep Den's 1v1 fight (android/ROGUELIKE_PLAN.md)
+#include "fork_denrun.h"   // the Deep Den's run: map, partner, hearts, its record
+#include "fork_items.h"   // the item icons (android/ROGUELIKE_PLAN.md section 15)
 #include "fork_raidnet.h"   // ...with other players (plan step 12e)
 #include "fork_pvp.h"       // ANDROID FORK: the link room, battle and trade (Phase 15)
 #include "evo_rules.h"   // the fork's evolution conditions (EVC_*)
@@ -2777,6 +2780,7 @@ void setup() {
   forkMythicalBind(&pet);   // fork.h section 21: whose Pokedex the boss pool asks
   forkKeptBegin();    // fork_adv.h: the adventures' kept forms; likewise phone-only
   advBegin();         // fork_adv.h: a run in progress resumes; likewise phone-only
+  denRunBegin();      // fork_denrun.h: a Den run in progress resumes; likewise phone-only
   // AFTER pet.begin(), because it compares against the pet checkpoint's loaded
   // generation, and BEFORE syncClock() below, so offline progression is applied
   // to whichever creature the swap actually settled on.
@@ -3188,6 +3192,11 @@ enum Biome : uint8_t {
 // Debug override set by the BIOME console command; -1 = follow the species.
 int8_t gBiomeOverride = -1;
 
+static uint32_t advToday();
+bool denKeepAndFinish(uint8_t pick);   // fork_denui.h: the Den's KEEP, screen and console alike
+PartyMon caughtPartyMon(int16_t dex, uint8_t lvl, const uint8_t iv[4], bool shiny, const uint8_t moves[MOVE_SLOTS]);
+bool storeCaughtMon(const PartyMon &m);
+
 void handleSerial() {
   if (!Serial.available()) return;
   String line = Serial.readStringUntil('\n');
@@ -3547,6 +3556,33 @@ void handleSerial() {
     }
     Serial.println();
     Serial.println("DONE");
+  } else if (forkFeatures() && line.startsWith("DEN RUN KEEP")) {
+    // ANDROID FORK (the Deep Den, phase 3): the run is OVER; bank one team
+    // creature at the level it reached, with its moves, THEN end the run, so
+    // a cut between the two repeats nothing and loses nothing. The screen's
+    // KEEP asks the same function (fork_denui.h).
+    const char *s = line.c_str() + 12;
+    while (*s == ' ') s++;
+    const int pick = strncmp(s, "NONE", 4) ? atoi(s) - 1 : -1;
+    if (gDen.phase != DR_OVER || pick >= DEN_TEAM || (pick >= 0 && !gDen.team[pick].present())) {
+      Serial.println("not now: DEN RUN KEEP <1-4> | NONE once the run is over");
+    } else {
+      const bool ok = denKeepAndFinish(pick >= 0 ? (uint8_t)pick : DEN_KEEP_NONE);
+      if (pick >= 0) Serial.println(ok ? "kept" : "PARTY AND BOX FULL");
+    }
+    denRunPrint();
+    Serial.println("DONE");
+  } else if (forkFeatures() && line.startsWith("DEN RUN")) {
+    denRunSerial(line.c_str(), advToday());
+  } else if (forkFeatures() && line.startsWith("DEN")) {
+    // ANDROID FORK (the Deep Den, phase 2): a 1v1 fight with the live pet and
+    // the party as the team, before any screen exists. `DEN` alone prints help.
+    int16_t team[1 + PARTY_SLOTS];
+    uint8_t n = 0;
+    if (!pet.isEgg()) team[n++] = pet.speciesId;
+    for (int i = 0; i < PARTY_SLOTS; i++)
+      if (!party.slots[i].empty()) team[n++] = party.slots[i].dex;
+    denSerial(line.c_str(), team, n);
   } else if (forkFeatures() && line.startsWith("FORM")) {
     // ANDROID FORK (12f), for trying kept forms without an adventure:
     // FORM <slot 1-6> <form id>   keep that form on a party creature
@@ -4026,6 +4062,45 @@ const uint8_t *creatureThumb(int16_t dex, uint32_t key) {
   }
   return thumbs.get(dex);
 }
+// ANDROID FORK: item icons (fork_items.h; android/ROGUELIKE_PLAN.md section
+// 15). items.bin is fetched by tools/gen_item_icons.py and shipped in its own
+// pack; it sits beside the sprites as "../items/items.bin", the way the cries
+// do. Loaded the first time an icon is asked for, and only behind
+// forkFeatures(), so the board never looks for it. Without the file every
+// icon is absent and every caller draws what it drew before.
+static_assert(ICON_CARBOS == IT_CARBOS && ICON_MEDICINE == ITEM_COUNT,
+              "fork_items.h: the bag's icons must follow items.h's IT_ order");
+static_assert(FORK_ICON_TMS == TYPE_COUNT, "fork_items.h: one TM icon per type");
+SdThumbs itemIcons;
+static bool itemIconsTried = false;
+const uint8_t *forkIcon(uint8_t id) {
+  if (!forkFeatures() || id == ICON_NONE || id >= ICON_COUNT) return nullptr;
+  if (!itemIconsTried) { itemIconsTried = true; itemIcons.load("../items/items.bin"); }
+  const uint8_t *b = itemIcons.get(id);
+  return (b && b[0] && b[1]) ? b : nullptr;
+}
+// For the tests: forget the file, so the next icon reads it again.
+void uiIconsReset() { itemIconsTried = false; itemIcons.loaded = false; }
+// Icon `id` at a WHOLE-number scale that fits `box`, centred on (cx, cy): it is
+// pixel art, and an uneven scale doubles some of its rows and not others.
+// False, drawing nothing, when there is no such icon.
+bool forkDrawIcon(uint8_t id, int cx, int cy, int box) {
+  const uint8_t *b = forkIcon(id);
+  if (!b) return false;
+  const int w = b[0], h = b[1], n = b[2];
+  const uint8_t *pal = b + 3, *d = pal + n * 2;
+  const int big = w > h ? w : h;
+  const int sc = box / big > 0 ? box / big : 1;
+  const int ox = cx - w * sc / 2, oy = cy - h * sc / 2;
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++) {
+      const uint8_t i = d[y * w + x];
+      if (i == 0xFF) continue;
+      gfx->fillRect(ox + x * sc, oy + y * sc, sc, sc, (uint16_t)(pal[i * 2] | (pal[i * 2 + 1] << 8)));
+    }
+  return true;
+}
+
 uint32_t monKey(const PartyMon &m) {
   return m.empty() ? 0 : forkKeyOf(m.ivAtk, m.ivDef, m.ivSpe, m.ivHp, m.shiny);
 }
@@ -8193,6 +8268,7 @@ static void advEventLines(const RaidEvent &e) {
     if (e.log.damage) advSay(FT(FS_ADV_HURT_FMT), a.name);
   } else {
     const TurnLog &lg = e.log;
+    if (e.stunned) { advSay(FT(FS_ADV_STUNNED_FMT), a.name); return; }   // 12m: a BREAK
     if (lg.skipped) return;
     if (lg.hurtSelf) advSay("%s", T(S_BTL_HURTSELF));
     else {
@@ -8517,7 +8593,8 @@ static void advSeatChip(const Combatant &c, int x, int y, int w, int h, uint16_t
   const uint16_t ink = lerp565(UI_INK_SOFT, UI_INK, 1, 3);
   if (th && box > 8) drawThumbFit(th, x + w / 2, top + box / 2 + (down ? 5 * sink / 255 : 0),
                                   down ? box - 8 * sink / 255 : box, down ? (int32_t)ink : -1);
-  if (down) advSinkPx = 5 * sink / 255;
+  // (the readout follows a row still slumping over one already down, 12m)
+  if (down && (!advSinkPx || 5 * sink / 255 < 5)) advSinkPx = 5 * sink / 255;
   const float pct = c.maxHp ? 100.0f * c.hp / c.maxHp : 0;
   const uint16_t col = c.hp * 4 > c.maxHp * 2 ? UI_BAR_OK : (c.hp * 4 > c.maxHp ? UI_BAR_WARN : UI_BAR_BAD);
   uiChunkyBar(x + 8, barY, w - 16, barH, pct, col);
@@ -8814,24 +8891,31 @@ static void advDiffRect(uint8_t i, int *x, int *y, int *w, int *h) {
 // HOST and JOIN, side by side above the difficulties: only on a phone with a
 // network to play over (forkRaidOn()), so the board and the tests draw the
 // tab exactly as before.
+// On the den, the solo adventure is gone (android/ROGUELIKE_PLAN.md section
+// 12): START hosts the raid -- open to friends, and alone if none join, as
+// HOST always ran -- so there is no separate HOST button, only JOIN. With no
+// network START runs it alone, as it always did.
+static bool advDenStartHosts() { return advDen() && forkRaidOn(); }
 static void advFriendRect(uint8_t i, int *x, int *y, int *w, int *h) {
   const ExploreLayout E = exploreLayout();
   *h = 80; *w = (E.regW - 12) / 2;
   *x = E.regX + i * (*w + 12); *y = E.regY - 24 - *h;
+  if (advDenStartHosts() && i == 1) { *x = E.regX; *w = E.regW; }   // JOIN alone, the row's width
 }
 
+static void dnModeSwitch();   // fork_denui.h, included further down
 static void renderAdvIdle() {
   const ExploreLayout E = exploreLayout();
   const AdvLayout L = advLayout();
   const uint16_t ink = UI_INK;
   const bool den = advDen();
   if (den) {
-    // On the den: the two lines as a heading, and the portal under them where
-    // the mountains were, the boss to come a "?" inside it.
-    gfx->setTextColor(UI_WHITE);
-    advTextC(CX, L.top + 14, 3, FT(FS_ADV_BLURB1), L.w);
+    // On the den: the DEEP DEN | DEN RAID switch (fork_denui.h) and a line,
+    // and the portal under them where the mountains were, the boss to come a
+    // "?" inside it.
+    dnModeSwitch();
     gfx->setTextColor(ADV_DEN_SOFT);
-    advTextC(CX, L.top + 50, 2, FT(FS_ADV_BLURB2), L.w);
+    advTextC(CX, L.top + 60, 2, FT(FS_DN_RAID_SUB), L.w);
     if (advNote[0]) advTextC(CX, L.top + 76, 2, advNote, L.w);
     int fx, fy, fw, fh;
     advFriendRect(0, &fx, &fy, &fw, &fh);
@@ -8884,11 +8968,13 @@ static void renderAdvIdle() {
   uiBoxDrawL(E.btnX, E.btnY, E.btnW, E.btnH, 16, live ? UI_BAR_OK : UI_TRACK, live ? UI_INK : UI_INK_SOFT);
   gfx->setTextColor(live ? UI_WHITE : UI_INK_SOFT);
   const bool asking = cost && deadlinePending(advPayUntil);
-  const char *go = !live ? FT(FS_NO_COINS) : (asking && advPayFor == 0 ? FT(FS_ADV_SURE) : FT(FS_ADV_START));
+  const uint8_t startIs = advDenStartHosts() ? 1 : 0;   // what START does: run (0) or host (1)
+  const char *go = !live ? FT(FS_NO_COINS) : (asking && advPayFor == startIs ? FT(FS_ADV_SURE) : FT(FS_ADV_START));
   if (den) advTextC(CX, E.btnY + (E.btnH - 24) / 2, 3, go, E.btnW - 24);
   else forkExpLine(go, E.btnY + (E.btnH - 24) / 2, 3, E.btnW - 24);
   if (forkRaidOn()) {
     for (uint8_t i = 0; i < 2; i++) {
+      if (i == 0 && advDenStartHosts()) continue;   // START is HOST there
       int x, y, w, h;
       advFriendRect(i, &x, &y, &w, &h);
       uiBoxDrawL(x, y, w, h, 16, live ? UI_BG_DAY : UI_TRACK, live ? UI_INK : UI_INK_SOFT);
@@ -8903,7 +8989,7 @@ static void renderAdvIdle() {
       gfx->print(lab);
     }
     int x, y, w, h;
-    advFriendRect(0, &x, &y, &w, &h);
+    advFriendRect(1, &x, &y, &w, &h);
     gfx->setTextColor(UI_WHITE);
     if (den) advTextC(CX, y - 24, 2, FT(FS_RAID_FRIENDS), E.regW);
     else forkExpLine(FT(FS_RAID_FRIENDS), y - 24, 2, E.regW);
@@ -8928,9 +9014,10 @@ static bool advIdleTap(int16_t x, int16_t y) {
   int8_t which = -1;   // 0 START, 1 HOST
   if (x >= E.btnX - EXPLORE_BTN_PAD && x <= E.btnX + E.btnW + EXPLORE_BTN_PAD &&
       y >= E.btnY - EXPLORE_BTN_PAD && y <= E.btnY + E.btnH + EXPLORE_BTN_PAD)
-    which = 0;
+    which = advDenStartHosts() ? 1 : 0;   // on the den, START hosts
   if (forkRaidOn()) {
     for (uint8_t i = 0; i < 2; i++) {
+      if (i == 0 && advDenStartHosts()) continue;   // no HOST button there
       int bx, by, bw, bh;
       advFriendRect(i, &bx, &by, &bw, &bh);
       if (x < bx || x > bx + bw || y < by || y > by + bh) continue;
@@ -9699,7 +9786,7 @@ static void advDownRow(const Combatant &c, int x, int y, int w, int h, int sink)
   const uint8_t *th = thumbs.get(c.dex);
   const int box = (h - 8) - 10 * sink / 255, cy = y + h / 2 + 5 * sink / 255;
   if (th) drawThumbFit(th, x + h / 2 + 4, cy, box, ink);
-  advSinkPx = 5 * sink / 255;
+  if (!advSinkPx || 5 * sink / 255 < 5) advSinkPx = 5 * sink / 255;   // a slumping row wins
   gfx->setTextColor(ink);
   gfx->setTextSize(2);
   gfx->setCursor(x + h + 12, y + 8);
@@ -9969,7 +10056,9 @@ static bool advBarrierFlash(uint32_t *since) {
   return true;
 }
 
+#define ADV_INTENT_ROW 40   // 12m: one row of the boss's intents, its gap included
 struct AdvFightLayout {
+  int intentY;   // 12m: the boss's intent rows (the den), above the boss
   int bossTop, bossGround, bossFit, barY;
   int seatY, seatH;
   int gridY, cellW, cellH, megaY;
@@ -9978,6 +10067,7 @@ static AdvFightLayout advFightLayout() {
   const AdvLayout L = advLayout();
   AdvFightLayout F;
   F.bossTop = L.top + 84 + 8;
+  F.intentY = F.bossTop;
   F.bossFit = 126;   // the boss fills this, feet to head
   F.bossGround = F.bossTop + F.bossFit + 4;
   F.barY = F.bossGround + 26;   // under the pool at its feet
@@ -9998,6 +10088,9 @@ static AdvFightLayout advFightLayout() {
     F.seatY = F.megaY - 16 - F.seatH;
     F.barY = F.seatY - 22 - 66;
     F.bossGround = F.barY - 22;
+    // 12m: the intents take the top, a row for each action it has
+    const uint8_t acts = gAdv.battle.boss.actions;
+    F.bossTop += (acts < RAID_INTENTS ? (acts ? acts : 1) : RAID_INTENTS) * ADV_INTENT_ROW;
     F.bossFit = F.bossGround - 4 - F.bossTop;
     if (F.bossFit > 220) F.bossFit = 220;
     if (F.bossFit < 100) F.bossFit = 100;
@@ -10188,6 +10281,110 @@ static void advFormStage(const Combatant &c, uint8_t form, int x, int top, int w
 
 static void phoneMoveCell(int x, int y, int w, int h, uint8_t mv, const char *tag, uint16_t tagFill);
 static bool advMovesOn = false, advBannerOn = false;   // what the move area drew last frame
+
+// --- 12m. the Den's fight rules on screen ---------------------------------------
+//
+// The boss's INTENTS sit over it, one row per action: the move and the seat it
+// is going for, and the threat word, all read from the battle the screen is
+// showing (so during a turn's playback, the plan being played out). The words
+// come from raidThreatOf(), the hit's own formula; nothing here estimates.
+
+static char advIntentShown[RAID_INTENTS][48];   // each row's text last frame (intent_test via uiAdvIntent)
+static uint8_t advIntentThreat[RAID_INTENTS];    // and its threat, 0xFF none
+static char advCellShown[MOVE_SLOTS][24];        // a cooling button's line, or the stale tag
+
+static void advDrawIntents(const RaidBattle &b, int y) {
+  const AdvLayout L = advLayout();
+  for (uint8_t a = 0; a < RAID_INTENTS; a++) { advIntentShown[a][0] = 0; advIntentThreat[a] = 0xFF; }
+  const RaidBoss &k = b.boss;
+  const uint8_t n = k.actions < RAID_INTENTS ? k.actions : RAID_INTENTS;
+  for (uint8_t a = 0; a < n; a++) {
+    const RaidIntent &in = k.intent[a];
+    if (in.kind == INTENT_NONE) continue;
+    const int ry = y + a * ADV_INTENT_ROW, rh = ADV_INTENT_ROW - 6;
+    char t[48];
+    uint8_t threat = 0xFF;
+    if (in.kind == INTENT_STUNNED) snprintf(t, sizeof(t), "%s", FT(FS_INTENT_STUNNED));
+    else if (in.kind == INTENT_RECHARGE) snprintf(t, sizeof(t), "%s", FT(FS_INTENT_RECHARGE));
+    else {
+      const bool aimed = in.target < RAID_SEATS && b.seat[in.target].occupied();
+      if (aimed) {
+        snprintf(t, sizeof(t), "%s > %s", moveName(in.mv), b.seat[in.target].mon.name);
+        threat = raidThreatOf(k.mon, b.seat[in.target].mon, in.mv);
+      } else {
+        snprintf(t, sizeof(t), "%s", moveName(in.mv));
+      }
+    }
+    strncpy(advIntentShown[a], t, sizeof(advIntentShown[a]) - 1);
+    advIntentShown[a][sizeof(advIntentShown[a]) - 1] = 0;
+    advIntentThreat[a] = threat;
+    const bool stun = in.kind == INTENT_STUNNED;
+    uiChunkyBox(L.x, ry, L.w, rh, 12, stun ? UI_BAR_WARN : UI_WHITE, false);
+    // the action's number in a dark disc, so two rows read in order
+    const int dr = (rh - UI_CHUNK_SHADOW) / 2 - 3, dcx = L.x + 8 + dr, dcy = ry + (rh - UI_CHUNK_SHADOW) / 2;
+    gfx->fillCircle(dcx, dcy, dr, UI_INK);
+    char num[4];
+    snprintf(num, sizeof(num), "%u", (unsigned)(a + 1));
+    gfx->setTextColor(UI_WHITE);
+    btlTextAt(dcx - uiTextW(2, num) / 2 + 1, dcy - 7, 2, num);
+    int right = L.x + L.w - 8;
+    if (threat != 0xFF) {
+      static const FStrId W[3] = { FS_THREAT_LIGHT, FS_THREAT_HEAVY, FS_THREAT_KO };
+      const uint16_t fill = threat == THREAT_KO ? UI_BAR_BAD : threat == THREAT_HEAVY ? UI_BAR_WARN : UI_TRACK;
+      const char *w = FT(W[threat]);
+      const int pw = uiTextW(2, w) + 18, ph = rh - UI_CHUNK_SHADOW - 8;
+      advPill(right - pw, ry + 4, pw, ph, fill, threat == THREAT_KO ? UI_WHITE : UI_INK, w, 2);
+      right -= pw + 8;
+    }
+    gfx->setTextColor(UI_INK);
+    const int tx = dcx + dr + 10, room = right - tx;
+    const int ts = uiTextW(2, t) <= room ? 2 : 1;
+    advText(tx, dcy - 4 * ts, ts, t);
+  }
+}
+
+// Which seat each action is going for, as numbered marks on the strip's chips.
+static void advIntentMarks(const RaidBattle &b, int y) {
+  const RaidBoss &k = b.boss;
+  const uint8_t n = k.actions < RAID_INTENTS ? k.actions : RAID_INTENTS;
+  uint8_t at[RAID_SEATS] = { 0, 0, 0, 0 };
+  for (uint8_t a = 0; a < n; a++) {
+    const RaidIntent &in = k.intent[a];
+    if (in.kind != INTENT_MOVE || in.target >= RAID_SEATS) continue;
+    int sx, sw;
+    advStripRect(in.target, y, 0, &sx, &sw);
+    const int cx = sx + 14 + at[in.target]++ * 22, cy = y + 2;
+    gfx->fillCircle(cx, cy, 11, UI_INK);
+    gfx->fillCircle(cx, cy, 9, UI_BAR_BAD);
+    char num[4];
+    snprintf(num, sizeof(num), "%u", (unsigned)(a + 1));
+    gfx->setTextColor(UI_WHITE);
+    btlTextAt(cx - uiTextW(2, num) / 2 + 1, cy - 7, 2, num);
+  }
+}
+
+// A move that is cooling down: grey, its name, and when it is back.
+static void advCoolCell(int x, int y, int w, int h, uint8_t mv, uint8_t turns, bool den, char *said) {
+  snprintf(said, 24, FT(FS_ADV_READY_FMT), (unsigned)turns);
+  if (den) uiChunkyBox(x, y, w, h, 16, UI_TRACK, false);
+  else uiBoxDraw(x, y, w, h, 10, UI_TRACK);
+  gfx->setTextColor(UI_INK_SOFT);
+  const char *name = moveName(mv);
+  const int bh = den ? h - UI_CHUNK_SHADOW : h;
+  if (den) {
+    advTextC(x + w / 2, y + bh / 2 - 22, 2, name, w - 16);
+    gfx->setTextColor(UI_INK);
+    advTextC(x + w / 2, y + bh / 2 + 6, 2, said, w - 16);
+  } else {
+    gfx->setTextSize(strlen(name) <= 14 ? 2 : 1);
+    gfx->setCursor(x + 10, y + 8);
+    gfx->print(name);
+    gfx->setTextColor(UI_INK);
+    gfx->setTextSize(uiTextW(2, said) <= w - 20 ? 2 : 1);
+    gfx->setCursor(x + 10, y + h - 24);
+    gfx->print(said);
+  }
+}
 static char advBannerText[64] = "";   // what the banner said last (advround_test)
 
 static void renderAdvFight() {
@@ -10272,6 +10469,8 @@ static void renderAdvFight() {
     gfx->drawCircle(mx, by + 7, rr + 1, UI_BAR_WARN);
   }
   if (advBossGrow < 0) advShieldRow(k, by + 28);   // the shields, as diamonds (shakes with the bar)
+  for (uint8_t a = 0; a < RAID_INTENTS; a++) { advIntentShown[a][0] = 0; advIntentThreat[a] = 0xFF; }
+  if (den && advBossGrow < 0 && iT < 0) advDrawIntents(V.b, F.intentY);   // 12m, once it has arrived
 
   const bool net = advNet();
   uint32_t bEl = 0, bHit = 0;
@@ -10364,6 +10563,7 @@ static void renderAdvFight() {
       gfx->fillCircle(L.x + L.w - 8, ry + 8, 4, ((gRaid.pickMask >> i) & 1) ? UI_BAR_OK : UI_TRACK);
   }
 
+  if (den && !advPlayOn && iT < 0) advIntentMarks(V.b, F.seatY + qy);   // 12m: whom it is going for
   if (bTarget >= 0 && bEl + 90 / advPlaySpeed() >= bHit && bEl < bHit + 200 / advPlaySpeed()) {
     // the blow: a streak from the boss down to the seat's creature, as it lands
     const int x1 = CX, y1 = F.bossGround - F.bossFit / 3 + qy;
@@ -10434,19 +10634,36 @@ static void renderAdvFight() {
       if (den) advTextC(CX, my + 14, 2, lab, mw - 12);
       else forkExpLine(lab, my + 14, 2, mw - 12);
     }
-    const Combatant &me = gAdv.battle.seat[0].mon;
+    const RaidSeat &mine = gAdv.battle.seat[0];
+    const Combatant &me = mine.mon;
     advMovesOn = true;
     for (uint8_t i = 0; i < MOVE_SLOTS; i++) {
       int x, y, w, h;
       advCellRect(i, &x, &y, &w, &h);
       const uint8_t mv = me.moves[i];
+      advCellShown[i][0] = 0;
+      if (mv && mv < MOVE_COUNT && !raidSlotReady(mine, i)) {   // 12m: cooling down
+        advCoolCell(x, y, w, h, mv, mine.cool[i], den, advCellShown[i]);
+        continue;
+      }
+      // 12m: a repeat goes STALE; the tag says what the next hit is worth
+      const uint8_t pct = mv ? raidStalePct(mine, mv) : 100;
       if (den) {   // part 12b: filled with its type, as the battle's are
         char said[6];
         const int eff = advMoveEff(mv);
         advEffText(eff, said);
         strncpy(advEffShown[i], said, sizeof(advEffShown[i]));
-        phoneMoveCell(x, y, w, h, mv, said[0] ? said : nullptr,
-                      eff == 0 ? UI_TRACK : eff > 100 ? C565(255, 216, 77) : UI_WHITE);
+        char tag[24];
+        if (pct < 100) {
+          if (said[0]) snprintf(tag, sizeof(tag), "%s -%u%%", said, (unsigned)(100 - pct));
+          else snprintf(tag, sizeof(tag), "%s -%u%%", FT(FS_ADV_STALE), (unsigned)(100 - pct));
+          strncpy(advCellShown[i], tag, sizeof(advCellShown[i]));
+        } else {
+          strncpy(tag, said, sizeof(tag));
+        }
+        phoneMoveCell(x, y, w, h, mv, tag[0] ? tag : nullptr,
+                      pct < 100 ? C565(255, 160, 80)
+                      : eff == 0 ? UI_TRACK : eff > 100 ? C565(255, 216, 77) : UI_WHITE);
         continue;
       }
       uiBoxDraw(x, y, w, h, 10, mv ? UI_BG_DAY : UI_TRACK);
@@ -10458,6 +10675,13 @@ static void renderAdvFight() {
       gfx->print(name);
       drawTypeChip(x + 10, y + h - 22, MOVE_TBL[mv].type);
       advEffChip(x, y, w, h, advMoveEff(mv), advEffShown[i]);
+      if (pct < 100) {   // 12m: the stale share, over the top right
+        snprintf(advCellShown[i], sizeof(advCellShown[i]), "-%u%%", (unsigned)(100 - pct));
+        gfx->setTextColor(UI_BAR_BAD);
+        gfx->setTextSize(2);
+        gfx->setCursor(x + w - 12 - uiTextW(2, advCellShown[i]), y + 8);
+        gfx->print(advCellShown[i]);
+      }
     }
   }
   advDrawGiveUp();
@@ -11035,6 +11259,9 @@ static void advTakeTurn() {
   advPlayBegin(gRaid.turn);
 }
 
+// ANDROID FORK: the Deep Den's screens (android/ROGUELIKE_PLAN.md, phase 8).
+#include "fork_denui.h"
+
 // --- the tab -------------------------------------------------------------------------
 
 void renderForkAdventure() {
@@ -11055,6 +11282,16 @@ void renderForkAdventure() {
   // since its cards and headings cover the sky and must read at night too.
   advLblN = 0;
   advLblOver = false;
+  dnHitN = 0;
+  if (denUiOn()) {   // the Deep Den: its lobby, or a run (fork_denui.h)
+    gNight = true;
+    advDenBg(advLayout().bot + 8);
+    drawForkExploreTabs();
+    renderDen();
+    uiChrome();
+    gfx->flush();
+    return;
+  }
   if (advDen()) {
     // Part 12: the den behind every page of it. Its headings are light, which
     // is what gNight asks of the shared heading colour.
@@ -11101,6 +11338,11 @@ bool forkAdvTap(int16_t x, int16_t y) {
   const uint8_t view = forkRaidView();
   if (view == RAIDV_BROWSE || view == RAIDV_JOINING || view == RAIDV_FAILED)
     return advBrowseTap(view, x, y);
+  if (denUiOn()) return denTap(x, y);   // the Deep Den (fork_denui.h)
+  if (advDen() && gAdv.phase == ADV_IDLE) {   // the raid's lobby: its DEEP DEN | DEN RAID switch
+    const DnHit *h = dnHitAt(x, y);
+    if (h && h->id == DNH_MODE) { denLobbyRaid = h->arg == 1; sfxPlay(SFX_TAP); return true; }
+  }
   if (view == RAIDV_AWAY) {
     // A turn's story under the panel would hold GIVE UP (forkAdvTap() pages
     // it first): with no host there is nothing to read until a rejoin.
@@ -11207,6 +11449,9 @@ int uiAdvHeartsFlying() { return advFlyingN; }
 int uiAdvHeartsBreaking() { return advBreakingN; }
 int uiAdvSparks() { return advSparkN; }
 int uiAdvSinkPx() { return advSinkPx; }
+const char *uiAdvIntent(uint8_t a) { return a < RAID_INTENTS ? advIntentShown[a] : ""; }
+uint8_t uiAdvIntentThreat(uint8_t a) { return a < RAID_INTENTS ? advIntentThreat[a] : 0xFF; }
+const char *uiAdvCell(uint8_t i) { return i < MOVE_SLOTS ? advCellShown[i] : ""; }
 bool uiAdvReviveFlash() { return advReviveFlashOn; }
 const char *uiAdvEffShown(uint8_t i) { return advEffShown[i < MOVE_SLOTS ? i : 0]; }
 uint8_t uiAdvFormDrawn() { return advFormDrawn; }
@@ -15395,6 +15640,9 @@ void renderBattle() {
       int x = BTL_CELL_X(cell), y = BTL_CELL_Y(cell);
       bool live = !itemIsBall(k) || btlWild;   // a ball needs a wild target
       btlCellBg(x, y, live);
+      // ANDROID FORK: its icon at the right, in the phone's tall cells only
+      // (the board's are 54 px and forkDrawIcon() is off there anyway).
+      if (BTL_CELL_H >= 80) forkDrawIcon(k, x + BTL_CELL_W - 8 - 24, y + BTL_CELL_H / 2, 48);
       y += BTL_CELL_PAD_Y;
       gfx->setTextColor(live ? UI_INK : 0x8410);
       gfx->setTextSize(strlen(itemEntry(k).name) <= 11 ? 2 : 1);
@@ -20476,6 +20724,15 @@ static bool bagUseOnPet(ItemKey k) {
   return true;
 }
 
+// ANDROID FORK: a bag row's icon at its left, on the phone's tall list; the
+// width it took, for the name to start after (0, drawing nothing, without one).
+static int forkBagIcon(uint8_t icon, int rx, int y, int rh, bool tall) {
+  if (!tall) return 0;
+  const int box = rh - 24 > 60 ? 60 : rh - 24;
+  if (box < 24 || !forkDrawIcon(icon, rx + 16 + box / 2, y + rh / 2, box)) return 0;
+  return box + 12;
+}
+
 // ANDROID FORK: row 0 is the medicine, row 1 opens the shop (fork.h section 22).
 static void drawForkBagRow(uint8_t row, int rx, int y, int rw, int rh, bool tall) {
   const bool med = row == 0;
@@ -20501,7 +20758,7 @@ static void drawForkBagRow(uint8_t row, int rx, int y, int rw, int rh, bool tall
   const int ts = tall ? 3 : 2;
   gfx->setTextSize(ts);
   const int ty = y + (rh - 8 * ts) / 2;
-  gfx->setCursor(rx + 16, ty);
+  gfx->setCursor(rx + 16 + forkBagIcon(ICON_MEDICINE, rx, y, rh, tall), ty);
   gfx->print(FT(med ? FS_MEDICINE : FS_BUY_MEDICINE));
   char r[8];
   snprintf(r, sizeof(r), med ? "x%u" : "%u", med ? forkData.st.medicine : FORK_MED_PRICE);
@@ -20627,7 +20884,7 @@ void renderBag() {
     const int ts = tall ? 3 : 2;   // 12 characters at size 3 fit the list width
     gfx->setTextSize(ts);
     const int ty = y + (rh - 8 * ts) / 2;
-    gfx->setCursor(rx + 16, ty);
+    gfx->setCursor(rx + 16 + forkBagIcon(k, rx, y, rh, tall), ty);   // ANDROID FORK: its icon
     gfx->print(itemEntry(k).name);
     char cnt[8];
     snprintf(cnt, sizeof(cnt), "x%u", bag.count(k));

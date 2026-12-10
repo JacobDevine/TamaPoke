@@ -209,6 +209,9 @@ static void indexAllPaks() {
   indexPak("sprites-forms.pak");
   // Upstream's cries (sdLoadCry() in host_impl.cpp), entries "cries/cNNN.adp".
   indexPak("cries.pak");
+  // The item icons (tools/gen_item_icons.py), entry "items/items.bin", which
+  // the sketch asks for as "mons/../items/items.bin". Optional: not committed.
+  indexPak("items.pak");
 }
 
 // host_impl.cpp asks for "<spriteDir>/pNNN.bin"; spriteDir is "mons", which is

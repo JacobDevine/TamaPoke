@@ -49,7 +49,7 @@
 // are whatever the transport numbers its senders (0..RNET_PEERS-1); a guest
 // has one peer, the host, and ignores the number.
 
-#define RNET_PROTO 2   // bump on ANY wire change; a mismatch is refused
+#define RNET_PROTO 3   // bump on ANY wire change; a mismatch is refused (3: 12m)
                        // (2: each event carries the state it left behind)
 #define RNET_HDR 3     // type, u16 length
 #define RNET_MAX_PAYLOAD 1400   // a state is about 1 KB: one datagram on a LAN

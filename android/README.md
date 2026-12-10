@@ -30,6 +30,15 @@ Which regions ship is a build property, default Kanto (~52 MB APK):
 A region not shipped is **locked** in game (NEEDS PACK), on exactly the rule a
 board applies to its SD card -- the same `regionArtProbe()` decides.
 
+The item icons (the bag, the Deep Den's spoils and mart) are not in the repo:
+they are Nintendo's art, fetched and packed by one command, and the APK ships
+them only if it has been run (`tools/release_android.sh` always runs it).
+Without them the app draws no icons and is otherwise the same.
+
+```bash
+python3 tools/gen_item_icons.py          # curl, ~65 small PNGs -> android/packs/items.pak
+```
+
 Serial output goes to logcat: `adb logcat -s TamaPoke`.
 
 ## How it maps

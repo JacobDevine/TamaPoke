@@ -15,6 +15,13 @@
 #include "battle.h"
 #include "fork.h"
 #include "fork_adv.h"
+// 12m: a move may be cooling down, so a test starts a turn on the first move
+// the player may actually press (the screen refuses the others).
+static uint8_t readyMove() {
+  for (uint8_t i = 0; i < MOVE_SLOTS; i++)
+    if (raidSlotReady(gAdv.battle.seat[0], i)) return i;
+  return 0;
+}
 #include "fork_i18n.h"
 #include "i18n.h"
 #include <cstdio>
@@ -97,13 +104,18 @@ static void winFight() {
     RaidBoss &k = gAdv.battle.boss;
     k.shields = 0; k.barrier = RAID_BARRIERS_MAX; k.mon.hp = 1;
     settle();
-    tapRect(R_MOVE, 0);
+    tapRect(R_MOVE, readyMove());
     settle();
   }
   settle();
 }
 
+// The Explore page's lobby opens on the Deep Den (fork_denui.h); these
+// checks are the raid's, so they set its DEN RAID mode.
+extern bool denLobbyRaid;
+
 int main() {
+  denLobbyRaid = true;
   gRegionArt = 0xFFFF;
   gfx->resize(466, H);
   gPanelH = H;

@@ -272,13 +272,18 @@ bool forkTransform(Combatant &c) {
 // `focus` is off everywhere on purpose: a foe that always aims at whoever it
 // can knock out spends the shared hearts in a stage or two, and hard won 0 of
 // 2000 runs with it. Hard is hard by its level, its legendary boss and that
-// boss's choice of moves; its boss acts ONCE a turn but carries more HP and
-// shields, since a smart boss acting twice also won almost nothing.
+// boss's choice of moves.
+//
+// Retuned for 12m (intents, STALE, cooldowns, the BREAK stun). The stun alone
+// took normal to 89% and hard to 72%: a foe acting once a turn loses a whole
+// turn to every break. So normal's foes carry 4 shields and 4x HP, and hard's
+// boss acts twice again (a stun now costs it half a turn, not all of it). The
+// same measurement: easy 94%, normal 58%, hard 25%.
 static const RaidRules RAID_RULES[RAID_DIFFS] = {
   //  lvl hp boss act bAct sh bSh  barriers      smartBoss focus
   {   30,  3,  3,  1,  2,  2,  3, { 50,  0,  0 }, false,    false },   // easy
-  {   50,  3,  3,  1,  2,  3,  3, { 66, 33,  0 }, false,    false },   // normal
-  {   70,  3,  5,  1,  1,  3,  4, { 66, 33,  0 }, true,     false },   // hard
+  {   50,  4,  4,  1,  2,  4,  4, { 66, 33,  0 }, false,    false },   // normal
+  {   70,  3,  5,  1,  2,  3,  4, { 66, 33,  0 }, true,     false },   // hard
 };
 
 const RaidRules &raidRules(uint8_t diff) {
@@ -333,6 +338,7 @@ void raidSetBoss(RaidBattle &b, const Combatant &mon, uint8_t form, bool final) 
   k.actions = final ? r.bossActions : r.actions;
   k.shieldsMax = final ? r.bossShields : r.shields;
   for (int i = 0; i < RAID_BARRIERS_MAX; i++) k.barrierPct[i] = r.barrierPct[i];
+  raidPlanIntents(b);
 }
 
 uint16_t raidBarrierHp(uint16_t maxHp, uint8_t pct) {
@@ -340,7 +346,64 @@ uint16_t raidBarrierHp(uint16_t maxHp, uint8_t pct) {
   return v ? (uint16_t)v : 1;
 }
 
-uint8_t raidShieldBreak(uint16_t effPct) { return effPct > 100 ? 2 : 1; }
+uint8_t raidShieldBreak(uint16_t effPct, bool stale) { return effPct > 100 && !stale ? 2 : 1; }
+
+// --- 12m. cooldowns, STALE, threat ---
+
+uint8_t raidMoveCooldown(uint8_t mv) {
+  if (!mv || mv >= MOVE_COUNT) return 0;
+  const MoveEntry &m = MOVE_TBL[mv];
+  if (m.cat == MC_STATUS) return 2;
+  if (m.power >= 100 || m.effect == EF_RECHARGE || m.effect == EF_CHARGE) return 2;
+  return m.power >= 80 ? 1 : 0;
+}
+
+uint8_t raidStaleFor(uint8_t lastMv, uint8_t streak, uint8_t mv) {
+  static const uint8_t PCT[RAID_STALE_MAX + 1] = { 100, 80, 65, 50 };
+  if (!mv || mv != lastMv) return 100;
+  return PCT[streak < RAID_STALE_MAX ? streak : RAID_STALE_MAX];
+}
+
+uint8_t raidStalePct(const RaidSeat &s, uint8_t mv) { return raidStaleFor(s.lastMv, s.streak, mv); }
+
+bool raidReadyFor(const uint8_t moves[MOVE_SLOTS], const uint8_t cool[MOVE_SLOTS], uint8_t slot) {
+  if (slot >= MOVE_SLOTS) return false;
+  const uint8_t mv = moves[slot];
+  if (!mv || mv >= MOVE_COUNT) return false;
+  if (!cool[slot]) return true;
+  // Everything cooling: the soonest back is the one that may be used.
+  uint8_t best = MOVE_SLOTS;
+  for (uint8_t i = 0; i < MOVE_SLOTS; i++) {
+    const uint8_t m = moves[i];
+    if (!m || m >= MOVE_COUNT) continue;
+    if (!cool[i]) return false;
+    if (best == MOVE_SLOTS || cool[i] < cool[best]) best = i;
+  }
+  return best == slot;
+}
+
+bool raidSlotReady(const RaidSeat &s, uint8_t slot) { return raidReadyFor(s.mon.moves, s.cool, slot); }
+
+void raidUsedMove(uint8_t moves[MOVE_SLOTS], uint8_t cool[MOVE_SLOTS], uint8_t &lastMv,
+                  uint8_t &streak, uint8_t mv) {
+  if (mv == lastMv) { if (streak < RAID_STALE_MAX) streak++; }
+  else { lastMv = mv; streak = 1; }
+  const uint8_t cd = raidMoveCooldown(mv);
+  for (uint8_t s = 0; s < MOVE_SLOTS && cd; s++)
+    if (moves[s] == mv) { cool[s] = cd + 1; break; }   // the turn's end takes one off
+}
+
+uint8_t raidThreatOf(const Combatant &boss, const Combatant &target, uint8_t mv, uint8_t pct) {
+  if (!mv || mv >= MOVE_COUNT || MOVE_TBL[mv].cat == MC_STATUS) return THREAT_LIGHT;
+  uint16_t dmg = battleDamage(boss, target, mv, false, 236);
+  if (pct != 100) {
+    const uint32_t v = (uint32_t)dmg * pct / 100;
+    dmg = v ? (uint16_t)v : 1;
+  }
+  const uint32_t hp = target.hp ? target.hp : 1;
+  if (dmg >= hp) return THREAT_KO;
+  return (uint32_t)dmg * 100 < hp * 35 ? THREAT_LIGHT : THREAT_HEAVY;
+}
 
 static bool seatLive(const RaidSeat &s) {
   return s.occupied() && !s.down && !s.mon.fainted();
@@ -375,8 +438,7 @@ bool raidSetAction(RaidBattle &b, uint8_t i, uint8_t slot, bool transform) {
   if (b.state != RAID_ON || i >= RAID_SEATS || slot >= MOVE_SLOTS) return false;
   RaidSeat &s = b.seat[i];
   if (!seatLive(s)) return false;
-  const uint8_t mv = s.mon.moves[slot];
-  if (!mv || mv >= MOVE_COUNT) return false;
+  if (!raidSlotReady(s, slot)) return false;   // 12m: cooling down
   if (transform && (s.formed || !seatFormOk(s.mon, s.form))) return false;
   s.pick = slot + 1;
   s.transform = transform;
@@ -431,10 +493,10 @@ static bool raidLands(const Combatant &c, uint8_t mv, const Combatant &foe) {
 
 // What a planned move does to the plan: breaks shields, or takes HP down to
 // the next barrier and raises them there. Misses are not planned for.
-static void raidPlanHit(RaidPlan &p, const Combatant &c, uint8_t mv) {
+static void raidPlanHit(RaidPlan &p, const Combatant &c, uint8_t mv, uint8_t pct) {
   if (!raidLands(c, mv, p.foe)) return;
   if (p.shields) {
-    const uint8_t n = raidShieldBreak(battleEffVs(MOVE_TBL[mv].type, p.foe));
+    const uint8_t n = raidShieldBreak(battleEffVs(MOVE_TBL[mv].type, p.foe), pct < 100);
     p.shields = n >= p.shields ? 0 : p.shields - n;
     if (!p.shields) {
       static const uint8_t DROP[2] = { SI_DEF, SI_SPD };
@@ -445,7 +507,7 @@ static void raidPlanHit(RaidPlan &p, const Combatant &c, uint8_t mv) {
     }
     return;
   }
-  const uint16_t dmg = battleDamage(c, p.foe, mv, false, 236);
+  const uint16_t dmg = (uint16_t)((uint32_t)battleDamage(c, p.foe, mv, false, 236) * pct / 100);
   const uint16_t line = p.line();
   p.foe.hp = dmg >= p.foe.hp ? 0 : p.foe.hp - dmg;
   if (line && p.foe.hp <= line) {
@@ -462,7 +524,8 @@ static uint16_t raidThreat(const RaidBattle &b, const Combatant &c) {
 }
 
 // The seat's best move slot + 1 against the plan so far (0 if it has none).
-static uint8_t raidTeamPick(const RaidBattle &b, const Combatant &c, const RaidPlan &p) {
+static uint8_t raidTeamPick(const RaidBattle &b, const RaidSeat &s, const RaidPlan &p) {
+  const Combatant &c = s.mon;
   const uint16_t threat = raidThreat(b, c);
   const bool danger = threat >= c.hp;
 
@@ -470,8 +533,9 @@ static uint8_t raidTeamPick(const RaidBattle &b, const Combatant &c, const RaidP
   uint8_t best = 0;
   for (uint8_t k = 0; k < MOVE_SLOTS; k++) {
     const uint8_t mv = c.moves[k];
-    if (!mv || mv >= MOVE_COUNT) continue;
+    if (!raidSlotReady(s, k)) continue;   // 12m: cooling down
     const MoveEntry &m = MOVE_TBL[mv];
+    const uint8_t pct = raidStalePct(s, mv);
     const uint8_t acc = (m.acc && m.effect != EF_NEVER_MISS) ? m.acc : 100;
     int32_t sc;
     if (m.cat == MC_STATUS) {
@@ -485,10 +549,10 @@ static uint8_t raidTeamPick(const RaidBattle &b, const Combatant &c, const RaidP
     } else if (p.shields && !raidLands(c, mv, p.foe)) {
       sc = -500;    // a wind-up breaks nothing this turn
     } else {
-      const uint16_t dmg = battleDamage(c, p.foe, mv, false, 236);
+      const uint16_t dmg = (uint16_t)((uint32_t)battleDamage(c, p.foe, mv, false, 236) * pct / 100);
       uint16_t useful;
       if (p.shields) {
-        const uint8_t n = raidShieldBreak(battleEffVs(m.type, p.foe));
+        const uint8_t n = raidShieldBreak(battleEffVs(m.type, p.foe), pct < 100);
         useful = (uint16_t)((n < p.shields ? n : p.shields) * 1000);
       } else {
         const uint16_t line = p.line();
@@ -530,12 +594,12 @@ void raidFillAI(RaidBattle &b) {
     uint8_t mv = s.mon.charging ? s.mon.charging : 0;
     if (!mv && !s.mon.recharge) {
       if (s.chooser == SEAT_AI && !s.pick) {
-        const uint8_t pick = raidTeamPick(b, s.mon, p);
+        const uint8_t pick = raidTeamPick(b, s, p);
         if (pick) raidSetAction(b, order[o], pick - 1, !s.formed && seatFormOk(s.mon, s.form));
       }
       if (s.pick) mv = s.mon.moves[s.pick - 1];
     }
-    raidPlanHit(p, s.mon, mv);
+    raidPlanHit(p, s.mon, mv, raidStalePct(s, mv));
   }
 }
 
@@ -628,11 +692,20 @@ static void seatAttacks(RaidCtx &x, uint8_t i, uint8_t mv) {
   RaidBoss &k = b.boss;
   RaidEvent &e = x.next(i, RAID_BOSS_ACTOR);
   const Combatant before = k.mon;
-  battleAct(b.seat[i].mon, k.mon, mv, e.log);
+  RaidSeat &st = b.seat[i];
+  // 12m: a wound-up move fires instead of the pick, and is what goes stale.
+  const uint8_t fires = st.mon.charging ? st.mon.charging : mv;
+  const uint8_t pct = raidStalePct(st, fires);
+  st.mon.dmgPct = pct;
+  battleAct(st.mon, k.mon, mv, e.log);
+  st.mon.dmgPct = 100;
   const TurnLog &l = e.log;
-  const bool landed = !l.missed && !l.immune && !l.skipped && !l.hurtSelf &&
-                      !l.charged && l.move && l.move < MOVE_COUNT &&
-                      MOVE_TBL[l.move].cat != MC_STATUS;
+  const bool used = !l.skipped && !l.hurtSelf && !l.charged && l.move && l.move < MOVE_COUNT;
+  if (used) {   // a move only counts once it is actually used (a miss counts)
+    e.stalePct = pct;
+    raidUsedMove(st.mon.moves, st.cool, st.lastMv, st.streak, l.move);
+  }
+  const bool landed = !l.missed && !l.immune && used && MOVE_TBL[l.move].cat != MC_STATUS;
   if (k.shields) {
     // Nothing reaches the boss through a shield: not damage, an ailment or a
     // stage. Its own state (a recharge, a wind-up) is its, so that stays.
@@ -644,13 +717,14 @@ static void seatAttacks(RaidCtx &x, uint8_t i, uint8_t mv) {
     e.log.targetFainted = false;
     e.log.inflicted = AIL_NONE;
     if (landed) {
-      uint8_t n = raidShieldBreak(l.effPct);
+      uint8_t n = raidShieldBreak(l.effPct, pct < 100);
       if (n > k.shields) n = k.shields;
       k.shields -= n;
       e.shielded = true;
       e.shieldsBroken = n;
       if (!k.shields) {
         e.staggered = true;
+        k.stunned = true;   // 12m: BREAK -- it loses its next action
         static const uint8_t DROP[2] = { SI_DEF, SI_SPD };
         for (uint8_t s : DROP) {
           const int v = k.mon.stage[s] + RAID_STAGGER;
@@ -665,7 +739,9 @@ static void seatAttacks(RaidCtx &x, uint8_t i, uint8_t mv) {
   stamp(b, e);
 }
 
-static void bossActs(RaidCtx &x) {
+// The boss's action `a` of this turn. It plays the intent it showed (12m):
+// the same move, at the same seat unless that seat is down, when it re-aims.
+static void bossActs(RaidCtx &x, uint8_t a) {
   RaidBattle &b = x.b;
   RaidBoss &k = b.boss;
   if (k.mon.fainted()) return;
@@ -673,11 +749,39 @@ static void bossActs(RaidCtx &x) {
   for (const RaidSeat &s : b.seat) live += seatLive(s) ? 1 : 0;
   if (!live) return;   // everyone down this turn: nobody to hit
   const RaidRules &r = raidRules(b.diff);
-  const uint8_t t = raidBossTarget(b, r.focus, x.draw(live));
+  const RaidIntent in = a < RAID_INTENTS ? k.intent[a] : RaidIntent();
+  if (k.stunned) {   // a BREAK: this action is lost, and a wind-up with it
+    k.stunned = false;
+    k.mon.charging = 0;
+    k.mon.recharge = false;
+    const uint8_t t = in.target < RAID_SEATS ? in.target : RAID_BOSS_ACTOR;
+    RaidEvent &e = x.next(RAID_BOSS_ACTOR, t);
+    e.stunned = true;
+    e.log.skipped = true;
+    e.log.move = in.kind == INTENT_MOVE ? in.mv : 0;
+    stamp(b, e);
+    return;
+  }
+  if (in.kind == INTENT_RECHARGE && !k.mon.recharge) {
+    // It planned to recharge after a move that then missed: it gets its
+    // breath back for nothing, rather than acting on a choice it never showed.
+    RaidEvent &e = x.next(RAID_BOSS_ACTOR, RAID_BOSS_ACTOR);
+    e.log.skipped = true;
+    stamp(b, e);
+    return;
+  }
+  uint8_t t = in.target;
+  if (t >= RAID_SEATS || !seatLive(b.seat[t])) t = raidBossTarget(b, r.focus, x.draw(live));
   RaidEvent &e = x.next(RAID_BOSS_ACTOR, t);
-  const uint8_t mv = aiChooseMove(k.mon, b.seat[t].mon, r.smartBoss && k.final);
+  const uint8_t mv = in.kind == INTENT_MOVE ? in.mv
+                   : aiChooseMove(k.mon, b.seat[t].mon, r.smartBoss && k.final);
   const uint16_t hpBefore = k.mon.hp;
+  const uint8_t wound = k.mon.charging;
   battleAct(k.mon, b.seat[t].mon, mv, e.log);
+  // A wind-up that was asleep, frozen, fully paralysed or confused through its
+  // release is lost, as in the games. It also keeps the intents true: the
+  // next action was planned on the release having happened (12m).
+  if (wound && (e.log.skipped || e.log.hurtSelf)) k.mon.charging = 0;
   settleBoss(k, hpBefore, e);   // recoil or confusion may cross a barrier
   settleSeats(x, e);
   stamp(b, e);
@@ -725,10 +829,10 @@ uint8_t raidResolve(RaidBattle &b, RaidTurn &out, RaidRoll roll) {
 
   // 3. Everyone acts; the boss's extra actions come after.
   for (uint8_t i = 0; i < n && b.state == RAID_ON; i++) {
-    if (acts[i].who == RAID_BOSS_ACTOR) bossActs(x);
+    if (acts[i].who == RAID_BOSS_ACTOR) bossActs(x, 0);
     else if (seatLive(b.seat[acts[i].who])) seatAttacks(x, acts[i].who, acts[i].mv);
   }
-  for (uint8_t a = 1; a < b.boss.actions && b.state == RAID_ON; a++) bossActs(x);
+  for (uint8_t a = 1; a < b.boss.actions && b.state == RAID_ON; a++) bossActs(x, a);
 
   // 4. Burn and poison. Shields keep the chip off the boss too.
   for (uint8_t i = 0; i < RAID_SEATS && b.state == RAID_ON; i++) {
@@ -766,11 +870,51 @@ uint8_t raidResolve(RaidBattle &b, RaidTurn &out, RaidRoll roll) {
     m.recharge = false;
     for (int st = 0; st < SI_COUNT; st++) m.stage[st] = 0;
     s.down = false;
+    s.lastMv = s.streak = 0;   // 12m: it comes back fresh
     RaidEvent &e = x.next(i, i);
     e.revived = true;
     stamp(b, e);
   }
+
+  // 6. 12m: a turn off every cooldown, and the boss chooses its next turn.
+  for (RaidSeat &s : b.seat)
+    for (uint8_t &c : s.cool)
+      if (c) c--;
+  if (b.state == RAID_ON) raidPlanIntents(b, roll);
   return b.state;
+}
+
+void raidPlanIntents(RaidBattle &b, RaidRoll roll) {
+  RaidBoss &k = b.boss;
+  for (RaidIntent &in : k.intent) in = RaidIntent();
+  if (b.state != RAID_ON || k.mon.fainted()) return;
+  uint8_t live = 0;
+  for (const RaidSeat &s : b.seat) live += seatLive(s) ? 1 : 0;
+  if (!live) return;   // nobody to aim at yet: it chooses when it acts
+  static RaidTurn spare;   // RaidCtx wants one; planning narrates nothing
+  RaidCtx x{ b, spare, roll };
+  const RaidRules &r = raidRules(b.diff);
+  // The boss's own state, carried through its actions as battleAct() would.
+  bool stun = k.stunned, rech = k.mon.recharge;
+  uint8_t chg = k.mon.charging, chgAt = RAID_SEATS;
+  const uint8_t n = k.actions < RAID_INTENTS ? k.actions : RAID_INTENTS;
+  for (uint8_t a = 0; a < n; a++) {
+    RaidIntent &in = k.intent[a];
+    if (stun) { in.kind = INTENT_STUNNED; stun = rech = false; chg = 0; continue; }
+    if (rech) { in.kind = INTENT_RECHARGE; rech = false; continue; }
+    in.kind = INTENT_MOVE;
+    if (chg) {   // a wind-up lands, on whoever it wound up at
+      in.mv = chg;
+      in.target = chgAt < RAID_SEATS ? chgAt : raidBossTarget(b, r.focus, x.draw(live));
+      chg = 0;
+      continue;
+    }
+    in.target = raidBossTarget(b, r.focus, x.draw(live));
+    in.mv = aiChooseMove(k.mon, b.seat[in.target].mon, r.smartBoss && k.final);
+    const uint8_t ef = in.mv && in.mv < MOVE_COUNT ? MOVE_TBL[in.mv].effect : 0;
+    if (ef == EF_CHARGE) { chg = in.mv; chgAt = in.target; }
+    if (ef == EF_RECHARGE) rech = true;
+  }
 }
 
 void raidReplay(RaidBattle &shown, uint8_t &hearts, const RaidEvent &e, const RaidBattle &end) {
@@ -814,15 +958,14 @@ bool advIsBoxLegend(int16_t dex) {
 }
 
 // Can be drawn and is in an installed region: the rule every pool starts from.
-static bool advDrawable(int16_t dex) {
+bool advDrawable(int16_t dex) {
   return dex >= 1 && dex <= DEX_COUNT && speciesHasArt(dex) && regionAvailable(regionOfDex(dex));
 }
 
 // It can fight at every difficulty: an attacking move unlocked by the easiest
 // one's level, by the same gate the moveset is built with. DITTO has none in
 // this game's table (no TRANSFORM), and a loan or a foe without one never acts.
-static bool advCanAttack(int16_t dex) {
-  const uint8_t lvl = raidRules(RAID_EASY).level;
+bool advCanAttackAt(int16_t dex, uint8_t lvl) {
   for (uint8_t i = 0; i < learnCount(dex); i++) {
     const uint8_t mv = learnMove(dex, i);
     if (mv && mv < MOVE_COUNT && MOVE_TBL[mv].cat != MC_STATUS && moveUnlockLevel(dex, i) <= lvl)
@@ -830,6 +973,8 @@ static bool advCanAttack(int16_t dex) {
   }
   return false;
 }
+
+static bool advCanAttack(int16_t dex) { return advCanAttackAt(dex, raidRules(RAID_EASY).level); }
 
 bool advStageOk(int16_t dex) {
   if (!advDrawable(dex)) return false;
@@ -1247,17 +1392,15 @@ bool advFinish() {
 // 4 seats, 2 doors, 5 catches) are the game's shape: changing one is a MAGIC
 // bump, never a quiet reinterpretation.
 
-#define ADV_MON_BYTES 8
-#define ADV_CMB_BYTES 47
 #define ADV_HDR 12   // phase diff stage hearts | u32 freeDay | won caughtN monSize cmbSize
 
-static void wrMon(uint8_t *p, const AdvMon &m) {
+void advWrMon(uint8_t *p, const AdvMon &m) {
   ckptWr16(p, (uint16_t)m.dex);
   p[2] = m.form;
   p[3] = m.shiny ? 1 : 0;
   memcpy(p + 4, m.iv, 4);
 }
-static bool rdMon(const uint8_t *p, AdvMon &m) {
+bool advRdMon(const uint8_t *p, AdvMon &m) {
   m.dex = (int16_t)ckptRd16(p);
   m.form = p[2];
   m.shiny = p[3] & 1;
@@ -1269,7 +1412,7 @@ static bool rdMon(const uint8_t *p, AdvMon &m) {
   return !m.form || (forkForm(m.form) && FORM_TBL[m.form].dex == m.dex);
 }
 
-static void wrCmb(uint8_t *p, const Combatant &c) {
+void advWrCmb(uint8_t *p, const Combatant &c) {
   ckptWr16(p, (uint16_t)c.dex);
   p[2] = c.level;
   ckptWr16(p + 3, c.maxHp);
@@ -1286,7 +1429,7 @@ static void wrCmb(uint8_t *p, const Combatant &c) {
 static bool typeOk(uint8_t t) { return t <= T_FAIRY || t == T_NONE; }
 
 // Nothing off a record is trusted to index a table, as link.cpp does.
-static bool rdCmb(const uint8_t *p, Combatant &c) {
+bool advRdCmb(const uint8_t *p, Combatant &c) {
   c = Combatant();
   c.dex = (int16_t)ckptRd16(p);
   c.level = p[2];
@@ -1320,6 +1463,11 @@ struct AdvLayout {
 // 12e, appended after everything above: role seat remote pad | u32 runId |
 // u32 player[4] | name[4][12]. A record from before it reads as a solo run.
 #define ADV_NET_BYTES (8 + 4 * RAID_SEATS + ADV_NET_NAME * RAID_SEATS)
+// 12m, appended after the net block: per seat cool[4] lastMv streak, then the
+// boss's stunned flag and its intents (kind mv target), padded to 32. A record
+// from before it has no intents: the boss plans them afresh on load.
+#define ADV_DEN_SEAT 6
+static_assert(RAID_SEATS * ADV_DEN_SEAT + 1 + 3 * RAID_INTENTS <= ADV_DEN_BYTES, "12m block");
 
 static AdvLayout advLayout(size_t mon, size_t cmb) {
   AdvLayout L;
@@ -1339,30 +1487,30 @@ static AdvLayout advLayout(size_t mon, size_t cmb) {
 
 uint16_t advEncode(const AdvRun &r, uint8_t *buf, size_t cap, uint32_t generation) {
   const AdvLayout L = advLayout(ADV_MON_BYTES, ADV_CMB_BYTES);
-  const size_t bodyEnd = CKPT_HDR + L.end + ADV_NET_BYTES;
+  const size_t bodyEnd = CKPT_HDR + L.end + ADV_NET_BYTES + ADV_DEN_BYTES;
   if (cap < bodyEnd + CKPT_CRC) return 0;
   memset(buf, 0, bodyEnd + CKPT_CRC);
   uint8_t *b = buf + CKPT_HDR;
   b[0] = r.phase; b[1] = r.diff; b[2] = r.stage; b[3] = r.hearts;
   ckptWr32(b + 4, r.freeDay);
   b[8] = r.won ? 1 : 0; b[9] = r.caughtN; b[10] = ADV_MON_BYTES; b[11] = ADV_CMB_BYTES;
-  for (int i = 0; i < ADV_LOANS; i++) wrMon(b + L.loan + i * ADV_MON_BYTES, r.loan[i]);
-  for (int i = 0; i < RAID_SEATS; i++) wrMon(b + L.seatMon + i * ADV_MON_BYTES, r.seatMon[i]);
-  for (int i = 0; i < RAID_SEATS; i++) wrCmb(b + L.seat + i * ADV_CMB_BYTES, r.seat[i]);
-  wrMon(b + L.boss, r.boss);
-  for (int i = 0; i < ADV_DOORS; i++) wrMon(b + L.door + i * ADV_MON_BYTES, r.door[i]);
-  for (int i = 0; i < ADV_STAGES; i++) wrMon(b + L.caught + i * ADV_MON_BYTES, r.caught[i]);
+  for (int i = 0; i < ADV_LOANS; i++) advWrMon(b + L.loan + i * ADV_MON_BYTES, r.loan[i]);
+  for (int i = 0; i < RAID_SEATS; i++) advWrMon(b + L.seatMon + i * ADV_MON_BYTES, r.seatMon[i]);
+  for (int i = 0; i < RAID_SEATS; i++) advWrCmb(b + L.seat + i * ADV_CMB_BYTES, r.seat[i]);
+  advWrMon(b + L.boss, r.boss);
+  for (int i = 0; i < ADV_DOORS; i++) advWrMon(b + L.door + i * ADV_MON_BYTES, r.door[i]);
+  for (int i = 0; i < ADV_STAGES; i++) advWrMon(b + L.caught + i * ADV_MON_BYTES, r.caught[i]);
   const RaidBattle &t = r.battle;
   uint8_t *p = b + L.bat;
   p[0] = r.doorPicked; p[1] = t.diff; p[2] = t.state; ckptWr16(p + 3, t.turn);
   p[5] = t.boss.form; p[6] = t.boss.final ? 1 : 0; p[7] = t.boss.actions;
   p[8] = t.boss.shields; p[9] = t.boss.shieldsMax; p[10] = t.boss.barrier;
   memcpy(p + 11, t.boss.barrierPct, RAID_BARRIERS_MAX);
-  wrCmb(b + L.batBoss, t.boss.mon);
+  advWrCmb(b + L.batBoss, t.boss.mon);
   for (int i = 0; i < RAID_SEATS; i++) {
     uint8_t *s = b + L.batSeats + i * L.seatStride;
     s[0] = t.seat[i].chooser; s[1] = t.seat[i].form; s[2] = t.seat[i].formed ? 1 : 0;
-    wrCmb(s + 3, t.seat[i].mon);
+    advWrCmb(s + 3, t.seat[i].mon);
   }
   uint8_t *q = b + L.end;
   q[0] = r.net.role; q[1] = r.net.seat; q[2] = r.net.remote;
@@ -1370,6 +1518,20 @@ uint16_t advEncode(const AdvRun &r, uint8_t *buf, size_t cap, uint32_t generatio
   for (int i = 0; i < RAID_SEATS; i++) ckptWr32(q + 8 + 4 * i, r.net.player[i]);
   for (int i = 0; i < RAID_SEATS; i++)
     memcpy(q + 8 + 4 * RAID_SEATS + ADV_NET_NAME * i, r.net.name[i], ADV_NET_NAME);
+  uint8_t *d = q + ADV_NET_BYTES;
+  for (int i = 0; i < RAID_SEATS; i++) {
+    const RaidSeat &s = t.seat[i];
+    memcpy(d + i * ADV_DEN_SEAT, s.cool, MOVE_SLOTS);
+    d[i * ADV_DEN_SEAT + 4] = s.lastMv;
+    d[i * ADV_DEN_SEAT + 5] = s.streak;
+  }
+  uint8_t *k = d + RAID_SEATS * ADV_DEN_SEAT;
+  k[0] = t.boss.stunned ? 1 : 0;
+  for (int a = 0; a < RAID_INTENTS; a++) {
+    k[1 + 3 * a] = t.boss.intent[a].kind;
+    k[2 + 3 * a] = t.boss.intent[a].mv;
+    k[3 + 3 * a] = t.boss.intent[a].target;
+  }
   return ckptSeal(buf, bodyEnd, ADV_MAGIC, ADV_VERSION, generation);
 }
 
@@ -1393,12 +1555,12 @@ bool advDecode(const uint8_t *buf, uint16_t n, AdvRun &out) {
       r.hearts > RAID_HEARTS || r.caughtN > ADV_STAGES)
     return false;
   bool ok = true;
-  for (int i = 0; i < ADV_LOANS; i++) ok &= rdMon(b + L.loan + i * mon, r.loan[i]);
-  for (int i = 0; i < RAID_SEATS; i++) ok &= rdMon(b + L.seatMon + i * mon, r.seatMon[i]);
-  for (int i = 0; i < RAID_SEATS; i++) ok &= rdCmb(b + L.seat + i * cmb, r.seat[i]);
-  ok &= rdMon(b + L.boss, r.boss);
-  for (int i = 0; i < ADV_DOORS; i++) ok &= rdMon(b + L.door + i * mon, r.door[i]);
-  for (int i = 0; i < ADV_STAGES; i++) ok &= rdMon(b + L.caught + i * mon, r.caught[i]);
+  for (int i = 0; i < ADV_LOANS; i++) ok &= advRdMon(b + L.loan + i * mon, r.loan[i]);
+  for (int i = 0; i < RAID_SEATS; i++) ok &= advRdMon(b + L.seatMon + i * mon, r.seatMon[i]);
+  for (int i = 0; i < RAID_SEATS; i++) ok &= advRdCmb(b + L.seat + i * cmb, r.seat[i]);
+  ok &= advRdMon(b + L.boss, r.boss);
+  for (int i = 0; i < ADV_DOORS; i++) ok &= advRdMon(b + L.door + i * mon, r.door[i]);
+  for (int i = 0; i < ADV_STAGES; i++) ok &= advRdMon(b + L.caught + i * mon, r.caught[i]);
   const uint8_t *p = b + L.bat;
   RaidBattle &t = r.battle;
   r.doorPicked = p[0];
@@ -1407,13 +1569,13 @@ bool advDecode(const uint8_t *buf, uint16_t n, AdvRun &out) {
   t.boss.shields = p[8]; t.boss.shieldsMax = p[9]; t.boss.barrier = p[10];
   memcpy(t.boss.barrierPct, p + 11, RAID_BARRIERS_MAX);
   ok &= r.doorPicked < ADV_DOORS && t.diff < RAID_DIFFS && t.state <= RAID_LOST;
-  ok &= t.boss.barrier <= RAID_BARRIERS_MAX && rdCmb(b + L.batBoss, t.boss.mon);
+  ok &= t.boss.barrier <= RAID_BARRIERS_MAX && advRdCmb(b + L.batBoss, t.boss.mon);
   ok &= !t.boss.form || (forkForm(t.boss.form) && FORM_TBL[t.boss.form].dex == t.boss.mon.dex);
   for (int i = 0; i < RAID_SEATS; i++) {
     const uint8_t *s = b + L.batSeats + i * L.seatStride;
     RaidSeat &st = t.seat[i];
     st.chooser = s[0]; st.form = s[1]; st.formed = s[2] & 1;
-    ok &= st.chooser <= SEAT_REMOTE && rdCmb(s + 3, st.mon);
+    ok &= st.chooser <= SEAT_REMOTE && advRdCmb(s + 3, st.mon);
     ok &= !st.form || (forkForm(st.form) && FORM_TBL[st.form].dex == st.mon.dex);
   }
   // A record from before the block ends exactly where it would begin (a solo
@@ -1431,6 +1593,28 @@ bool advDecode(const uint8_t *buf, uint16_t n, AdvRun &out) {
     }
     ok &= nt.role < ADV_ROLES && nt.seat < RAID_SEATS;
   }
+  const size_t den = L.end + ADV_NET_BYTES;
+  bool hasDen = false;
+  if (body > den && body < den + ADV_DEN_BYTES) return false;   // cut short
+  if (den + ADV_DEN_BYTES <= body) {
+    hasDen = true;
+    const uint8_t *d = b + den;
+    for (int i = 0; i < RAID_SEATS; i++) {
+      RaidSeat &s = t.seat[i];
+      memcpy(s.cool, d + i * ADV_DEN_SEAT, MOVE_SLOTS);
+      s.lastMv = d[i * ADV_DEN_SEAT + 4];
+      s.streak = d[i * ADV_DEN_SEAT + 5];
+      for (uint8_t c : s.cool) ok &= c <= 3;
+      ok &= s.lastMv < MOVE_COUNT && s.streak <= RAID_STALE_MAX;
+    }
+    const uint8_t *k = d + RAID_SEATS * ADV_DEN_SEAT;
+    t.boss.stunned = k[0] & 1;
+    for (int a = 0; a < RAID_INTENTS; a++) {
+      RaidIntent &in = t.boss.intent[a];
+      in.kind = k[1 + 3 * a]; in.mv = k[2 + 3 * a]; in.target = k[3 + 3 * a];
+      ok &= in.kind <= INTENT_STUNNED && in.mv < MOVE_COUNT && in.target <= RAID_SEATS;
+    }
+  }
   // A run that needs a creature it does not have is not a run.
   if (r.phase >= ADV_DOOR && r.phase <= ADV_CATCH) ok &= r.seat[0].dex != 0 && r.boss.dex != 0;
   if (r.phase == ADV_FIGHT) ok &= t.boss.mon.dex != 0 && t.state == RAID_ON;
@@ -1438,6 +1622,7 @@ bool advDecode(const uint8_t *buf, uint16_t n, AdvRun &out) {
   if (!ok) return false;
   out = r;
   out.battle.hearts = &out.hearts;
+  if (!hasDen && out.phase == ADV_FIGHT) raidPlanIntents(out.battle);   // 12m, from an older record
   return true;
 }
 

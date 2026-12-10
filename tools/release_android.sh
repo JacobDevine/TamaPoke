@@ -52,6 +52,9 @@ if [ "${SKIP_TESTS:-0}" != 1 ]; then
   TAMA_SKIP_FIRMWARE=1 TAMA_TEST_BACKEND=host bash tools/emu/tests/run.sh || die "host tests failed"
 fi
 
+# --- the item icons: fetched, never committed (CREDITS.md), so built here ---
+python3 tools/gen_item_icons.py || die "could not build the item icons (tools/gen_item_icons.py)"
+
 # --- the build: every region, as the phone needs ---
 (cd android && ./gradlew -q clean assembleRelease -Ptamapoke.regions=all)
 APK=android/app/build/outputs/apk/release/app-release.apk
@@ -66,6 +69,7 @@ WANT=$(ls web/sprites-*.pak | wc -l)
 HAVE=$(unzip -l "$APK" | grep -c 'assets/sprites-[a-z]*\.pak$' || true)
 # every region plus the forms pack
 [ "$HAVE" -ge "$WANT" ] || die "the APK has $HAVE sprite packs, expected at least $WANT"
+unzip -l "$APK" | grep -q 'assets/items\.pak$' || die "the APK has no items.pak: the bag and the Den would draw no icons"
 
 VNAME=$("$BT/aapt2" dump badging "$APK" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)
 OUT="$ROOT/android/build/release/TamaPoke-$N.apk"

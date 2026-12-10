@@ -335,6 +335,68 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   FS_NET_ADV_OPEN,    // HOST/JOIN refused: an adventure run holds the link
   FS_NET_PVP_OPEN,    // ... and the other way round
   FS_NET_NO_START,    // the phone would not open the connection
+  // The Den's fight rules (fork_adv.h 12m), all at size 2, shrinking to 1:
+  // the boss's threat word on its intent row (a ~90 px pill, at most 8);
+  // an intent that is no move (at most 12); the narration when a BREAK costs
+  // it an action ("%s" its name, at most 35 filled in); a cooling move's
+  // button ("%u" turns, in a ~200 px cell); and the STALE tag over a button
+  // (at most 6, the "-20%" follows it).
+  FS_THREAT_LIGHT, FS_THREAT_HEAVY, FS_THREAT_KO,
+  FS_INTENT_STUNNED, FS_INTENT_RECHARGE,
+  FS_ADV_STUNNED_FMT, FS_ADV_READY_FMT, FS_ADV_STALE,
+  // The Deep Den's events (fork_denevent.h). The four tags sit in a pill on
+  // an option's button (at most 11). A story is its title, its body (about
+  // 120 characters at most), and per option a LABEL (a format, %s = the team
+  // member a TEAM ONLY option names) and a DESCRIPTION (a format, %s = the
+  // charm it gives). No bare '%' in either: denevent_test checks.
+  FS_DT_FIGHT, FS_DT_RISKY, FS_DT_SAFE, FS_DT_TEAM,
+  FS_EVS_TITLE, FS_EVS_BODY, FS_EVS_O1, FS_EVS_D1, FS_EVS_O2, FS_EVS_D2, FS_EVS_O3, FS_EVS_D3, FS_EVS_O4, FS_EVS_D4,
+  FS_EVM_TITLE, FS_EVM_BODY, FS_EVM_O1, FS_EVM_D1, FS_EVM_O2, FS_EVM_D2, FS_EVM_O3, FS_EVM_D3, FS_EVM_O4, FS_EVM_D4,
+  FS_EVH_TITLE, FS_EVH_BODY, FS_EVH_O1, FS_EVH_D1, FS_EVH_O2, FS_EVH_D2, FS_EVH_O3, FS_EVH_D3,
+  FS_EVW_TITLE, FS_EVW_BODY, FS_EVW_O1, FS_EVW_D1, FS_EVW_O2, FS_EVW_D2, FS_EVW_O3, FS_EVW_D3,
+  // The Deep Den's layers and bosses (phase 6): the three layer names (a map
+  // header, at most 18), the weathers in DEN_WX_* order (a pill, at most 15),
+  // a boss powering up (an intent, at most 12), its MAX move ("%s" the move,
+  // at most 18 filled in) and what the MAX does (one line, at most 26).
+  FS_DEN_LAYER1, FS_DEN_LAYER2, FS_DEN_LAYER3,
+  FS_DEN_WX_RAIN, FS_DEN_WX_SUN, FS_DEN_WX_SAND, FS_DEN_WX_HAIL,
+  FS_DEN_WINDUP, FS_DEN_MAX_FMT, FS_DEN_MAX_ALL,
+  // The Deep Den's screens (phase 8): the lobby, the run bar, the map, the
+  // fight, the STATS sheet, the spoils, the camp, the mart, events and the
+  // end of a run. Charm and trait effects are FS_DN_FX_*, in FX_* order from
+  // FX_TYPE (FX_TYPE takes a %s, every other one a %u).
+  FS_DN_TITLE, FS_DN_BLURB, FS_DN_RANK_FMT, FS_DN_XP_FMT, FS_DN_XP_TOP, FS_DN_NEXT_FMT,
+  FS_DN_UL_STORY, FS_DN_UL_PARTNERS, FS_DN_UL_DUST_FMT, FS_DN_UL_REROLL, FS_DN_HEAT,
+  FS_DN_H0, FS_DN_H1, FS_DN_H2, FS_DN_H3, FS_DN_H4, FS_DN_H5, FS_DN_H6, FS_DN_H7,
+  FS_DN_H8, FS_DN_H9, FS_DN_H10, FS_DN_REWARD_FMT, FS_DN_HEAT_NEXT_FMT, FS_DN_DAILY,
+  FS_DN_DAILY_SUB, FS_DN_DAILY_DONE_FMT, FS_DN_BEST_FMT, FS_DN_PICK, FS_DN_PICK_SUB,
+  FS_DN_TRAIT_FMT, FS_DN_GO_FMT, FS_DN_FX_TYPE, FS_DN_FX_PHYS, FS_DN_FX_SPEC,
+  FS_DN_FX_SE, FS_DN_FX_ORB, FS_DN_FX_BELL, FS_DN_FX_LEFTOVERS, FS_DN_FX_QUICK,
+  FS_DN_FX_SASH, FS_DN_FX_HELMET, FS_DN_FX_EVIOLITE, FS_DN_FX_SPEC_TAKEN,
+  FS_DN_FX_SE_TAKEN, FS_DN_FX_TAKEN, FS_DN_FX_GUARD, FS_DN_FX_SITRUS, FS_DN_FX_KO_HEAL,
+  FS_DN_FX_DUST, FS_DN_FX_CAMP, FS_DN_FLOOR_FMT, FS_DN_BOSSROW_FMT, FS_DN_ENTRY_FMT,
+  FS_DN_LAYER_BOSS, FS_DN_TYPE2_FMT, FS_DN_TAP_NODE, FS_DN_N_FIGHT, FS_DN_N_CAMP,
+  FS_DN_N_ALPHA, FS_DN_N_MART, FS_DN_N_EVENT, FS_DN_EMPTY, FS_DN_NEXT, FS_DN_ON_FMT,
+  FS_DN_THEN_FMT, FS_DN_WHAT_FMT, FS_DN_GUARD, FS_DN_LEFT_FMT, FS_DN_STATS,
+  FS_DN_CHANGES_FMT, FS_DN_WHO_IN, FS_DN_CANCEL, FS_DN_EXPOSED, FS_DN_PHASE_FMT,
+  FS_DN_BRACES_FMT, FS_DN_POWERS_FMT, FS_DN_MAXHIT_FMT, FS_DN_WXHURT_FMT,
+  FS_DN_CHIP_FMT, FS_DN_BREAK, FS_DN_CANCELLED, FS_DN_NEWPHASE, FS_DN_GUARDED,
+  FS_DN_SASH_FMT, FS_DN_WINDS_FMT, FS_DN_CANT_FMT, FS_DN_WON, FS_DN_LOST,
+  FS_DN_DMG_FMT, FS_DN_ST_TITLE, FS_DN_SPA, FS_DN_SPD, FS_DN_ST_STATUS, FS_DN_ST_COOL,
+  FS_DN_ST_SHIELDS_FMT, FS_DN_ST_CHARMS, FS_DN_ST_NOTE, FS_DN_NONE, FS_DN_CLOSE,
+  FS_DN_TAKE_ONE, FS_DN_RECRUIT, FS_DN_NEWMOVE, FS_DN_CHARM, FS_DN_RARE,
+  FS_DN_JOINS_FMT, FS_DN_REROLL, FS_DN_SKIP, FS_DN_DUST_FMT, FS_DN_PLUS_DUST_FMT,
+  FS_DN_FREE, FS_DN_TAKE_FMT, FS_DN_FOR_WHO, FS_DN_SLOT, FS_DN_REPLACE_WHO,
+  FS_DN_FOR_WHOM, FS_DN_KNOWS, FS_DN_CAMP_SUB, FS_DN_REST, FS_DN_REST_FMT,
+  FS_DN_EVOLVE, FS_DN_EVOLVE_D, FS_DN_EVOLVE_NO, FS_DN_TUTOR, FS_DN_TUTOR_D, FS_DN_DIG,
+  FS_DN_DIG_FMT, FS_DN_INTO, FS_DN_WHICH_MOVE, FS_DN_MART, FS_DN_MART_SAY,
+  FS_DN_W_HERB, FS_DN_W_DISC_FMT, FS_DN_W_CANDY_FMT, FS_DN_W_POTION_FMT,
+  FS_DN_W_MYSTERY, FS_DN_STEAL, FS_DN_STEAL_D, FS_DN_STEAL_ON, FS_DN_LEAVE, FS_DN_SOLD,
+  FS_DN_WHICH_CHARM, FS_DN_OUT_GOT_FMT, FS_DN_OUT_LOST_FMT, FS_DN_OUT_DUST_FMT,
+  FS_DN_OUT_HURT, FS_DN_OUT_CALM, FS_DN_OUT_HEAL, FS_DN_CONTINUE, FS_DN_CLEARED,
+  FS_DN_OVER, FS_DN_DEPTH_FMT, FS_DN_XP_GAIN_FMT, FS_DN_RANKUP_FMT, FS_DN_KEEP_SUB,
+  FS_DN_KEEP_NONE, FS_DN_BANK_FMT, FS_DN_FULL, FS_DN_LV_FMT, FS_DN_HP_FMT,
+  FS_DN_MODE_DEN, FS_DN_MODE_RAID, FS_DN_RAID_SUB,
   FS_COUNT
 };
 
