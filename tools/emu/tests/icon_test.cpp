@@ -177,7 +177,8 @@ int main() {
   bool rows = true;
   bagPage = 0;
   render();
-  ck(bagRowShows(0, ICON_MEDICINE) && bagRowShows(1, ICON_MEDICINE), "the bag: both medicine rows show the medicine's icon");
+  ck(bagRowShows(0, ICON_MEDICINE), "the bag: the medicine row shows the medicine's icon");
+  ck(bagRowShows(1, ICON_NONE), "and the SHOP row (its own ball drawing) shows no item icon");
   {
     // rows past the medicine are the bag's items in key order
     const uint8_t per = bagPerPage();
