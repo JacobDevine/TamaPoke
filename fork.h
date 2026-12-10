@@ -3,6 +3,7 @@
 #include <Preferences.h>
 struct Link;   // link.h, section 15
 struct RaidNet;   // fork_raidnet.h, section 15
+struct PvpNet;    // fork_pvp.h, section 15
 
 // THE ANDROID FORK'S OWN STATE, KEPT APART FROM UPSTREAM'S.
 //
@@ -515,6 +516,13 @@ struct ForkHost {
   bool (*raidBegin)(RaidNet *r) = nullptr;
   void (*raidPoll)() = nullptr;
   void (*raidEnd)() = nullptr;
+  // Phase 15: the LINK ROOM (fork_pvp.h). pvpBegin() opens the link socket for
+  // `l` (as linkNowBegin() does) and also hands the room's own packets to `p`;
+  // pvpPoll() drains it, for both, between fights; pvpEnd() closes it and stops
+  // advertising or looking.
+  bool (*pvpBegin)(Link *l, PvpNet *p) = nullptr;
+  void (*pvpPoll)() = nullptr;
+  void (*pvpEnd)() = nullptr;
   // A number for THIS device, never 0 and the same every launch: how a host
   // knows a player coming back to their seat. Kept by the app, outside the
   // save, so a backup restored onto a second phone does not make it the

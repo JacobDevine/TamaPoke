@@ -47,6 +47,7 @@
 #include "fork.h"   // the Android fork's own state; inert on the board
 #include "fork_adv.h"   // the fork's adventures (android/FEATURES_PLAN.md, Phase 12)
 #include "fork_raidnet.h"   // ...with other players (plan step 12e)
+#include "fork_pvp.h"       // ANDROID FORK: the link room, battle and trade (Phase 15)
 #include "evo_rules.h"   // the fork's evolution conditions (EVC_*)
 #include "fork_i18n.h"   // the fork's strings
 #include "fork_acc_art.h"   // the accessories' pixel art (fork.h section 14)
@@ -1009,6 +1010,13 @@ void renderForkExpedition();
 void renderForkAdventure();   // ANDROID FORK: adventures (fork_adv.h), beside the expedition
 bool forkAdvTap(int16_t x, int16_t y);
 void drawForkExploreTabs();
+// ANDROID FORK (Phase 15): the link room, defined beside the LAN screen.
+void renderPvp();
+void pvpTap(int16_t x, int16_t y);
+void lanBack();
+void pvpTeamChosen();
+void pvpGamePoll();
+const char *lanButtonText();
 void drawForkAway();
 uint8_t btlBagPages();   // the battle bag, paged by the rim like every other list
 bool startWildBattle(uint8_t region, bool hard);
@@ -2875,6 +2883,9 @@ void loop() {
   }
   // ANDROID FORK (12e part 3): an adventure with other players, on every
   // screen, so a host feeding its pet still resolves its guests' turns.
+  // ANDROID FORK (Phase 15): the link room, likewise on every screen.
+  forkPvpPoll(lan, now);
+  pvpGamePoll();
   if (forkFeatures()) {
     const uint32_t e = rtcEpoch();
     forkRaidPoll(now, (e ? e : pet.lastSeenEpoch) / 86400,
@@ -3886,7 +3897,7 @@ void onSwipeV(int dir) {
 
   // Modals and sheets: down backs out, up has nowhere deeper to go.
   if (pickOpen)     { if (back) pickOpen = false; return; }
-  if (lanOpen)      { if (back) { lanLeave(); lanOpen = false; } return; }
+  if (lanOpen)      { if (back) lanBack(); return; }   // ANDROID FORK: the room steps back
   if (trainOpen)    { if (back) trainOpen = false; return; }
   if (bagOpen)      { if (back) bagBack(); return; }
   if (evoPickOpen)  { if (back) evoPickOpen = false; return; }
@@ -8138,6 +8149,18 @@ static char advNote[40] = "";             // the last thing the run said outside
 static int8_t advNetLoan = -1;
 static uint8_t advPayFor = 0;
 static const char *advMyName() { return pet.trainerName[0] ? pet.trainerName : "TRAINER"; }
+
+// Why HOST / JOIN was refused, for the adventure and BATTLE & TRADE alike. It
+// used to read NO NETWORK for every refusal, while Wi-Fi being off never
+// caused one: what does is the other game holding the shared port, or the
+// phone not opening the socket at all.
+static const char *forkNetFailText() {
+  switch (gForkNetFail) {
+    case NETFAIL_ADVENTURE: return FT(FS_NET_ADV_OPEN);
+    case NETFAIL_PVP:       return FT(FS_NET_PVP_OPEN);
+    default:                return FT(FS_NET_NO_START);
+  }
+}
 // Connected to other players in this run: every choice goes through gRaid.
 static bool advNet() { return gRaid.state == RNET_IN && gAdv.net.role != ADV_SOLO; }
 
@@ -8917,7 +8940,7 @@ static bool advIdleTap(int16_t x, int16_t y) {
       if (forkData.st.coins < advStartCost(advToday())) { sfxPlay(SFX_DENY); return true; }
       advPayUntil = 0;
       if (!forkRaidBrowse(advMyName())) {
-        snprintf(advNote, sizeof(advNote), "%s", FT(FS_RAID_NO_NET));
+        snprintf(advNote, sizeof(advNote), "%s", forkNetFailText());
         sfxPlay(SFX_DENY);
         return true;
       }
@@ -8948,7 +8971,7 @@ static bool advIdleTap(int16_t x, int16_t y) {
   // HOST: the same run, then open to others. If the network will not have it
   // the run goes on alone rather than taking the coins for nothing.
   if (which == 1 && !forkRaidHost(advMyName()))
-    snprintf(advNote, sizeof(advNote), "%s", FT(FS_RAID_NO_NET));
+    snprintf(advNote, sizeof(advNote), "%s", forkNetFailText());
   advNetLoan = -1;
   sfxPlay(SFX_TAP);
   return true;
@@ -16988,7 +17011,9 @@ void renderPick() {
   uint8_t cap = squadCap(pickTrainer, pickHard);
   uint8_t top = 0;          // the level cap shown on each cell; 0 = uncapped
   char head[40];
-  if (pickTrainer == PICK_LAN) {
+  if (pickTrainer == PICK_LAN && forkPvpActive()) {
+    snprintf(head, sizeof(head), "%s", FT(FS_PVP_CHOOSE_TEAM));   // ANDROID FORK: the room's team
+  } else if (pickTrainer == PICK_LAN) {
     snprintf(head, sizeof(head), "%s: %s", T(S_LAN),
              lanWantHost ? T(S_LAN_HOST) : T(S_LAN_JOIN));
   } else {
@@ -17041,9 +17066,11 @@ void renderPick() {
   uiBoxDraw(bx, by, bw, bh, 12, ok ? UI_BAR_OK : UI_TRACK);
   gfx->setTextColor(ok ? UI_BG_DAY : 0x8410);
   gfx->setTextSize(bs);
-  gfx->setCursor(bx + (bw - (int)strlen(T(S_FIGHT)) * 6 * bs) / 2,
+  // ANDROID FORK (Phase 15): in the link room the picker only chooses the team
+  const char *go = (pickTrainer == PICK_LAN && forkPvpActive()) ? FT(FS_RAID_OK) : T(S_FIGHT);
+  gfx->setCursor(bx + (bw - (int)strlen(go) * 6 * bs) / 2,
                  tall ? by + (bh - 8 * bs) / 2 : by + 14);
-  gfx->print(T(S_FIGHT));
+  gfx->print(go);
   uiChrome();
   gfx->flush();
 }
@@ -17064,6 +17091,7 @@ void pickTap(int16_t x, int16_t y) {
     if (pickChosen() == 0 || pickChosen() > cap) return;   // GO stays inert
     sfxPlay(SFX_TAP);
     pickOpen = false;
+    if (pickTrainer == PICK_LAN && forkPvpActive()) { pvpTeamChosen(); return; }   // ANDROID FORK
     if (pickTrainer == PICK_LAN) {
       // The squad is chosen BEFORE the radio comes up, so what gets offered to
       // the peer is what the player picked -- lanOffer() builds lan.mine from
@@ -17273,6 +17301,7 @@ const char *lanStatusText() {
   }
 }
 void renderLan() {
+  if (forkPvpOn()) { renderPvp(); return; }   // ANDROID FORK (Phase 15): the link room
   const LanLayout L = lanLayout();
   uiPanelBg();
   gfx->setTextColor(UI_INK);
@@ -17331,6 +17360,13 @@ void renderLan() {
 // Leaving deliberately: tell the peer so it reports at once instead of sitting
 // out the timeout, then free the radio -- it costs real current.
 void lanLeave() {
+  // ANDROID FORK (Phase 15): a fight in the link room ends, the room stays --
+  // its socket is the room's, closed only by leaving the room (forkPvpStop()).
+  if (forkPvpActive()) {
+    if (lan.live()) lan.sendBye();
+    lan.state = LINK_OFF;
+    return;
+  }
   if (lan.live()) lan.sendBye();
   linkNowEnd();
   lan.state = LINK_OFF;
@@ -17369,6 +17405,7 @@ static void lanOffer(bool host) {
 }
 
 void lanTap(int16_t x, int16_t y) {
+  if (forkPvpOn()) { pvpTap(x, y); return; }   // ANDROID FORK (Phase 15)
   if (forkNetChoosing(lan) && lanNetTap(x, y)) return;   // ANDROID FORK (12e)
   if (lan.state == LINK_OFF || lan.state == LINK_REFUSED ||
       lan.state == LINK_LOST) {
@@ -17407,6 +17444,543 @@ void lanTap(int16_t x, int16_t y) {
   }
   if (y > uiLanBackTop()) { lanLeave(); lanOpen = false; }   // back
 }
+
+// ---------- ANDROID FORK (Phase 15): the link room, battle and trade ----------
+//
+// What the buttons that open this screen say: on a phone it is battle AND
+// trade; the board's stays upstream's LAN BATTLE.
+const char *lanButtonText() { return forkPvpOn() ? FT(FS_PVP_TITLE) : T(S_LAN); }
+//
+// On a phone the LAN screen is the LINK ROOM (fork_pvp.h): HOST or JOIN first,
+// as an adventure with friends is joined, then a lobby both phones share. Each
+// chooses a team there and the host starts the fight, which is upstream's LAN
+// battle on upstream's Link, unchanged; after it both land back in the lobby.
+// The lobby is also where trades happen. The board never reaches any of this:
+// forkPvpOn() is false there and renderLan()/lanTap() are upstream's.
+//
+// Views, one at a time: no room (HOST / JOIN), a host waiting, a guest
+// choosing a host or joining one, the LOBBY, the TRADE, the trade's creature
+// list, and a room that ended (LOST / REFUSED, then OK). All of them lay out on
+// lanLayout(): the title and the status line at the top, the two 100 px rows
+// at the bottom, nearest the thumb, and the room's content between.
+enum : uint8_t { PVPV_LOBBY = 0, PVPV_TRADE, PVPV_PICK };
+static uint8_t pvpView = PVPV_LOBBY;
+static uint16_t pvpPickPage = 0;
+static bool pvpRefused = false;        // HOST / JOIN was refused: forkNetFailText() says why
+static bool pvpLinkFresh = false;    // a fight's Link was begun and has not started yet
+static bool pvpLobbyDone = false;    // the default team was chosen on arriving
+static char pvpNews[2][40] = { "", "" };   // the last trade, said in the trade view
+
+// The room's rows. Draw, tap and pvpscreen_test all read these.
+#define PVP_CARD_H 116
+#define PVP_TRADE_CARD_H 300
+#define PVP_PICK_ROW_H 84
+#define PVP_PICK_GAP 10
+static int pvpTop(const LanLayout &L) { return L.msgY + 8 * L.msgS + 28; }
+// The two bottom rows: i 0 upper, 1 lower; `half` -1 the whole row, 0 left, 1 right.
+void uiPvpButtonRect(int i, int half, int *x, int *y, int *w, int *h) {
+  const LanLayout L = lanLayout();
+  *x = L.btnX; *w = L.btnW; *h = L.btnH; *y = L.btnY[i];
+  if (half >= 0) {
+    *w = (L.btnW - 16) / 2;
+    if (half == 1) *x = L.btnX + L.btnW - *w;
+  }
+}
+// The lobby's three full-width buttons, from the top: CHOOSE TEAM, TRADE, and
+// BATTLE (the host's) in the bottom row.
+void uiPvpLobbyRect(int r, int *x, int *y, int *w, int *h) {
+  const LanLayout L = lanLayout();
+  *x = L.btnX; *w = L.btnW; *h = L.btnH;
+  *y = L.btnY[1] - (2 - r) * (L.btnH + 24);
+}
+// The lobby's trainer cards: 0 this phone, 1 the other.
+void uiPvpCardRect(int i, int *x, int *y, int *w, int *h) {
+  const LanLayout L = lanLayout();
+  *x = L.btnX; *w = L.btnW; *h = PVP_CARD_H;
+  *y = pvpTop(L) + i * (PVP_CARD_H + 16);
+}
+// The trade's two offers: 0 mine (tap to choose), 1 theirs.
+void uiPvpOfferRect(int i, int *x, int *y, int *w, int *h) {
+  const LanLayout L = lanLayout();
+  *w = (L.btnW - 16) / 2; *h = PVP_TRADE_CARD_H;
+  *x = i == 0 ? L.btnX : L.btnX + L.btnW - *w;
+  *y = pvpTop(L);
+}
+// The creature list's rows, between the status line and the bottom rows.
+uint8_t uiPvpPickRows() {
+  const LanLayout L = lanLayout();
+  const int room = L.btnY[0] - 16 - pvpTop(L);
+  int n = (room + PVP_PICK_GAP) / (PVP_PICK_ROW_H + PVP_PICK_GAP);
+  return (uint8_t)(n < 1 ? 1 : n);
+}
+void uiPvpPickRowRect(int i, int *x, int *y, int *w, int *h) {
+  const LanLayout L = lanLayout();
+  *x = L.btnX; *w = L.btnW; *h = PVP_PICK_ROW_H;
+  *y = pvpTop(L) + i * (PVP_PICK_ROW_H + PVP_PICK_GAP);
+}
+static bool pvpHit(int16_t x, int16_t y, int bx, int by, int bw, int bh) {
+  return x >= bx && x <= bx + bw && y >= by && y <= by + bh;
+}
+// A line centred on cx at size s, dropping a size while wider than w.
+static void pvpText(const char *t, int cx, int y, int s, int w) {
+  // The phone's font is proportional: measured and drawn by the same pair
+  // the battle screen uses, so the centre is the text's real centre.
+  while (s > 1 && uiTextW(s, t) > w) s--;
+  btlTextAt(cx - uiTextW(s, t) / 2, y, s, t);
+}
+static void pvpButton(int x, int y, int w, int h, const char *t, uint16_t fill, uint16_t ink,
+                      int s = 3) {
+  uiBoxDraw(x, y, w, h, 12, fill);
+  gfx->setTextColor(ink);
+  while (s > 1 && uiTextW(s, t) > w - 24) s--;
+  pvpText(t, x + w / 2, y + (h - 8 * s) / 2, s, w - 24);
+}
+static const char *pvpMonName(const PartyMon &m) {
+  return m.nick[0] ? m.nick : DEX_TBL[m.dex >= 1 && m.dex <= DEX_COUNT ? m.dex : 0].name;
+}
+
+// --- what can be offered: every banked creature, the party first ----------
+// Never the live pet (it is not in the party), and never an empty slot.
+static uint16_t pvpBankedCount() {
+  uint16_t n = 0;
+  for (uint8_t i = 0; i < PARTY_SLOTS; i++) if (party.slots[i].dex) n++;
+  for (uint16_t i = 0; i < BOX_SLOTS; i++) if (party.box[i].dex) n++;
+  return n;
+}
+static bool pvpBankedAt(uint16_t k, PvpSlot *at) {
+  for (uint8_t i = 0; i < PARTY_SLOTS; i++) {
+    if (!party.slots[i].dex) continue;
+    if (k-- == 0) { at->inBox = false; at->slot = i; return true; }
+  }
+  for (uint16_t i = 0; i < BOX_SLOTS; i++) {
+    if (!party.box[i].dex) continue;
+    if (k-- == 0) { at->inBox = true; at->slot = i; return true; }
+  }
+  return false;
+}
+static PartyMon *pvpSlotMon(const PvpSlot &at) {
+  if (at.inBox) return at.slot < BOX_SLOTS ? &party.box[at.slot] : nullptr;
+  return at.slot < PARTY_SLOTS ? &party.slots[at.slot] : nullptr;
+}
+static uint16_t pvpPickPages() {
+  const uint16_t n = pvpBankedCount(), per = uiPvpPickRows();
+  return n ? (uint16_t)((n + per - 1) / per) : 1;
+}
+
+// This phone's half of a trade (PvpNet::apply): the received creature takes
+// the given one's slot, the pair is saved as ONE record (party and box share a
+// checkpoint), and only then is anything else touched -- the kept form and the
+// Pokedex follow a stored creature, never one that could still be rolled back.
+static bool pvpApplyTrade(void *, const PvpSlot &at, const PartyMon &give, const PartyMon &get,
+                          uint8_t form) {
+  if (!party.writable()) return false;
+  PartyMon *cur = pvpSlotMon(at);
+  if (!cur || memcmp(cur, &give, sizeof(PartyMon))) {
+    // Not where it was offered from: find it wherever it went.
+    cur = nullptr;
+    for (uint8_t i = 0; i < PARTY_SLOTS && !cur; i++)
+      if (!memcmp(&party.slots[i], &give, sizeof(PartyMon))) cur = &party.slots[i];
+    for (uint16_t i = 0; i < BOX_SLOTS && !cur; i++)
+      if (!memcmp(&party.box[i], &give, sizeof(PartyMon))) cur = &party.box[i];
+    if (!cur) return false;
+  }
+  const PartyMon before = *cur;
+  *cur = get;
+  if (!party.savePair()) { *cur = before; return false; }
+  if (form) forkKeepForm(monKey(get), get.dex, form);
+  pet.noteCaught(get.dex, get.shiny != 0);
+  pet.saveNow();
+  return true;
+}
+
+// What the status line says, one answer for the drawing and the tests.
+const char *pvpStatusText() {
+  if (!forkPvpActive()) return pvpRefused ? forkNetFailText() : FT(FS_PVP_BLURB);
+  switch (gPvp.state) {
+    case PVP_REFUSED: return FT(FS_RAID_R_VERSION);
+    case PVP_LOST:    return T(S_LAN_GONE);
+    case PVP_WAITING:
+      if (gPvp.isHost) return FT(FS_NET_WAIT_GUEST);
+      return (gForkHost.netTargeted && gForkHost.netTargeted()) ? FT(FS_RAID_JOINING)
+                                                                 : FT(FS_NET_LOOKING);
+    default: break;
+  }
+  if (pvpView == PVPV_PICK) return FT(FS_PVP_PICK_TITLE);
+  if (pvpView == PVPV_TRADE) {
+    if (gPvp.tradeFailed) return FT(FS_PVP_TRADE_FAIL);
+    if (gPvp.peerConfirmed()) return FT(FS_PVP_THEY_OK);
+    if (gPvp.peerOffering()) return FT(FS_PVP_THEY_THINK);
+    return FT(FS_PVP_TRADE);
+  }
+  if (pvpLinkFresh && lan.live()) return FT(FS_PVP_STARTING);
+  if (!gPvp.isHost) return FT(FS_RAID_WAIT_HOST);
+  if (!gPvp.me.teamN || !gPvp.peer.teamN) return FT(FS_PVP_NEED_TEAMS);
+  if (gPvp.peer.busy) return FT(FS_PVP_BUSY);
+  return gPvp.peer.name;
+}
+
+// --- each frame (loop()) -----------------------------------------------------
+void pvpGamePoll() {
+  if (!forkPvpActive()) { pvpLobbyDone = false; return; }
+  if (gPvp.state != PVP_LOBBY) return;
+  if (!pvpLobbyDone) {
+    // Arriving: the team START would use is chosen already, the picker's own
+    // default, so two players can fight at once and CHOOSE TEAM is only for
+    // changing it.
+    pvpLobbyDone = true;
+    pickTrainer = PICK_LAN;
+    pickHard = false;
+    pickRegion = gymRegion;
+    pickDefault(squadCap(PICK_LAN, false));
+    gPvp.setTeam(pickChosen());
+    pvpView = PVPV_LOBBY;
+  }
+  gPvp.setBusy(battleOpen || pickOpen);
+  // A start: both phones build the Link from the team they chose, as the board's
+  // lanOffer() does, and pair over the room's socket.
+  if (gPvp.battleDue && !battleOpen) {
+    gPvp.battleDue = false;
+    pickOpen = false;
+    lan.begin(gPvp.isHost, pet.trainerName);
+    snprintf(lan.peerName, sizeof(lan.peerName), "%s", gPvp.peer.name);
+    buildSquad(0, TRAINER_TEAM_MAX, squadMask, false);   // plain species: the link carries no forms
+    for (uint8_t i = 0; i < btlSquadN; i++) {
+      LinkMon m;
+      linkMonFrom(m, btlSquad[i]);
+      lan.addMon(m);
+    }
+    lan.start();
+    pvpLinkFresh = true;
+  }
+  if (pvpLinkFresh && lan.ready() && !battleOpen) {
+    pvpLinkFresh = false;
+    lanOpen = false;
+    pvpView = PVPV_LOBBY;
+    startLinkBattle();   // the room is back when the fight closes (lanOpen)
+  } else if (pvpLinkFresh && !lan.live()) {
+    pvpLinkFresh = false;   // the pairing failed: back to the lobby to try again
+  }
+  if (gPvp.news.fresh) {
+    gPvp.news.fresh = false;
+    snprintf(pvpNews[0], sizeof(pvpNews[0]), FT(FS_PVP_GOT_FMT),
+             DEX_TBL[gPvp.news.evolvedFrom ? gPvp.news.evolvedFrom : gPvp.news.got.dex].name);
+    if (gPvp.news.evolvedFrom)
+      snprintf(pvpNews[1], sizeof(pvpNews[1]), FT(FS_PVP_EVOLVED_FMT), DEX_TBL[gPvp.news.got.dex].name);
+    else pvpNews[1][0] = 0;
+    sfxPlay(SFX_MEDAL);
+  }
+}
+
+// --- drawing -------------------------------------------------------------------
+static void pvpDrawOffer(int i) {
+  int x, y, w, h;
+  uiPvpOfferRect(i, &x, &y, &w, &h);
+  const bool mine = i == 0;
+  const bool has = mine ? gPvp.me.offerNonce != 0 : gPvp.peerOffering();
+  const bool ok = mine ? gPvp.confirmed() : gPvp.peerConfirmed();
+  uiBoxDraw(x, y, w, h, 14, ok ? UI_BAR_OK : UI_BG_DAY);
+  const uint16_t ink = ok ? UI_WHITE : UI_INK;
+  gfx->setTextColor(ok ? UI_WHITE : UI_INK_SOFT);
+  pvpText(mine ? FT(FS_PVP_YOU_OFFER) : FT(FS_PVP_THEY_OFFER), x + w / 2, y + 16, 2, w - 16);
+  if (!has) {
+    gfx->setTextColor(UI_INK_SOFT);
+    pvpText(mine ? FT(FS_PVP_TAP_PICK) : FT(FS_PVP_NOTHING), x + w / 2, y + h / 2 - 8, 2, w - 16);
+    return;
+  }
+  const PartyMon &m = mine ? gPvp.me.offer : gPvp.peer.offer;
+  if (const uint8_t *th = monThumb(m)) drawThumbFit(th, x + w / 2, y + 120, 140);
+  gfx->setTextColor(ink);
+  pvpText(pvpMonName(m), x + w / 2, y + 206, 3, w - 16);
+  char b[24];
+  snprintf(b, sizeof(b), "LV %u%s", (unsigned)m.level, m.shiny ? " *" : "");
+  pvpText(b, x + w / 2, y + 240, 2, w - 16);
+  if (ok) pvpText(FT(FS_PVP_CONFIRMED), x + w / 2, y + h - 30, 2, w - 16);
+}
+
+static void pvpDrawLobby() {
+  for (int i = 0; i < 2; i++) {
+    int x, y, w, h;
+    uiPvpCardRect(i, &x, &y, &w, &h);
+    const PvpSide &s = i == 0 ? gPvp.me : gPvp.peer;
+    uiBoxDraw(x, y, w, h, 14, i == 0 ? UI_BG_DAY : UI_WHITE);
+    gfx->setTextColor(UI_INK);
+    pvpText(i == 0 ? pet.trainerName : s.name, CX, y + 22, 3, w - 24);
+    char b[40];
+    if (s.busy) snprintf(b, sizeof(b), "%s", FT(FS_PVP_BUSY));
+    else if (!s.teamN) snprintf(b, sizeof(b), "%s", FT(FS_PVP_NO_TEAM));
+    else snprintf(b, sizeof(b), FT(FS_PVP_TEAM_FMT), (unsigned)s.teamN);
+    gfx->setTextColor(s.teamN && !s.busy ? UI_BAR_OK : UI_INK_SOFT);
+    pvpText(b, CX, y + 66, 2, w - 24);
+    if (i == 0) {
+      gfx->setTextColor(UI_INK_SOFT);
+      gfx->setTextSize(2);
+      gfx->setCursor(x + 16, y + 12);
+      gfx->print(FT(FS_RAID_YOU));
+    }
+  }
+  int x, y, w, h;
+  uiPvpLobbyRect(0, &x, &y, &w, &h);
+  pvpButton(x, y, w, h, FT(FS_PVP_CHOOSE_TEAM), UI_BG_DAY, UI_INK);
+  uiPvpLobbyRect(1, &x, &y, &w, &h);
+  pvpButton(x, y, w, h, FT(FS_PVP_TRADE), UI_BG_DAY, UI_INK);
+  uiPvpLobbyRect(2, &x, &y, &w, &h);
+  if (gPvp.isHost) {
+    const bool go = gPvp.canStart() && !pvpLinkFresh;
+    pvpButton(x, y, w, h, FT(FS_PVP_BATTLE), go ? UI_BAR_OK : UI_TRACK, go ? UI_WHITE : UI_INK_SOFT);
+  } else {
+    pvpButton(x, y, w, h, FT(FS_RAID_WAIT_HOST), UI_TRACK, UI_INK_SOFT);
+  }
+}
+
+static void pvpDrawTrade() {
+  pvpDrawOffer(0);
+  pvpDrawOffer(1);
+  int ox, oy, ow, oh;
+  uiPvpOfferRect(0, &ox, &oy, &ow, &oh);
+  gfx->setTextColor(UI_INK);
+  for (int i = 0; i < 2; i++)
+    if (pvpNews[i][0]) pvpText(pvpNews[i], CX, oy + oh + 30 + i * 34, 2, 426);
+  int x, y, w, h;
+  uiPvpButtonRect(0, -1, &x, &y, &w, &h);
+  const bool can = gPvp.me.offerNonce && gPvp.peerOffering() && !gPvp.confirmed();
+  pvpButton(x, y, w, h, gPvp.confirmed() ? FT(FS_PVP_CONFIRMED) : FT(FS_PVP_CONFIRM),
+            can ? UI_BAR_OK : UI_TRACK, can ? UI_WHITE : UI_INK_SOFT);
+  if (gPvp.me.offerNonce) {
+    uiPvpButtonRect(1, -1, &x, &y, &w, &h);
+    pvpButton(x, y, w, h, FT(FS_PVP_WITHDRAW), UI_BG_DAY, UI_INK);
+  }
+}
+
+static void pvpDrawPick() {
+  const uint16_t total = pvpBankedCount(), per = uiPvpPickRows();
+  if (pvpPickPage >= pvpPickPages()) pvpPickPage = pvpPickPages() - 1;
+  if (!total) {
+    gfx->setTextColor(UI_INK_SOFT);
+    int x, y, w, h;
+    uiPvpPickRowRect(0, &x, &y, &w, &h);
+    pvpText(FT(FS_PVP_NONE_BANKED), CX, y + 30, 2, 426);
+  }
+  for (uint16_t r = 0; r < per; r++) {
+    PvpSlot at;
+    if (!pvpBankedAt((uint16_t)(pvpPickPage * per + r), &at)) break;
+    const PartyMon &m = *pvpSlotMon(at);
+    int x, y, w, h;
+    uiPvpPickRowRect(r, &x, &y, &w, &h);
+    uiBoxDraw(x, y, w, h, 12, UI_BG_DAY);
+    if (const uint8_t *th = monThumb(m)) drawThumbFit(th, x + 46, y + h / 2, 64);
+    gfx->setTextColor(UI_INK);
+    gfx->setTextSize(3);
+    gfx->setCursor(x + 92, y + 14);
+    gfx->print(pvpMonName(m));
+    char b[32];
+    if (at.inBox) snprintf(b, sizeof(b), "LV %u  %s %u", (unsigned)m.level, FT(FS_PVP_BOX), (unsigned)at.slot + 1);
+    else snprintf(b, sizeof(b), "LV %u  %s", (unsigned)m.level, FT(FS_PVP_PARTY));
+    gfx->setTextColor(UI_INK_SOFT);
+    gfx->setTextSize(2);
+    gfx->setCursor(x + 92, y + 50);
+    gfx->print(b);
+  }
+  int x, y, w, h;
+  char pg[16];
+  snprintf(pg, sizeof(pg), "%u / %u", (unsigned)pvpPickPage + 1, (unsigned)pvpPickPages());
+  uiPvpButtonRect(0, -1, &x, &y, &w, &h);
+  gfx->setTextColor(UI_INK_SOFT);
+  pvpText(pg, CX, y + (h - 16) / 2, 2, w);
+  uiPvpButtonRect(1, 0, &x, &y, &w, &h);
+  const bool prev = pvpPickPage > 0, next = pvpPickPage + 1 < pvpPickPages();
+  pvpButton(x, y, w, h, "<", prev ? UI_BG_DAY : UI_TRACK, prev ? UI_INK : UI_INK_SOFT);
+  uiPvpButtonRect(1, 1, &x, &y, &w, &h);
+  pvpButton(x, y, w, h, ">", next ? UI_BG_DAY : UI_TRACK, next ? UI_INK : UI_INK_SOFT);
+}
+
+void renderPvp() {
+  const LanLayout L = lanLayout();
+  uiPanelBg();
+  gfx->setTextColor(UI_INK);
+  lanLine(L, FT(FS_PVP_TITLE), L.titleY, L.titleS);
+  const bool bad = forkPvpActive() ? (gPvp.state == PVP_LOST || gPvp.state == PVP_REFUSED ||
+                                      (pvpView == PVPV_TRADE && gPvp.tradeFailed))
+                                   : pvpRefused;
+  gfx->setTextColor(bad ? UI_BAR_BAD : UI_INK_SOFT);
+  lanLine(L, pvpStatusText(), L.msgY, L.msgS);
+  int x, y, w, h;
+  if (!forkPvpActive()) {   // HOST / JOIN
+    const char *lab[2] = { T(S_LAN_HOST), T(S_LAN_JOIN) };
+    for (int i = 0; i < 2; i++) {
+      uiLanButtonRect(i, &x, &y, &w, &h);
+      uiBoxDraw(x, y, w, h, 12, UI_BG_DAY);
+      gfx->setTextColor(UI_INK);
+      lanLabel(L, lab[i], x, y, w, h);
+    }
+  } else if (gPvp.state == PVP_LOST || gPvp.state == PVP_REFUSED) {
+    if (gPvp.isHost && !gPvp.tradeAcked) {
+      gfx->setTextColor(UI_BAR_BAD);
+      lanLine(L, FT(FS_PVP_UNSURE), L.peerY, 2);
+    }
+    uiPvpButtonRect(1, -1, &x, &y, &w, &h);
+    pvpButton(x, y, w, h, FT(FS_RAID_OK), UI_BG_DAY, UI_INK);
+  } else if (gPvp.state == PVP_WAITING) {
+    if (gPvp.isHost) {
+      char ip[24], l[40];
+      if (forkNetMyAddress(ip, sizeof(ip))) {
+        snprintf(l, sizeof(l), FT(FS_NET_ADDR_FMT), ip);
+        gfx->setTextColor(UI_INK);
+        lanLine(L, l, L.peerY, 3);
+      }
+    } else if (!(gForkHost.netTargeted && gForkHost.netTargeted())) {
+      ForkNetHost hs[NET_LIST_MAX];
+      const uint8_t n = forkNetHosts(hs, NET_LIST_MAX);
+      for (uint8_t i = 0; i < n; i++) {
+        if (!uiLanHostRect(i, &x, &y, &w, &h)) break;
+        uiBoxDraw(x, y, w, h, 12, UI_BG_DAY);
+        gfx->setTextColor(UI_INK);
+        lanLabel(L, hs[i].name[0] ? hs[i].name : hs[i].addr, x, y, w, h);
+      }
+      if (!n) {
+        gfx->setTextColor(UI_INK_SOFT);
+        lanLine(L, FT(FS_NET_NONE), L.peerY, 2);
+      }
+      uiLanActionRect(&x, &y, &w, &h);
+      uiBoxDraw(x, y, w, h, 12, UI_BG_DAY);
+      gfx->setTextColor(UI_INK);
+      lanLabel(L, FT(FS_NET_TYPE), x, y, w, h);
+    }
+  } else if (pvpView == PVPV_TRADE) {
+    pvpDrawTrade();
+  } else if (pvpView == PVPV_PICK) {
+    pvpDrawPick();
+  } else {
+    pvpDrawLobby();
+  }
+  gfx->flush();
+}
+
+// --- taps ------------------------------------------------------------------------
+// Back (the arrow, the phone's key, a swipe down): one level at a time.
+void pvpBack() {
+  if (forkPvpActive() && gPvp.state == PVP_LOBBY && pvpView != PVPV_LOBBY) {
+    pvpView = pvpView == PVPV_PICK ? PVPV_TRADE : PVPV_LOBBY;
+    return;
+  }
+  if (forkPvpActive()) {
+    forkPvpStop(lan);
+    pvpLinkFresh = false;
+    return;   // back to HOST / JOIN; one more back leaves the screen
+  }
+  lanOpen = false;
+}
+// The LAN screen's back, whichever screen it is.
+void lanBack() {
+  if (forkPvpOn()) { pvpBack(); return; }
+  lanLeave();
+  lanOpen = false;
+}
+
+// The team picker's OK in a room: the team is chosen, nothing is sent yet.
+void pvpTeamChosen() {
+  gPvp.setTeam(pickChosen());
+  lanOpen = true;
+}
+
+void pvpTap(int16_t x, int16_t y) {
+  int bx, by, bw, bh;
+  if (!forkPvpActive()) {
+    for (int i = 0; i < 2; i++) {
+      uiLanButtonRect(i, &bx, &by, &bw, &bh);
+      if (!pvpHit(x, y, bx, by, bw, bh)) continue;
+      const char *name = pet.trainerName[0] ? pet.trainerName : "TRAINER";
+      gPvp.apply = pvpApplyTrade;   // kept by every reset(): the room's trades land here
+      pvpRefused = !(i == 0 ? forkPvpHost(lan, name) : forkPvpBrowse(lan, name));
+      pvpView = PVPV_LOBBY;
+      pvpNews[0][0] = pvpNews[1][0] = 0;
+      sfxPlay(pvpRefused ? SFX_DENY : SFX_TAP);
+      return;
+    }
+    return;
+  }
+  if (gPvp.state == PVP_LOST || gPvp.state == PVP_REFUSED) {
+    uiPvpButtonRect(1, -1, &bx, &by, &bw, &bh);
+    if (pvpHit(x, y, bx, by, bw, bh)) { sfxPlay(SFX_TAP); forkPvpStop(lan); }
+    return;
+  }
+  if (gPvp.state == PVP_WAITING) {
+    if (gPvp.isHost || (gForkHost.netTargeted && gForkHost.netTargeted())) return;
+    ForkNetHost hs[NET_LIST_MAX];
+    const uint8_t n = forkNetHosts(hs, NET_LIST_MAX);
+    for (uint8_t i = 0; i < n; i++) {
+      if (!uiLanHostRect(i, &bx, &by, &bw, &bh)) break;
+      if (!pvpHit(x, y, bx, by, bw, bh)) continue;
+      sfxPlay(forkNetJoin(hs[i].addr) ? SFX_TAP : SFX_DENY);   // forkPvpPoll() says hello
+      return;
+    }
+    uiLanActionRect(&bx, &by, &bw, &bh);
+    if (pvpHit(x, y, bx, by, bw, bh)) { sfxPlay(SFX_TAP); forkNetAskAddress(); }
+    return;
+  }
+  // --- the lobby ---
+  if (pvpView == PVPV_PICK) {
+    const uint16_t per = uiPvpPickRows();
+    for (uint16_t r = 0; r < per; r++) {
+      PvpSlot at;
+      if (!pvpBankedAt((uint16_t)(pvpPickPage * per + r), &at)) break;
+      uiPvpPickRowRect(r, &bx, &by, &bw, &bh);
+      if (!pvpHit(x, y, bx, by, bw, bh)) continue;
+      const PartyMon &m = *pvpSlotMon(at);
+      const bool ok = gPvp.offer(at, m, forkKeptForm(monKey(m), m.dex));
+      sfxPlay(ok ? SFX_TAP : SFX_DENY);
+      pvpView = PVPV_TRADE;
+      return;
+    }
+    uiPvpButtonRect(1, 0, &bx, &by, &bw, &bh);
+    if (pvpHit(x, y, bx, by, bw, bh) && pvpPickPage > 0) { pvpPickPage--; sfxPlay(SFX_TAP); return; }
+    uiPvpButtonRect(1, 1, &bx, &by, &bw, &bh);
+    if (pvpHit(x, y, bx, by, bw, bh) && pvpPickPage + 1 < pvpPickPages()) { pvpPickPage++; sfxPlay(SFX_TAP); }
+    return;
+  }
+  if (pvpView == PVPV_TRADE) {
+    uiPvpOfferRect(0, &bx, &by, &bw, &bh);
+    if (pvpHit(x, y, bx, by, bw, bh)) {
+      sfxPlay(SFX_TAP);
+      pvpPickPage = 0;
+      pvpView = PVPV_PICK;
+      return;
+    }
+    uiPvpButtonRect(0, -1, &bx, &by, &bw, &bh);
+    if (pvpHit(x, y, bx, by, bw, bh)) {
+      const bool can = gPvp.me.offerNonce && gPvp.peerOffering() && !gPvp.confirmed();
+      sfxPlay(can && gPvp.confirm() ? SFX_TAP : SFX_DENY);
+      return;
+    }
+    uiPvpButtonRect(1, -1, &bx, &by, &bw, &bh);
+    if (gPvp.me.offerNonce && pvpHit(x, y, bx, by, bw, bh)) { sfxPlay(SFX_TAP); gPvp.withdraw(); }
+    return;
+  }
+  uiPvpLobbyRect(0, &bx, &by, &bw, &bh);
+  if (pvpHit(x, y, bx, by, bw, bh)) {   // CHOOSE TEAM: upstream's picker, uncapped
+    sfxPlay(SFX_TAP);
+    lanOpen = false;
+    pickTrainer = PICK_LAN;
+    pickHard = false;
+    pickRegion = gymRegion;
+    pickPage = 0;
+    pickOpen = true;   // squadMask keeps the team chosen so far
+    return;
+  }
+  uiPvpLobbyRect(1, &bx, &by, &bw, &bh);
+  if (pvpHit(x, y, bx, by, bw, bh)) {
+    sfxPlay(SFX_TAP);
+    pvpNews[0][0] = pvpNews[1][0] = 0;
+    pvpView = PVPV_TRADE;
+    return;
+  }
+  uiPvpLobbyRect(2, &bx, &by, &bw, &bh);
+  if (pvpHit(x, y, bx, by, bw, bh) && gPvp.isHost) {
+    sfxPlay(!pvpLinkFresh && gPvp.start() ? SFX_TAP : SFX_DENY);
+  }
+}
+// The room's own view, for tests.
+uint8_t pvpViewNow() { return pvpView; }
+void pvpSetApplyHook() { gPvp.apply = pvpApplyTrade; gPvp.applyCtx = nullptr; }
 
 // ---------- gym list ----------
 void renderGyms() {
@@ -17484,8 +18058,8 @@ void renderGyms() {
   uiBoxDraw(lx, ly, lw, lh, 11, UI_BG_DAY);
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(2);
-  gfx->setCursor(lx + (lw - (int)strlen(T(S_LAN)) * 12) / 2, ly + (lh - 16) / 2);
-  gfx->print(T(S_LAN));
+  gfx->setCursor(lx + (lw - (int)strlen(lanButtonText()) * 12) / 2, ly + (lh - 16) / 2);
+  gfx->print(lanButtonText());
   uiChrome();
   gfx->flush();
 }
@@ -17793,8 +18367,8 @@ static void renderRegionPick(uint8_t mode) {
     uiBoxDraw(lx, ly, lw, lh, 11, UI_BG_DAY);
     gfx->setTextColor(UI_INK);
     gfx->setTextSize(2);
-    gfx->setCursor(CX - strlen(T(S_LAN)) * 6, ly + (lh - 16) / 2);
-    gfx->print(T(S_LAN));
+    gfx->setCursor(CX - strlen(lanButtonText()) * 6, ly + (lh - 16) / 2);
+    gfx->print(lanButtonText());
   }
   // dots: which page of regions this is. Not on the phone, where the
   // scrollbar says it (polish Tier 2).

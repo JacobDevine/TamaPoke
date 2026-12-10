@@ -298,6 +298,43 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // The help's items page: its title (at most 17) and FORK_HELP_LINES lines
   // (each at most 30). After the rest because the table is positional.
   FS_HELP_ITEMS, FS_HELP_8_0, FS_HELP_8_1, FS_HELP_8_2, FS_HELP_8_3, FS_HELP_8_4,
+  // Phase 15: the link room (fork_pvp.h) -- battle and trade with another
+  // phone. Lobby rows and buttons are 426 px wide at size 2 (35 characters);
+  // the title is size 3 and drops to 2 when wider than 426 px.
+  // TEAM_FMT takes the team size ("%u"); GOT_FMT and EVOLVED_FMT a species
+  // name ("%s", at most 11). The trade cards are ~200 px wide: their lines
+  // drop to size 1 there when too wide for size 2.
+  FS_PVP_TITLE,
+  FS_PVP_BLURB,
+  FS_PVP_FIND,
+  FS_PVP_TEAM_FMT,
+  FS_PVP_NO_TEAM,
+  FS_PVP_BUSY,
+  FS_PVP_CHOOSE_TEAM,
+  FS_PVP_TRADE,
+  FS_PVP_BATTLE,
+  FS_PVP_NEED_TEAMS,
+  FS_PVP_STARTING,
+  FS_PVP_YOU_OFFER,
+  FS_PVP_THEY_OFFER,
+  FS_PVP_TAP_PICK,
+  FS_PVP_NOTHING,
+  FS_PVP_CONFIRM,
+  FS_PVP_CONFIRMED,
+  FS_PVP_THEY_OK,
+  FS_PVP_THEY_THINK,
+  FS_PVP_GOT_FMT,
+  FS_PVP_EVOLVED_FMT,
+  FS_PVP_TRADE_FAIL,
+  FS_PVP_WITHDRAW,
+  FS_PVP_PICK_TITLE,
+  FS_PVP_NONE_BANKED,
+  FS_PVP_UNSURE,
+  FS_PVP_BOX,
+  FS_PVP_PARTY,
+  FS_NET_ADV_OPEN,    // HOST/JOIN refused: an adventure run holds the link
+  FS_NET_PVP_OPEN,    // ... and the other way round
+  FS_NET_NO_START,    // the phone would not open the connection
   FS_COUNT
 };
 

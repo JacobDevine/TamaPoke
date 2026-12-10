@@ -217,6 +217,11 @@ bool forkRaidHost(const char *name);
 // either way forkNetJoin() picks one, and forkRaidPoll() asks to join it --
 // as a REJOIN when gAdv is already a mirror of somebody's run.
 bool forkRaidBrowse(const char *name);
+// Why the last forkRaidHost/Browse or forkPvpHost/Browse said no, so the
+// screen can name the cause rather than blaming a network nobody checked:
+// both share one socket and one port, and refuse while the other holds it.
+enum : uint8_t { NETFAIL_NONE = 0, NETFAIL_ADVENTURE, NETFAIL_PVP, NETFAIL_SOCKET };
+extern uint8_t gForkNetFail;
 void forkRaidStop();         // goodbye, close the socket, forget the connection
 // Once a frame. `today` prices a fresh guest's run (advStartCost()).
 void forkRaidPoll(uint32_t now, uint32_t today, const char *name);

@@ -26,6 +26,7 @@
 
 struct Link;
 struct RaidNet;
+struct PvpNet;
 
 #define NET_PORT 47474                // where a host listens
 #define NET_SERVICE "_tamapoke._udp"  // the NSD service type of a LAN battle host
@@ -64,6 +65,11 @@ bool netRaidBegin(RaidNet *r);   // opens the socket; false if it cannot
 void netRaidPoll();              // drains it into the raid; main loop only
 // Diagnostics: the addresses a raid host has heard from, by slot.
 int netRaidPeers();
+
+// The LINK ROOM (fork_pvp.h, Phase 15): the link socket, opened for `l` as
+// netBegin() does, whose lobby packets (PV_FIRST..PV_LAST) go to `p` instead of
+// the Link. netPoll() drains both; netEnd() closes it.
+bool netPvpBegin(Link *l, PvpNet *p);
 
 // A guest's host: "a.b.c.d" or "a.b.c.d:port" (NET_PORT when omitted), set
 // AFTER netBegin() (which forgets any peer). False for anything that does not

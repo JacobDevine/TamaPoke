@@ -128,8 +128,9 @@ Everything in the board game is here. On top of it, only in the app:
   super-effective blow shakes the screen, and a knocked-out creature sinks
   before the next one comes in. The winning blow plays before the badge.
 - **Play with friends on the same Wi-Fi.** Up to four phones on one adventure,
-  with AI companions filling the empty seats. The 1v1 LAN battle works phone
-  to phone too.
+  with AI companions filling the empty seats. Two phones can also meet in a
+  room to battle 1v1 and to **trade** creatures from the party or box; KADABRA,
+  HAUNTER and the other trade evolutions evolve on arrival.
 
 **Collecting**
 - **Evolutions follow the games.** Friendship, day or night, training and
