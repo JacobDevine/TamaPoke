@@ -69,7 +69,9 @@ WANT=$(ls web/sprites-*.pak | wc -l)
 HAVE=$(unzip -l "$APK" | grep -c 'assets/sprites-[a-z]*\.pak$' || true)
 # every region plus the forms pack
 [ "$HAVE" -ge "$WANT" ] || die "the APK has $HAVE sprite packs, expected at least $WANT"
-unzip -l "$APK" | grep -q 'assets/items\.pak$' || die "the APK has no items.pak: the bag and the Den would draw no icons"
+# grep -c, not -q: -q stops reading at the first match, unzip then dies of
+# SIGPIPE, and under pipefail a present pack read as missing.
+[ "$(unzip -l "$APK" | grep -c 'assets/items\.pak$')" -ge 1 ] || die "the APK has no items.pak: the bag and the Den would draw no icons"
 
 VNAME=$("$BT/aapt2" dump badging "$APK" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)
 OUT="$ROOT/android/build/release/TamaPoke-$N.apk"
