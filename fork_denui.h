@@ -1433,37 +1433,40 @@ static void dnPickTap(uint8_t row) {
 // --- SPOILS: one of three ------------------------------------------------------------
 
 // A card's three lines: the kind, the name, what it does.
-static void dnCardText(const DenCard &c, char *kind, char *name, char *desc, size_t n, bool *rare) {
+// Each buffer comes with its own size: one size shared by all three wrote
+// past the 32-byte kind, which the phone's release build stops the app for.
+static void dnCardText(const DenCard &c, char *kind, size_t kn, char *name, size_t nn,
+                       char *desc, size_t dn, bool *rare) {
   const DenRun &r = gDen;
   *rare = false;
   kind[0] = name[0] = desc[0] = 0;
   switch (c.kind) {
     case DC_RECRUIT:
-      snprintf(kind, n, "%s", FT(FS_DN_RECRUIT));
-      snprintf(name, n, FT(FS_DN_JOINS_FMT), dnName((int16_t)c.id), (unsigned)denRecruitLevel(r));
+      snprintf(kind, kn, "%s", FT(FS_DN_RECRUIT));
+      snprintf(name, nn, FT(FS_DN_JOINS_FMT), dnName((int16_t)c.id), (unsigned)denRecruitLevel(r));
       if (c.id && c.id <= DEX_COUNT) {
         const DexEntry &d = DEX_TBL[c.id];
-        if (dnType2(d.type1, d.type2)) snprintf(desc, n, "%s / %s", typeName(d.type1), typeName(d.type2));
-        else snprintf(desc, n, "%s", typeName(d.type1));
+        if (dnType2(d.type1, d.type2)) snprintf(desc, dn, "%s / %s", typeName(d.type1), typeName(d.type2));
+        else snprintf(desc, dn, "%s", typeName(d.type1));
       }
       break;
     case DC_MOVE: {
-      snprintf(kind, n, "%s", FT(FS_DN_NEWMOVE));
-      snprintf(name, n, "%s", moveName((uint8_t)c.id));
+      snprintf(kind, kn, "%s", FT(FS_DN_NEWMOVE));
+      snprintf(name, nn, "%s", moveName((uint8_t)c.id));
       const MoveEntry &m = MOVE_TBL[c.id < MOVE_COUNT ? c.id : 0];
-      if (m.cat == MC_STATUS) snprintf(desc, n, "%s  %s", typeName(m.type), T(S_MOVE_STATUS));
+      if (m.cat == MC_STATUS) snprintf(desc, dn, "%s  %s", typeName(m.type), T(S_MOVE_STATUS));
       else {
         char p[16];
         snprintf(p, sizeof(p), T(S_MOVE_PWR), m.power);
-        snprintf(desc, n, "%s  %s", typeName(m.type), p);
+        snprintf(desc, dn, "%s  %s", typeName(m.type), p);
       }
       break;
     }
     case DC_CHARM:
-      snprintf(kind, n, "%s", FT(FS_DN_CHARM));
+      snprintf(kind, kn, "%s", FT(FS_DN_CHARM));
       if (c.id < DEN_CHARM_COUNT) {
-        snprintf(name, n, "%s", DEN_CHARMS[c.id].name);
-        dnFxText(DEN_CHARMS[c.id].fx, DEN_CHARMS[c.id].param, desc, n);
+        snprintf(name, nn, "%s", DEN_CHARMS[c.id].name);
+        dnFxText(DEN_CHARMS[c.id].fx, DEN_CHARMS[c.id].param, desc, dn);
         *rare = DEN_CHARMS[c.id].rare;
       }
       break;
@@ -1512,7 +1515,7 @@ static void renderDenSpoils() {
     if (c.kind == DC_NONE) continue;
     char kind[32], name[48], desc[64];
     bool rare;
-    dnCardText(c, kind, name, desc, sizeof(name), &rare);
+    dnCardText(c, kind, sizeof(kind), name, sizeof(name), desc, sizeof(desc), &rare);
     // a colour band at the left with the kind's mark
     const int band = 86;
     gfx->fillRoundRect(L.x + 3, cy + 3, band, ch - UI_CHUNK_SHADOW - 6, 13, dnCardColor(c.kind));
