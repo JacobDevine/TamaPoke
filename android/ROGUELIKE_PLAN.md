@@ -1,7 +1,7 @@
 # The Deep Den: Adventure as a roguelike
 
-**Status: phases 1-7 built (2026-12-09)**, on stacked branches; see section
-13. Phase 8 (the screens) is next. Mockups (11 phone
+**Status: phases 1-8 built (2026-12-10)**, on stacked branches; see section
+13. Phase 8's item icons (section 15) are still to do. Mockups (11 phone
 screens in the approved "Den" look): https://claude.ai/artifact/HnvVUJ5NC8pPAfsHsdysXx
 
 ### Settled with the owner (2026-12-07, first round)
@@ -841,6 +841,30 @@ board shots byte-identical and an S24 check.
    player within reach of Heat 0.
 8. **Screens to the mockup's look** (if not done step by step), README's
    fork half, phone screenshots (`make_phone_screens.sh`).
+
+   **Built** on `feat/den-screens`: `fork_denui.h`, included into the sketch
+   (it needs the sketch's drawing helpers, as the raid's pages do). What it
+   settled:
+   - **Taps resolve against the last frame.** Every page registers what it
+     draws in a tap table (`dnHit()`), and `denTap()` looks there, so a
+     button can never be tappable where it is not drawn, or drawn lit while
+     its handler refuses it. The ids are in `fork_denhit.h` so the tests aim
+     with `uiDenHit()` and never with coordinates of their own.
+   - **A turn plays back from a copy.** The fight before the turn is kept
+     with its `DenTurn`, and each event is shown for 900 ms (a tap skips),
+     so the bars move as the events say, not to the end state at once.
+   - **A picker or the STATS sheet hides the page under it** (the run bar
+     stays). Drawing them over the page left its labels underneath, which
+     `denscreen_test`'s overlap check caught in every language.
+   - **The lobby keeps a DEN RAID switch** with the raid's own lobby under
+     it. It still shows the raid's solo START beside HOST / JOIN; section 12
+     says the solo screens go. See open question 2.
+   - **KEEP is one function**, `denKeepAndFinish()`, for the screen and the
+     console's `DEN RUN KEEP`: bank, then end the run.
+   - `denscreen_test` plays a whole run by taps, from the lobby to KEEP ONE,
+     with every page checked for overlaps in all seven languages (the mart,
+     STATS, SWAP and WHO GOES IN included), then gives a second run up.
+     Negative-checked: with the banking removed it fails.
 9. Later: co-op dive.
 
 ## 14. Open questions for the owner
@@ -854,6 +878,13 @@ board shots byte-identical and an S24 check.
    just the creature and its moves. Charms are what make each run different,
    and carrying them out would turn the Den into a farm for the rest of the
    game.
+2. **The raid's solo START.** Section 12 says the solo screens go and the
+   raid keeps HOST / JOIN. The DEN RAID page still shows START, because
+   HOST already runs the same raid alone when nobody joins, and nine raid
+   suites drive the raid through START. Recommendation: on the phone, make
+   START host (one button, alone or with friends) and move those suites to
+   it, in its own change.
+
 Questions 2-4 of the previous round (Daily Dive, item art, partner pool)
 are settled above. Question 1 stands as the recommended default unless the
 owner says otherwise.

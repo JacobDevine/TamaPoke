@@ -218,6 +218,10 @@ bool denCanSwap(const DenFight &f, uint8_t to);
 // The share of its damage `slot` would deal now: STALE, +50% on an exposed
 // foe, and the charms. Capped at 255 (Combatant::dmgPct is a byte).
 uint8_t denMovePct(const DenFight &f, uint8_t slot);
+// The STALE share alone (100: fresh), as denMovePct() counts it: the STALE
+// badge on a button asks this, never raidStaleFor() itself, so the Den's
+// "STALE needs a choice" rule holds on the screen too.
+uint8_t denStalePct(const DenFight &f, uint8_t slot);
 // The share of its damage the foe's `mv` deals to team slot `i`: the
 // defensive charms, before any GUARD.
 uint8_t denTakenPct(const DenFight &f, uint8_t i, uint8_t mv);

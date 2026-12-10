@@ -3125,6 +3125,7 @@ enum Biome : uint8_t {
 int8_t gBiomeOverride = -1;
 
 static uint32_t advToday();
+bool denKeepAndFinish(uint8_t pick);   // fork_denui.h: the Den's KEEP, screen and console alike
 PartyMon caughtPartyMon(int16_t dex, uint8_t lvl, const uint8_t iv[4], bool shiny, const uint8_t moves[MOVE_SLOTS]);
 bool storeCaughtMon(const PartyMon &m);
 
@@ -3490,20 +3491,16 @@ void handleSerial() {
   } else if (forkFeatures() && line.startsWith("DEN RUN KEEP")) {
     // ANDROID FORK (the Deep Den, phase 3): the run is OVER; bank one team
     // creature at the level it reached, with its moves, THEN end the run, so
-    // a cut between the two repeats nothing and loses nothing.
+    // a cut between the two repeats nothing and loses nothing. The screen's
+    // KEEP asks the same function (fork_denui.h).
     const char *s = line.c_str() + 12;
     while (*s == ' ') s++;
     const int pick = strncmp(s, "NONE", 4) ? atoi(s) - 1 : -1;
     if (gDen.phase != DR_OVER || pick >= DEN_TEAM || (pick >= 0 && !gDen.team[pick].present())) {
       Serial.println("not now: DEN RUN KEEP <1-4> | NONE once the run is over");
     } else {
-      bool kept = true;
-      if (pick >= 0) {
-        const DenMember &t = gDen.team[pick];
-        kept = storeCaughtMon(caughtPartyMon(t.m.dex, t.c.level, t.m.iv, t.m.shiny, t.c.moves));
-        Serial.println(kept ? "kept" : "PARTY AND BOX FULL");
-      }
-      if (kept) denFinish();
+      const bool ok = denKeepAndFinish(pick >= 0 ? (uint8_t)pick : DEN_KEEP_NONE);
+      if (pick >= 0) Serial.println(ok ? "kept" : "PARTY AND BOX FULL");
     }
     denRunPrint();
     Serial.println("DONE");
@@ -8778,18 +8775,19 @@ static void advFriendRect(uint8_t i, int *x, int *y, int *w, int *h) {
   *x = E.regX + i * (*w + 12); *y = E.regY - 24 - *h;
 }
 
+static void dnModeSwitch();   // fork_denui.h, included further down
 static void renderAdvIdle() {
   const ExploreLayout E = exploreLayout();
   const AdvLayout L = advLayout();
   const uint16_t ink = UI_INK;
   const bool den = advDen();
   if (den) {
-    // On the den: the two lines as a heading, and the portal under them where
-    // the mountains were, the boss to come a "?" inside it.
-    gfx->setTextColor(UI_WHITE);
-    advTextC(CX, L.top + 14, 3, FT(FS_ADV_BLURB1), L.w);
+    // On the den: the DEEP DEN | DEN RAID switch (fork_denui.h) and a line,
+    // and the portal under them where the mountains were, the boss to come a
+    // "?" inside it.
+    dnModeSwitch();
     gfx->setTextColor(ADV_DEN_SOFT);
-    advTextC(CX, L.top + 50, 2, FT(FS_ADV_BLURB2), L.w);
+    advTextC(CX, L.top + 60, 2, FT(FS_DN_RAID_SUB), L.w);
     if (advNote[0]) advTextC(CX, L.top + 76, 2, advNote, L.w);
     int fx, fy, fw, fh;
     advFriendRect(0, &fx, &fy, &fw, &fh);
@@ -11130,6 +11128,9 @@ static void advTakeTurn() {
   advPlayBegin(gRaid.turn);
 }
 
+// ANDROID FORK: the Deep Den's screens (android/ROGUELIKE_PLAN.md, phase 8).
+#include "fork_denui.h"
+
 // --- the tab -------------------------------------------------------------------------
 
 void renderForkAdventure() {
@@ -11150,6 +11151,16 @@ void renderForkAdventure() {
   // since its cards and headings cover the sky and must read at night too.
   advLblN = 0;
   advLblOver = false;
+  dnHitN = 0;
+  if (denUiOn()) {   // the Deep Den: its lobby, or a run (fork_denui.h)
+    gNight = true;
+    advDenBg(advLayout().bot + 8);
+    drawForkExploreTabs();
+    renderDen();
+    uiChrome();
+    gfx->flush();
+    return;
+  }
   if (advDen()) {
     // Part 12: the den behind every page of it. Its headings are light, which
     // is what gNight asks of the shared heading colour.
@@ -11196,6 +11207,11 @@ bool forkAdvTap(int16_t x, int16_t y) {
   const uint8_t view = forkRaidView();
   if (view == RAIDV_BROWSE || view == RAIDV_JOINING || view == RAIDV_FAILED)
     return advBrowseTap(view, x, y);
+  if (denUiOn()) return denTap(x, y);   // the Deep Den (fork_denui.h)
+  if (advDen() && gAdv.phase == ADV_IDLE) {   // the raid's lobby: its DEEP DEN | DEN RAID switch
+    const DnHit *h = dnHitAt(x, y);
+    if (h && h->id == DNH_MODE) { denLobbyRaid = h->arg == 1; sfxPlay(SFX_TAP); return true; }
+  }
   if (view == RAIDV_AWAY) {
     // A turn's story under the panel would hold GIVE UP (forkAdvTap() pages
     // it first): with no host there is nothing to read until a rejoin.

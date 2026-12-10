@@ -299,6 +299,12 @@ uint8_t denMovePct(const DenFight &f, uint8_t slot) {
   return pctFor(f, m, mv);
 }
 
+uint8_t denStalePct(const DenFight &f, uint8_t slot) {
+  const DenMon &m = f.team[f.active];
+  if (slot >= MOVE_SLOTS || m.mon.charging) return 100;
+  return staleOf(m, m.mon.moves[slot]);
+}
+
 // A MAX move's share of its damage on team slot `i`: the defensive charms
 // and the weather, then DEN_MAX_PCT. The hit and the threat word both ask.
 static uint8_t maxPctFor(const DenFight &f, const DenMon &m) {

@@ -28,6 +28,7 @@
     "advteam_test": "The Android fork's adventure team on the fight screen: a seat going down grey, the heart it cost flying to the header and breaking, the revive; the board never turns it on",
     "advmove_test": "The Android fork's adventure move buttons showing effectiveness against the boss, and the transform played as an evolution; the board never turns it on",
     "advden_test": "The Android fork's adventure on a phone's full-height screen (the den, redesign part 12): every page in all seven languages with no label or pill overlapping; the board never turns it on",
+    "denscreen_test": "The Android fork's Deep Den screens (roguelike phase 8): a whole run tapped from the lobby to KEEP ONE through the real sketch on the phone canvas, every page in all seven languages with no label overlapping, the kept creature banked, GIVE UP and KEEP NONE; the board never turns it on",
     "advround_test": "The Android fork's adventure around the fight: the door opening into the intro, the catch's ball, the stage header moving on, the BOSS badge; the board never turns it on",
     "advscreen_test": "The Android fork's adventure screens: a whole run tapped through the real sketch on the phone canvas, the keep banking and paying once, the price, GIVE UP, a relaunch mid-fight; the board never turns it on",
     "keptform_test": "The Android fork's kept forms drawn at home (a kept fusion on the party, the sheet, the pet's sprite and thumbnail; a kept Mega and the board unchanged), as pixels through the real sketch; the forms pack is phone-only",

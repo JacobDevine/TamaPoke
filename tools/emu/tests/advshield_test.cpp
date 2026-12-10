@@ -176,7 +176,12 @@ static bool bossHitBySeat(const RaidEvent &e) {
   return e.actor < RAID_SEATS && e.target == RAID_BOSS_ACTOR && !e.endTurn && !e.log.hurtSelf;
 }
 
+// The Explore page's lobby opens on the Deep Den (fork_denui.h); these
+// checks are the raid's, so they set its DEN RAID mode.
+extern bool denLobbyRaid;
+
 int main() {
+  denLobbyRaid = true;
   gRegionArt = 0xFFFF;
   gfx->resize(466, H);
   gPanelH = H;
