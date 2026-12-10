@@ -1,5 +1,6 @@
 // The Deep Den's charms, traits and wares. See fork_denloot.h.
 #include "fork_denloot.h"
+#include "fork_items.h"
 #include "moves.h"
 
 const DenCharm DEN_CHARMS[] = {
@@ -41,6 +42,10 @@ const DenCharm DEN_CHARMS[] = {
   // APPEND-ONLY BELOW HERE: a saved run stores these indices raw.
 };
 const uint8_t DEN_CHARM_COUNT = sizeof(DEN_CHARMS) / sizeof(DEN_CHARMS[0]);
+// Every charm has its icon (fork_items.h): a charm appended here needs a name
+// appended there, or the next charm would draw the HERB.
+static_assert(sizeof(DEN_CHARMS) / sizeof(DEN_CHARMS[0]) == FORK_ICON_CHARMS + 1,
+              "a new charm needs its icon in fork_items.h (FORK_ICON_SLUG, FORK_ICON_CHARMS)");
 
 // In PkType order. The partner's first type when it is picked decides it.
 const DenTrait DEN_TRAITS[TYPE_COUNT] = {

@@ -77,6 +77,22 @@ the PMD sprites above: **ship `tools/gen_avatars.py` and not `avatars.h`**, so
 each user fetches the art themselves — the script needs only `curl` and takes a
 second to run.
 
+## Item icons (Android app only)
+
+The item icons in the Android app's bag and in the Deep Den's spoils and mart
+are [PokeAPI's item sprites](https://github.com/PokeAPI/sprites)
+(`sprites/items/*.png`), 65 of them, listed in `fork_items.h`.
+
+**They are Nintendo / Game Freak / Creatures artwork and are _not_ licensed for
+redistribution**, the same standing as the player avatars above. The owner
+chose to use them (android/ROGUELIKE_PLAN.md, section 15), in the arrangement
+recommended there: **the art is not in this repository.** `tools/gen_item_icons.py`
+fetches it with `curl` and packs it into `android/packs/items.pak`, which is
+gitignored, as is its cache in `tools/sdcard/items/`. The APK carries the pack
+when it was built after the script ran (`tools/release_android.sh` runs it).
+Without it the app draws no icons and is otherwise unchanged; the board never
+uses them.
+
 ## Battle backgrounds
 
 `tools/backs/*.png` — twelve 240x112 scenes, one day and one night per biome,

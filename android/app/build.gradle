@@ -90,6 +90,10 @@ def copyPaks = tasks.register('copyPaks', Sync) {
     // whatever the regions: tools/pack_forms.py builds it.
     from(new File(repoRoot, 'android/packs')) {
         include 'sprites-forms.pak'
+        // The item icons (android/ROGUELIKE_PLAN.md section 15): fetched by
+        // tools/gen_item_icons.py, never committed, so shipped only when that
+        // has been run. Without it the app draws no icons, as before.
+        include 'items.pak'
     }
     // Upstream's creature cries (v5.1, tools/pack_cries.py): one pack for every
     // species, so it ships whatever the regions. Without it each cry falls

@@ -48,6 +48,7 @@
 #include "fork_adv.h"   // the fork's adventures (android/FEATURES_PLAN.md, Phase 12)
 #include "fork_den.h"   // the Deep Den's 1v1 fight (android/ROGUELIKE_PLAN.md)
 #include "fork_denrun.h"   // the Deep Den's run: map, partner, hearts, its record
+#include "fork_items.h"   // the item icons (android/ROGUELIKE_PLAN.md section 15)
 #include "fork_raidnet.h"   // ...with other players (plan step 12e)
 #include "evo_rules.h"   // the fork's evolution conditions (EVC_*)
 #include "fork_i18n.h"   // the fork's strings
@@ -3994,6 +3995,45 @@ const uint8_t *creatureThumb(int16_t dex, uint32_t key) {
   }
   return thumbs.get(dex);
 }
+// ANDROID FORK: item icons (fork_items.h; android/ROGUELIKE_PLAN.md section
+// 15). items.bin is fetched by tools/gen_item_icons.py and shipped in its own
+// pack; it sits beside the sprites as "../items/items.bin", the way the cries
+// do. Loaded the first time an icon is asked for, and only behind
+// forkFeatures(), so the board never looks for it. Without the file every
+// icon is absent and every caller draws what it drew before.
+static_assert(ICON_CARBOS == IT_CARBOS && ICON_MEDICINE == ITEM_COUNT,
+              "fork_items.h: the bag's icons must follow items.h's IT_ order");
+static_assert(FORK_ICON_TMS == TYPE_COUNT, "fork_items.h: one TM icon per type");
+SdThumbs itemIcons;
+static bool itemIconsTried = false;
+const uint8_t *forkIcon(uint8_t id) {
+  if (!forkFeatures() || id == ICON_NONE || id >= ICON_COUNT) return nullptr;
+  if (!itemIconsTried) { itemIconsTried = true; itemIcons.load("../items/items.bin"); }
+  const uint8_t *b = itemIcons.get(id);
+  return (b && b[0] && b[1]) ? b : nullptr;
+}
+// For the tests: forget the file, so the next icon reads it again.
+void uiIconsReset() { itemIconsTried = false; itemIcons.loaded = false; }
+// Icon `id` at a WHOLE-number scale that fits `box`, centred on (cx, cy): it is
+// pixel art, and an uneven scale doubles some of its rows and not others.
+// False, drawing nothing, when there is no such icon.
+bool forkDrawIcon(uint8_t id, int cx, int cy, int box) {
+  const uint8_t *b = forkIcon(id);
+  if (!b) return false;
+  const int w = b[0], h = b[1], n = b[2];
+  const uint8_t *pal = b + 3, *d = pal + n * 2;
+  const int big = w > h ? w : h;
+  const int sc = box / big > 0 ? box / big : 1;
+  const int ox = cx - w * sc / 2, oy = cy - h * sc / 2;
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++) {
+      const uint8_t i = d[y * w + x];
+      if (i == 0xFF) continue;
+      gfx->fillRect(ox + x * sc, oy + y * sc, sc, sc, (uint16_t)(pal[i * 2] | (pal[i * 2 + 1] << 8)));
+    }
+  return true;
+}
+
 uint32_t monKey(const PartyMon &m) {
   return m.empty() ? 0 : forkKeyOf(m.ivAtk, m.ivDef, m.ivSpe, m.ivHp, m.shiny);
 }
@@ -19965,6 +20005,15 @@ static bool bagUseOnPet(ItemKey k) {
   return true;
 }
 
+// ANDROID FORK: a bag row's icon at its left, on the phone's tall list; the
+// width it took, for the name to start after (0, drawing nothing, without one).
+static int forkBagIcon(uint8_t icon, int rx, int y, int rh, bool tall) {
+  if (!tall) return 0;
+  const int box = rh - 24 > 60 ? 60 : rh - 24;
+  if (box < 24 || !forkDrawIcon(icon, rx + 16 + box / 2, y + rh / 2, box)) return 0;
+  return box + 12;
+}
+
 // ANDROID FORK: row 0 is the medicine, row 1 the shop that sells it.
 static void drawForkBagRow(uint8_t row, int rx, int y, int rw, int rh, bool tall) {
   const bool med = row == 0;
@@ -19975,7 +20024,7 @@ static void drawForkBagRow(uint8_t row, int rx, int y, int rw, int rh, bool tall
   const int ts = tall ? 3 : 2;
   gfx->setTextSize(ts);
   const int ty = y + (rh - 8 * ts) / 2;
-  gfx->setCursor(rx + 16, ty);
+  gfx->setCursor(rx + 16 + forkBagIcon(ICON_MEDICINE, rx, y, rh, tall), ty);
   gfx->print(FT(med ? FS_MEDICINE : FS_BUY_MEDICINE));
   char r[8];
   snprintf(r, sizeof(r), med ? "x%u" : "%u", med ? forkData.st.medicine : FORK_MED_PRICE);
@@ -20049,7 +20098,7 @@ void renderBag() {
     const int ts = tall ? 3 : 2;   // 12 characters at size 3 fit the list width
     gfx->setTextSize(ts);
     const int ty = y + (rh - 8 * ts) / 2;
-    gfx->setCursor(rx + 16, ty);
+    gfx->setCursor(rx + 16 + forkBagIcon(k, rx, y, rh, tall), ty);   // ANDROID FORK: its icon
     gfx->print(itemEntry(k).name);
     char cnt[8];
     snprintf(cnt, sizeof(cnt), "x%u", bag.count(k));

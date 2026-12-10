@@ -1,7 +1,7 @@
 # The Deep Den: Adventure as a roguelike
 
 **Status: phases 1-8 built (2026-12-10)**, on stacked branches; see section
-13. Phase 8's item icons (section 15) are still to do. Mockups (11 phone
+13. Mockups (11 phone
 screens in the approved "Den" look): https://claude.ai/artifact/HnvVUJ5NC8pPAfsHsdysXx
 
 ### Settled with the owner (2026-12-07, first round)
@@ -904,3 +904,27 @@ committing the art.
 
 Whichever is chosen, the bag gets the icons too, behind `forkFeatures()`, so
 the board's bag is unchanged.
+
+**Built** on `feat/den-screens` (with phase 8):
+- `fork_items.h` is the one list: an icon id per bag item (equal to its
+  `IT_` key), the medicine, the 33 charms in `DEN_CHARMS` order, the
+  REVIVAL HERB, RARE CANDY, and a TM per type. Static asserts tie it to
+  `items.h`, `DEN_CHARMS` and `TYPE_COUNT`, so a new item or charm without
+  an icon does not compile.
+- `tools/gen_item_icons.py` reads the PokeAPI names from that header,
+  fetches them with `curl` into `tools/sdcard/items/`, and writes
+  `items.bin` (thumbs.bin's TPTH format) and `android/packs/items.pak`.
+  Both are gitignored. It is kept out of `tools/sdcard/mons/` on purpose:
+  `pack_bundle.py` puts every file there without a dex number into the
+  committed Kanto pack.
+- The sketch loads it as `<sprites>/../items/items.bin`, the cries' route,
+  and draws at whole-number scales. Icons show in the bag (both medicine
+  rows too), on the spoils' charm and NEW MOVE cards, and on the mart's
+  rows. The MYSTERY ITEM keeps no icon. The battle bag and the STATS
+  sheet's charm list have none yet.
+- `release_android.sh` runs the script and refuses an APK without the pack.
+- `icon_test` writes its own `items.bin`, with every icon in a different
+  colour, and checks each bag row, card and ware shows its own icon and no
+  other. It also checks there are none without the file and none on the
+  board. Negative-checked: an off-by-one in the charm or bag mapping, and the
+  board guard removed, each fail it.

@@ -1399,6 +1399,27 @@ static void dnPickTap(uint8_t row) {
   if (ok && done) dnCardSel = -1;
 }
 
+// --- item icons (fork_items.h) --------------------------------------------------------
+
+static uint8_t dnCharmIcon(uint8_t id) {
+  return id >= 1 && id < DEN_CHARM_COUNT ? (uint8_t)(ICON_CHARM1 + id - 1) : ICON_NONE;
+}
+static uint8_t dnTmIcon(uint8_t mv) {
+  return mv && mv < MOVE_COUNT && MOVE_TBL[mv].type < FORK_ICON_TMS ? (uint8_t)(ICON_TM + MOVE_TBL[mv].type) : ICON_NONE;
+}
+// A ware's icon; none for a MYSTERY ITEM, whose point is that it is hidden.
+static uint8_t dnWareIcon(const DenWare &w) {
+  if (w.hidden) return ICON_NONE;
+  switch (w.kind) {
+    case DW_CHARM:  return dnCharmIcon(w.id);
+    case DW_HERB:   return ICON_HERB;
+    case DW_DISC:   return dnTmIcon(w.id);
+    case DW_CANDY:  return ICON_CANDY;
+    case DW_POTION: return ICON_POTION;
+    default:        return ICON_NONE;
+  }
+}
+
 // --- SPOILS: one of three ------------------------------------------------------------
 
 // A card's three lines: the kind, the name, what it does.
@@ -1488,12 +1509,15 @@ static void renderDenSpoils() {
     if (c.kind == DC_RECRUIT) dnThumb((int16_t)c.id, L.x + 3 + band / 2, cy + (ch - UI_CHUNK_SHADOW) / 2, band - 16);
     else if (c.kind == DC_MOVE && c.id < MOVE_COUNT) {
       const uint8_t ty = MOVE_TBL[c.id].type;
-      gfx->fillCircle(L.x + 3 + band / 2, cy + (ch - UI_CHUNK_SHADOW) / 2, 22, typeColor(ty));
-      gfx->drawCircle(L.x + 3 + band / 2, cy + (ch - UI_CHUNK_SHADOW) / 2, 22, UI_INK);
+      if (!forkDrawIcon(dnTmIcon((uint8_t)c.id), L.x + 3 + band / 2, cy + (ch - UI_CHUNK_SHADOW) / 2, 64)) {
+        gfx->fillCircle(L.x + 3 + band / 2, cy + (ch - UI_CHUNK_SHADOW) / 2, 22, typeColor(ty));
+        gfx->drawCircle(L.x + 3 + band / 2, cy + (ch - UI_CHUNK_SHADOW) / 2, 22, UI_INK);
+      }
     } else {
       gfx->fillCircle(L.x + 3 + band / 2, cy + (ch - UI_CHUNK_SHADOW) / 2, 26, UI_WHITE);
       gfx->drawCircle(L.x + 3 + band / 2, cy + (ch - UI_CHUNK_SHADOW) / 2, 26, UI_INK);
-      dnDustIcon(L.x + 3 + band / 2, cy + (ch - UI_CHUNK_SHADOW) / 2, 20);
+      if (!forkDrawIcon(dnCharmIcon((uint8_t)c.id), L.x + 3 + band / 2, cy + (ch - UI_CHUNK_SHADOW) / 2, 44))
+        dnDustIcon(L.x + 3 + band / 2, cy + (ch - UI_CHUNK_SHADOW) / 2, 20);
     }
     const int tx = L.x + band + 16, tw = L.x + L.w - 14 - tx;
     int kx = tx;
@@ -1648,12 +1672,14 @@ static void renderDenMart() {
     const int pw = uiTextW(3, p);
     dnTxt(L.x + L.w - 16 - pw, wy + (h - UI_CHUNK_SHADOW - 24) / 2, 3, p, fg);
     if (!w.sold) dnDustIcon(L.x + L.w - 30 - pw, wy + (h - UI_CHUNK_SHADOW) / 2, 9);
-    const int tx = L.x + 16, tw = L.x + L.w - 46 - pw - tx;
+    const int ib = h - UI_CHUNK_SHADOW - 16 > 44 ? 44 : h - UI_CHUNK_SHADOW - 16;
+    const bool icon = ib >= 24 && forkDrawIcon(dnWareIcon(w), L.x + 14 + ib / 2, wy + (h - UI_CHUNK_SHADOW) / 2, ib);
+    const int tx = L.x + 16 + (icon ? ib + 8 : 0), tw = L.x + L.w - 46 - pw - tx;
     const char *nm = denWareName(w);
     dnTxt(tx, wy + 8, dnFit(2, nm, tw), nm, fg);
     char d[64];
     dnWareText(w, d, sizeof(d));
-    dnTxt(tx, wy + 32, dnFit(2, d, tw), d, UI_INK_SOFT);
+    dnWrap(tx, wy + 30, tw, 2, d, UI_INK_SOFT, (h - UI_CHUNK_SHADOW - 30 - 4) / 18 > 1 ? 2 : 1, 18);
     dnHit(L.x, wy, L.w, h, DNH_WARE, i, on);
   }
   const int hw = (L.w - 12) / 2;
