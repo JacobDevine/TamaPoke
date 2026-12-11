@@ -242,12 +242,14 @@ static int dnRunBar() {
   const int y = L.top, h = DN_BAR_H;
   uiChunkyBox(L.x, y, L.w, h - UI_CHUNK_SHADOW, 14, UI_WHITE, false);
   const uint8_t hm = denHeartsMax(r);
-  for (uint8_t i = 0; i < hm; i++) advHeart(L.x + 24 + i * 30, y + 25, 9, i < r.hearts ? UI_BAR_BAD : UI_TRACK);
+  // A radius-7 heart (the raid header's) is 26 wide, so on a 31 px pitch they
+  // stand apart; radius 9 is 32 wide and ran each into the next.
+  for (uint8_t i = 0; i < hm; i++) advHeart(L.x + 24 + i * 31, y + 23, 7, i < r.hearts ? UI_BAR_BAD : UI_TRACK);
   char b[40];
   if (r.floor == DEN_AT_ENTRANCE) snprintf(b, sizeof(b), FT(FS_DN_ENTRY_FMT), (unsigned)(r.layer + 1));
   else if (r.floor >= DEN_FLOORS) snprintf(b, sizeof(b), FT(FS_DN_BOSSROW_FMT), (unsigned)(r.layer + 1));
   else snprintf(b, sizeof(b), FT(FS_DN_FLOOR_FMT), (unsigned)(r.layer + 1), (unsigned)(r.floor + 1));
-  const int left = L.x + 24 + hm * 30, right = L.x + L.w - 86;
+  const int left = L.x + 24 + (hm ? hm - 1 : 0) * 31 + 17, right = L.x + L.w - 86;
   dnTxtC((left + right) / 2, y + 17, dnFit(2, b, right - left - 8), b, right - left - 8, UI_INK);
   snprintf(b, sizeof(b), "%u", (unsigned)r.dust);
   dnDustIcon(L.x + L.w - 70, y + 25, 11);

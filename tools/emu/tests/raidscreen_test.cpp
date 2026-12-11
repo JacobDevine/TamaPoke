@@ -54,6 +54,8 @@ int uiAdvLabels();
 int uiAdvOverlaps(bool dump);
 void onTap(int16_t x, int16_t y);
 void uiAdvRect(uint8_t what, uint8_t i, int *x, int *y, int *w, int *h);
+int uiAdvAddressBottom();
+int uiAdvHeaderBottom();
 uint32_t rtcEpoch();
 void rtcSetEpoch(uint32_t e);
 extern Pet pet;
@@ -293,6 +295,12 @@ int main() {
   ck(stepUntil([] { return gRaid.canStart(); }, 100), "once the guest has picked, the host can start");
   ck(flushes(), "the full lobby flushes");
   ck(uiAdvLabels() > 6 && uiAdvOverlaps(true) == 0, "the lobby's names, seats and START overlap nothing (part 12e)");
+  {   // the host's address line sat under the first loan's card on the phone
+    int lx, ly, lw, lh;
+    uiAdvRect(R_LOAN, 0, &lx, &ly, &lw, &lh);
+    ck(uiAdvAddressBottom() > uiAdvHeaderBottom(), "the host shows its address");
+    ck(uiAdvAddressBottom() + 8 <= ly, "above the first loan, not under its card");
+  }
   tapRect(R_LSTART);
   ck(gAdv.phase == ADV_DOOR, "START begins the run");
   ck(stepUntil([] { return O.run.phase == ADV_DOOR; }, 100), "and the guest is at the door too");

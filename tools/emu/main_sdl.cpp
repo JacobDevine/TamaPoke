@@ -282,6 +282,7 @@ void startTrainerBattle(uint8_t idx, bool hard);
 uint8_t currentExploreRegion();
 bool startWildBattle(uint8_t region, bool hard);
 void onTap(int16_t x, int16_t y);   // the first-boot shots tap their way in
+void uiAdvRect(uint8_t what, uint8_t i, int *x, int *y, int *w, int *h);   // advlobby taps START
 extern bool exploreOpen, gymOpen, playerOpen, medalsOpen;
 extern bool forkExpMode; extern uint8_t forkExpSite;   // ANDROID FORK: the expedition shots
 extern bool forkAdvMode;   // ANDROID FORK: the adventure shots
@@ -720,7 +721,12 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
     denLobbyRaid = true;   // the raid's lobby, not the Deep Den's (fork_denui.h)
     randomSeed(5);
     gAdv = AdvRun();
-    if (strcmp(screen, "adventure")) {
+    if (!strcmp(screen, "advlobby")) {   // hosting: the loans, the seats, START and the address (needs --net)
+      render();
+      int x, y, w, h;
+      uiAdvRect(1, 0, &x, &y, &w, &h);
+      onTap((int16_t)(x + w / 2), (int16_t)(y + h / 2));
+    } else if (strcmp(screen, "adventure")) {
       advStart(RAID_NORMAL, 1);
       if (strcmp(screen, "advloan")) advPickLoan(0);
       if (strcmp(screen, "advloan") && strcmp(screen, "advdoor")) advPickDoor(0);
