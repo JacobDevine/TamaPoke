@@ -983,25 +983,32 @@ static void dnBench(const DenFight &f, int top, int bot, bool replace) {
   dnCard(L.x, top, L.w, bot - top);
   dnTxtC(CX, top + 12, 2, replace ? FT(FS_DN_WHO_IN) : FT(FS_ADV_SWAP), L.w - 20, UI_INK);
   int y = top + 40;
-  const int rowH = 64, cancelH = replace ? 0 : 56;
+  const int cancelH = replace ? 0 : 56;
+  // Every bench creature gets a row: the rows shrink to fit rather than the
+  // list stopping short, which hid the fourth of a full team behind CANCEL.
+  uint8_t rows = 0;
+  for (uint8_t i = 0; i < DEN_TEAM; i++) if (i != f.active && f.team[i].present()) rows++;
+  int rowH = 64;
+  if (rows && (bot - cancelH - 12 - y) / rows < rowH) rowH = (bot - cancelH - 12 - y) / rows;
+  if (rowH < 52) rowH = 52;
+  const int boxH = rowH - 8, thumb = boxH - 4 < 48 ? boxH - 4 : 48;
   for (uint8_t i = 0; i < DEN_TEAM; i++) {
     if (i == f.active || !f.team[i].present()) continue;
     const Combatant &c = f.team[i].mon;
     const bool can = denCanSwap(f, i);
-    if (y + rowH > bot - cancelH - 12) break;
-    uiBoxDrawL(L.x + 12, y, L.w - 24, rowH - 8, 12, can ? UI_BG_DAY : UI_TRACK, can ? UI_INK : UI_INK_SOFT);
-    dnThumb(c.dex, L.x + 12 + 30, y + (rowH - 8) / 2, 48, !c.hp);
-    dnTxt(L.x + 82, y + 8, 2, dnMonName(c), can ? UI_INK : UI_INK_SOFT);
-    dnHpBar(L.x + 82, y + 32, 140, 12, c.hp, c.maxHp);
+    uiBoxDrawL(L.x + 12, y, L.w - 24, boxH, 12, can ? UI_BG_DAY : UI_TRACK, can ? UI_INK : UI_INK_SOFT);
+    dnThumb(c.dex, L.x + 12 + 30, y + boxH / 2, thumb, !c.hp);
+    dnTxt(L.x + 82, y + boxH / 2 - 20, 2, dnMonName(c), can ? UI_INK : UI_INK_SOFT);
+    dnHpBar(L.x + 82, y + boxH / 2 + 4, 140, 12, c.hp, c.maxHp);
     if (c.hp) {
       const uint8_t th = denThreatFor(f, i);
       static const FStrId W[3] = { FS_THREAT_LIGHT, FS_THREAT_HEAVY, FS_THREAT_KO };
       const char *tw = FT(W[th < 3 ? th : 0]);
       const uint16_t fill = th == THREAT_KO ? UI_BAR_BAD : th == THREAT_HEAVY ? UI_BAR_WARN : UI_BAR_OK;
       const int pw = uiTextW(2, tw) + 16;
-      advPill(L.x + L.w - 24 - pw, y + (rowH - 8 - 26) / 2, pw, 26, fill, UI_WHITE, tw, 2);
+      advPill(L.x + L.w - 24 - pw, y + (boxH - 26) / 2, pw, 26, fill, UI_WHITE, tw, 2);
     }
-    dnHit(L.x + 12, y, L.w - 24, rowH - 8, DNH_BENCH, i, can);
+    dnHit(L.x + 12, y, L.w - 24, boxH, DNH_BENCH, i, can);
     y += rowH;
   }
   if (!replace) dnButton(L.x + 60, bot - cancelH - 6, L.w - 120, cancelH, UI_WHITE, FT(FS_DN_CANCEL), nullptr, true, DNH_CANCEL);
