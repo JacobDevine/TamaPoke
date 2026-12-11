@@ -164,6 +164,13 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "SUBES DE RANGO: %u!", "Vuelve con su nivel y sus ataques", "NINGUNO", "GUARDAR %s",
     "EQUIPO Y CAJA LLENOS", "Nv %u", "PS %u/%u",
     "CUEVA HONDA", "INCURSION", "Lucha contra un jefe con 3 amigos o IA",
+    // the phone's box (fork_boxui.h)
+    "CAJAS", "TODAS LAS CAJAS", "BUSCAR", "BORRAR", "TIPO", "LEGENDARIO", "NIVEL", "NV %u - %u",
+    "%u encontrados", "Nada coincide", "MOVER", "INFO", "ORDEN", "PRIMERA LIBRE", "Mover %s a...",
+    "Va al primer hueco libre", "LLENA", "AQUI", "FONDO", "BORRAR", "LISTO", "PRADERA", "OCEANO",
+    "FUEGO", "CUEVA", "NIEVE", "NOCHE", "DESIERTO", "LISO", "OFRECER", "Toca una criatura",
+    "Toca un hueco vacio para moverla", "Toca una caja para abrirla, manten para editarla",
+    "Cualquier nombre", "Movida a %s",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -322,6 +329,13 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "RANK UP: %u!", "It comes home at its run level, with its moves", "KEEP NONE", "BANK %s",
     "PARTY AND BOX FULL", "Lv %u", "HP %u/%u",
     "DEEP DEN", "DEN RAID", "Fight a boss with 3 friends or AI",
+    // the phone's box (fork_boxui.h)
+    "BOXES", "ALL BOXES", "SEARCH", "CLEAR", "TYPE", "LEGENDARY", "LEVEL", "LV %u - %u", "%u found",
+    "Nothing matches", "MOVE", "INFO", "SORT", "FIRST FREE", "Move %s to...",
+    "It takes the first free slot", "FULL", "HERE", "WALLPAPER", "RESET", "DONE", "MEADOW", "OCEAN",
+    "FIRE", "CAVE", "SNOW", "NIGHT", "DESERT", "PLAIN", "OFFER", "Tap a creature",
+    "Tap an empty slot to move it there", "Tap a box to open it, hold to edit it", "Any name",
+    "Moved to %s",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -483,6 +497,13 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Il rentre avec son niveau et ses attaques", "AUCUN", "GARDER %s", "EQUIPE ET BOITE PLEINES",
     "N. %u", "PV %u/%u",
     "GROTTE", "RAID", "Combats un boss avec 3 amis ou IA",
+    // the phone's box (fork_boxui.h)
+    "BOITES", "TOUTES LES BOITES", "CHERCHER", "EFFACER", "TYPE", "LEGENDAIRE", "NIVEAU",
+    "N %u - %u", "%u trouves", "Aucun resultat", "DEPLACER", "INFO", "TRI", "1RE LIBRE",
+    "Deplacer %s vers...", "Il prend la 1re place libre", "PLEINE", "ICI", "FOND", "EFFACER", "OK",
+    "PRAIRIE", "OCEAN", "FEU", "GROTTE", "NEIGE", "NUIT", "DESERT", "UNI", "PROPOSER",
+    "Touche une creature", "Touche une place vide pour l'y mettre",
+    "Touche une boite pour l'ouvrir, maintiens pour la modifier", "Tout nom", "Deplace vers %s",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -643,6 +664,13 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "RANGAUFSTIEG: %u!", "Er kommt mit Level und Attacken heim", "KEINEN", "%s BEHALTEN",
     "TEAM UND BOX VOLL", "Lv %u", "KP %u/%u",
     "TIEFE HOEHLE", "RAID", "Kampf gegen einen Boss mit 3 Freunden oder KI",
+    // the phone's box (fork_boxui.h)
+    "BOXEN", "ALLE BOXEN", "SUCHEN", "LEEREN", "TYP", "LEGENDAER", "LEVEL", "LV %u - %u",
+    "%u gefunden", "Nichts gefunden", "VERSCHIEBEN", "INFO", "SORTIEREN", "ERSTE FREIE",
+    "%s verschieben nach...", "Es nimmt den ersten freien Platz", "VOLL", "HIER", "HINTERGRUND",
+    "LOESCHEN", "FERTIG", "WIESE", "OZEAN", "FEUER", "HOEHLE", "SCHNEE", "NACHT", "WUESTE",
+    "SCHLICHT", "ANBIETEN", "Tippe ein Wesen an", "Tippe einen freien Platz zum Verschieben",
+    "Tippe eine Box zum Oeffnen, halte zum Bearbeiten", "Jeder Name", "Nach %s verschoben",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -801,6 +829,13 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "NUOVO GRADO: %u!", "Torna a casa con livello e mosse", "NESSUNO", "TIENI %s",
     "SQUADRA E BOX PIENI", "Lv %u", "PS %u/%u",
     "TANA", "RAID", "Lotta contro un boss con 3 amici o IA",
+    // the phone's box (fork_boxui.h)
+    "BOX", "TUTTI I BOX", "CERCA", "AZZERA", "TIPO", "LEGGENDARIO", "LIVELLO", "LV %u - %u",
+    "%u trovati", "Nessun risultato", "SPOSTA", "INFO", "ORDINE", "PRIMO LIBERO", "Sposta %s in...",
+    "Va nel primo posto libero", "PIENO", "QUI", "SFONDO", "AZZERA", "FATTO", "PRATO", "OCEANO",
+    "FUOCO", "GROTTA", "NEVE", "NOTTE", "DESERTO", "SEMPLICE", "OFFRI", "Tocca una creatura",
+    "Tocca un posto vuoto per spostarla", "Tocca un box per aprirlo, tieni premuto per modificarlo",
+    "Qualsiasi nome", "Spostato in %s",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -958,6 +993,13 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "+%lu XP DE EXPLORADOR", "SUBIU DE NIVEL: %u!", "Volta com seu nivel e seus golpes", "NENHUM",
     "FICAR COM %s", "EQUIPE E CAIXA CHEIAS", "Nv %u", "PS %u/%u",
     "TOCA FUNDA", "INCURSAO", "Lute contra um chefe com 3 amigos ou IA",
+    // the phone's box (fork_boxui.h)
+    "CAIXAS", "TODAS AS CAIXAS", "PROCURAR", "LIMPAR", "TIPO", "LENDARIO", "NIVEL", "NV %u - %u",
+    "%u encontrados", "Nada encontrado", "MOVER", "INFO", "ORDEM", "PRIMEIRA LIVRE",
+    "Mover %s para...", "Vai para o primeiro lugar livre", "CHEIA", "AQUI", "FUNDO", "LIMPAR",
+    "FEITO", "PRADO", "OCEANO", "FOGO", "GRUTA", "NEVE", "NOITE", "DESERTO", "LISO", "OFERECER",
+    "Toca numa criatura", "Toca num lugar vazio para a mover",
+    "Toca numa caixa para a abrir, mantem para editar", "Qualquer nome", "Movido para %s",
   },
   { // NL
     "MEER BAND NODIG",
@@ -1118,6 +1160,13 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Komt thuis met zijn level en aanvallen", "GEEN", "HOUD %s", "TEAM EN BOX VOL", "Lv %u",
     "HP %u/%u",
     "DIEPE GROT", "RAID", "Vecht tegen een baas met 3 vrienden of AI",
+    // the phone's box (fork_boxui.h)
+    "BOXEN", "ALLE BOXEN", "ZOEKEN", "WISSEN", "TYPE", "LEGENDARISCH", "LEVEL", "LV %u - %u",
+    "%u gevonden", "Niets gevonden", "VERPLAATS", "INFO", "SORTEER", "EERSTE VRIJE",
+    "%s verplaatsen naar...", "Het krijgt de eerste vrije plek", "VOL", "HIER", "ACHTERGROND",
+    "WISSEN", "KLAAR", "WEIDE", "OCEAAN", "VUUR", "GROT", "SNEEUW", "NACHT", "WOESTIJN", "EFFEN",
+    "AANBIEDEN", "Tik een wezen aan", "Tik een lege plek om het te verplaatsen",
+    "Tik een box om te openen, houd vast om te bewerken", "Elke naam", "Verplaatst naar %s",
   },
 };
 

@@ -55,6 +55,20 @@
 #include "fork_i18n.h"   // the fork's strings
 #include "fork_acc_art.h"   // the accessories' pixel art (fork.h section 14)
 #include "fork_ritual.h"   // the type ritual (section 19)
+// ANDROID FORK: the phone's box (fork_boxui.h, included at the end of the
+// sketch). Every hook asks forkBoxOn() first, false on the board.
+bool forkBoxOn();
+void forkBoxRender();
+void forkBoxTap(int16_t x, int16_t y);
+void forkBoxBack();
+void forkBoxSwipe(int dir);
+bool forkBoxHold(int16_t x, int16_t y);
+uint8_t *forkBoxRimTarget(uint8_t *n);
+bool forkBoxBand(int *top, int *h);
+void forkBoxKbDone(const char *text);
+void forkBoxOpenForTrade();
+bool forkBoxPicking();
+void forkBoxMetaBegin();
 #include "power.h"
 #include "blit.h"
 
@@ -317,7 +331,7 @@ bool screenOff = false;       // pulsacion corta del boton PWR
 bool gNvsLow = false;
 bool cardOpen = false;        // ficha del bicho (deslizar vertical)
 bool kbOpen = false;
-enum : uint8_t { KB_PET = 0, KB_TRAINER };
+enum : uint8_t { KB_PET = 0, KB_TRAINER, KB_BOX };   // ANDROID FORK: KB_BOX, fork_boxui.h
 uint8_t kbTarget = KB_PET;          // teclado para renombrar al bicho
 char nameBuf[12] = "";
 uint8_t nameLen = 0;
@@ -2780,6 +2794,7 @@ void setup() {
   forkData.begin();   // fork.h: does nothing unless the phone switched it on
   forkMythicalBind(&pet);   // fork.h section 21: whose Pokedex the boss pool asks
   forkKeptBegin();    // fork_adv.h: the adventures' kept forms; likewise phone-only
+  forkBoxMetaBegin(); // fork_boxui.h: the boxes' names and wallpapers; phone-only
   advBegin();         // fork_adv.h: a run in progress resumes; likewise phone-only
   denRunBegin();      // fork_denrun.h: a Den run in progress resumes; likewise phone-only
   // AFTER pet.begin(), because it compares against the pet checkpoint's loaded
@@ -3940,6 +3955,7 @@ void onSwipeV(int dir) {
   if (evoPickOpen)  { if (back) evoPickOpen = false; return; }
   if (movePickOpen) { if (back) movePickOpen = false; return; }
   if (boxOpen) {
+    if (forkBoxOn() && !boxDetail) { if (back) forkBoxBack(); return; }   // ANDROID FORK
     if (back) {
       if (boxJumpOpen) boxJumpOpen = false;
       else if (boxDetail) { boxDetail = 0; releaseConfirm = false; }
@@ -4672,6 +4688,7 @@ void onSwipe(int dir) {
   if (evoPickOpen) return;
   if (movePickOpen) { movePickOpen = false; return; }
   if (boxOpen) {
+    if (forkBoxOn() && !boxDetail) { forkBoxSwipe(dir); return; }   // ANDROID FORK: the next box
     if (boxJumpOpen) { boxJumpOpen = false; return; }
     boxOpen = false; boxSel = 0; return;
   }
@@ -4749,6 +4766,9 @@ void onTap(int16_t x, int16_t y) {
     battleTap(x, y);
     return;
   }
+  // ANDROID FORK: the box, picking an offer, sits over the trade room and the
+  // gym screen it was reached from; both are asked before the party below.
+  if (forkBoxPicking()) { partyTap(x, y); return; }
   if (exploreOpen) {
     if (forkExploreTap(x, y)) return;   // ANDROID FORK: its EXPEDITION tab; false on the board
     int8_t regionStep = exploreRegionHit(x, y);
@@ -7121,6 +7141,7 @@ static uint8_t *uiRimTarget(uint8_t *pages) {
     // box behind it made a swipe on the sheet scroll forever with nothing
     // visibly moving (ANDROID FORK; the board's sheet draws no rim bar).
     case SCR_BOX:
+      if (forkBoxOn()) { if (!boxDetail) p = forkBoxRimTarget(&n); break; }   // ANDROID FORK
       if (!boxJumpOpen && !boxDetail) { p = &boxPage; n = BOX_SLOTS / BOX_PER_PAGE; }
       break;
     case SCR_BAGSCR:  p = &bagPage;     n = bagPages(); break;
@@ -7184,6 +7205,7 @@ static uint8_t uiRimViewStarts(uint8_t n, uint8_t *starts) {
     case SCR_MEDALS:
       return 0;
     case SCR_BOX: {
+      if (forkBoxOn()) return 0;   // ANDROID FORK: one view a page
       const uint8_t ppv = boxPerView() / BOX_PER_PAGE;
       for (int i = 0; i < n && k < RIM_MAX_VIEWS; i += ppv) starts[k++] = (uint8_t)i;
       return k;
@@ -17898,7 +17920,7 @@ void pvpGamePoll() {
     gPvp.setTeam(pickChosen());
     pvpView = PVPV_LOBBY;
   }
-  gPvp.setBusy(battleOpen || pickOpen);
+  gPvp.setBusy(battleOpen || pickOpen || forkBoxPicking());   // ANDROID FORK: the box, picking
   // A start: both phones build the Link from the team they chose, as the board's
   // lanOffer() does, and pair over the room's socket.
   if (gPvp.battleDue && !battleOpen) {
@@ -18206,6 +18228,8 @@ void pvpTap(int16_t x, int16_t y) {
     uiPvpOfferRect(0, &bx, &by, &bw, &bh);
     if (pvpHit(x, y, bx, by, bw, bh)) {
       sfxPlay(SFX_TAP);
+      // the phone's box, picking (fork_boxui.h): boxes, search and portraits
+      if (forkBoxOn()) { forkBoxOpenForTrade(); return; }
       pvpPickPage = 0;
       pvpView = PVPV_PICK;
       return;
@@ -21229,6 +21253,8 @@ const char *boxSortName() {
 }
 
 bool boxHubHold(int16_t x, int16_t y) {
+  if (forkBoxOn())   // ANDROID FORK: a hold on a box's tile edits it
+    return uiCurrentScreen() == SCR_BOX && !boxDetail && !releaseConfirm && forkBoxHold(x, y);
   if (uiCurrentScreen() != SCR_BOX || boxDetail || boxJumpOpen ||
       movePickOpen || releaseConfirm || !partyHubAt(x, y)) return false;
   boxJumpOpen = true;
@@ -21309,6 +21335,7 @@ void renderBox() {
 
 void boxTap(int16_t x, int16_t y) {
   if (!party.box.data()) { boxOpen = false; boxDetail = 0; sfxPlay(SFX_DENY); return; }
+  if (forkBoxOn() && !boxDetail) { forkBoxTap(x, y); return; }   // ANDROID FORK
   if (boxJumpOpen) {
     for (int dir = -1; dir <= 1; dir += 2) {
       int bx, by, w, h;
@@ -21621,6 +21648,7 @@ void keyboardTap(int16_t x, int16_t y) {
     if (nameLen) nameBuf[--nameLen] = 0;
   } else if (i == 29) {  // OK
     if (kbTarget == KB_TRAINER) pet.renameTrainer(nameBuf);
+    else if (kbTarget == KB_BOX) forkBoxKbDone(nameBuf);   // ANDROID FORK
     else pet.rename(nameBuf);
     kbOpen = false;
   } else if (nameLen < sizeof(nameBuf) - 1) {
@@ -22348,6 +22376,7 @@ static void renderPartyTall() {
 }
 
 static void renderBoxTall() {
+  if (forkBoxOn()) { forkBoxRender(); return; }   // ANDROID FORK: forty boxes (fork_boxui.h)
   uiPanelBg();
   const PartyTallLayout L = partyTall(true);
   char head[32];
@@ -25070,7 +25099,9 @@ static bool scrollBand(int *top, int *bot) {
       case SCR_BAGSCR:   { const TallList R = bagTall().rows;      t = R.top; h = R.rows * R.pitch; break; }
       case SCR_MOVEPICK: { const TallList R = movePickTall().rows; t = R.top; h = R.rows * R.pitch; break; }
       case SCR_GALLERY:  { const GalLayout L = galLayout(); t = L.y; h = L.rows * L.pitchY; break; }
-      case SCR_BOX:      { const PartyTallLayout L = partyTall(true); t = L.gridTop; h = L.rows * (L.cellH + L.gapY); break; }
+      case SCR_BOX:
+        if (forkBoxOn()) { if (boxDetail || !forkBoxBand(&t, &h)) return false; break; }   // ANDROID FORK
+        { const PartyTallLayout L = partyTall(true); t = L.gridTop; h = L.rows * (L.cellH + L.gapY); break; }
       case SCR_PICK:     { const PickTallLayout L = pickTall(); t = L.gridTop; h = L.rows * (L.cellH + L.gapY); break; }
       default: return false;
     }
@@ -26699,3 +26730,6 @@ void forkDrawWeather(uint8_t biome, uint32_t now, bool night) {
   }
   (void)biome;
 }
+
+// ANDROID FORK: the phone's box and the trade picker (see the file's header).
+#include "fork_boxui.h"

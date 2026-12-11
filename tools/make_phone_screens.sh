@@ -19,7 +19,7 @@ trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$OUT"
 
 # Keep this list in step with the phone tables in README.md.
-SHOTS="main menu profile moves progress explore expedition adventure advfight den denmap denfight denspoils party player gallery btlmenu gympick standby"
+SHOTS="main menu profile moves progress explore expedition adventure advfight den denmap denfight denspoils party bxbox bxlist bxfind bxtrade player gallery btlmenu gympick standby"
 
 # The same trap as make_screens.sh: a checkout without the loose sprites draws
 # every creature as a dex number.

@@ -67,6 +67,10 @@ All screenshots come straight from the game at phone size
 |---|---|---|
 | <img src="docs/screens/phone/profile.png" width="180"> | <img src="docs/screens/phone/moves.png" width="180"> | <img src="docs/screens/phone/progress.png" width="180"> |
 
+| The box: forty of them | Every box, named | Search them all | Offering one in a trade |
+|---|---|---|---|
+| <img src="docs/screens/phone/bxbox.png" width="180"> | <img src="docs/screens/phone/bxlist.png" width="180"> | <img src="docs/screens/phone/bxfind.png" width="180"> | <img src="docs/screens/phone/bxtrade.png" width="180"> |
+
 | Exploring | Expeditions | A den raid | A raid's fight |
 |---|---|---|---|
 | <img src="docs/screens/phone/explore.png" width="180"> | <img src="docs/screens/phone/expedition.png" width="180"> | <img src="docs/screens/phone/adventure.png" width="180"> | <img src="docs/screens/phone/advfight.png" width="180"> |
