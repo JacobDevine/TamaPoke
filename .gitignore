@@ -56,3 +56,4 @@ backups/
 # committed (unlicensed Nintendo art; CREDITS.md).
 tools/sdcard/items/
 android/packs/items.pak
+tools/portrait_cache/

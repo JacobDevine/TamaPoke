@@ -4050,8 +4050,8 @@ int forkThumbFeet(const uint8_t *b);
 // screen drawing the live pet or a party/box creature asks this, never
 // thumbs.get() for them (CLAUDE.md trap 1). `key` is forkKeyOf()'s bits.
 SdThumbs formThumbs;   // formthumbs.bin from the forms pack, indexed by form id
-const uint8_t *creatureThumb(int16_t dex, uint32_t key) {
-  const uint8_t f = forkDrawnForm(key, dex);
+// ANDROID FORK: the thumbnail of form `f` of `dex` (0: the species).
+const uint8_t *formThumb(int16_t dex, uint8_t f) {
   if (f) {
     // Loaded the first time a kept fusion is drawn, so the board (where
     // forkDrawnForm() is always 0) never even looks for the file.
@@ -4062,6 +4062,10 @@ const uint8_t *creatureThumb(int16_t dex, uint32_t key) {
   }
   return thumbs.get(dex);
 }
+const uint8_t *creatureThumb(int16_t dex, uint32_t key) { return formThumb(dex, forkDrawnForm(key, dex)); }
+// ANDROID FORK: a combatant's icon is the form it is in NOW -- a Mega after
+// TRANSFORM, a fusion -- as its battle sprite is. c.form is 0 on the board.
+static const uint8_t *combatantThumb(const Combatant &c) { return formThumb(c.dex, c.form); }
 // ANDROID FORK: item icons (fork_items.h; android/ROGUELIKE_PLAN.md section
 // 15). items.bin is fetched by tools/gen_item_icons.py and shipped in its own
 // pack; it sits beside the sprites as "../items/items.bin", the way the cries
@@ -7506,6 +7510,19 @@ static const char *tabLabel(int i) {
   }
 }
 
+// ANDROID FORK: the creature's PMD portrait instead of its sprite, in a card
+// or list icon (tools/pack_portraits.py). Only inside a PortraitScope: the
+// screens that want one say so, and everything else -- the HOME tab, battles,
+// scenery, silhouettes -- keeps its sprite. An allow-list, not a list of
+// exclusions (CLAUDE.md trap 1): a new screen draws sprites until asked.
+static bool gIconPortrait = false;
+struct PortraitScope {
+  bool prev;
+  PortraitScope() : prev(gIconPortrait) { gIconPortrait = true; }
+  ~PortraitScope() { gIconPortrait = prev; }
+};
+bool drawPortrait(const uint8_t *b, int x, int y, int side);
+
 // A thumbnail scaled so the creature itself -- its painted pixels, not the
 // bitmap's margin -- fills a `box` px square centred on (cx, cy), at any
 // ratio. Whole-number scales left a small species at 1x in a 32 px icon slot,
@@ -7529,6 +7546,7 @@ static void drawThumbFit(const uint8_t *b, int cx, int cy, int box, int32_t sil 
   const int big = bw > bh ? bw : bh;
   const int dw = bw * box / big, dh = bh * box / big;
   const int ox = cx - dw / 2, oy = cy - dh / 2;
+  if (gIconPortrait && sil < 0 && drawPortrait(b, cx - box / 2, cy - box / 2, box)) return;   // ANDROID FORK
   if (drawThumbHd(b, ox, oy, dw, dh, false, sil)) return;   // ANDROID FORK: smooth icons
   for (int y = 0; y < dh; y++) {
     const int sr = y0 + y * bh / dh;
@@ -8466,7 +8484,7 @@ static void advLblAdd(int x, int y, int w, int h) {
   if (advLblN >= ADV_LBL_MAX) { advLblOver = true; return; }
   advLbl[advLblN++] = { (int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h };
 }
-static void advThumb(int16_t dex, int cx, int cy, int box);
+static void advThumb(int16_t dex, uint8_t form, int cx, int cy, int box);
 static int uiTextW(int ts, const char *t);
 static void btlTextAt(int x, int y, int ts, const char *t);
 // Text at its visual left edge, recorded. Returns its width.
@@ -8589,7 +8607,7 @@ static void advSeatChip(const Combatant &c, int x, int y, int w, int h, uint16_t
   }
   const int barH = 12, barY = y + h - UI_CHUNK_SHADOW - barH - 8;
   const int box = barY - 4 - top;
-  const uint8_t *th = thumbs.get(c.dex);
+  const uint8_t *th = combatantThumb(c);
   const uint16_t ink = lerp565(UI_INK_SOFT, UI_INK, 1, 3);
   if (th && box > 8) drawThumbFit(th, x + w / 2, top + box / 2 + (down ? 5 * sink / 255 : 0),
                                   down ? box - 8 * sink / 255 : box, down ? (int32_t)ink : -1);
@@ -8627,13 +8645,14 @@ static uint8_t advWeakMask(const Combatant &c) {
 // pills; with `hpBar` its HP instead. `ring` circles a picked card.
 static void advMonCard(const Combatant &c, uint8_t form, int x, int y, int w, int h, uint16_t ring,
                        bool moves, bool hpBar) {
+  PortraitScope portraitIcons;   // ANDROID FORK: a card icon
   if (ring) gfx->fillRoundRect(x - 5, y - 5, w + 10, h + 10 + UI_CHUNK_SHADOW, 20, ring);
   uiChunkyBox(x, y, w, h - UI_CHUNK_SHADOW, 16, UI_WHITE, false);
   const int ih = h - UI_CHUNK_SHADOW, tile = ih - 20;
   const DexEntry &d = DEX_TBL[c.dex];
   const uint8_t t1 = c.typed ? c.type1 : d.type1, t2 = c.typed ? c.type2 : d.type2;
   gfx->fillRoundRect(x + 10, y + 10, tile, tile, 12, lerp565(typeColor(t1), UI_WHITE, 4, 5));
-  advThumb(c.dex, x + 10 + tile / 2, y + 10 + tile / 2, tile - 10);
+  advThumb(c.dex, form ? form : c.form, x + 10 + tile / 2, y + 10 + tile / 2, tile - 10);
   const int tx = x + 10 + tile + 12, tw = x + w - 12 - tx;
   // the level at the right, the name in what is left of the row
   char lv[12];
@@ -8839,15 +8858,17 @@ static void advDrawGiveUp() {
 }
 
 // A creature's thumbnail fitted to a box, or its silhouette.
-static void advThumb(int16_t dex, int cx, int cy, int box) {
-  const uint8_t *th = thumbs.get(dex);
+// `form`: the form it is in (0: its species), so a Mega's icon is the Mega's.
+static void advThumb(int16_t dex, uint8_t form, int cx, int cy, int box) {
+  const uint8_t *th = formThumb(dex, form);
   if (th) drawThumbFit(th, cx, cy, box);
 }
 
 // One seat or creature as a row: thumbnail, name, form chip, HP bar.
 static void advMonRow(const Combatant &c, uint8_t form, int x, int y, int w, int h, bool mine, bool hpBar) {
+  PortraitScope portraitIcons;   // ANDROID FORK: a card icon
   uiBoxDrawL(x, y, w, h, 10, mine ? UI_BG_DAY : UI_TRACK, mine ? UI_INK : UI_INK_SOFT);
-  advThumb(c.dex, x + h / 2 + 4, y + h / 2, h - 8);
+  advThumb(c.dex, form ? form : c.form, x + h / 2 + 4, y + h / 2, h - 8);
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(2);
   gfx->setCursor(x + h + 12, y + 8);
@@ -9783,7 +9804,7 @@ static void advDownRow(const Combatant &c, int x, int y, int w, int h, int sink)
   // Darker than a companion's row, which is already UI_TRACK.
   const uint16_t fill = lerp565(UI_TRACK, UI_INK_SOFT, 2, 5), ink = lerp565(UI_INK_SOFT, UI_INK, 1, 3);
   uiBoxDrawL(x, y, w, h, 10, fill, UI_INK_SOFT);
-  const uint8_t *th = thumbs.get(c.dex);
+  const uint8_t *th = combatantThumb(c);
   const int box = (h - 8) - 10 * sink / 255, cy = y + h / 2 + 5 * sink / 255;
   if (th) drawThumbFit(th, x + h / 2 + 4, cy, box, ink);
   if (!advSinkPx || 5 * sink / 255 < 5) advSinkPx = 5 * sink / 255;   // a slumping row wins
@@ -9989,7 +10010,7 @@ static void advBossSprite(const RaidBoss &k, int cx, int groundY, int fitH, int 
     return;
   }
   const int box = advBossGrow >= 0 ? fitH * (40 + 60 * advBossGrow / 100) / 100 : fitH;
-  advThumb(k.mon.dex, cx, groundY - box / 2, box);
+  advThumb(k.mon.dex, k.mon.form, cx, groundY - box / 2, box);
   advBossPx = box;
 }
 
@@ -10226,7 +10247,7 @@ static void advFormSprite(uint8_t which, const Combatant &c, int cx, int groundY
     gFitLine = was;
     return;
   }
-  const uint8_t *th = thumbs.get(c.dex);
+  const uint8_t *th = combatantThumb(c);
   if (th) drawThumbFit(th, cx, groundY - fitH / 2, fitH, white ? (int32_t)UI_WHITE : -1);
 }
 
@@ -10765,7 +10786,7 @@ static void advCatchScene(const AdvMon &m, int hy, uint32_t t) {
   int bx = CX, by = cy - 20, box = 180;
   float ang = 0;
   bool lit = false;
-  const uint8_t *th = thumbs.get(m.dex);
+  const uint8_t *th = formThumb(m.dex, m.form);
   advCatchMonBox = 0;
   advCatchSparks = 0;
   // its sounds, once each, as their beats are reached
@@ -10860,7 +10881,7 @@ static void renderAdvCatch() {
     if (box > 40) {
       const int cy = hy + 56 + room / 2;
       gfx->fillCircle(CX, cy, box / 2 + 10, lerp565(ADV_DEN_WALL2, typeColor(DEX_TBL[m.dex].type1), 1, 3));
-      advThumb(m.dex, CX, cy, box);
+      advThumb(m.dex, m.form, CX, cy, box);
       if (m.shiny) { gfx->setTextColor(UI_BAR_WARN); advText(CX + box / 2, cy - box / 2, 3, "*"); }
     }
     advMonCard(c, advSeatFormOf(m.dex), L.x, c1, L.w, cardH, 0, false, false);
@@ -10868,7 +10889,7 @@ static void renderAdvCatch() {
   } else {
     gfx->setTextColor(gNight ? UI_INK_NIGHT : UI_INK);
     forkExpLine(b, hy + 20, 3, L.w);
-    advThumb(m.dex, CX, hy + 150, 180);
+    advThumb(m.dex, m.form, CX, hy + 150, 180);
     if (m.shiny) { gfx->setTextSize(2); gfx->setCursor(CX + 80, hy + 70); gfx->print("*"); }
     advMonRow(c, advSeatFormOf(m.dex), L.x, hy + 260, L.w, 64, true, false);
     advMonRow(gAdv.seat[0], 0, L.x, hy + 340, L.w, 64, false, true);
@@ -10941,6 +10962,7 @@ const char *uiAdvKeepTitle() {
 // One KEEP ONE tile on the den: the creature on a tile in its type's tint,
 // its name and chips under it; NOTHING as a dashed tile. Picked: a teal ring.
 static void advKeepTile(uint8_t i, int x, int y, int w, int h, bool sel) {
+  PortraitScope portraitIcons;   // ANDROID FORK: a card icon
   if (i == gAdv.caughtN) {
     if (sel) gfx->fillRoundRect(x - 5, y - 5, w + 10, h + 10, 20, ADV_DEN_TEAL);
     gfx->fillRoundRect(x, y, w, h, 16, sel ? ADV_DEN_WALL2 : ADV_DEN_BASE);
@@ -10971,7 +10993,7 @@ static void advKeepTile(uint8_t i, int x, int y, int w, int h, bool sel) {
   const uint8_t t1 = c.typed ? c.type1 : d.type1, t2 = c.typed ? c.type2 : d.type2;
   const int ih = h - UI_CHUNK_SHADOW, tileH = ih - 62;
   gfx->fillRoundRect(x + 8, y + 8, w - 16, tileH, 12, lerp565(typeColor(t1), UI_WHITE, 4, 5));
-  advThumb(c.dex, x + w / 2, y + 8 + tileH / 2, tileH - 6);
+  advThumb(c.dex, gAdv.caught[i].form ? gAdv.caught[i].form : c.form, x + w / 2, y + 8 + tileH / 2, tileH - 6);
   if (gAdv.caught[i].shiny) { gfx->setTextColor(UI_BAR_WARN); advText(x + 16, y + 14, 3, "*"); }
   char nm[24];
   snprintf(nm, sizeof(nm), "%s", c.name);
@@ -14867,7 +14889,7 @@ static void btlSide(int tx, int ty, int sx, int sy, const Combatant &c, uint8_t 
     gPetBoost = false;
     return;
   }
-  const uint8_t *th = thumbs.get(c.dex);
+  const uint8_t *th = combatantThumb(c);
   if (!th) return;
   if (deadlinePending(btlHitUntil[who])) flash = (deadlineLeft(btlHitUntil[who]) / 60) % 2 == 0;
   drawThumb(th, sx + ox, sy + oy, tall ? 4 : 3, flash);
@@ -14971,7 +14993,7 @@ static void btlPhoneMon(uint8_t who, int cx, int feet, int fitH, uint32_t now) {
     gFitLine = false;
     return;
   }
-  const uint8_t *th = thumbs.get(c.dex);   // no sprite: the flat thumbnail
+  const uint8_t *th = combatantThumb(c);   // no sprite: the flat thumbnail
   btlMonCx[who] = cx + dx;
   btlMonCy[who] = feet + dy - fitH / 3;
   if (th) drawThumbFit(th, cx + dx, feet + dy - fitH / 3, fitH * 2 / 3,
@@ -15135,6 +15157,7 @@ static void btlPhoneCaption() {
 // Your squad under the grid, as the creatures themselves: dark when down,
 // the one fighting on a lit tile.
 static void btlPhoneSquadRow() {
+  PortraitScope portraitIcons;   // ANDROID FORK: a card icon
   const int cy = BTL_BACK_Y + BTL_BACK_H / 2, pitch = 68, box = 48;
   int x = CX - (btlSquadN - 1) * pitch / 2;
   for (uint8_t i = 0; i < btlSquadN; i++, x += pitch) {
@@ -15143,7 +15166,7 @@ static void btlPhoneSquadRow() {
     if (i == btlSquadAt) {
       uiBoxDraw(x - 30, cy - 30, 60, 60, 12, UI_TRACK);
     }
-    const uint8_t *th = thumbs.get(m.dex);
+    const uint8_t *th = combatantThumb(m);
     if (th) drawThumbFit(th, x, cy, box, down ? (int32_t)0xA514 : -1);
     else gfx->fillCircle(x, cy, 11, down ? UI_TRACK : UI_BAR_OK);
   }
@@ -16686,6 +16709,7 @@ static void renderForkSteps() {
 #define ALBUM_ROW_GAP 8
 #define ALBUM_THUMB_BOX 80   // drawThumb()'s box, GAL_CELL, which is defined further down
 static void renderForkAlbum(uint8_t page) {
+  PortraitScope portraitIcons;   // ANDROID FORK: a card icon
   char b[40];
   const uint8_t pages = forkAlbumPages();
   if (pages > 1) snprintf(b, sizeof(b), "%s %u/%u", FT(FS_ALBUM_TITLE), page + 1, pages);
@@ -17173,6 +17197,7 @@ void pickDefault(uint8_t cap) {
 // left, level and typing beside it at a size that can be read.
 static void drawPickCellTall(int x, int y, int w, int h, bool on, int16_t dex, uint32_t key,
                              uint16_t lvl, const char *nm, bool shiny) {
+  PortraitScope portraitIcons;   // ANDROID FORK: a card icon
   uiBoxDrawL(x, y, w, h, 14, on ? UI_BG_DAY : UI_TRACK, on ? UI_INK : 0x8410);
   const uint8_t *th = creatureThumb(dex, key);
   const int body = y + 34;                 // under the name
@@ -17211,6 +17236,7 @@ static void drawPickCellTall(int x, int y, int w, int h, bool on, int16_t dex, u
 }
 
 static void drawPickCell(uint8_t n, int x, int y, uint8_t capLvl, int w = 0, int h = 0) {
+  PortraitScope portraitIcons;   // ANDROID FORK: a card icon
   bool on = (squadMask & (1 << n)) != 0;
   int16_t dex; uint16_t lvl; const char *nm; bool shiny; uint32_t key;
   if (n == 0) {
@@ -17921,6 +17947,7 @@ void pvpGamePoll() {
 
 // --- drawing -------------------------------------------------------------------
 static void pvpDrawOffer(int i) {
+  PortraitScope portraitIcons;   // ANDROID FORK: a card icon
   int x, y, w, h;
   uiPvpOfferRect(i, &x, &y, &w, &h);
   const bool mine = i == 0;
@@ -18000,6 +18027,7 @@ static void pvpDrawTrade() {
 }
 
 static void pvpDrawPick() {
+  PortraitScope portraitIcons;   // ANDROID FORK: a card icon
   const uint16_t total = pvpBankedCount(), per = uiPvpPickRows();
   if (pvpPickPage >= pvpPickPages()) pvpPickPage = pvpPickPages() - 1;
   if (!total) {
@@ -18920,6 +18948,7 @@ static void cardEvoCond(const ForkEvo &e, char *out, size_t n) {
 // One form in a box: thumbnail on the left, name and condition on the right.
 // `big` is the list of up to three (thumbnail at 2x); otherwise Eevee's grid.
 static void drawEvoForm(const ForkEvo &e, int x, int y, int w, int h, bool big) {
+  PortraitScope portraitIcons;   // ANDROID FORK: a card icon
   uiBoxDrawL(x, y, w, h, 12, e.picked ? UI_WHITE : UI_TRACK, e.picked ? UI_BAR_OK : UI_INK_SOFT);
   if (e.picked) gfx->drawRoundRect(x + 1, y + 1, w - 2, h - 2, 11, UI_BAR_OK);
   const bool known = pet.isRegistered(e.to);
@@ -20122,6 +20151,7 @@ static uint16_t menuTileTint(int i) {
 }
 // ANDROID FORK (REDESIGN_PLAN.md step 2): the switch-on shade's content.
 static void drawMenuSheet(const MenuLayout &L, int dy) {
+  PortraitScope portraitIcons;   // ANDROID FORK: a card icon
   {   // the card: the creature, its name, the gesture that does the same
     int x, y, w, h;
     uiMenuRowRect(MENU_STATS, &x, &y, &w, &h);
@@ -21872,6 +21902,11 @@ void drawThumb(const uint8_t *b, int x, int y, int s, bool sil) {
   const uint8_t *d = pal + n * 2;
   int ox = x + (GAL_CELL - w * s) / 2;
   int oy = y + (GAL_CELL - h * s) / 2;
+  if (gIconPortrait && !sil) {   // ANDROID FORK: the portrait, as big as the sprite's canvas
+    int side = (w > h ? w : h) * s;
+    if (side > GAL_CELL) side = GAL_CELL;
+    if (drawPortrait(b, x + GAL_CELL / 2 - side / 2, y + GAL_CELL / 2 - side / 2, side)) return;
+  }
   if (drawThumbHdAt(b, ox, oy, s, false, sil ? INK_K : -1)) return;   // ANDROID FORK
   for (int r = 0; r < h; r++) {
     const uint8_t *row = d + r * w;
@@ -21888,6 +21923,7 @@ void drawThumb(const uint8_t *b, int x, int y, int s, bool sil) {
 // One creature's card on the phone's grid. The board's slot is a disc drawn
 // around a centre; this is the same content laid out in a rectangle.
 static void drawPartyCell(int x, int y, int w, int h, const PartyMon &m, bool big) {
+  PortraitScope portraitIcons;   // ANDROID FORK: a card icon
   uiBoxDraw(x, y, w, h, 14, m.empty() ? UI_TRACK : UI_WHITE);
   gfx->drawRoundRect(x + 1, y + 1, w - 2, h - 2, 13, UI_INK);
   const int cx = x + w / 2;
@@ -22198,6 +22234,7 @@ static void drawPartySparkle(int cx, int cy, int r, uint16_t c) {
   gfx->fillTriangle(cx, cy - r / 3, cx, cy + r / 3, cx + r, cy, c);
 }
 static void drawPartyRow(int x, int y, int w, int h, int i) {
+  PortraitScope portraitIcons;   // ANDROID FORK: a card icon
   const PartyMon &m = party.slots[i];
   if (m.empty()) {
     const uint16_t soft = lerp565(UI_BG_DAY, UI_INK, 2, 7);
@@ -22502,6 +22539,7 @@ int uiTinyAt(int x, int y, const char *t) {
   return w;
 }
 static void drawGalleryCard(int x, int y, int w, int h, int16_t dex) {
+  PortraitScope portraitIcons;   // ANDROID FORK: a card icon
   const DexEntry &d = DEX_TBL[dex];
   const bool member = galleryMember(dex);
   if (member) uiChunkyBox(x, y, w, h, 16, lerp565(typeColor(d.type1), UI_WHITE, 4, 5), false);
@@ -22683,7 +22721,7 @@ void renderGallery() {
       const uint8_t *t = thumbs.get(dex);
       if (t) {
         const bool member = galleryMember(dex);
-        drawThumb(t, x, y, 2, !member);
+        { PortraitScope portraitIcons; drawThumb(t, x, y, 2, !member); }   // ANDROID FORK
         if (member && pet.inDex(gvWhich(), true, dex)) {
           gfx->setTextColor(UI_BAR_WARN);
           gfx->setTextSize(2);
@@ -24181,47 +24219,6 @@ void drawPmdActM(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bool
 // The same, sized to a box of the caller's: the idle frame is scaled to about
 // fitH (at most maxS), and an action whose frame is larger shrinks to capH.
 // The scale drawPmdActFit() gives the idle frame for a fitH box.
-// ANDROID FORK: draws a sprite frame as drawPmdActFit() always has, a block of
-// s x s per pixel, but with its OUTLINE smoothed: Scale2x (EPX) applied only
-// where the creature meets the background. Each pixel is split into quadrants,
-// and a quadrant at a staircase step in the silhouette takes the outside's
-// value -- a corner sticking out is cut off, a notch is filled in. Inside the
-// outline nothing changes, so a face, its eye highlights and the shading are
-// the art's own pixels; full Scale2x/Scale3x reshaped those and looked wrong.
-// No colour is ever invented: a filled notch takes its neighbours' colour.
-// fill >= 0 paints every pixel that colour (a silhouette).
-static void forkDrawSmoothEdge(const uint8_t *fr, int w, int h, const uint16_t *pal,
-                               int x0, int y0, int s, int32_t fill) {
-  const uint8_t T = 0xFF;
-  auto at = [&](int r, int c) -> uint8_t {
-    return r >= 0 && r < h && c >= 0 && c < w ? fr[r * w + c] : T;
-  };
-  const int hl = s / 2, hr = s - hl;   // an odd s splits unevenly, never leaving a gap
-  for (int r = 0; r < h; r++)
-    for (int c = 0; c < w; c++) {
-      const uint8_t P = fr[r * w + c];
-      const uint8_t A = at(r - 1, c), B = at(r, c + 1), C = at(r, c - 1), D = at(r + 1, c);
-      // A quadrant changes only across the edge: the neighbour it would take
-      // must be background when P is not, or the other way round.
-      auto edge = [&](uint8_t n) { return (n == T) != (P == T); };
-      uint8_t q[4] = { P, P, P, P };   // top-left, top-right, bottom-left, bottom-right
-      if (C == A && C != D && A != B && edge(A)) q[0] = A;
-      if (A == B && A != C && B != D && edge(B)) q[1] = B;
-      if (D == C && D != B && C != A && edge(C)) q[2] = C;
-      if (B == D && B != A && D != C && edge(D)) q[3] = D;
-      const int x = x0 + c * s, y = y0 + r * s;
-      if (q[0] == P && q[1] == P && q[2] == P && q[3] == P) {
-        if (P != T) gfx->fillRect(x, y, s, s, fill >= 0 ? (uint16_t)fill : pal[P]);
-        continue;
-      }
-      for (int k = 0; k < 4; k++) {
-        if (q[k] == T) continue;
-        const bool right = k & 1, bottom = k & 2;
-        gfx->fillRect(right ? x + hl : x, bottom ? y + hl : y, right ? hr : hl, bottom ? hr : hl,
-                      fill >= 0 ? (uint16_t)fill : pal[q[k]]);
-      }
-    }
-}
 // ANDROID FORK: the first row an action paints in any frame. With a.base, the
 // rows a creature actually covers; the canvas above it is padding, and how much
 // differs by species, so the canvas height is no measure of the creature.
@@ -24304,12 +24301,9 @@ void drawPmdActFit(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bo
   // anclar por los pies (a.base), no por el alto del lienzo: asi las acciones
   // con padding distinto (Hurt, Eat...) quedan todas a la misma altura de suelo
   int x0 = cx - a.w * s / 2, y0 = groundY - (a.base ? a.base : a.h) * s;
-  if (forkFeatures()) {   // ANDROID FORK: a smoother silhouette (fork.h)
-    // The silhouette's colour is the caller's (gPmdSilCol: the transform's
-    // white), as in the board's path below; a black one turned it black.
-    forkDrawSmoothEdge(fr, a.w, a.h, m.pal, x0, y0, s,
-                       sil ? (gPmdSilCol >= 0 ? gPmdSilCol : (int32_t)INK_K) : -1);
-  } else {
+  // ANDROID FORK: the phone draws these blocks too. An outline-smoothed
+  // version (Scale2x at the silhouette's edge) shipped from android-4 to
+  // android-12; the owner chose the plain pixels after seeing both.
   for (int r = 0; r < a.h; r++) {
     const uint8_t *row = fr + r * a.w;
     forRuns(a.w, [&](int c) { return indexedKey(row[c], sil); },
@@ -24317,7 +24311,6 @@ void drawPmdActFit(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bo
               gfx->fillRect(x0 + c0 * s, y0 + r * s, len * s, s,
                             sil ? (gPmdSilCol >= 0 ? (uint16_t)gPmdSilCol : INK_K) : m.pal[k]);
             });
-  }
   }
   // ANDROID FORK: where this frame's head is, for an accessory (fork.h
   // section 14). Draws nothing; skipped on the board.
@@ -26211,6 +26204,7 @@ static bool thumbBBox(const uint8_t *b, int *x0, int *y0, int *bw, int *bh) {
 // SMOOTH_CACHE_BYTES. Only where the grid is scaled: the board never draws HD.
 struct SmoothEntry {
   const uint8_t *d; int W, H, dw, dh; bool flip; int32_t sil; uint32_t palSum;
+  bool sharp;   // area-averaged when growing too: even pixel blocks (the portraits)
   uint32_t used;
   std::vector<uint16_t> v;   // per pixel: r, g, b (x256-scaled sums), a; a == 0xFFFF: leave it
 };
@@ -26221,7 +26215,7 @@ static uint32_t gSmoothClock = 0;
 static size_t gSmoothBytes = 0;
 
 // Resamples (W x H, 0xFF clear) to dw x dh into e.v. Area-averaged when
-// shrinking, bilinear when growing, both with premultiplied coverage so the
+// shrinking (or when e.sharp, at any size), bilinear when growing, both with premultiplied coverage so the
 // edge blends into whatever is behind it. `sil` >= 0 paints that colour
 // instead (the silhouettes). Integer maths, and a clear source pixel costs
 // four byte reads: a float version was slow enough per frame to show in
@@ -26232,7 +26226,7 @@ static void smoothResample(SmoothEntry &e, const uint16_t *pal) {
   const bool flip = e.flip;
   const int32_t sil = e.sil;
   e.v.assign((size_t)dw * dh * 4, 0);
-  const bool shrink = W > dw || H > dh;
+  const bool shrink = e.sharp || W > dw || H > dh;
   // Part 10g: what depends only on the column is worked out once, not once
   // per pixel per row; the arithmetic is unchanged, term for term.
   static std::vector<int32_t> colA, colB, colW;   // per column: see below
@@ -26336,13 +26330,13 @@ static void smoothResample(SmoothEntry &e, const uint16_t *pal) {
 
 // The cached resampling for these arguments, made if it is not kept yet.
 static const SmoothEntry &smoothFor(const uint8_t *d, int W, int H, const uint16_t *pal, int npal,
-                                    bool flip, int32_t sil, int dw, int dh) {
+                                    bool flip, int32_t sil, int dw, int dh, bool sharp) {
   uint32_t palSum = 2166136261u;   // FNV-1a over the palette: a blob's colours
   for (int i = 0; i < npal; i++) palSum = (palSum ^ pal[i]) * 16777619u;
   const uint32_t now = ++gSmoothClock;
   for (SmoothEntry &e : gSmooth)
     if (e.d == d && e.W == W && e.H == H && e.dw == dw && e.dh == dh && e.flip == flip &&
-        e.sil == sil && e.palSum == palSum) { e.used = now; return e; }
+        e.sil == sil && e.palSum == palSum && e.sharp == sharp) { e.used = now; return e; }
   const size_t bytes = (size_t)dw * dh * 4 * sizeof(uint16_t);
   while (!gSmooth.empty() && gSmoothBytes + bytes > SMOOTH_CACHE_BYTES) {
     size_t lru = 0;
@@ -26350,7 +26344,7 @@ static const SmoothEntry &smoothFor(const uint8_t *d, int W, int H, const uint16
     gSmoothBytes -= gSmooth[lru].v.size() * sizeof(uint16_t);
     gSmooth.erase(gSmooth.begin() + (long)lru);
   }
-  gSmooth.push_back(SmoothEntry{ d, W, H, dw, dh, flip, sil, palSum, now, {} });
+  gSmooth.push_back(SmoothEntry{ d, W, H, dw, dh, flip, sil, palSum, sharp, now, {} });
   SmoothEntry &e = gSmooth.back();
   smoothResample(e, pal);
   gSmoothBytes += e.v.size() * sizeof(uint16_t);
@@ -26361,7 +26355,7 @@ static const SmoothEntry &smoothFor(const uint8_t *d, int W, int H, const uint16
 // it fills (dx, dy, dw, dh) on the canvas: smoothResample()'s picture, blended
 // into what is there.
 static void blitSmooth(const uint8_t *d, int W, int H, const uint16_t *pal, int npal, bool flip,
-                       int32_t sil, int dx, int dy, int dw, int dh) {
+                       int32_t sil, int dx, int dy, int dw, int dh, bool sharp = false) {
   uint16_t *fb = gfx->getFramebuffer();
   if (!fb || W <= 0 || H <= 0 || dw <= 0 || dh <= 0) return;
   {   // ANDROID FORK (part 9): the destination in grid pixels -- unchanged at scale 1
@@ -26374,9 +26368,9 @@ static void blitSmooth(const uint8_t *d, int W, int H, const uint16_t *pal, int 
   }
   static SmoothEntry scratch;   // the board, which keeps nothing
   const SmoothEntry *e;
-  if (gridScaled()) e = &smoothFor(d, W, H, pal, npal, flip, sil, dw, dh);
+  if (gridScaled()) e = &smoothFor(d, W, H, pal, npal, flip, sil, dw, dh, sharp);
   else {
-    scratch = SmoothEntry{ d, W, H, dw, dh, flip, sil, 0, 0, {} };
+    scratch = SmoothEntry{ d, W, H, dw, dh, flip, sil, 0, sharp, 0, {} };
     smoothResample(scratch, pal);
     e = &scratch;
   }
@@ -26397,6 +26391,38 @@ static void blitSmooth(const uint8_t *d, int W, int H, const uint16_t *pal, int 
       p = (uint16_t)(((r > 31 ? 31 : r) << 11) | ((g > 63 ? 63 : g) << 5) | (b > 31 ? 31 : b));
     }
   }
+}
+
+// ANDROID FORK: the portraits (tools/pack_portraits.py, portraits.pak): a
+// 40x40 PMD portrait per species and per form, slot for slot with thumbs.bin
+// and formthumbs.bin. Keyed on the thumbnail blob, as thumbHdFor() is, so it
+// follows creatureThumb()'s choice of species or form.
+SdThumbs portraits, formPortraits;
+const uint8_t *portraitFor(const uint8_t *b) {
+  if (!forkFeatures() || !b) return nullptr;
+  static bool tried = false;
+  if (!tried && thumbs.loaded) {
+    tried = true;
+    portraits.load("portraits.bin");
+    formPortraits.load("formportraits.bin");
+  }
+  const SdThumbs *pt = &portraits;
+  int i = thumbSlotOf(thumbs, b);
+  if (i < 0) { i = thumbSlotOf(formThumbs, b); pt = &formPortraits; }
+  if (i < 0 || !pt->loaded) return nullptr;
+  const uint8_t *p = pt->get((int16_t)(i + 1));
+  return (p && p[0] && p[1]) ? p : nullptr;
+}
+// Paints b's portrait into the square (x, y, side), sharp-scaled: every pixel
+// an even block, only the seams between them blended. False if there is none,
+// and the caller draws the sprite icon.
+bool drawPortrait(const uint8_t *b, int x, int y, int side) {
+  const uint8_t *p = portraitFor(b);
+  if (!p || side <= 0 || !gfx->getFramebuffer()) return false;
+  uint16_t pal[256];
+  for (int k = 0; k < p[2]; k++) pal[k] = (uint16_t)(p[3 + k * 2] | (p[4 + k * 2] << 8));
+  blitSmooth(p + 3 + p[2] * 2, p[0], p[1], pal, p[2], false, -1, x, y, side, side, true);
+  return true;
 }
 
 // Draws the HD twin of `lo` so its creature fills (dx, dy, dw, dh) -- the

@@ -237,6 +237,22 @@ int main() {
           "and says so first: \"%s\"", btlMsg[0]);
     CHECK(btlPmd[0].loaded && btlPmd[0].form == FORM_TBL[megaX].sub,
           "the battle sprite is Mega Charizard X's (sub %u)", btlPmd[0].form);
+    // ...and so is its icon in the squad strip under the grid (the strip holds
+    // the squad while the turn's messages run). Through the real renderer:
+    // the same frame with the form taken away must differ there.
+    int sx, sy, sw, sh;
+    uiBtlBackRect(&sx, &sy, &sw, &sh);
+    const std::vector<uint16_t> mega = frame();
+    btlYou.form = 0;
+    const std::vector<uint16_t> plain = frame();
+    btlYou.form = megaX;
+    int d = 0;
+    for (int yy = sy; yy < sy + sh; yy++)
+      for (int xx = 0; xx < 466; xx++) {
+        const size_t k = (size_t)yy * 466 + xx;
+        if (k < mega.size() && mega[k] != plain[k]) d++;
+      }
+    CHECK(btlMsgCount && d > 100, "the squad strip's icon is Mega Charizard X's too (%d pixels differ)", d);
   }
   drain();
   if (battleOpen && !btlOver && btlYou.form == megaX && !btlYou.fainted()) {
