@@ -20,4 +20,8 @@
     <string name="update_downloading">A baixar a atualização. O Android vai pedir para instalá-la quando terminar.</string>
     <string name="update_failed">Não foi possível baixar ou instalar a atualização. Nada foi alterado.</string>
     <string name="update_needs_permission">O TamaPoke precisa de permissão para instalar apps para se atualizar. Será oferecido de novo amanhã.</string>
+    <string name="update_checking">Procurando atualizações…</string>
+    <string name="update_none">Você já tem a versão mais recente.</string>
+    <string name="update_check_failed">Não foi possível procurar atualizações. Tente de novo com conexão.</string>
+    <string name="update_busy">Uma atualização já está sendo procurada ou baixada.</string>
 </resources>

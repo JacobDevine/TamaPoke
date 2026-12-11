@@ -532,6 +532,11 @@ struct ForkHost {
   // Part 10d: the display's fastest refresh rate, in Hz. Unset (the board, the
   // tests unless they set it): 60, so the 120 choice is not offered.
   uint16_t (*maxHz)() = nullptr;
+  // Ask the app to look for an update NOW (settings' CHECK FOR UPDATES): past
+  // its hourly limit and past a version the player said "not now" to. The app
+  // answers on its own (its dialog, or a line saying there is none). Unset
+  // (the board, the tests unless they set it): no button.
+  void (*checkUpdate)() = nullptr;
 };
 extern ForkHost gForkHost;
 

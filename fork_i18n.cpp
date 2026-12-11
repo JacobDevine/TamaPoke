@@ -172,6 +172,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Toca un hueco vacio para moverla", "Toca una caja para abrirla, manten para editarla",
     "Cualquier nombre", "Movida a %s",
     "Darle una medicina?", "%u en la bolsa", "DAR MEDICINA", "No queda medicina", "La tienda la vende", "AHORA NO",
+    "BUSCAR ACTUALIZACION",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -338,6 +339,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Tap an empty slot to move it there", "Tap a box to open it, hold to edit it", "Any name",
     "Moved to %s",
     "Give it medicine?", "%u in the bag", "GIVE MEDICINE", "No medicine left", "The shop sells it", "NOT NOW",
+    "CHECK FOR UPDATES",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -507,6 +509,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Touche une creature", "Touche une place vide pour l'y mettre",
     "Touche une boite pour l'ouvrir, maintiens pour la modifier", "Tout nom", "Deplace vers %s",
     "Lui donner un remede?", "%u dans le sac", "DONNER REMEDE", "Plus de remede", "La boutique en vend", "PLUS TARD",
+    "CHERCHER UNE MISE A JOUR",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -675,6 +678,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "SCHLICHT", "ANBIETEN", "Tippe ein Wesen an", "Tippe einen freien Platz zum Verschieben",
     "Tippe eine Box zum Oeffnen, halte zum Bearbeiten", "Jeder Name", "Nach %s verschoben",
     "Medizin geben?", "%u in der Tasche", "MEDIZIN GEBEN", "Keine Medizin mehr", "Der Laden hat welche", "SPAETER",
+    "NACH UPDATES SUCHEN",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -841,6 +845,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Tocca un posto vuoto per spostarla", "Tocca un box per aprirlo, tieni premuto per modificarlo",
     "Qualsiasi nome", "Spostato in %s",
     "Dargli una medicina?", "%u nella borsa", "DAI MEDICINA", "Niente medicine", "Il negozio le vende", "NON ORA",
+    "CERCA AGGIORNAMENTI",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -1006,6 +1011,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Toca numa criatura", "Toca num lugar vazio para a mover",
     "Toca numa caixa para a abrir, mantem para editar", "Qualquer nome", "Movido para %s",
     "Dar um remedio?", "%u na bolsa", "DAR REMEDIO", "Acabaram os remedios", "A loja vende", "AGORA NAO",
+    "PROCURAR ATUALIZACOES",
   },
   { // NL
     "MEER BAND NODIG",
@@ -1174,6 +1180,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "AANBIEDEN", "Tik een wezen aan", "Tik een lege plek om het te verplaatsen",
     "Tik een box om te openen, houd vast om te bewerken", "Elke naam", "Verplaatst naar %s",
     "Medicijn geven?", "%u in de tas", "GEEF MEDICIJN", "Geen medicijn meer", "De winkel verkoopt het", "NIET NU",
+    "ZOEK NAAR UPDATES",
   },
 };
 
