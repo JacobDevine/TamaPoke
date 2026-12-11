@@ -33,7 +33,7 @@ not a branch -- all left alone.
 
 The level is NOT in this table. A rule applies at the source species' own
 evolveLevel from dex.h, plus care mistakes, exactly like any other evolution:
-one threshold, asked of one place (CLAUDE.md, trap 1).
+one threshold, asked of one place.
 
 Needs tools/pokeapi_cache/evolution_chain_*.json (gitignored). If it is empty,
 the chains are fetched with curl, ~540 small requests, once.

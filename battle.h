@@ -71,7 +71,7 @@ struct TurnLog {
 uint16_t stagedStat(uint16_t base, int8_t stage);
 
 // ANDROID FORK: the typing every battle rule reads, so a form's counts in
-// damage, STAB, immunity and the AI alike (CLAUDE.md trap 1).
+// damage, STAB, immunity and the AI alike.
 uint16_t battleEffVs(uint8_t moveType, const Combatant &def);
 bool battleStab(const Combatant &c, uint8_t moveType);
 // ANDROID FORK: the two halves of battleMovesFirst(), for the raid's turn order

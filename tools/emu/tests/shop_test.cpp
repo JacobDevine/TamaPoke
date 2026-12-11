@@ -3,7 +3,7 @@
 //
 // A playtester did not know how to get more balls once the starting five were
 // gone. So this checks every way in to the answer, through its CALLER rather
-// than the rule alone (CLAUDE.md trap 1): the menu's SHOP tile and the bag's
+// than the rule alone: the menu's SHOP tile and the bag's
 // SHOP row both open the shop and back out to where they came from; a tap on
 // a row buys through forkShopBuy() and refuses without spending; the wild
 // fight's prompt strip says how to throw and where balls come from; the two

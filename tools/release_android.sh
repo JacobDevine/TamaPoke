@@ -28,7 +28,7 @@ NOTES="android/release-notes/$TAG.md"
 die() { echo "release: $*" >&2; exit 1; }
 
 # --- the tree: main, clean, pushed ---
-[ "$(git rev-parse --abbrev-ref HEAD)" = main ] || die "not on main (tag releases off main, see CLAUDE.md § Git)"
+[ "$(git rev-parse --abbrev-ref HEAD)" = main ] || die "not on main (releases are tagged off main)"
 [ -z "$(git status --porcelain --untracked-files=no)" ] || die "uncommitted changes"
 git fetch -q origin main --tags
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || die "main is not the same as origin/main; push or pull first"

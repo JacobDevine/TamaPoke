@@ -11,7 +11,7 @@ every button, row and card (`uiChunkyBox()`), white surfaces, Pokeball red for
 the tab bar, and type colours used as information (moves, typings). Pixel
 sprites stay crisp. Care bars carry no numbers.
 
-## Rules this work must keep (from CLAUDE.md, restated for this job)
+## Rules this work must keep (the project's rules, restated for this job)
 
 - **Phone only.** Every change is gated (`forkFeatures()` plus a tall-screen
   check). The 466x466 board shots must stay byte-identical: capture

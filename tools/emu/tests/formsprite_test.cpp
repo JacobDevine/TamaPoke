@@ -1,7 +1,7 @@
 // Adventures, step 12a: the form SPRITES, as pixels.
 //
 // sprite_test learned the hard way that asserting "the dex I asked for is the
-// dex I got" only records what was ASKED for (CLAUDE.md § 3). So everything
+// dex I got" only records what was ASKED for. So everything
 // here compares what was actually loaded: a Mega must not be its base species'
 // picture, a shiny form must not be the plain one, and the fallback for a form
 // with no shiny art must land on the FORM, never on the species.

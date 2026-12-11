@@ -627,8 +627,9 @@ int16_t gFrameSquareY = 0;
 #define RIM_BAR_Y1 415 //                          to CY + R*cos(35 deg)
 
 // THE ONE TABLE of screens that use the full height. The drawing offset, the
-// touch offset and the tests all ask this, never a list of their own (CLAUDE.md
-// trap 1). A screen not listed keeps working, centred, exactly as before.
+// touch offset and the tests all ask this, never a list of their own, so
+// no copy can drift. A screen not listed keeps working, centred, exactly as
+// before.
 bool uiScreenTall(uint8_t scr) {
   switch (scr) {
     case SCR_MAIN: return true;
@@ -1803,7 +1804,7 @@ uint8_t btlMsgCount = 0;   // queued lines; a tap shows the next
 // on a phone's full-height canvas the grid grows to finger size and sits near
 // the bottom edge, within thumb reach, and the scene takes the height above it.
 // Drawing, hit-testing and the tests all read this one struct, so the two
-// shapes cannot disagree about where a cell is (CLAUDE.md trap 1).
+// shapes cannot disagree about where a cell is.
 // ANDROID FORK (redesign step 6): the battle prompt strip and the plates.
 #define BTL_PROMPT_H 44
 #define BTL_PROMPT_GAP 14
@@ -2511,7 +2512,7 @@ uint8_t uiCtaAt(int x, int sy) {
 // dialog -- is the square layout's, TRANSLATED down by sceneOy so its ground
 // meets a lower panel laid out for the height. Only the header, the care bars,
 // the button row and the tile nav are placed anew. That keeps one copy of the
-// scene logic (CLAUDE.md trap 1) and changes only the placement.
+// scene logic and changes only the placement.
 //
 // Everything anchors to the top inset, the bottom inset or the panel's top
 // edge, never to a fixed y, so it flexes with the phone's shape.
@@ -4071,7 +4072,7 @@ int forkThumbFeet(const uint8_t *b);
 // creature". A kept fusion (forkDrawnForm()) draws as itself; everything else,
 // and everything on the board, is thumbs.get(dex) exactly as before. Every
 // screen drawing the live pet or a party/box creature asks this, never
-// thumbs.get() for them (CLAUDE.md trap 1). `key` is forkKeyOf()'s bits.
+// thumbs.get() for them, so there is one rule. `key` is forkKeyOf()'s bits.
 SdThumbs formThumbs;   // formthumbs.bin from the forms pack, indexed by form id
 // ANDROID FORK: the thumbnail of form `f` of `dex` (0: the species).
 const uint8_t *formThumb(int16_t dex, uint8_t f) {
@@ -7404,8 +7405,9 @@ static inline uint16_t uiChromeInk() {
 // full-height screen one level deep draws one there, and it does exactly what
 // the system Back does (uiBackKey). The hint text is the board's alone now.
 //
-// THE ONE LIST of screens that have it, stated as what is ALLOWED (CLAUDE.md
-// trap 1): a new screen gets no arrow until it is put here, never one by
+// THE ONE LIST of screens that have it, stated as what is ALLOWED,
+// not as exclusions: a new screen gets no arrow until it is put here, never
+// one by
 // default. Not on a tile's root (the tab bar is its navigation), not in a fight
 // (no leaving mid-battle; its BACK button steps out of a submenu), not on the
 // sheets that close on a tap outside, the win screen, the learn prompt or a
@@ -8069,8 +8071,8 @@ static int8_t forkExploreTabAt(int16_t x, int16_t y) {
   return (int8_t)(t > 2 ? 2 : t);
 }
 static uint8_t forkExploreTab() { return forkAdvMode ? 2 : (forkExpMode ? 1 : 0); }
-// Where tab i is drawn, for a test to aim at (CLAUDE.md, "A test that keeps
-// its own copy of a LAYOUT": exped_test once tapped x=300, the old right half).
+// Where tab i is drawn, for a test to aim at rather than keep its own copy of
+// the layout (exped_test once tapped x=300, the old right half).
 void uiExploreTabRect(int i, int *x, int *y, int *w, int *h) {
   const ExploreLayout L = exploreLayout();
   *w = L.titleW / 3; *h = L.titleH; *x = L.titleX + i * *w; *y = L.titleY;
@@ -11583,7 +11585,7 @@ int uiAdvOverlaps(bool dump) {
 }
 
 // Where the screens put things, for advscreen_test to aim at rather than retype
-// (CLAUDE.md, "A test that keeps its own copy of a LAYOUT").
+// (a test with its own copy of a layout passes for the wrong reason).
 void uiAdvRect(uint8_t what, uint8_t i, int *x, int *y, int *w, int *h) {
   switch (what) {
     case 0: advDiffRect(i, x, y, w, h); break;
@@ -15848,7 +15850,7 @@ int btlCellIndexAt(int16_t x, int16_t y) {
   return -1;
 }
 // Where a cell and the BACK bar are drawn, for a test to aim at rather than
-// retype (CLAUDE.md: "A test that keeps its own copy of a LAYOUT").
+// retype (a test with its own copy of a layout passes for the wrong reason).
 void uiBtlCellRect(int i, int *x, int *y, int *w, int *h) {
   *x = BTL_CELL_X(i); *y = BTL_CELL_Y(i); *w = BTL_CELL_W; *h = BTL_CELL_H;
 }
@@ -16284,8 +16286,7 @@ bool uiBdayChipRect(int *x, int *y, int *w, int *h) {
   return true;
 }
 
-// For a test to aim at, rather than retype (CLAUDE.md: a test that keeps its
-// own copy of a layout).
+// For a test to aim at, rather than keep its own copy of the layout.
 void uiPlayerTallAvatar(int *x, int *y) {
   const PlayerTallLayout L = playerTall();
   // in canvas rows: the overview scrolls with the column under it
@@ -18853,7 +18854,8 @@ void renderCardMedals() {
 // pagina 3: progreso (nivel, evolucion, descuidos) — saca a la luz mecanicas
 // que antes eran invisibles (cuanto falta para subir/evolucionar y por que)
 // The evolution line on the card: what it says and in which colour. One answer
-// for the board's progress page and the phone's growth tab (CLAUDE.md trap 1).
+// for the board's progress page and the phone's growth tab, so they cannot
+// disagree.
 static const char *cardEvoStatus(char *evoBuf, size_t evoBufN, uint16_t *col) {
   const DexEntry &d = DEX_TBL[pet.speciesId];
   const char *evo;
@@ -19704,7 +19706,7 @@ static void renderCardPageTabbed(uint8_t pg) {
 // Each page is MEASURED, not described: it is drawn alone onto the blank
 // canvas and the rows it touched are kept. A list of hand-typed extents would
 // be one more copy of eleven layouts, wrong the first time somebody moves a
-// line (CLAUDE.md: derive, never restate). Measuring happens only at the start
+// line (derive, never restate). Measuring happens only at the start
 // of renderStackColumn(), before the real frame is drawn over it, and again at
 // most once a second; between, draw and tap read the same cached layout, so a
 // page always answers where it was last drawn. An extent only GROWS while the
@@ -20042,8 +20044,8 @@ static void menuRowLabel(int i, char *out, size_t n) {
 // MENU_ROW_Y(0) + 22 -- which it never was. It landed one pixel inside row 0
 // and passed for that reason alone, until the panel gained a sixth row and the
 // same tap started opening the BAG. A test that keeps its own copy of a layout
-// proves the transcription; see CLAUDE.md on rpickPageCount() and
-// uiButtonHeights(), which exist for exactly this.
+// proves the transcription; rpickPageCount() and uiButtonHeights() exist for
+// exactly this.
 int uiMenuRowCenterY(int i) {
   int y, h;
   uiMenuRowRect(i, nullptr, &y, nullptr, &h);
@@ -26495,7 +26497,7 @@ static int thumbSlotOf(const SdThumbs &t, const uint8_t *b) {
 
 // The HD twin of a thumbs.bin / formthumbs.bin blob, or nullptr. Keyed on the
 // blob itself, so it follows creatureThumb()'s choice without a second copy of
-// it (CLAUDE.md trap 1).
+// it.
 const uint8_t *thumbHdFor(const uint8_t *b) {
   if (!forkFeatures() || !b) return nullptr;
   static bool tried = false;

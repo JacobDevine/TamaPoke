@@ -6,7 +6,7 @@
 // again in the next fight, hard gym fights never offer it, and a LAN squad
 // goes out as plain species because the peer may be a board.
 //
-// Through the CALLERS (CLAUDE.md trap 1, "test the CALLER"): the squads come
+// Through the CALLERS, not just the rule: the squads come
 // out of the real startTrainerBattle() / startWildBattle() / the LAN picker,
 // and the transform is tapped on the real battle screen, not called directly.
 //

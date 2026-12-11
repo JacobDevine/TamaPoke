@@ -8,7 +8,7 @@ struct PvpNet;    // fork_pvp.h, section 15
 
 // THE ANDROID FORK'S OWN STATE, KEPT APART FROM UPSTREAM'S.
 //
-// This fork ships the Android app and keeps merging upstream (CLAUDE.md, top).
+// This fork ships the Android app and keeps merging upstream.
 // Every feature it adds -- natures, sickness, steps, expeditions, the farm --
 // needs saved state, strings and drawing, and upstream keeps changing the code
 // those would naturally live in. This file is what stops the two from colliding.
@@ -314,8 +314,8 @@ const char *natureName(uint8_t nature);
 // branches and bond evolutions it cannot express, and these functions are the
 // ONLY way anything reads it: Pet::canEvolveNow(), evolve(), lineHasUnregistered(),
 // the egg pool and the card all ask here. Two of those having their own copy of
-// the rule is CLAUDE.md trap 1, the evolution-threshold row, which already
-// shipped once.
+// the rule is how the evolution threshold once disagreed with the card, and
+// that shipped.
 //
 // A RULE DECIDES, NEVER THE PLAYER. The level is unchanged -- the source's own
 // evolveLevel plus care mistakes plus the retire debt, the same sum as upstream
@@ -369,8 +369,8 @@ bool forkEvoIsDay(uint32_t epoch);
 // count as a care mistake, and its battle stats are FORK_SICK_BATTLE_PCT of
 // normal. Medicine cures it.
 //
-// ONLY AWAKE MINUTES IN THE APP COUNT. Asleep, nothing happens: CLAUDE.md
-// § "The three drain paths" is how this game once lost a creature overnight.
+// ONLY AWAKE MINUTES IN THE APP COUNT. Asleep, nothing happens: a night
+// left running with no floor is how this game once lost a creature overnight.
 // Offline (the app closed, which is the board switched off) nothing happens
 // either: syncClock() has no hook, so a two-week deltaMinutes can neither make
 // a creature sick nor stack fourteen days of mistakes. That also keeps
@@ -407,7 +407,7 @@ struct Combatant;
 uint32_t forkCreatureKey(const Pet &p);
 // The same key from any creature's raw fields (a PartyMon, a catch). It is the
 // ONE place the bits are laid out: forkCreatureKey() calls it, and adv_test
-// pins the two equal over every value (CLAUDE.md trap 1).
+// pins the two equal over every value.
 uint32_t forkKeyOf(uint8_t ivAtk, uint8_t ivDef, uint8_t ivSpe, uint8_t ivHp, bool shiny);
 bool forkSick(const Pet &p);
 // Could it fall sick right now: the conditions, without the dice.
@@ -1018,7 +1018,7 @@ const char *forkMonthName(uint8_t month);    // 1..12
 // is spent doing so. While it shows, the creature is treated as if the screen
 // were OFF (Pet::setScreenOff()) -- the app keeps the screen awake on charge so
 // the clock can show, and without this a night on the charger would keep the
-// creature awake and draining (CLAUDE.md § "The three drain paths"). At night
+// creature awake and draining with no floor. At night
 // it therefore sleeps, as it would with the board's PWR press.
 #define FORK_STANDBY_IDLE_MS   90000u
 #define FORK_STANDBY_FRAME_MS   1000u   // one frame a second is plenty for a clock
@@ -1106,7 +1106,7 @@ bool forkWeatherFlash(uint32_t now);
 //
 // THE FARM IS THE BOX MADE VISIBLE (Option A, settled with the owner,
 // 2026-11-18). Banked creatures -- the party and the box -- stay FROZEN exactly
-// as upstream keeps them (CLAUDE.md § "B3"): nothing here ages, levels, trains
+// as upstream keeps them: nothing here ages, levels, trains
 // or feeds one, so the gym ladder's balance is untouched. What changes is that
 // they can be SEEN: a FARM tab beside the party shows a field of them, and now
 // and then one wanders across the pet screen behind the live creature.
@@ -1527,7 +1527,7 @@ int forkSpdRadius(uint8_t tier, int r0);
 // forkMythicalDue(), forkMythicalHint() and forkMythicalEgg() all walk that
 // table through one "is its condition met" function; adding a mythical is one
 // line there plus, for a new kind, one case. No path has its own copy of a
-// condition (CLAUDE.md trap 1).
+// condition.
 //
 // THE GATE IS ONE FUNCTION, forkMythicalBarred(), and every random pool asks
 // it: wildPickSpecies(), Pet::pickEggSpecies() and Pet::rollInRegion(). The

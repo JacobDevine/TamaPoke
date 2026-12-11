@@ -17,7 +17,7 @@
 // Primal, G-Max, Ultra Burst and fusion with known stats -- INCLUDING ones with
 // no sprite, so that a form keeps its persisted id when upstream draws it.
 // A form with no art must never be offered, so every caller asks these rather
-// than reading FORM_TBL[].art itself (CLAUDE.md trap 1: one rule, one function).
+// than reading FORM_TBL[].art itself (one rule, one function).
 
 // The row for a form id, or nullptr for 0 / out of range.
 const FormEntry *forkForm(uint8_t id);
@@ -59,7 +59,7 @@ bool forkFormIsState(uint8_t kind);
 #define FORK_KEPT_ENTRY   8             // bytes per entry this build writes
 #define FORK_KEPT_HDR     4             // u16 count, u8 entry size, u8 reserved
 // 64 x 8 = 512 bytes a copy. Two copies of a blob cost NVS entries on the board
-// (CLAUDE.md, "NVS can run out"); the phone has room, but the backup carries it
+// (NVS can run out); the phone has room, but the backup carries it
 // too. When full, the OLDEST entry drops: only creatures kept AS a form have
 // one, so 64 is a great many runs.
 #define FORK_KEPT_MAX     64
@@ -91,7 +91,7 @@ uint8_t forkKeptCount();
 // only permission to transform, so it draws as its species. 0 whenever
 // forkFeatures() is off, so the board draws exactly what it always did.
 // Every screen that draws a party creature or the live pet asks this through
-// the sketch's creatureThumb() -- never forkKeptForm() itself (CLAUDE.md trap 1).
+// the sketch's creatureThumb() -- never forkKeptForm() itself.
 uint8_t forkDrawnForm(uint32_t key, int16_t dex);
 
 // --- colourways ---------------------------------------------------------------

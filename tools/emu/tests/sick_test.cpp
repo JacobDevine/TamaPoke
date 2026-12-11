@@ -2,7 +2,7 @@
 // See android/FEATURES_PLAN.md, Phase 3.
 //
 // Driven through the real sketch, because every rule here has a CALLER that
-// could ignore it (CLAUDE.md trap 1): Pet::tick() for the dice and the drain,
+// could ignore it: Pet::tick() for the dice and the drain,
 // syncClock() for the absence it must NOT touch, the bag for medicine and the
 // shop, buildSquad() for the battle stats, and the win settlement for coins.
 // The switch-off half proves the board sees none of it.

@@ -503,7 +503,7 @@ Phase 1 builds the machinery for tall screens without converting any of them.
    screens wider rows on the phone.
 2. **One table of converted screens.** A single list says which screens use the
    full height. The drawing offset, the touch shift and the tests all read it,
-   per the project rule from CLAUDE.md: one answer, never several copies.
+   per the project rule: one answer, never several copies.
 3. **Centring old screens.** The offset that centres unconverted screens lives
    only in the desktop/Android graphics stand-in. On the board it does not
    exist, because there the square is the whole screen.
@@ -531,8 +531,8 @@ time.
 | Buttons | Four 80 px icons along an arc | Four bigger buttons in a straight row, near the thumb |
 | Bottom | PARTY and EXPLORE labels with dots | The same, pinned to the bottom above the gesture bar |
 
-- **Also covered:** the egg (with its region pill and the guard band from trap
-  4 in CLAUDE.md), goodbye ceremonies, the feed menu, sleep "Zz", the evolve,
+- **Also covered:** the egg (with its region pill and its guard band against
+  fumbled taps), goodbye ceremonies, the feed menu, sleep "Zz", the evolve,
   farewell and runaway buttons, and celebrations.
 - **Positions flex,** because phones come in different shapes. Things anchor to
   the top, the bottom or the middle rather than sitting at fixed y values.
@@ -583,16 +583,16 @@ Every phase is tested at both sizes, and touch is checked on a real phone.
 - **Every converted screen still draws and stays responsive** at both sizes.
 - **A tall mode for the desktop emulator** (`tamapoke-emu --tall`), so phone
   layouts can be screenshotted and checked on a PC without a phone.
-- **Real-finger checks on the S24 after each phase.** Per trap 4 in CLAUDE.md,
-  touch accuracy is the one thing the emulator cannot see.
+- **Real-finger checks on the S24 after each phase.** Touch
+  accuracy is the one thing the emulator cannot see.
 
 ## Risks, effort and recommendation
 
 Recommendation: do Phases 1 to 3 now (about 3 days), then decide on Phase 4
 after using the full-height pet screen on the phone.
 
-- **Two layout paths per converted screen.** That is the setup behind trap 1 in
-  CLAUDE.md, where a rule is fixed in one place but not its twin. To limit it,
+- **Two layout paths per converted screen.** That is the setup for the project's
+  most repeated bug, where a rule is fixed in one place but not its twin. To limit it,
   the round and tall versions share data and decisions and differ only in
   placement, and each screen's hit-testing asks the same position function its
   drawing uses.

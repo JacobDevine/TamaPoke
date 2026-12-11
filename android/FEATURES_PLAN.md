@@ -245,8 +245,8 @@ the birthday, and the hatch day with its owner stamp.
   weather is the first feature that would need the network.
 - The standby clock counts as the screen being OFF for the creature, because
   the app keeps the screen awake on charge to show it, and a night awake on
-  the charger would otherwise drain with no floor (CLAUDE.md § "The three
-  drain paths").
+  the charger would otherwise drain with no floor (see "The three drain
+  paths" in the project notes).
 - `world_test` (the 65th suite) checks the sun against the almanac, Easter and the moon
   against published dates, gifts across a restart, and standby through the
   real sketch; eight guards broken on purpose all failed it. 284 board shots
@@ -437,8 +437,8 @@ of these changes a board shot.
 
 - Add one predicate, `forkFeatures()`. It is true in the Android build and
   false in the board build and in `--shot`. Every new feature asks this one
-  function. Write it as "what is allowed", never as a list of exclusions
-  (CLAUDE.md, trap 1).
+  function. Write it as "what is allowed", never as a list of exclusions,
+  which rots every time a screen is added.
 - The game logic behind a feature (sickness ticking, rolling a nature) is
   gated by the same switch. A board save is then never touched by fork state.
 - For the tests, add a way to turn it on in the host suites, so fork features
@@ -450,8 +450,8 @@ of these changes a board shot.
 checkpoints are append-only. Upstream appends fields to them. If we append
 ours too, then the first upstream release that also appends puts its field at
 the same byte offset as ours, and every phone save is silently reread as
-something else. That is CLAUDE.md § "wearing an INDEX" happening across two
-repositories.
+something else. That is the stored-index trap (never reinterpret bytes that
+already exist) happening across two repositories.
 
 So everything this fork stores goes in **its own CRC-checked,
 two-slot record**, built like `petA`/`petB`:
@@ -522,7 +522,7 @@ favourite kind of care gives more (easygoing, glutton, playful, tidy, lazy).
 - **It also decides evolution branches** (Phase 2): the ones the games leave
   to chance, trade or gender. So each nature needs to map to one form per such
   branch, and the evolution display has to be able to name it.
-- **Balance doc:** CLAUDE.md requires README numbers to follow the code. Fork
+- **Balance doc:** the project requires README numbers to follow the code. Fork
   balance goes in a "Fork rules" section of `android/README.md`, so that
   upstream's manual stays upstream's.
 
@@ -549,8 +549,8 @@ night.
   `dex.h`, so upstream regenerating `dex.h` never conflicts with it.
 - Everything goes through **one** function, which replaces how
   `eeveeOptions()` and `evolvesTo` are read today. `canEvolveNow()`, the card's
-  progress display and `lineHasUnregistered()` all ask it. This is CLAUDE.md
-  trap 1, the evolution threshold row, which has already happened once.
+  progress display and `lineHasUnregistered()` all ask it. A rule with two
+  copies of itself is how the evolution threshold already broke once.
 - Keep the existing filters: only species from installed regions with art
   (`regionAvailable()`, `speciesHasArt()`), because evolution cannot be undone.
 - The rarity derivation has to see every branch target as reachable only by
@@ -618,8 +618,9 @@ as a care mistake. Medicine cures it.
 
 - Our existing `poops` count and care mistakes are the inputs.
 - Medicine is a fork item (0.2). Where it comes from is decided in Phase 5.
-- **Watch the offline catch-up.** CLAUDE.md § "The three drain paths" shows
-  how losing a creature while the board was switched off was once reported as
+- **Watch the offline catch-up.** The three drain paths (off, asleep, awake)
+  show how losing a creature while the board was switched off was once
+  reported as
   a bug. Sickness must respect the same floors, and must not stack mistakes
   over a two-week `deltaMinutes` jump. Add a `sleep_test`-style ten-hour check.
 - Self-medication (Mu-Muu's: after ten minutes awake and sick, it takes
@@ -710,8 +711,9 @@ come back hurt? Should there be one site per installed region?
 - **Conflicts with existing gestures:** the tile axis owns horizontal swipes,
   and holding for three seconds opens the release dialog. A stroke must not
   page the screen, and a drag must not count as the hold. Gestures are only
-  read inside `inPetZone`, and only on `SCR_MAIN` (CLAUDE.md, the long-press
-  lesson). Add the whole gesture table to a test, the way `swipe_test` does.
+  read inside `inPetZone`, and only on `SCR_MAIN` (the lesson of the long-press
+  that released a party slot). Add the whole gesture table to a test, the way
+  `swipe_test` does.
 - Each gesture gives a small capped amount of joy or bond, so they are fun
   and cannot be farmed.
 
@@ -787,7 +789,7 @@ Split in two, because the first half needs no network.
   store only rounded coordinates. Nothing else is sent. This is the first time
   the app talks to the network, so `android/README.md` should say so plainly.
 - **Region backgrounds** (Mu-Muu's are AI-generated). Ours are the 12 battle
-  backgrounds, whose license is already unresolved (CLAUDE.md, TODO D). Decide
+  backgrounds, whose license is already unresolved (see CREDITS.md). Decide
   where new art comes from before adding any.
 
 **Open questions:** Does weather affect gameplay (wild spawns by type, as in
@@ -801,7 +803,7 @@ Mu-Muu's farm keeps retired companions, which keep growing at a tenth of the
 speed, and sometimes walk across the main screen.
 
 Our game already has the party (6) and the box (36), and banked creatures are
-frozen on purpose: CLAUDE.md § "B3" makes freezing part of the design. So the
+frozen on purpose: upstream makes freezing part of the design. So the
 farm needs a role that does not overlap with those:
 
 - **Option A:** the farm is the box, made visible. Box creatures do not grow,
@@ -1139,7 +1141,7 @@ Comes straight after 12c and can go before 12d. Two parts, each usable alone:
      rather than adding rows to `thumbs.bin`, whose index is the dex number
      and which upstream regenerates.
    - ONE function answers "which picture for this creature", taking the kept
-     form into account, and every caller asks it (CLAUDE.md trap 1: the
+     form into account, and every caller asks it (the
      sprite-loading rule already had a twin that disagreed once). The card's
      PMD sprite uses `loadForm()` for a fusion.
    - A kept MEGA still draws as its species: it is only a Mega mid-fight.
@@ -1343,7 +1345,7 @@ actions. Transport options, best first:
 - **Google Nearby Connections:** Bluetooth or Wi-Fi with no shared network.
   Adds a Play Services dependency.
 - **Over the internet:** needs a relay server. The project deliberately has
-  none (see "No remote storage" in CLAUDE.md), so this is a separate decision.
+  none on purpose (no remote storage), so this is a separate decision.
 - A board cannot join: it has no forms and a different radio.
 
 **Settled for 12e (2026-11-21):**
@@ -1800,8 +1802,8 @@ liked, to be built in a later session:
   `EARN_RITUAL_STREAK(type)`, `EARN_STEPS(total)`, `EARN_HARD_CHAMPION(region)`,
   `EARN_COOP_CLEAR`, `EARN_EGG_AFTER(dex)`. `forkMythicalDue()` and
   `forkMythicalHint()` both walk that one table; adding a mythical stays a
-  one-line edit. Do not give each path its own "is it due" function (CLAUDE.md
-  trap 1).
+  one-line edit. Do not give each path its own "is it due" function: two
+  copies of a rule drift apart.
 - **Delivery stays the Explore encounter** (certain first time, then
   `FORK_MYTH_AGAIN_PCT`), except PHIONE, which arrives as an egg.
 - **Prefer conditions the save already holds.** Dex, badges, the ritual streak

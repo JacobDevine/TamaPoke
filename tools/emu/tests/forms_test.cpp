@@ -6,7 +6,7 @@
 // a row that cannot be drawn is never offered, ids are stable and unique, every
 // row is a real creature -- not a second copy of its values. The few named
 // species below are there only to prove each mechanism actually engaged
-// (CLAUDE.md § 3: "a guard phrased as X never happens needs a companion").
+// (a guard phrased as "X never happens" needs a companion).
 #include "Arduino.h"
 #include "fork_adv.h"
 #include "dex.h"

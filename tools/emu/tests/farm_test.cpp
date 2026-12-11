@@ -4,7 +4,7 @@
 // a later build's layout, the album's pages on the medals screen, who is out on
 // the farm and their daily turns, the FARM tab through the real party screen,
 // the visitor on the pet screen -- and that none of it changes a banked
-// creature, which upstream keeps frozen on purpose (CLAUDE.md § "B3").
+// creature, which upstream keeps frozen on purpose.
 #include "Arduino.h"
 #include "Arduino_GFX_Library.h"
 #include "Preferences.h"

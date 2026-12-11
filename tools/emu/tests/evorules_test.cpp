@@ -4,7 +4,7 @@
 // Every condition is checked BOTH ways -- the creature that meets it goes
 // there, the one that does not, does not -- through the real canEvolveNow()
 // and evolve(), not through forkEvoPick() alone: the rule being right while a
-// caller ignores it is CLAUDE.md trap 1, and the evolution threshold already
+// caller ignores it is the project's most repeated bug, and the evolution threshold already
 // shipped that way once. The switch-off half proves the board's evolutions are
 // still upstream's.
 #include "Arduino.h"

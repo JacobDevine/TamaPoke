@@ -5,7 +5,7 @@
 // Mega is only permission to transform and must look like its species; and a
 // creature with no kept form must draw exactly as it always did.
 //
-// Pixels, not pointers (CLAUDE.md § 3): sprite_test once asserted the dex it
+// Pixels, not pointers: sprite_test once asserted the dex it
 // ASKED for and passed with the bug in. So the thumbnails are compared by their
 // bytes, and the screens by whole frames rendered through the real sketch --
 // the CALLERS, which is where trap 1 lives, not just creatureThumb().

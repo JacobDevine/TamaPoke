@@ -196,8 +196,8 @@ static void indexPak(const std::string &asset) {
 }
 
 static void indexAllPaks() {
-  // Derived from REGIONS, never a second list of region names (CLAUDE.md:
-  // "the same trap wearing a table instead of a width").
+  // Derived from REGIONS, never a second list of region names, which
+  // drifts the moment a region is added.
   for (uint8_t r = 0; r < REGION_COUNT; r++) {
     if (r == REGION_ALL) continue;
     std::string name = REGIONS[r].name;

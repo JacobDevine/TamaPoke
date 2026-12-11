@@ -23,8 +23,7 @@ set(SDL_TEST OFF CACHE BOOL "" FORCE)
 add_subdirectory("${SDL_DIR}" SDL2-build EXCLUDE_FROM_ALL)
 
 # --- The firmware source list is READ from tools/emu/build.sh, never restated.
-# A second list here is the "helper that keeps its own copy" trap from
-# CLAUDE.md: the next .cpp added to the firmware would build on the desktop and
+# A second list here is the "helper that keeps its own copy" trap: the next .cpp added to the firmware would build on the desktop and
 # fail to link here, or worse, link a stale stub. build.sh is the one list.
 file(READ "${EMU}/build.sh" BUILD_SH)
 # Read at CONFIGURE time, so without this a .cpp added to build.sh was never

@@ -7,8 +7,8 @@
 //  - the HD twin of a blob is the SAME creature. The lookup goes by position in
 //    the file, so an off-by-one would put every species in its neighbour's
 //    picture. Checked by palette, which Scale4x never changes, over every
-//    species and every form -- pixels, not pointers (CLAUDE.md § 3);
-//  - the CALLERS use it (trap 1): the HOME tab, rendered through the real
+//    species and every form -- pixels, not pointers;
+//  - the CALLERS use it: the HOME tab, rendered through the real
 //    sketch, must change when the HD files are taken away;
 //  - the ANIMATED sprite is NOT: it stays pixel art on the phone too. That is
 //    the owner's call -- a smoothed version shipped and looked worse at the

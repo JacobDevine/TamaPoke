@@ -3,8 +3,8 @@
 //
 // The phone's half (the sensor, the reboot correction, the midnight split) is
 // Java and runs only on a phone. This is the game's half, driven through the
-// real sketch where a rule has a caller that could ignore it (CLAUDE.md trap
-// 1): the loop's poll, the medals screen's steps page and its permission
+// real sketch where a rule has a caller that could ignore it:
+// the loop's poll, the medals screen's steps page and its permission
 // button, the wild shiny roll and the ball's catch chance. The switch-off half
 // proves the board sees none of it.
 #include "Arduino.h"

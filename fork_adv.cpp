@@ -13,7 +13,7 @@
 
 // A form id is a uint8_t wherever it is stored. Outgrowing it must stop the
 // build rather than wrap, which would quietly hand a kept creature someone
-// else's form (CLAUDE.md trap 2, "uint8_t with a dex of 386").
+// else's form (the same trap as a dex in a uint8_t).
 static_assert(FORM_COUNT <= 255, "form ids are uint8_t: widen them before adding rows");
 
 const FormEntry *forkForm(uint8_t id) {

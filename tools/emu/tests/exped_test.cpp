@@ -2,7 +2,7 @@
 // See android/FEATURES_PLAN.md, Phase 5.
 //
 // Driven through the real sketch wherever a rule has a caller that could
-// ignore it (CLAUDE.md trap 1): explore's EXPEDITION tab and its button, the
+// ignore it: explore's EXPEDITION tab and its button, the
 // loop's poll, the live tick and the offline catch-up standing still, the
 // pet screen's buttons, the squad, the bag and the evolution offer. The
 // switch-off half proves the board sees none of it.
