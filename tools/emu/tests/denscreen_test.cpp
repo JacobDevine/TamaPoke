@@ -207,6 +207,28 @@ int main() {
             sawSwap = true;
             page("the SWAP list");
             ck(lit(DNH_BENCH, 4) >= 0, "SWAP lists who can come in");
+            {   // a full team of four: all three on the bench get a row, none
+                // pushed off the end behind CANCEL (it once showed only two)
+              const DenFight keep = f;
+              for (uint8_t i = 0; i < DEN_TEAM; i++)
+                if (!f.team[i].present()) f.team[i] = f.team[f.active];
+              render();
+              int rows = 0, x, y, w, h, cx, cy, cw, ch;
+              bool clear = uiDenHit(DNH_CANCEL, 0, &cx, &cy, &cw, &ch, nullptr);
+              for (uint8_t i = 0; i < DEN_TEAM; i++) {
+                if (i == f.active) continue;
+                if (!uiDenHit(DNH_BENCH, i, &x, &y, &w, &h, nullptr)) continue;
+                rows++;
+                if (y + h > cy) clear = false;
+              }
+              char m[96];
+              snprintf(m, sizeof(m), "SWAP with four: all %d on the bench listed (%d)", DEN_TEAM - 1, rows);
+              ck(rows == DEN_TEAM - 1, m);
+              ck(clear, "SWAP with four: no row runs under CANCEL");
+              page("the SWAP list, a full team");
+              f = keep;
+              render();
+            }
             ck(tap(DNH_CANCEL) && lit(DNH_MOVE, MOVE_SLOTS) >= 0, "CANCEL goes back to the moves");
           }
         }
