@@ -72,6 +72,7 @@ HAVE=$(unzip -l "$APK" | grep -c 'assets/sprites-[a-z]*\.pak$' || true)
 # grep -c, not -q: -q stops reading at the first match, unzip then dies of
 # SIGPIPE, and under pipefail a present pack read as missing.
 [ "$(unzip -l "$APK" | grep -c 'assets/items\.pak$')" -ge 1 ] || die "the APK has no items.pak: the bag and the Den would draw no icons"
+[ "$(unzip -l "$APK" | grep -c 'assets/portraits\.pak$')" -ge 1 ] || die "the APK has no portraits.pak: the cards would show sprite icons"
 
 VNAME=$("$BT/aapt2" dump badging "$APK" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)
 OUT="$ROOT/android/build/release/TamaPoke-$N.apk"
