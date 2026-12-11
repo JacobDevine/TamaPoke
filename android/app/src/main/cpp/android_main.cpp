@@ -548,6 +548,9 @@ static void hostSaveBackup() {
 
 static void hostSaveRestore() { callVoid("pickRestore", "()V"); }
 
+// Settings' CHECK FOR UPDATES: Updater.checkNow(), past the hourly limit.
+static void hostCheckUpdate() { callVoid("checkForUpdateNow", "(I)V", (jint)gLang); }
+
 // A minigame hit (gameBuzz() in the sketch): MainActivity.haptic().
 extern void (*gHostHaptic)(uint8_t kind);
 static void hostHaptic(uint8_t kind) { callVoid("haptic", "(I)V", (jint)kind); }
@@ -1191,6 +1194,7 @@ int main(int argc, char **argv) {
   gForkHost.raidPoll = netRaidPoll;
   gForkHost.raidEnd = hostNetEnd;
   gForkHost.deviceId = hostDeviceId;
+  gForkHost.checkUpdate = hostCheckUpdate;    // settings' CHECK FOR UPDATES
   gForkHost.maxHz = hostMaxHz;               // the frame-rate setting (part 10d)
   setup();
   forkWeatherSync();   // a saved WEATHER setting starts the fetching; off tells the phone to forget

@@ -13078,6 +13078,15 @@ static bool saveBtnLocal(int i, int *x, int *y, int *w, int *h) {
   *y = top; *w = bw; *h = UI_TAP_FINGER;
   return true;
 }
+// ANDROID FORK: CHECK FOR UPDATES, under the two, as wide as both and a
+// finger tall. Only when the app offers it (gForkHost.checkUpdate).
+static bool updateBtnLocal(int *x, int *y, int *w, int *h) {
+  int bx, by, bw, bh;
+  if (!forkFeatures() || !gForkHost.checkUpdate || !saveBtnLocal(0, &bx, &by, &bw, &bh)) return false;
+  setPhoneSpan(x, w);
+  *y = by + bh + SAVE_BTN_GAP; *h = UI_TAP_FINGER;
+  return true;
+}
 // A local rect moved to where the column draws the item now.
 static bool phoneRectOut(bool ok, int lx, int ly, int lw, int lh, int *x, int *y, int *w, int *h) {
   if (!ok) return false;
@@ -13125,6 +13134,15 @@ bool uiFrameRateRect(int i, int *x, int *y, int *w, int *h) {
 bool uiSaveBtnRect(int i, int *x, int *y, int *w, int *h) {
   int lx, ly, lw, lh;
   const bool ok = saveBtnLocal(i, &lx, &ly, &lw, &lh);
+  return phoneRectOut(ok, lx, ly, lw, lh, x, y, w, h);
+}
+
+// ANDROID FORK: CHECK FOR UPDATES, where the column draws it now. False off
+// the phone or without the app's hook. The one answer for the drawing,
+// clockTap() and fps_test.
+bool uiUpdateBtnRect(int *x, int *y, int *w, int *h) {
+  int lx, ly, lw, lh;
+  const bool ok = updateBtnLocal(&lx, &ly, &lw, &lh);
   return phoneRectOut(ok, lx, ly, lw, lh, x, y, w, h);
 }
 
@@ -13193,6 +13211,16 @@ void renderSetPhoneItem() {
   drawSaveButtons();
   int x, y, w, h;
   if (!saveBtnLocal(0, &x, &y, &w, &h)) return;
+  if (updateBtnLocal(&x, &y, &w, &h)) {   // ANDROID FORK: CHECK FOR UPDATES
+    uiBoxDraw(x, y, w, h, 12, UI_WHITE);
+    const char *l = FT(FS_UPDATE_CHECK);
+    const int n = (int)strlen(l);
+    const int s = n * 18 <= w - 16 ? 3 : 2;
+    gfx->setTextColor(UI_INK);
+    gfx->setTextSize(s);
+    gfx->setCursor(x + (w - n * 6 * s) / 2, y + (h - 8 * s) / 2);
+    gfx->print(l);
+  }
   char ver[20];   // the firmware version, discreet, last
   snprintf(ver, sizeof(ver), "TamaPoke v%s", FW_VERSION);
   gfx->setTextColor(UI_INK_SOFT);
@@ -13301,6 +13329,15 @@ void clockTap(int16_t x, int16_t y) {
     sfxPlay(SFX_TAP);
     (i ? gHostSaveRestore : gHostSaveBackup)();
     return;
+  }
+  {   // ANDROID FORK: CHECK FOR UPDATES
+    int bx, by, bw, bh;
+    if (!resetConfirm && uiUpdateBtnRect(&bx, &by, &bw, &bh) &&
+        x >= bx && x <= bx + bw && y >= by && y <= by + bh) {
+      sfxPlay(SFX_TAP);
+      gForkHost.checkUpdate();
+      return;
+    }
   }
   // ANDROID FORK: the self-care switch, the same way (fork.h section 10), and
   // the standby clock's beside it (section 11).

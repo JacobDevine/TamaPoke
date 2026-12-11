@@ -20,4 +20,8 @@
     <string name="update_downloading">De update wordt gedownload. Android vraagt je hem te installeren als hij klaar is.</string>
     <string name="update_failed">De update kon niet worden gedownload of geïnstalleerd. Er is niets veranderd.</string>
     <string name="update_needs_permission">TamaPoke heeft toestemming nodig om apps te installeren voor de update. Hij wordt morgen opnieuw aangeboden.</string>
+    <string name="update_checking">Zoeken naar updates…</string>
+    <string name="update_none">Je hebt de nieuwste versie.</string>
+    <string name="update_check_failed">Kon niet naar updates zoeken. Probeer het opnieuw met een verbinding.</string>
+    <string name="update_busy">Er wordt al naar een update gezocht of een gedownload.</string>
 </resources>

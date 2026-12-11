@@ -412,6 +412,9 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // line under it ("%u", how many are carried) is size 2; the two buttons are
   // size 3 (at most 21). With none carried it says so and offers the shop.
   FS_MED_Q, FS_MED_LEFT_FMT, FS_MED_GIVE, FS_MED_NONE_Q, FS_MED_NONE_SUB, FS_MED_LATER,
+  // Settings' CHECK FOR UPDATES button on the phone, the width of RESET GAME:
+  // size 3 when it fits (at most 21 characters), size 2 otherwise (at most 31).
+  FS_UPDATE_CHECK,
   FS_COUNT
 };
 
