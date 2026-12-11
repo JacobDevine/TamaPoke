@@ -3,6 +3,7 @@
 // evolution does, two white silhouettes trading places faster and faster, a
 // flash, then the new form in colour. Driven through the real fight screen.
 #include "Arduino.h"
+#include <vector>
 #include "Arduino_GFX_Library.h"
 #include "Preferences.h"
 #include "pet.h"
@@ -280,6 +281,19 @@ int main() {
     ck(flash == 1, "a white flash at the hit, the new form under it");
     ck(colour == 1, "then the new form in colour");
     ck(after, "and the sprites are freed once the turn has played");
+    // Its icon in the seat strip follows too. The same frame with the seat's
+    // combatant back in its species must differ; the stage sprite is gone by
+    // now (just checked), so only the icon can.
+    render();
+    const std::vector<uint16_t> mega(gfx->buffer(), gfx->buffer() + 466 * H);
+    s.mon.form = 0;
+    render();
+    const std::vector<uint16_t> plain(gfx->buffer(), gfx->buffer() + 466 * H);
+    s.mon.form = mx;
+    int d = 0;
+    for (size_t k = 0; k < mega.size(); k++) if (mega[k] != plain[k]) d++;
+    printf("      %d pixels differ with the seat back in its species\n", d);
+    ck(d > 100, "and its seat icon is MEGA X's");
   }
 
   // ---- 2X halves it ----------------------------------------------------------------

@@ -4050,8 +4050,8 @@ int forkThumbFeet(const uint8_t *b);
 // screen drawing the live pet or a party/box creature asks this, never
 // thumbs.get() for them (CLAUDE.md trap 1). `key` is forkKeyOf()'s bits.
 SdThumbs formThumbs;   // formthumbs.bin from the forms pack, indexed by form id
-const uint8_t *creatureThumb(int16_t dex, uint32_t key) {
-  const uint8_t f = forkDrawnForm(key, dex);
+// ANDROID FORK: the thumbnail of form `f` of `dex` (0: the species).
+const uint8_t *formThumb(int16_t dex, uint8_t f) {
   if (f) {
     // Loaded the first time a kept fusion is drawn, so the board (where
     // forkDrawnForm() is always 0) never even looks for the file.
@@ -4062,6 +4062,10 @@ const uint8_t *creatureThumb(int16_t dex, uint32_t key) {
   }
   return thumbs.get(dex);
 }
+const uint8_t *creatureThumb(int16_t dex, uint32_t key) { return formThumb(dex, forkDrawnForm(key, dex)); }
+// ANDROID FORK: a combatant's icon is the form it is in NOW -- a Mega after
+// TRANSFORM, a fusion -- as its battle sprite is. c.form is 0 on the board.
+static const uint8_t *combatantThumb(const Combatant &c) { return formThumb(c.dex, c.form); }
 // ANDROID FORK: item icons (fork_items.h; android/ROGUELIKE_PLAN.md section
 // 15). items.bin is fetched by tools/gen_item_icons.py and shipped in its own
 // pack; it sits beside the sprites as "../items/items.bin", the way the cries
@@ -8480,7 +8484,7 @@ static void advLblAdd(int x, int y, int w, int h) {
   if (advLblN >= ADV_LBL_MAX) { advLblOver = true; return; }
   advLbl[advLblN++] = { (int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h };
 }
-static void advThumb(int16_t dex, int cx, int cy, int box);
+static void advThumb(int16_t dex, uint8_t form, int cx, int cy, int box);
 static int uiTextW(int ts, const char *t);
 static void btlTextAt(int x, int y, int ts, const char *t);
 // Text at its visual left edge, recorded. Returns its width.
@@ -8603,7 +8607,7 @@ static void advSeatChip(const Combatant &c, int x, int y, int w, int h, uint16_t
   }
   const int barH = 12, barY = y + h - UI_CHUNK_SHADOW - barH - 8;
   const int box = barY - 4 - top;
-  const uint8_t *th = thumbs.get(c.dex);
+  const uint8_t *th = combatantThumb(c);
   const uint16_t ink = lerp565(UI_INK_SOFT, UI_INK, 1, 3);
   if (th && box > 8) drawThumbFit(th, x + w / 2, top + box / 2 + (down ? 5 * sink / 255 : 0),
                                   down ? box - 8 * sink / 255 : box, down ? (int32_t)ink : -1);
@@ -8648,7 +8652,7 @@ static void advMonCard(const Combatant &c, uint8_t form, int x, int y, int w, in
   const DexEntry &d = DEX_TBL[c.dex];
   const uint8_t t1 = c.typed ? c.type1 : d.type1, t2 = c.typed ? c.type2 : d.type2;
   gfx->fillRoundRect(x + 10, y + 10, tile, tile, 12, lerp565(typeColor(t1), UI_WHITE, 4, 5));
-  advThumb(c.dex, x + 10 + tile / 2, y + 10 + tile / 2, tile - 10);
+  advThumb(c.dex, form ? form : c.form, x + 10 + tile / 2, y + 10 + tile / 2, tile - 10);
   const int tx = x + 10 + tile + 12, tw = x + w - 12 - tx;
   // the level at the right, the name in what is left of the row
   char lv[12];
@@ -8854,8 +8858,9 @@ static void advDrawGiveUp() {
 }
 
 // A creature's thumbnail fitted to a box, or its silhouette.
-static void advThumb(int16_t dex, int cx, int cy, int box) {
-  const uint8_t *th = thumbs.get(dex);
+// `form`: the form it is in (0: its species), so a Mega's icon is the Mega's.
+static void advThumb(int16_t dex, uint8_t form, int cx, int cy, int box) {
+  const uint8_t *th = formThumb(dex, form);
   if (th) drawThumbFit(th, cx, cy, box);
 }
 
@@ -8863,7 +8868,7 @@ static void advThumb(int16_t dex, int cx, int cy, int box) {
 static void advMonRow(const Combatant &c, uint8_t form, int x, int y, int w, int h, bool mine, bool hpBar) {
   PortraitScope portraitIcons;   // ANDROID FORK: a card icon
   uiBoxDrawL(x, y, w, h, 10, mine ? UI_BG_DAY : UI_TRACK, mine ? UI_INK : UI_INK_SOFT);
-  advThumb(c.dex, x + h / 2 + 4, y + h / 2, h - 8);
+  advThumb(c.dex, form ? form : c.form, x + h / 2 + 4, y + h / 2, h - 8);
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(2);
   gfx->setCursor(x + h + 12, y + 8);
@@ -9799,7 +9804,7 @@ static void advDownRow(const Combatant &c, int x, int y, int w, int h, int sink)
   // Darker than a companion's row, which is already UI_TRACK.
   const uint16_t fill = lerp565(UI_TRACK, UI_INK_SOFT, 2, 5), ink = lerp565(UI_INK_SOFT, UI_INK, 1, 3);
   uiBoxDrawL(x, y, w, h, 10, fill, UI_INK_SOFT);
-  const uint8_t *th = thumbs.get(c.dex);
+  const uint8_t *th = combatantThumb(c);
   const int box = (h - 8) - 10 * sink / 255, cy = y + h / 2 + 5 * sink / 255;
   if (th) drawThumbFit(th, x + h / 2 + 4, cy, box, ink);
   if (!advSinkPx || 5 * sink / 255 < 5) advSinkPx = 5 * sink / 255;   // a slumping row wins
@@ -10005,7 +10010,7 @@ static void advBossSprite(const RaidBoss &k, int cx, int groundY, int fitH, int 
     return;
   }
   const int box = advBossGrow >= 0 ? fitH * (40 + 60 * advBossGrow / 100) / 100 : fitH;
-  advThumb(k.mon.dex, cx, groundY - box / 2, box);
+  advThumb(k.mon.dex, k.mon.form, cx, groundY - box / 2, box);
   advBossPx = box;
 }
 
@@ -10242,7 +10247,7 @@ static void advFormSprite(uint8_t which, const Combatant &c, int cx, int groundY
     gFitLine = was;
     return;
   }
-  const uint8_t *th = thumbs.get(c.dex);
+  const uint8_t *th = combatantThumb(c);
   if (th) drawThumbFit(th, cx, groundY - fitH / 2, fitH, white ? (int32_t)UI_WHITE : -1);
 }
 
@@ -10781,7 +10786,7 @@ static void advCatchScene(const AdvMon &m, int hy, uint32_t t) {
   int bx = CX, by = cy - 20, box = 180;
   float ang = 0;
   bool lit = false;
-  const uint8_t *th = thumbs.get(m.dex);
+  const uint8_t *th = formThumb(m.dex, m.form);
   advCatchMonBox = 0;
   advCatchSparks = 0;
   // its sounds, once each, as their beats are reached
@@ -10876,7 +10881,7 @@ static void renderAdvCatch() {
     if (box > 40) {
       const int cy = hy + 56 + room / 2;
       gfx->fillCircle(CX, cy, box / 2 + 10, lerp565(ADV_DEN_WALL2, typeColor(DEX_TBL[m.dex].type1), 1, 3));
-      advThumb(m.dex, CX, cy, box);
+      advThumb(m.dex, m.form, CX, cy, box);
       if (m.shiny) { gfx->setTextColor(UI_BAR_WARN); advText(CX + box / 2, cy - box / 2, 3, "*"); }
     }
     advMonCard(c, advSeatFormOf(m.dex), L.x, c1, L.w, cardH, 0, false, false);
@@ -10884,7 +10889,7 @@ static void renderAdvCatch() {
   } else {
     gfx->setTextColor(gNight ? UI_INK_NIGHT : UI_INK);
     forkExpLine(b, hy + 20, 3, L.w);
-    advThumb(m.dex, CX, hy + 150, 180);
+    advThumb(m.dex, m.form, CX, hy + 150, 180);
     if (m.shiny) { gfx->setTextSize(2); gfx->setCursor(CX + 80, hy + 70); gfx->print("*"); }
     advMonRow(c, advSeatFormOf(m.dex), L.x, hy + 260, L.w, 64, true, false);
     advMonRow(gAdv.seat[0], 0, L.x, hy + 340, L.w, 64, false, true);
@@ -10988,7 +10993,7 @@ static void advKeepTile(uint8_t i, int x, int y, int w, int h, bool sel) {
   const uint8_t t1 = c.typed ? c.type1 : d.type1, t2 = c.typed ? c.type2 : d.type2;
   const int ih = h - UI_CHUNK_SHADOW, tileH = ih - 62;
   gfx->fillRoundRect(x + 8, y + 8, w - 16, tileH, 12, lerp565(typeColor(t1), UI_WHITE, 4, 5));
-  advThumb(c.dex, x + w / 2, y + 8 + tileH / 2, tileH - 6);
+  advThumb(c.dex, gAdv.caught[i].form ? gAdv.caught[i].form : c.form, x + w / 2, y + 8 + tileH / 2, tileH - 6);
   if (gAdv.caught[i].shiny) { gfx->setTextColor(UI_BAR_WARN); advText(x + 16, y + 14, 3, "*"); }
   char nm[24];
   snprintf(nm, sizeof(nm), "%s", c.name);
@@ -14884,7 +14889,7 @@ static void btlSide(int tx, int ty, int sx, int sy, const Combatant &c, uint8_t 
     gPetBoost = false;
     return;
   }
-  const uint8_t *th = thumbs.get(c.dex);
+  const uint8_t *th = combatantThumb(c);
   if (!th) return;
   if (deadlinePending(btlHitUntil[who])) flash = (deadlineLeft(btlHitUntil[who]) / 60) % 2 == 0;
   drawThumb(th, sx + ox, sy + oy, tall ? 4 : 3, flash);
@@ -14988,7 +14993,7 @@ static void btlPhoneMon(uint8_t who, int cx, int feet, int fitH, uint32_t now) {
     gFitLine = false;
     return;
   }
-  const uint8_t *th = thumbs.get(c.dex);   // no sprite: the flat thumbnail
+  const uint8_t *th = combatantThumb(c);   // no sprite: the flat thumbnail
   btlMonCx[who] = cx + dx;
   btlMonCy[who] = feet + dy - fitH / 3;
   if (th) drawThumbFit(th, cx + dx, feet + dy - fitH / 3, fitH * 2 / 3,
@@ -15161,7 +15166,7 @@ static void btlPhoneSquadRow() {
     if (i == btlSquadAt) {
       uiBoxDraw(x - 30, cy - 30, 60, 60, 12, UI_TRACK);
     }
-    const uint8_t *th = thumbs.get(m.dex);
+    const uint8_t *th = combatantThumb(m);
     if (th) drawThumbFit(th, x, cy, box, down ? (int32_t)0xA514 : -1);
     else gfx->fillCircle(x, cy, 11, down ? UI_TRACK : UI_BAR_OK);
   }
