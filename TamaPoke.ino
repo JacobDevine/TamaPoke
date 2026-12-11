@@ -7560,7 +7560,7 @@ static const char *tabLabel(int i) {
 // or list icon (tools/pack_portraits.py). Only inside a PortraitScope: the
 // screens that want one say so, and everything else -- the HOME tab, battles,
 // scenery, silhouettes -- keeps its sprite. An allow-list, not a list of
-// exclusions (CLAUDE.md trap 1): a new screen draws sprites until asked.
+// exclusions: a new screen draws sprites until asked.
 static bool gIconPortrait = false;
 struct PortraitScope {
   bool prev;

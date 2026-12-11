@@ -1,7 +1,7 @@
 // box_ui_test: the phone's box (fork_boxui.h) -- forty boxes of thirty, the
 // per-box sort, moves, the search, names and wallpapers -- driven through the
 // real sketch by TAPS on the rects the screens draw from, so the callers are
-// tested and not only the rules (CLAUDE.md trap 1, "test the CALLER").
+// tested and not only the rules.
 //
 // Every collection change is checked against a fresh Party read back from the
 // store, and the names against a fresh read of their record: what matters is
