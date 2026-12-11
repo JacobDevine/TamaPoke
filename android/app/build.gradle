@@ -94,6 +94,8 @@ def copyPaks = tasks.register('copyPaks', Sync) {
         // tools/gen_item_icons.py, never committed, so shipped only when that
         // has been run. Without it the app draws no icons, as before.
         include 'items.pak'
+        // The portraits in card and list icons (tools/pack_portraits.py).
+        include 'portraits.pak'
     }
     // Upstream's creature cries (v5.1, tools/pack_cries.py): one pack for every
     // species, so it ships whatever the regions. Without it each cry falls

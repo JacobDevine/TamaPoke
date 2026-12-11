@@ -212,6 +212,9 @@ static void indexAllPaks() {
   // The item icons (tools/gen_item_icons.py), entry "items/items.bin", which
   // the sketch asks for as "mons/../items/items.bin". Optional: not committed.
   indexPak("items.pak");
+  // The portraits for card and list icons (tools/pack_portraits.py), entries
+  // "mons/portraits.bin" and "mons/formportraits.bin". Without it, sprites.
+  indexPak("portraits.pak");
 }
 
 // host_impl.cpp asks for "<spriteDir>/pNNN.bin"; spriteDir is "mons", which is
