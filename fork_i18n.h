@@ -397,6 +397,11 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   FS_DN_OVER, FS_DN_DEPTH_FMT, FS_DN_XP_GAIN_FMT, FS_DN_RANKUP_FMT, FS_DN_KEEP_SUB,
   FS_DN_KEEP_NONE, FS_DN_BANK_FMT, FS_DN_FULL, FS_DN_LV_FMT, FS_DN_HP_FMT,
   FS_DN_MODE_DEN, FS_DN_MODE_RAID, FS_DN_RAID_SUB,
+  // Tapping the sick mark on the pet screen asks before giving a medicine.
+  // The question is size 3 over at most two lines (22 characters each); the
+  // line under it ("%u", how many are carried) is size 2; the two buttons are
+  // size 3 (at most 21). With none carried it says so and offers the shop.
+  FS_MED_Q, FS_MED_LEFT_FMT, FS_MED_GIVE, FS_MED_NONE_Q, FS_MED_NONE_SUB, FS_MED_LATER,
   FS_COUNT
 };
 

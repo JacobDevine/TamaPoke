@@ -986,6 +986,7 @@ void bagTap(int16_t x, int16_t y);
 uint8_t bagPages();
 uint8_t forkBagRows();   // ANDROID FORK: medicine and its shop, 0 on the board
 void drawSickMark();     // ANDROID FORK: nothing on the board
+bool uiSickMarkHit(int x, int sy);   // ANDROID FORK: a tap on it asks about medicine
 void drawStepCount();    // ANDROID FORK: nothing on the board
 int uiPetTopY();         // ANDROID FORK: the creature's head and middle (fork.h section 9)
 int uiPetMidY();
@@ -2671,6 +2672,7 @@ bool swallowGesture = false; // el toque que despierta no acciona nada
 uint32_t holdStart = 0;     // pulsacion larga sobre el bicho
 uint64_t confirmUntil = 0;  // dialogo "soltar?" activo hasta este millis
 uint8_t choiceKind = 0;     // dialogo de decision: 0 ninguno, 1 evolucion, 2 despedida
+                            // ANDROID FORK: 4, medicine from the sick mark (never on the board)
 uint64_t choiceUntil = 0;   // se cierra solo a este millis
 int16_t tX0, tY0, tXl, tYl; // gesto en curso (inicio y ultima posicion)
 uint32_t tStart = 0;
@@ -5148,6 +5150,13 @@ void onTap(int16_t x, int16_t y) {
       // declines it -- STAY, or a tap beside both buttons. Only STAY used to,
       // and a dialog closed any other way left the offer to come back.
       else pet.declineFarewell();
+    } else if (choiceKind == 4) {          // ANDROID FORK: medicine, from the sick mark
+      if (b1 && forkData.st.medicine) {
+        sfxPlay(forkCure(pet) ? SFX_HEART : SFX_DENY);   // the mark goes with it
+      } else if (b1) {                     // none carried: the shop, which sells it
+        sfxPlay(SFX_TAP);
+        bagOpen = true; bagShop = 2; bagPage = 0;
+      }
     }
     choiceKind = 0;
     return;
@@ -5240,6 +5249,13 @@ void onTap(int16_t x, int16_t y) {
     menuOpen = true;
     sfxPlay(SFX_TAP);
     uiHaptic(HAPTIC_TICK);
+    return;
+  }
+  // ANDROID FORK: the sick mark asks about medicine. False on the board.
+  if (uiSickMarkHit(x, sy)) {
+    sfxPlay(SFX_TAP);
+    uiHaptic(HAPTIC_TICK);
+    choiceKind = 4; choiceUntil = deadlineIn(12000);
     return;
   }
   // ANDROID FORK: the type ritual's sparkle (section 19), beside the head
@@ -11821,6 +11837,9 @@ void drawMainDialogs() {
       if (choiceKind == 2) pet.declineFarewell();
       choiceKind = 0;
     }
+    // ANDROID FORK: cured while it was open (a medicine taken by itself, fork.h
+    // Phase 7): there is nothing left to ask.
+    else if (choiceKind == 4 && !forkSick(pet)) choiceKind = 0;
     else if (!uiChoiceTall()) drawChoiceDialog();   // the phone's: drawChoiceDialogTall()
   }
 
@@ -23028,6 +23047,18 @@ static ChoiceText choiceText() {
     // banked at all, which is the half a player would not otherwise discover
     // until the party screen came up empty.
     if (!pet.retireIsFree()) { sub1 = T(S_RETIRE_COST); sub2 = T(S_RETIRE_GONE); }
+  } else if (choiceKind == 4) {   // ANDROID FORK: medicine, asked from the sick mark
+    // With none carried it says so and offers the shop instead, rather than a
+    // GIVE that can only be refused.
+    static char left[32];
+    if (forkData.st.medicine) {
+      snprintf(left, sizeof(left), FT(FS_MED_LEFT_FMT), (unsigned)forkData.st.medicine);
+      q = FT(FS_MED_Q); sub1 = left; o1 = FT(FS_MED_GIVE);
+    } else {
+      q = FT(FS_MED_NONE_Q); sub1 = FT(FS_MED_NONE_SUB); o1 = FT(FS_SHOP);
+    }
+    o2 = FT(FS_MED_LATER);
+    c1 = UI_BAR_OK; t1 = UI_WHITE; c2 = UI_TRACK; t2 = UI_INK;
   } else {                // despedida
     q = T(S_FAR_Q); o1 = T(S_FAR_GO); o2 = T(S_FAR_STAY);
     c1 = UI_BAR_WARN; t1 = UI_INK; c2 = UI_BAR_OK; t2 = UI_WHITE;
@@ -23157,6 +23188,7 @@ static PhoneDlg choicePhoneDlg() {
   const ChoiceText c = choiceText();
   PhoneDlg d = { c.q, c.sub1, c.sub2, UI_BAR_BAD, c.o1, c.c1, c.t1, c.o2, c.c2, c.t2 };
   if (choiceKind == 3 && c.sub1) { d.sub1 = FT(FS_RETIRE_GONE); d.sub2 = FT(FS_RETIRE_LATE); }
+  if (choiceKind == 4) d.subCol = UI_INK_SOFT;   // a count, not a cost
   return d;
 }
 bool uiChoiceTall() { return uiPetTall(); }
@@ -24655,17 +24687,54 @@ void drawPoops() {
   drawSickMark();
 }
 
-// ANDROID FORK: a sick creature wears a pulsing bubble with a medical cross,
-// on the right where the poops are on the left. Nothing on the board: forkSick()
-// is false there, so this returns before drawing a pixel.
+// ANDROID FORK: a sick creature wears a bubble with a red cross, on the right
+// where the poops are on the left, its tail towards the creature. It bobs, and
+// a ring pings out of it now and then, because it is a button: a tap asks about
+// medicine (uiSickMarkHit). Nothing on the board: forkSick() is false there, so
+// both return before drawing or answering anything.
+#define SICK_MARK_X (466 - 36 - 32)
+#define SICK_MARK_Y 232   // clear of the phone's bottom panel, tail and ping included
+#define SICK_MARK_R 28
+// Scene coordinates, like the drawing. A finger-sized circle round the bubble:
+// the graphic is 56 px across, under UI_TAP_FINGER.
+bool uiSickMarkHit(int x, int sy) {
+  if (!forkSick(pet) || pet.isEgg()) return false;
+  const int hr = UI_TAP_FINGER / 2 > SICK_MARK_R + 10 ? UI_TAP_FINGER / 2 : SICK_MARK_R + 10;
+  const int dx = x - SICK_MARK_X, dy = sy - SICK_MARK_Y;
+  return dx * dx + dy * dy <= hr * hr;
+}
 void drawSickMark() {
   if (!forkSick(pet)) return;
-  const int x = 466 - 36 - 32, y = 244 + 32;
-  const int r = 26 + (int)((millis() / 300) % 2) * 3;
-  gfx->fillCircle(x, y, r, 0x9A7F);          // a sickly violet
-  gfx->drawCircle(x, y, r, UI_INK);
-  gfx->fillRect(x - 5, y - 16, 10, 32, UI_WHITE);
-  gfx->fillRect(x - 16, y - 5, 32, 10, UI_WHITE);
+  const uint32_t now = millis();
+  const int r = SICK_MARK_R;
+  const int x = SICK_MARK_X;
+  const int y = SICK_MARK_Y + (int)lroundf(sinf((float)(now % 2000) * 0.0031416f) * 3.0f);
+  const uint16_t red = C565(0xe8, 0x3b, 0x4c), redDk = C565(0x9c, 0x1c, 0x2c);
+  const uint16_t redLt = C565(0xff, 0x9a, 0xa4);
+  // the ping: a thin ring leaving the bubble for 700 ms of every 2 s
+  const uint32_t ph = now % 2000;
+  if (ph < 700) {
+    const int pr = r + 6 + (int)(ph * 16 / 700);
+    gfx->drawCircle(x, y, pr, redLt);
+    gfx->drawCircle(x, y, pr + 1, redLt);
+  }
+  // the bubble and its tail, outlined as one shape: ink a size up, then white
+  const int tx = x - r - 8, ty = y + r + 4;   // the tail's tip, towards the creature
+  gfx->fillTriangle(x - r + 2, y + 6, x - 6, y + r + 1, tx - 3, ty + 3, UI_INK);
+  gfx->fillCircle(x, y, r + 3, UI_INK);
+  gfx->fillTriangle(x - r + 6, y + 6, x - 6, y + r - 3, tx + 1, ty - 1, UI_WHITE);
+  gfx->fillCircle(x, y, r, UI_WHITE);
+  // a soft inner rim, so it reads as a bubble rather than a disc
+  for (int k = 0; k < 3; k++) gfx->drawCircle(x + 1, y + 1, r - 1 - k, k ? UI_WHITE : UI_TRACK);
+  gfx->fillCircle(x, y, r - 3, UI_WHITE);
+  // the cross: dark red rim, red body, a light catch on its top-left arm
+  const int a = 8, l = 19;   // half the arm's width, half its length
+  gfx->fillRoundRect(x - a - 2, y - l - 2, 2 * a + 4, 2 * l + 4, 5, redDk);
+  gfx->fillRoundRect(x - l - 2, y - a - 2, 2 * l + 4, 2 * a + 4, 5, redDk);
+  gfx->fillRoundRect(x - a, y - l, 2 * a, 2 * l, 4, red);
+  gfx->fillRoundRect(x - l, y - a, 2 * l, 2 * a, 4, red);
+  gfx->fillRect(x - a + 3, y - l + 3, 4, 8, redLt);
+  gfx->fillRect(x - l + 3, y - a + 3, 6, 4, redLt);
 }
 
 // The four care stats, on the panel's RIM.

@@ -40,6 +40,10 @@ int btlCellIndexAt(int16_t x, int16_t y);
 bool startWildBattle(uint8_t region, bool hard);
 const char *statusMsg();
 uint8_t forkBagRows();
+bool uiSickMarkHit(int x, int sy);
+int uiSceneOy();
+void uiChoiceRect(int i, int *x, int *y, int *w, int *h);
+extern uint8_t choiceKind;
 extern Pet pet;
 extern bool bagOpen, battleOpen, btlOver, btlWon, btlWild;
 extern uint8_t bagPage, btlMenu, btlMsgCount, bagShop;
@@ -82,6 +86,22 @@ static void makeSick() {
   forkData.st.medicine = 0;
 }
 static void refill() { pet.fullness = 40; pet.joy = pet.energy = pet.hygiene = 90; pet.poops = 0; }
+
+// The sick mark's centre in canvas coordinates, found by asking its hit test
+// rather than restating where it is drawn. {-1,-1} when nothing answers.
+static void sickMarkCentre(int *cx, int *cy) {
+  long sx = 0, sy = 0, n = 0;
+  for (int y = 0; y < 466; y += 2)
+    for (int x = 0; x < 466; x += 2)
+      if (uiSickMarkHit(x, y)) { sx += x; sy += y; n++; }
+  *cx = n ? (int)(sx / n) : -1;
+  *cy = n ? (int)(sy / n) + uiSceneOy() : -1;
+}
+static void tapChoice(int i) {
+  int x, y, w, h;
+  uiChoiceRect(i, &x, &y, &w, &h);
+  onTap(x + w / 2, y + h / 2);
+}
 
 static void tapBagRow(uint8_t row) {
   bagOpen = true;
@@ -281,6 +301,55 @@ int main() {
     ck(reload.st.medicine == 1 && reload.st.coins == 5 && reload.st.sickKey == forkData.st.sickKey,
        "the purchase and the sickness are on disk");
   }
+  // The sick mark on the pet screen is a button: a tap asks, GIVE cures.
+  {
+    bagOpen = false;
+    healthy();
+    forkData.st.sickKey = 0;
+    int mx, my;
+    makeSick();
+    sickMarkCentre(&mx, &my);
+    ck(mx >= 0, "a sick creature's mark answers taps");
+    healthy();
+    forkData.st.sickKey = 0;
+    render();
+    onTap(mx, my);
+    ck(choiceKind == 0, "healthy, the same spot asks nothing");
+    makeSick();
+    forkData.st.medicine = 2;
+    render();
+    onTap(mx, my);
+    ck(choiceKind == 4, "sick, tapping the mark asks about medicine");
+    render();
+    tapChoice(1);
+    ck(choiceKind == 0 && forkSick(pet) && forkData.st.medicine == 2,
+       "NOT NOW closes it and keeps the medicine");
+    render();
+    onTap(mx, my);
+    render();
+    tapChoice(0);
+    ck(choiceKind == 0 && !forkSick(pet) && forkData.st.medicine == 1,
+       "GIVE uses one medicine and cures it");
+    sickMarkCentre(&mx, &my);
+    ck(mx < 0, "and the cured creature's mark is gone");
+    makeSick();
+    forkData.st.medicine = 0;
+    sickMarkCentre(&mx, &my);
+    render();
+    onTap(mx, my);
+    render();
+    tapChoice(0);
+    ck(forkSick(pet) && bagOpen && bagShop == 2, "with none carried, its button opens the shop");
+    bagOpen = false; bagShop = 0;
+    forkData.st.medicine = 1;
+    render();
+    onTap(mx, my);
+    forkCure(pet);   // cured another way while it was open
+    render();
+    ck(choiceKind == 0, "a creature cured while it was open closes the prompt");
+    forkData.st.medicine = 1;
+  }
+
   // upstream's items still work, one row down past ours
   bag.clear();
   bag.add(IT_PROTEIN);

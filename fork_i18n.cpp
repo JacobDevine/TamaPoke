@@ -164,6 +164,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "SUBES DE RANGO: %u!", "Vuelve con su nivel y sus ataques", "NINGUNO", "GUARDAR %s",
     "EQUIPO Y CAJA LLENOS", "Nv %u", "PS %u/%u",
     "CUEVA HONDA", "INCURSION", "Lucha contra un jefe con 3 amigos o IA",
+    "Darle una medicina?", "%u en la bolsa", "DAR MEDICINA", "No queda medicina", "La tienda la vende", "AHORA NO",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -322,6 +323,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "RANK UP: %u!", "It comes home at its run level, with its moves", "KEEP NONE", "BANK %s",
     "PARTY AND BOX FULL", "Lv %u", "HP %u/%u",
     "DEEP DEN", "DEN RAID", "Fight a boss with 3 friends or AI",
+    "Give it medicine?", "%u in the bag", "GIVE MEDICINE", "No medicine left", "The shop sells it", "NOT NOW",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -483,6 +485,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Il rentre avec son niveau et ses attaques", "AUCUN", "GARDER %s", "EQUIPE ET BOITE PLEINES",
     "N. %u", "PV %u/%u",
     "GROTTE", "RAID", "Combats un boss avec 3 amis ou IA",
+    "Lui donner un remede?", "%u dans le sac", "DONNER REMEDE", "Plus de remede", "La boutique en vend", "PLUS TARD",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -643,6 +646,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "RANGAUFSTIEG: %u!", "Er kommt mit Level und Attacken heim", "KEINEN", "%s BEHALTEN",
     "TEAM UND BOX VOLL", "Lv %u", "KP %u/%u",
     "TIEFE HOEHLE", "RAID", "Kampf gegen einen Boss mit 3 Freunden oder KI",
+    "Medizin geben?", "%u in der Tasche", "MEDIZIN GEBEN", "Keine Medizin mehr", "Der Laden hat welche", "SPAETER",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -801,6 +805,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "NUOVO GRADO: %u!", "Torna a casa con livello e mosse", "NESSUNO", "TIENI %s",
     "SQUADRA E BOX PIENI", "Lv %u", "PS %u/%u",
     "TANA", "RAID", "Lotta contro un boss con 3 amici o IA",
+    "Dargli una medicina?", "%u nella borsa", "DAI MEDICINA", "Niente medicine", "Il negozio le vende", "NON ORA",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -958,6 +963,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "+%lu XP DE EXPLORADOR", "SUBIU DE NIVEL: %u!", "Volta com seu nivel e seus golpes", "NENHUM",
     "FICAR COM %s", "EQUIPE E CAIXA CHEIAS", "Nv %u", "PS %u/%u",
     "TOCA FUNDA", "INCURSAO", "Lute contra um chefe com 3 amigos ou IA",
+    "Dar um remedio?", "%u na bolsa", "DAR REMEDIO", "Acabaram os remedios", "A loja vende", "AGORA NAO",
   },
   { // NL
     "MEER BAND NODIG",
@@ -1118,6 +1124,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Komt thuis met zijn level en aanvallen", "GEEN", "HOUD %s", "TEAM EN BOX VOL", "Lv %u",
     "HP %u/%u",
     "DIEPE GROT", "RAID", "Vecht tegen een baas met 3 vrienden of AI",
+    "Medicijn geven?", "%u in de tas", "GEEF MEDICIJN", "Geen medicijn meer", "De winkel verkoopt het", "NIET NU",
   },
 };
 
