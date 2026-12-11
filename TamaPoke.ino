@@ -9070,9 +9070,16 @@ static bool advIdleTap(int16_t x, int16_t y) {
 // get shorter to make room for who is in the run, and the host's START.
 #define ADV_LOBBY_SEAT_H 40
 #define ADV_LOBBY_START_H 60
+// The lobby's address line under the title, on the host only (what a guest
+// types when NSD finds nothing). The loans start below it: drawn into the
+// title's gap, it sat under the first loan's card on the phone.
+#define ADV_ADDR_H 18
+static bool advShowsAddress() { return advNet() && gRaid.isHost && gAdv.phase == ADV_LOAN; }
+static int advAddrBot = -1;   // the address line's bottom last frame, -1 if none (raidscreen_test)
+
 static void advLoanRect(uint8_t i, int *x, int *y, int *w, int *h) {
   const AdvLayout L = advLayout();
-  const int top = L.top + 84 + 64, room = L.bot - 64 - top;
+  const int top = L.top + 84 + 64 + (advShowsAddress() ? ADV_ADDR_H : 0), room = L.bot - 64 - top;
   *h = room / ADV_LOANS - 14;
   if (advNet()) {
     const int seats = RAID_SEATS * (ADV_LOBBY_SEAT_H + 4) + 6;
@@ -9128,13 +9135,15 @@ static void renderAdvLoan() {
   else forkExpLine(FT(FS_ADV_LOAN), hy + 20, 3, L.w);
   const bool net = advNet();
   const int8_t mine = net ? advLobbyMine() : -1;
-  if (net && gRaid.isHost) {   // what a guest types when NSD finds nothing
+  advAddrBot = -1;
+  if (advShowsAddress()) {   // what a guest types when NSD finds nothing
     char ip[24], l[40];
     if (forkNetMyAddress(ip, sizeof(ip))) {
       snprintf(l, sizeof(l), FT(FS_NET_ADDR_FMT), ip);
       gfx->setTextColor(den ? ADV_DEN_SOFT : UI_INK_SOFT);
       if (den) advTextC(CX, hy + 50, 2, l, L.w);
-      else forkExpLine(l, hy + 47, 2, L.w);   // between the title and the first loan
+      else forkExpLine(l, hy + 50, 2, L.w);   // between the title and the first loan
+      advAddrBot = hy + 50 + 16;
     }
   }
   for (uint8_t i = 0; i < ADV_LOANS; i++) {
@@ -11484,6 +11493,7 @@ const RaidEvent *uiAdvEvent() /* test */ { return advPlayOn && advPlayAt < advPl
 int uiAdvBossBox() { return advFightLayout().bossFit; }
 int uiAdvBossTopY() { return advBossTopY; }
 int uiAdvHeaderBottom() { return advLayout().top + 84; }
+int uiAdvAddressBottom() { return advAddrBot; }
 float uiAdvBossGhost() { return advGhostF; }
 float uiAdvBossHpShown() { return advHpF[RAID_BOSS_ACTOR]; }
 uint8_t uiAdvPlayAt() { return advPlayAt; }
