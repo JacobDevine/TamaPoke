@@ -36,7 +36,7 @@
 static_assert(BOX_SLOTS % FB_BOXES == 0, "the boxes tile the box");
 static_assert(FB_PER % BOX_PER_PAGE == 0, "a box is whole board pages");
 static_assert(FB_PER % FB_COLS == 0, "a box is whole rows");
-static_assert(FB_NAME_LEN == sizeof(nameBuf), "a box name is what the keyboard types");
+static_assert(FB_NAME_LEN == KB_NAME_MAX + 1, "a box name is what the keyboard types");
 
 // --- names and wallpapers: the record ----------------------------------------
 #define FB_META_MAGIC   0x58425054u   // "TPBX"
@@ -1054,7 +1054,7 @@ static void fbGoBox(int b) {
 static void fbOpenKb(uint8_t forWhat, const char *cur) {
   fbKbFor = forWhat;
   openKeyboardFor(KB_BOX);
-  snprintf(nameBuf, sizeof(nameBuf), "%s", cur ? cur : "");
+  snprintf(nameBuf, KB_NAME_MAX + 1, "%s", cur ? cur : "");
   nameLen = strlen(nameBuf);
 }
 void forkBoxKbDone(const char *text) {
