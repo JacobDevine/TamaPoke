@@ -4,7 +4,7 @@
 //
 // Included by TamaPoke.ino at its very end, so it is part of the sketch and
 // sees every helper and static it draws with. A separate file only so
-// upstream's sketch and the fork's box merge apart (CLAUDE.local.md): the
+// upstream's sketch and the fork's box merge apart: the
 // board's ring of six and the square layout's grid are untouched, and every
 // hook in the sketch asks forkBoxOn() first, false on the board.
 //

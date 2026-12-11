@@ -6,7 +6,7 @@
 //
 // Every tap aims at what the last frame drew (uiDenHit()), with the screen's
 // own ids from fork_denhit.h, never at coordinates typed here: a test with its
-// own copy of a layout passes for the wrong reason (CLAUDE.local.md, "Traps").
+// own copy of a layout passes for the wrong reason.
 // A tap on something drawn unlit must change nothing, and that is checked too.
 #include "Arduino.h"
 #include "Arduino_GFX_Library.h"

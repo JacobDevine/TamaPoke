@@ -6,7 +6,7 @@
 // place an icon is drawn is then checked for ITS colour and for no other
 // icon's, which catches an icon drawn from the wrong row -- an off-by-one in
 // the id mapping draws a believable item, so nothing short of this sees it
-// (CLAUDE.local.md, trap 2: "the same trap wearing an INDEX").
+// (the same trap as a move stored by its index).
 //
 //   - the bag: every item row and the two medicine rows
 //   - the Den's spoils: a charm card and a NEW MOVE card (its type's TM)
