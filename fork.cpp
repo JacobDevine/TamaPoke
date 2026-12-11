@@ -2452,6 +2452,7 @@ static struct {
   bool finger = false;
   uint8_t hyg0 = 0;         // hygiene when it began
   uint32_t until = 0;
+  uint32_t idleT = 0;       // since when no finger has been down (the ghost finger)
 } gScrub;
 
 uint8_t forkScrubSpotsFor(uint8_t hygiene) {
@@ -2478,6 +2479,7 @@ bool forkScrubBegin(const Pet &p, const int16_t *dx, const int16_t *dy, uint8_t 
   }
   gScrub.hyg0 = p.hygiene;
   gScrub.until = ms + FORK_SCRUB_MS;
+  gScrub.idleT = ms;
   Serial.printf("fork: scrub %u spots\n", (unsigned)n);
   return true;
 }
@@ -2513,6 +2515,39 @@ void forkScrubRub(int16_t dx, int16_t dy, bool down) {
     gScrub.dirt[i] = (uint8_t)(w >= gScrub.dirt[i] ? 0 : gScrub.dirt[i] - w);
   }
   gScrub.fx = dx; gScrub.fy = dy;
+}
+
+bool forkScrubTap(int16_t dx, int16_t dy, uint32_t ms) {
+  if (!forkScrubActive()) return false;
+  gScrub.finger = false;
+  gScrub.idleT = ms;
+  int8_t best = -1;
+  int32_t bd = (int32_t)FORK_SCRUB_RADIUS * FORK_SCRUB_RADIUS;
+  for (uint8_t i = 0; i < gScrub.n; i++) {
+    if (!gScrub.dirt[i]) continue;
+    const int32_t ex = gScrub.x[i] - dx, ey = gScrub.y[i] - dy, d = ex * ex + ey * ey;
+    if (d <= bd) { bd = d; best = (int8_t)i; }
+  }
+  if (best < 0) return false;
+  uint8_t &d = gScrub.dirt[best];
+  d = (uint8_t)(d > FORK_SCRUB_TAP ? d - FORK_SCRUB_TAP : 0);
+  return true;
+}
+
+void forkScrubUp(uint32_t ms) {
+  gScrub.finger = false;
+  gScrub.idleT = ms;
+}
+
+bool forkScrubHint(uint32_t ms, ForkHint *h) {
+  *h = ForkHint();
+  if (!forkScrubActive() || gScrub.finger || !forkHintDue(ms, gScrub.idleT)) return false;
+  for (uint8_t i = 0; i < gScrub.n; i++) {
+    if (!gScrub.dirt[i]) continue;
+    forkHintRub(h, forkHintT(ms, gScrub.idleT), gScrub.x[i], gScrub.y[i], 22, 6);
+    return true;
+  }
+  return false;
 }
 
 bool forkScrubSpot(uint8_t i, int16_t *dx, int16_t *dy, uint8_t *dirt) {

@@ -563,6 +563,68 @@ int main() {
     CHECK(!strcmp(scr(), "main"), "and the tap did nothing else (%s)", scr());
   }
   {
+    // Playtesters TAPPED the dirt and nothing happened. A tap on a spot wipes
+    // it now (two taps a spot), through real fingers, and a bath cleared by
+    // tapping alone is upstream's bath like any other.
+    healthyPet();
+    pet.hygiene = 30;
+    step(2);
+    tap(bx, by);
+    CHECK(forkScrubActive(), "a scrub to tap");
+    const uint8_t n = forkScrubCount();
+    int x, y;
+    uiScrubSpotAt(0, &x, &y);
+    tap(x, y);
+    uint8_t d0, d1;
+    forkScrubSpot(0, nullptr, nullptr, &d0);
+    forkScrubSpot(1, nullptr, nullptr, &d1);
+    CHECK(d0 == FORK_SCRUB_DIRT - FORK_SCRUB_TAP && d1 == FORK_SCRUB_DIRT,
+          "one tap on spot 0 takes %u off it (%u left) and leaves spot 1 alone (%u)", FORK_SCRUB_TAP, d0, d1);
+    CHECK(forkScrubActive(), "and a tap ON the creature does not stop it, as one beside it does");
+    for (int pass = 0; pass < 3 && forkScrubActive(); pass++)
+      for (uint8_t i = 0; i < n && forkScrubActive(); i++) {
+        uint8_t d;
+        if (!forkScrubSpot(i, nullptr, nullptr, &d) || !d) continue;
+        uiScrubSpotAt(i, &x, &y);
+        tap(x, y);
+      }
+    step(2);
+    CHECK(!forkScrubActive() && bathUntil != 0, "every spot tapped away, upstream's bath starts (%u spots)", n);
+    emuAdvanceMs(4000);
+    step(3);
+  }
+  {
+    // The ghost finger: nothing for FORK_HINT_IDLE_MS, then a hand rubbing a
+    // spot that still has dirt; gone the moment a finger is down.
+    healthyPet();
+    pet.hygiene = 30;
+    step(2);
+    tap(bx, by);
+    CHECK(forkScrubActive(), "a scrub to idle in");
+    ForkHint h;
+    const uint32_t t0 = millis();
+    CHECK(!forkScrubHint(t0 + 200, &h) && !h.on, "no hand at first: somebody who knows needs none");
+    CHECK(forkScrubHint(t0 + FORK_HINT_IDLE_MS + 700, &h) && h.on && h.press,
+          "after %u ms idle, a hand, pressing", FORK_HINT_IDLE_MS);
+    int16_t sx, sy;
+    forkScrubSpot(0, &sx, &sy, nullptr);
+    CHECK(fabsf(h.x - sx) <= 23 && fabsf(h.y - sy) <= 7, "rubbing the first dirty spot (%.0f,%.0f vs %d,%d)", h.x, h.y, sx, sy);
+    int x, y;
+    uiScrubSpotAt(0, &x, &y);
+    tap(x, y); tap(x, y);   // spot 0 clean: the hand moves on to the next
+    forkScrubSpot(1, &sx, &sy, nullptr);
+    CHECK(forkScrubHint(millis() + FORK_HINT_IDLE_MS + 700, &h) && fabsf(h.x - sx) <= 23 && fabsf(h.y - sy) <= 7,
+          "a clean spot is never the one shown: it moves to spot 1");
+    CHECK(!forkScrubHint(millis() + 100, &h), "a tap restarts the idle");
+    down(x, y);
+    CHECK(!forkScrubHint(millis() + 60000, &h), "and with a finger down there is no hand at all");
+    up();
+    playerOpen = true;   // leave it, so the next block starts from nothing
+    step(2);
+    playerOpen = false;
+    step(2);
+  }
+  {
     // Time running out, and leaving the screen, both stop it the same way.
     healthyPet();
     pet.hygiene = 50;

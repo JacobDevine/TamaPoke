@@ -39,8 +39,10 @@ void render();
 void onTap(int16_t x, int16_t y);
 void uiExploreTabRect(int i, int *x, int *y, int *w, int *h);
 int uiAdvLabels();
+bool uiAdvLabel(uint8_t i, int *x, int *y, int *w, int *h);
 int uiAdvOverlaps(bool dump);
 bool uiDenHit(uint8_t id, uint8_t arg, int *x, int *y, int *w, int *h, bool *on);
+uint8_t uiDenCharmShown();
 bool uiDenPlaying();
 bool uiDenOn();
 uint8_t uiDenPicker();
@@ -197,6 +199,49 @@ int main() {
         if (!sawStats && f.state == DEN_ON) {   // STATS and SWAP, opened and closed by taps
           sawStats = true;
           ck(tap(DNH_STATS), "STATS is drawn");
+          // Each charm is one tap from what it does: a row of bare names was
+          // all the sheet said, and playtesters could not tell what they held.
+          {
+            uint8_t keep[DEN_CHARMS_MAX];
+            memcpy(keep, gDen.charms, sizeof(keep));
+            memset(gDen.charms, 0, sizeof(gDen.charms));
+            gDen.charms[0] = 1; gDen.charms[1] = 2; gDen.charms[2] = 3;
+            render();
+            int x, y, w, h;
+            ck(uiDenHit(DNH_CHARM_SEL, 0, &x, &y, &w, &h, nullptr) && uiDenHit(DNH_CHARM_SEL, 2, &x, &y, &w, &h, nullptr),
+               "every charm held has its tap on the STATS sheet");
+            ck(uiDenCharmShown() == 0, "the first is explained before anything is tapped");
+            ck(tap(DNH_CHARM_SEL, 2) && uiDenCharmShown() == 2, "tapping the third explains the third");
+            ck(uiDenHit(DNH_CLOSE, 0, &x, &y, &w, &h, nullptr), "and the sheet stays open");
+            {   // the longest case: a foe with shields (a line more) and SHELL BELL's
+                // two-line note, whose second line came 4 px from CLOSE on the S24
+              const uint8_t sh = gDen.fight.foe.shieldsMax;
+              if (!sh) gDen.fight.foe.shieldsMax = 2;
+              tap(DNH_CHARM_SEL, 0);
+              int clear = 999;
+              const Lang was = gLang;
+              for (int l = 0; l < LANG_COUNT; l++) {
+                gLang = (Lang)l;
+                render();
+                int cx, cy, cw, chh, lx, ly, lw, lh;
+                if (!uiDenHit(DNH_CLOSE, 0, &cx, &cy, &cw, &chh, nullptr)) { clear = -999; break; }
+                for (uint8_t i = 0; uiAdvLabel(i, &lx, &ly, &lw, &lh); i++) {
+                  if (ly >= cy && ly + lh <= cy + chh) continue;   // CLOSE's own label
+                  if (ly + lh <= cy && cy - (ly + lh) < clear) clear = cy - (ly + lh);
+                  if (ly < cy + chh && ly + lh > cy) clear = -1;   // straddles the button
+                }
+              }
+              gLang = was;
+              gDen.fight.foe.shieldsMax = sh;
+              tap(DNH_CHARM_SEL, 2);
+              ck(clear >= 8, "the charm's note stands clear of CLOSE, in every language");
+              if (clear < 8) printf("      %d px\n", clear);
+            }
+            page("the STATS sheet, a charm picked");
+            memcpy(gDen.charms, keep, sizeof(keep));
+            render();
+            ck(uiDenCharmShown() < denCharmCount(gDen) || denCharmCount(gDen) == 0, "back to the run's own charms, the pick in range");
+          }
           page("the STATS sheet");
           ck(tap(DNH_CLOSE) && lit(DNH_MOVE, MOVE_SLOTS) >= 0, "CLOSE shuts it, the moves back");
         }

@@ -56,6 +56,7 @@ static int8_t dnPartnerSel = -1;
 static int8_t dnCardSel = -1;
 static int8_t dnKeepSel = -1;
 static bool dnStatsOpen = false;
+static uint8_t dnCharmSel = 0;   // the charm the STATS sheet explains
 static bool dnSwapOpen = false;
 static bool dnStealOn = false;
 static char dnNote[64] = "";       // a line about what just happened
@@ -204,7 +205,7 @@ static void dnFxText(uint8_t fx, uint8_t param, char *b, size_t n) {
   b[0] = 0;
   if (fx < FX_TYPE || fx >= FX_COUNT) return;
   const char *f = FT((FStrId)(FS_DN_FX_TYPE + (fx - FX_TYPE)));
-  if (fx == FX_TYPE) snprintf(b, n, f, param < TYPE_COUNT ? typeName(param) : "?");
+  if (fx == FX_TYPE) snprintf(b, n, f, param < TYPE_COUNT ? typeName(param) : "?", (unsigned)DEN_TYPE_BOOST);
   else snprintf(b, n, f, (unsigned)param);
 }
 static_assert(FS_DN_FX_CAMP - FS_DN_FX_TYPE == FX_CAMP - FX_TYPE, "FS_DN_FX_* must follow FX_* order");
@@ -500,6 +501,55 @@ static uint16_t dnWxColor(uint8_t wx) {
 }
 static const char *dnWxName(uint8_t wx) { return wx && wx < DEN_WX_KINDS ? FT((FStrId)(FS_DEN_WX_RAIN + wx - 1)) : ""; }
 
+// The key under the map: a small disc and its word for each kind of node that
+// is lit right now (FIGHT, CAMP...), so the marks explain themselves where the
+// choice is made. It used to say only TAP A LIT NODE, and the five marks were
+// learned by walking into them -- a node commits on the first tap. Only the
+// kinds on offer, so it stays short; the old line if even that cannot fit.
+static void dnMapKey(int x, int y, int w, int h, uint8_t kinds, bool boss) {
+  const int r = 12, gap = 14;
+  const char *words[DN_KINDS + 1] = {};
+  uint8_t ks[DN_KINDS + 1], n = 0;
+  for (uint8_t k = DN_FIGHT; k < DN_KINDS; k++)
+    if (kinds >> k & 1) { ks[n] = k; words[n++] = FT((FStrId)(FS_DN_N_FIGHT + (k - DN_FIGHT))); }
+  if (boss) { ks[n] = DN_NONE; words[n++] = FT(FS_ADV_BOSS); }
+  int ts = 2, total = 0;
+  for (; ts >= 1; ts--) {
+    total = 0;
+    for (uint8_t i = 0; i < n; i++) total += 2 * r + 6 + uiTextW(ts, words[i]) + (i ? gap : 0);
+    if (total <= w - 20) break;
+  }
+  const int cy = y + h / 2;
+  if (!n || ts < 1) {
+    dnTxtC(x + w / 2, cy - 8, 2, FT(FS_DN_TAP_NODE), w - 20, UI_WHITE);
+    return;
+  }
+  int cx = x + (w - total) / 2;
+  for (uint8_t i = 0; i < n; i++) {
+    const int dx = cx + r;
+    if (ks[i] == DN_NONE) {   // the boss: its red square
+      gfx->fillRoundRect(dx - r, cy - r, 2 * r, 2 * r, 5, UI_BAR_BAD);
+    } else {
+      gfx->fillCircle(dx, cy, r, dnNodeColor(ks[i]));
+      if (ks[i] == DN_FIGHT) {
+        gfx->drawLine(dx - 5, cy - 5, dx + 5, cy + 5, UI_WHITE);
+        gfx->drawLine(dx + 5, cy - 5, dx - 5, cy + 5, UI_WHITE);
+        gfx->drawLine(dx - 4, cy - 5, dx + 6, cy + 5, UI_WHITE);
+        gfx->drawLine(dx + 6, cy - 5, dx - 4, cy + 5, UI_WHITE);
+      } else {
+        const char *g = dnNodeGlyph(ks[i]);
+        gfx->setTextColor(UI_WHITE);
+        btlTextAt(dx - uiTextW(2, g) / 2, cy - 8, 2, g);
+      }
+    }
+    cx += 2 * r + 6;
+    dnTxt(cx, cy - (ts == 2 ? 8 : 4), ts, words[i], UI_WHITE);
+    cx += uiTextW(ts, words[i]) + gap;
+  }
+}
+
+static_assert(FS_DN_N_EVENT - FS_DN_N_FIGHT == DN_EVENT - DN_FIGHT, "FS_DN_N_* must follow DN_* order");
+
 static void renderDenMap() {
   const AdvLayout L = advLayout();
   const DenRun &r = gDen;
@@ -554,6 +604,8 @@ static void renderDenMap() {
     btlTextAt(L.x - 4, rowY(f) - rowH / 2 + 4, 1, wn);
   }
   const uint8_t here = r.floor, choices = denChoices(r);
+  uint8_t kinds = 0;        // what the lit nodes are, for the key under the map
+  bool bossNext = false;
   for (uint8_t f = 0; f < DEN_FLOORS; f++)
     for (uint8_t c = 0; c < r.width[f]; c++) {
       const DenNode &n = r.map[f][c];
@@ -572,12 +624,16 @@ static void renderDenMap() {
       const bool at = here == f && r.col == c;
       const bool next = (here == DEN_AT_ENTRANCE ? f == 0 : here + 1 == f) && (choices >> c & 1);
       dnNode(colX(f, c), rowY(f), nr, r.map[f][c].kind, past || (here != DEN_AT_ENTRANCE && f == here && !at), at, next);
-      if (next) dnHit(colX(f, c) - rowH / 2, rowY(f) - rowH / 2, rowH, rowH, DNH_NODE, c);
+      if (next) {
+        dnHit(colX(f, c) - rowH / 2, rowY(f) - rowH / 2, rowH, rowH, DNH_NODE, c);
+        if (r.map[f][c].kind < DN_KINDS) kinds |= (uint8_t)(1u << r.map[f][c].kind);
+      }
     }
   {   // the boss: a crowned red square
     const int bx = CX, by = rowY(DEN_FLOORS), s = nr + 6;
     const bool next = here + 1 >= DEN_FLOORS && here != DEN_AT_ENTRANCE && choices;
     if (next) {
+      bossNext = true;
       const int g = 3 + (int)(2.5f * (1 + sinf(millis() * 0.006f)));
       gfx->fillRoundRect(bx - s - 4 - g, by - s - 4 - g, 2 * (s + 4 + g), 2 * (s + 4 + g), 12, ADV_DEN_TEAL);
       dnHit(bx - rowH / 2 - 10, by - rowH / 2, rowH + 20, rowH, DNH_NODE, 0);
@@ -597,7 +653,7 @@ static void renderDenMap() {
   dnButton(L.x, quitY, qw, quitH, sure ? UI_BAR_BAD : UI_TRACK, sure ? FT(FS_ADV_SURE) : FT(FS_ADV_GIVEUP),
            nullptr, true, DNH_GIVEUP);
   uiPillDraw(L.x + qw + 10, quitY, L.w - qw - 10, quitH - UI_CHUNK_SHADOW, 14, UI_PHONE_NAVY);
-  dnTxtC(L.x + qw + 10 + (L.w - qw - 10) / 2, quitY + (quitH - UI_CHUNK_SHADOW - 16) / 2, 2, FT(FS_DN_TAP_NODE), L.w - qw - 30, UI_WHITE);
+  dnMapKey(L.x + qw + 10, quitY, L.w - qw - 10, quitH - UI_CHUNK_SHADOW, kinds, bossNext);
 }
 
 // --- item icons (fork_items.h) --------------------------------------------------------
@@ -1078,29 +1134,45 @@ static void dnStatsSheet(const DenFight &f, int top, int bot) {
   y = dnStatsSide(f, true, L.x + 16, y, L.w - 32) + 8;
   gfx->drawFastHLine(L.x + 16, y, L.w - 32, UI_TRACK);
   y = dnStatsSide(f, false, L.x + 16, y + 10, L.w - 32) + 4;
-  // the charms on your side: their icons in a row (fork_items.h), then their names
-  {
-    const uint8_t nc = denCharmCount(gDen);
-    int ix = L.x + 16;
-    bool any = false;
-    for (uint8_t i = 0; i < nc && ix + 48 <= L.x + L.w - 16; i++) {
-      if (forkDrawIcon(dnCharmIcon(gDen.charms[i]), ix + 24, y + 28, 48)) { ix += 54; any = true; }
-    }
-    if (any) y += 56;
-  }
-  char b[96] = "";
-  snprintf(b, sizeof(b), "%s: ", FT(FS_DN_ST_CHARMS));
+  // the charms on your side: their icons in a row (fork_items.h), each a tap
+  // target, and under them what the ringed one DOES. A row of bare names was
+  // all this said before, and a charm picked three fights ago is only a name by
+  // now -- playtesters could not tell what they held. One line, not eight: the
+  // sheet has no room for a row each, and the ring shows there are others.
   const uint8_t n = denCharmCount(gDen);
-  for (uint8_t i = 0; i < n; i++) {
-    const uint8_t id = gDen.charms[i];
-    if (id >= DEN_CHARM_COUNT) continue;
-    if (strlen(b) + strlen(DEN_CHARMS[id].name) + 3 >= sizeof(b)) break;
-    if (i) strcat(b, ", ");
-    strcat(b, DEN_CHARMS[id].name);
-  }
-  if (!n) strcat(b, FT(FS_DN_NONE));
+  if (dnCharmSel >= n) dnCharmSel = 0;
   const int closeH = 56;
-  dnWrap(L.x + 16, y + 4, L.w - 32, 2, b, UI_INK, 2, 22);
+  if (n) {
+    int ix = L.x + 16;
+    // 44 px icons, not 48: at 48 the description's second line came 4 px from
+    // CLOSE on the S24.
+    for (uint8_t i = 0; i < n && ix + 44 <= L.x + L.w - 16; i++) {
+      if (i == dnCharmSel) gfx->fillRoundRect(ix - 3, y + 1, 50, 50, 12, UI_TRACK);
+      const uint8_t id = gDen.charms[i];
+      if (!forkDrawIcon(dnCharmIcon(id), ix + 22, y + 26, 44)) {
+        // no icon pack: its initial, so there is still something to tap
+        const char ini[2] = { id < DEN_CHARM_COUNT ? DEN_CHARMS[id].name[0] : '?', 0 };
+        gfx->drawRoundRect(ix + 4, y + 8, 36, 36, 10, UI_INK_SOFT);
+        dnTxtC(ix + 22, y + 18, 2, ini, 36, UI_INK);
+      }
+      if (i == dnCharmSel) gfx->drawRoundRect(ix - 3, y + 1, 50, 50, 12, UI_INK);
+      dnHit(ix - 3, y, 50, 52, DNH_CHARM_SEL, i);
+      ix += 52;
+    }
+    y += 52;
+    const uint8_t id = gDen.charms[dnCharmSel];
+    char fx[64] = "", b[112];
+    if (id < DEN_CHARM_COUNT) dnFxText(DEN_CHARMS[id].fx, DEN_CHARMS[id].param, fx, sizeof(fx));
+    snprintf(b, sizeof(b), "%s: %s", id < DEN_CHARM_COUNT ? DEN_CHARMS[id].name : "?", fx);
+    // Two lines where they clear CLOSE; a shorter phone than the S24 gets one,
+    // a size down if need be, rather than text over the button.
+    if (y + 4 + 21 + 19 <= bot - closeH - 10 - 6) dnWrap(L.x + 16, y + 4, L.w - 32, 2, b, UI_INK, 2, 21);
+    else dnTxt(L.x + 16, y + 4, dnFit(2, b, L.w - 32), b, UI_INK);
+  } else {
+    char b[48];
+    snprintf(b, sizeof(b), "%s: %s", FT(FS_DN_ST_CHARMS), FT(FS_DN_NONE));
+    dnWrap(L.x + 16, y + 4, L.w - 32, 2, b, UI_INK, 2, 22);
+  }
   y += 52;
   if (y + 44 <= bot - closeH - 14) dnWrap(L.x + 16, y, L.w - 32, 2, FT(FS_DN_ST_NOTE), UI_INK_SOFT, 2, 22);
   dnButton(L.x + 60, bot - closeH - 10, L.w - 120, closeH, UI_PHONE_NAVY, FT(FS_DN_CLOSE), nullptr, true, DNH_CLOSE);
@@ -1201,6 +1273,7 @@ static void dnFightTap(const DnHit &h) {
   if (h.id == DNH_PLAY) { dnPlaySkip(); return; }
   if (h.id == DNH_STATS) { dnStatsOpen = true; sfxPlay(SFX_TAP); return; }
   if (h.id == DNH_CLOSE) { dnStatsOpen = false; sfxPlay(SFX_TAP); return; }
+  if (h.id == DNH_CHARM_SEL) { dnCharmSel = h.arg; sfxPlay(SFX_TAP); return; }
   if (h.id == DNH_SWAP) { dnSwapOpen = true; sfxPlay(SFX_TAP); return; }
   if (h.id == DNH_CANCEL) { dnSwapOpen = false; sfxPlay(SFX_TAP); return; }
   uint8_t kind, arg = h.arg;
@@ -1978,6 +2051,8 @@ bool uiDenHit(uint8_t id, uint8_t arg, int *x, int *y, int *w, int *h, bool *on)
   return false;
 }
 bool uiDenPlaying() { return dnPlay.on; }
+// For the tests: which charm the STATS sheet is explaining.
+uint8_t uiDenCharmShown() { return dnCharmSel; }
 // For the shots: open the STATS sheet (1) or the SWAP list (2); and a turn
 // already played, so its line shows under the buttons.
 void uiDenOpen(uint8_t what) { dnStatsOpen = what == 1; dnSwapOpen = what == 2; }

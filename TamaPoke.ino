@@ -1009,6 +1009,7 @@ void drawForkSay(int cx, int topY, uint32_t now);   // ANDROID FORK: a speech bu
 void drawForkAcc(uint8_t a);   // ANDROID FORK: an accessory on the head last drawn (section 14)
 void drawForkScrub();          // ANDROID FORK: the scrub's dirt (section 17)
 void drawForkRitual(uint32_t now);   // ANDROID FORK: the type ritual (section 19)
+static void drawForkHint(const ForkHint &h, int ox, int oy);   // ANDROID FORK: the ghost finger (section 23)
 static void ritZone(int *top, int *bot);   // ...where its fingers belong
 static bool ritSparkTap(int x, int sy);   // ...its sparkle
 static bool ritCloseHit(int x, int y);   // ...its close button
@@ -3810,6 +3811,9 @@ void handleTouch() {
       }
       if (scrubbing && still && !inPetZone(scrubX0, scrubY0 - uiSceneOy()))
         forkScrubStop(pet);
+      else if (scrubbing && still)   // a tap on the dirt wipes it too, just slower
+        forkScrubTap((int16_t)(scrubX0 - (int)beh.x), (int16_t)(scrubY0 - uiSceneOy() - PET_GROUND), millis());
+      forkScrubUp(millis());
     }
     wasPressed = pressed;
     return;
@@ -11527,6 +11531,11 @@ bool uiAdv2x() { return adv2x; }
 // each offending pair. Also how many it recorded, so a check cannot pass by
 // recording nothing.
 int uiAdvLabels() { return advLblN; }
+bool uiAdvLabel(uint8_t i, int *x, int *y, int *w, int *h) {   // the i-th, for a test to place
+  if (i >= advLblN) return false;
+  *x = advLbl[i].x; *y = advLbl[i].y; *w = advLbl[i].w; *h = advLbl[i].h;
+  return true;
+}
 int uiAdvOverlaps(bool dump) {
   int n = advLblOver ? 1 : 0;
   if (advLblOver && dump) printf("      more labels than ADV_LBL_MAX\n");
@@ -23502,7 +23511,48 @@ void drawForkScrub() {
       gfx->fillCircle(x + ox, y + oy, r / 3 + 1, mud);
     }
     gfx->fillCircle(x - r / 3, y - r / 3, r / 3 + 1, dark);
+    // a thin pulsing ring: the spots stay small (big ones hid the creature)
+    // but read as something to aim at
+    const int ring = r + 7 + (int)(3 * (1 + sinf(millis() / 220.0f + i)));
+    gfx->drawCircle(x, y, ring, UI_WHITE);
+    gfx->drawCircle(x, y, ring + 1, mud);
   }
+  ForkHint h;
+  if (forkScrubHint(millis(), &h)) drawForkHint(h, (int)beh.x, PET_GROUND);
+}
+
+// ANDROID FORK: the ghost finger (fork_hint.h, section 23): a pointing hand
+// whose fingertip is at (ox + h.x, oy + h.y), with a ring under the tip while
+// it "touches". White with an ink outline so it reads on any scene, the dark
+// ghost ritual included. Nothing on the board: nothing there asks for one.
+static void drawForkHint(const ForkHint &h, int ox, int oy) {
+  if (!h.on) return;
+  const int x = ox + (int)lroundf(h.x), y = oy + (int)lroundf(h.y);
+  const uint16_t ink = UI_INK, fill = UI_WHITE;
+  const int sink = h.press ? 3 : 0;   // pressed: the hand dips onto the glass
+  if (h.press) {
+    gfx->drawCircle(x, y, 18, ink);
+    gfx->drawCircle(x, y, 19, fill);
+    gfx->drawCircle(x, y, 20, fill);
+    gfx->drawCircle(x, y, 21, ink);
+  }
+  // the finger, pointing up, its tip at (x, y); the palm below it, a thumb
+  // out to the left -- big enough to read as a hand, not as another spot
+  // Near the ground it points DOWN from above instead: the palm would
+  // otherwise hang into the lower panel and be drawn over.
+  const bool flip = y > PET_GROUND - 70;
+  const int fw = 18, fh = 44, pw = 46, ph = 42, tw = 22, th = 14;
+  const int fx = x - 9, fy = flip ? y - fh - sink : y + sink;
+  const int px = x - 12, py = flip ? fy - ph + 14 : fy + 30;
+  const int tx = px - 14, ty = flip ? py + ph - 6 - th : py + 6;   // the thumb
+  gfx->fillRoundRect(px - 2, py - 2, pw + 4, ph + 4, 14, ink);
+  gfx->fillRoundRect(tx - 2, ty - 2, tw + 4, th + 4, 8, ink);
+  gfx->fillRoundRect(fx - 2, fy - 2, fw + 4, fh + 4, 9, ink);
+  gfx->fillRoundRect(px, py, pw, ph, 12, fill);
+  gfx->fillRoundRect(tx, ty, tw, th, 7, fill);
+  gfx->fillRoundRect(fx, fy, fw, fh, 8, fill);
+  for (int k = 1; k <= 2; k++) gfx->drawFastVLine(px + 14 + k * 10, flip ? py + ph - 14 : py + 2, 12, ink);   // the folded fingers
+  gfx->drawFastHLine(fx + 4, flip ? fy + fh - 12 : fy + 11, fw - 8, ink);   // the nail
 }
 
 // Where the creature stands, for tests (smaller_test: still while scrubbed).
@@ -24164,6 +24214,8 @@ void drawForkRitual(uint32_t now) {
     default: break;
   }
   drawRitualHud(R, now);
+  ForkHint h;   // the ghost finger, over everything, once the finger has rested
+  if (forkRitualHint(now, &h)) drawForkHint(h, RX(0), RY(0));
 }
 
 void drawBath() {

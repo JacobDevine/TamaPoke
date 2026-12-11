@@ -888,6 +888,16 @@ board shots byte-identical and an S24 check.
      with every page checked for overlaps in all seven languages (the mart,
      STATS, SWAP and WHO GOES IN included), then gives a second run up.
      Negative-checked: with the banking removed it fails.
+   - **Playtest follow-up (2026-12-11): say what things ARE where they are
+     shown.** Playtesters could not tell what a charm did once picked, nor
+     what the map's marks meant. The STATS sheet's charm icons are a tappable
+     row, the ringed one explained underneath ("SHELL BELL: Heal 1/8 of the
+     damage you deal"), the first before any tap; a bare list of names was all
+     it said. The map's TAP A LIT NODE pill is a key now: a small disc and its
+     word (FIGHT, CAMP, ALPHA, MART, EVENT, BOSS) for each kind lit right
+     now, from the labels that already existed, falling back to the old line
+     only if even that cannot fit. And a type charm says its number
+     ("FIRE moves +20%"), the one effect line that had none.
 9. Later: co-op dive.
 
 ## 14. Open questions for the owner
@@ -927,8 +937,8 @@ the board's bag is unchanged.
 - The sketch loads it as `<sprites>/../items/items.bin`, the cries' route,
   and draws at whole-number scales. Icons show in the bag (both medicine
   rows too), on the spoils' charm and NEW MOVE cards, and on the mart's
-  rows, in the battle bag's tall cells, and as a row over the STATS sheet's
-  charm list. The MYSTERY ITEM keeps no icon.
+  rows, in the battle bag's tall cells, and as the STATS sheet's tappable
+  charm row. The MYSTERY ITEM keeps no icon.
 - `release_android.sh` runs the script and refuses an APK without the pack.
 - `icon_test` writes its own `items.bin`, with every icon in a different
   colour, and checks each bag row, card and ware shows its own icon and no
