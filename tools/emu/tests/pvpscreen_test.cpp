@@ -62,6 +62,13 @@ void uiPvpButtonRect(int i, int half, int *x, int *y, int *w, int *h);
 void uiPvpLobbyRect(int r, int *x, int *y, int *w, int *h);
 void uiPvpOfferRect(int i, int *x, int *y, int *w, int *h);
 void uiPvpPickRowRect(int i, int *x, int *y, int *w, int *h);
+// ANDROID FORK: the box's picker (fork_boxui.h)
+bool forkBoxTrading(); int forkBoxCurrent(); bool forkBoxSelected(uint16_t *slot);
+void uiFbStripBtn(int i, int *x, int *y, int *w, int *h);
+void uiFbCellRect(int v, int *x, int *y, int *w, int *h);
+void uiFbArrowRect(int dir, int *x, int *y, int *w, int *h);
+extern bool partyOpen, boxOpen;
+static bool boxShowing() { return partyOpen && boxOpen; }
 extern Pet pet;
 extern Party party;
 extern Link lan;
@@ -305,11 +312,21 @@ int main() {
   ck(pvpViewNow() == 1, "TRADE opens the trade");
   shot("pvp_trade_empty");
   { int x, y, w, h; uiPvpOfferRect(0, &x, &y, &w, &h); tapMid(x, y, w, h); }
-  ck(pvpViewNow() == 2, "tapping my offer lists what can be offered");
+  // On the phone the offer is chosen in the BOX (fork_boxui.h), picking: it
+  // opens on the party, and the arrow steps on to BOX 1.
+  ck(boxShowing() && forkBoxTrading() && forkBoxCurrent() == -1,
+     "tapping my offer opens the box, picking, on the party");
   shot("pvp_pick");
-  { int x, y, w, h; uiPvpPickRowRect(2, &x, &y, &w, &h); tapMid(x, y, w, h); }   // the box's BULBASAUR
-  ck(pvpViewNow() == 1 && gPvp.me.offerNonce && gPvp.me.offer.dex == 1 && gPvp.mySlot.inBox &&
-     gPvp.mySlot.slot == 3, "the third row is the box's creature, after the party's two");
+  { int x, y, w, h; uiFbStripBtn(0, &x, &y, &w, &h); tapMid(x, y, w, h); }
+  ck(!gPvp.me.offerNonce && boxShowing(), "OFFER with nothing chosen offers nothing");
+  { int x, y, w, h; uiFbArrowRect(1, &x, &y, &w, &h); tapMid(x, y, w, h); }
+  ck(forkBoxCurrent() == 0, "the arrow goes on to BOX 1");
+  { int x, y, w, h; uiFbCellRect(3, &x, &y, &w, &h); tapMid(x, y, w, h); }   // the box's BULBASAUR
+  { uint16_t sel = 0; ck(forkBoxSelected(&sel) && sel == 3, "tapping it chooses it"); }
+  ck(!gPvp.me.offerNonce, "but does not offer it yet");
+  { int x, y, w, h; uiFbStripBtn(0, &x, &y, &w, &h); tapMid(x, y, w, h); }
+  ck(pvpViewNow() == 1 && !boxShowing() && lanOpen && gPvp.me.offerNonce && gPvp.me.offer.dex == 1 &&
+     gPvp.mySlot.inBox && gPvp.mySlot.slot == 3, "OFFER offers the box's creature and goes back to the trade");
   {
     PvpSlot a; a.inBox = false; a.slot = 0;
     RP.offer(a, rSlot[0], 0);

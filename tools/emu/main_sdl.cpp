@@ -284,6 +284,11 @@ void onTap(int16_t x, int16_t y);   // the first-boot shots tap their way in
 extern bool exploreOpen, gymOpen, playerOpen, medalsOpen;
 extern bool forkExpMode; extern uint8_t forkExpSite;   // ANDROID FORK: the expedition shots
 extern bool forkAdvMode;   // ANDROID FORK: the adventure shots
+// ANDROID FORK: the box shots (fork_boxui.h)
+void forkBoxReset(); void forkBoxGo(uint8_t view, int box); void forkBoxSelectForTest(uint16_t slot);
+void forkBoxSetFilter(const char *q, uint32_t types, bool shiny, bool legend, uint8_t lo, uint8_t hi);
+bool forkBoxSetName(uint8_t b, const char *name); bool forkBoxSetWall(uint8_t b, int w);
+void forkBoxOpenForTrade(); void forkBoxTradeForTest();
 #include "inventory.h"
 extern bool bagOpen;
 extern uint8_t choiceKind; extern uint64_t choiceUntil;   // the choice dialog shots
@@ -776,6 +781,40 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
       btlMyAct = LINK_ACT_MOVE(0);      // tapped, rival has not chosen yet
     }
     else lanOpen = true;
+  }
+  // ANDROID FORK: the phone's box (fork_boxui.h): a box, the list, the search,
+  // "move to", name and wallpaper, and the trade room's picker. A filled box 3
+  // with a name, a sort of creatures across others, one shiny.
+  else if (!strncmp(screen, "bx", 2)) {
+    static const int f[] = { 6, 94, 25, 68, 131, 143, 65, 12, 9, 3, 150, 149, 130, 59, 248, 38, 445, 282 };
+    for (int i = 0; i < 4; i++) { PartyMon m; m.dex = f[i * 3]; m.level = 30 + i * 8;
+      m.ivAtk = m.ivDef = m.ivSpe = m.ivHp = 25; party.replaceAt(i, m); }
+    static const uint16_t at[] = { 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 72, 73, 75, 76, 79, 81, 84,
+                                   0, 1, 2, 3, 30, 31, 95, 130, 131, 200, 201, 202, 203, 204 };
+    for (unsigned i = 0; i < sizeof(at) / sizeof(at[0]); i++) {
+      PartyMon m; m.dex = f[(i * 5) % 18]; m.level = 12 + (i * 7) % 80;
+      m.ivAtk = m.ivDef = m.ivSpe = m.ivHp = 20; m.shiny = (i == 5 || i == 11);
+      if (i == 0) snprintf(m.nick, sizeof(m.nick), "BLAZE");
+      party.box[at[i]] = m;
+    }
+    party.boxSave();
+    forkBoxSetName(0, "STARTERS"); forkBoxSetWall(0, 0);
+    forkBoxSetName(1, "SHINIES");  forkBoxSetWall(1, 5);
+    forkBoxSetName(2, "FIRE-TEAM"); forkBoxSetWall(2, 2);
+    forkBoxSetName(3, "WATER");    forkBoxSetWall(3, 1);
+    partyOpen = true; boxOpen = true;
+    forkBoxReset();
+    if (!strcmp(screen, "bxbox"))  { forkBoxGo(0, 2); forkBoxSelectForTest(60); }
+    if (!strcmp(screen, "bxlist")) { forkBoxGo(1, 2); }
+    if (!strcmp(screen, "bxmove")) { forkBoxGo(0, 2); forkBoxSelectForTest(60); forkBoxGo(2, 2); }
+    if (!strcmp(screen, "bxedit")) { forkBoxGo(3, 2); }
+    if (!strcmp(screen, "bxfind")) { forkBoxSetFilter("CHAR", 1u << 1, false, false, 10, 100); forkBoxGo(4, 2); }
+    if (!strcmp(screen, "bxtrade")) {
+      partyOpen = boxOpen = false;
+      forkBoxOpenForTrade();
+      forkBoxGo(0, 2); forkBoxSelectForTest(61);
+      forkBoxTradeForTest();
+    }
   }
   else if (!strcmp(screen, "box")) {
     static const int f[]={9,25,143,94,131,3};

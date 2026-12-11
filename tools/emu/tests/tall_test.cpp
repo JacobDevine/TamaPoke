@@ -75,6 +75,8 @@ bool uiScrollBandRect(int *top, int *bot);
 void uiRimSetView(int v);
 float uiScrollFrac();
 bool uiScrollAnimating();
+bool uiPhoneBarRect(int *y0, int *y1, int *t0, int *tl);
+bool uiPhoneBarHeld();
 void uiTileGo(int i);
 int uiTileCount();
 int uiTileNamed(const char *n);
@@ -710,6 +712,17 @@ int main() {
   pump(3);
   CHECK(boxDetail == 9 && uiTall(), "cell 9 of the first view opens box slot 9's sheet, full height (%u)", boxDetail);
   {
+    // A sheet is one screen. The box behind it used to stay paged, so a swipe
+    // on the sheet turned the box's pages unseen and the sheet "scrolled
+    // forever"; it also drew the box's scroll bar over the sheet.
+    CHECK(uiRimPages() == 1, "a box creature's sheet does not page (%u)", uiRimPages());
+    int y0, y1, t0, tl;
+    CHECK(!uiPhoneBarRect(&y0, &y1, &t0, &tl), "and draws no scroll bar");
+    const uint8_t pg = boxPage;
+    swipeUp(); swipeUp(); settle();
+    CHECK(boxDetail == 9 && boxPage == pg, "swipes on the sheet leave it, and the box, where they were (page %u)", boxPage);
+  }
+  {
     // RELEASE asks first, in the phone's dialog. Its buttons are aimed at by
     // their CORNERS: the board's centred NO happens to fall inside the phone's
     // NO too, so a centred tap passed with the dialog's taps unconverted.
@@ -733,6 +746,42 @@ int main() {
   }
   boxDetail = 0;
   pump(3);
+  {
+    // The scroll bar runs beside the list it scrolls, not at the board's rows,
+    // and a finger can drag it.
+    int t, b, y0, y1, t0, tl;
+    CHECK(uiScrollBandRect(&t, &b) && uiPhoneBarRect(&y0, &y1, &t0, &tl),
+          "the box has a scroll band and a bar");
+    CHECK(y0 >= t && y1 <= b && y1 - y0 > (b - t) * 9 / 10,
+          "the bar spans the box's rows (%d..%d in %d..%d)", y0, y1, t, b);
+    CHECK(t0 == y0 && tl >= 48, "at the top, with a thumb a finger can find (%d, %d)", t0, tl);
+    const int views = uiRimPages();
+    const int room = (y1 - y0) - tl;
+    // a quarter of the way down the track, held still before lifting
+    held(466 - 10, t0 + tl / 2, 466 - 10, t0 + tl / 2 + room / 4);
+    const int want = (views - 1) / 4;
+    CHECK(boxOpen && !boxDetail && abs((int)uiRimPage() - want) <= 1,
+          "dragging the thumb a quarter down scrolls a quarter of the box (view %u, want ~%d of %d)",
+          uiRimPage(), want, views);
+    CHECK(!uiPhoneBarHeld(), "and lets go of the bar on release");
+    // a drag starting BESIDE the thumb, over the cells' right edge, takes it too
+    uiPhoneBarRect(&y0, &y1, &t0, &tl);
+    const uint8_t v1 = uiRimPage();
+    held(466 - 36, t0 + tl / 2, 466 - 36, t0 + tl / 2 - room / 8);
+    CHECK(boxOpen && !boxDetail && uiRimPage() < v1 && uiRimPage() + views / 4 > v1,
+          "a drag up beside the thumb takes it back (view %u -> %u)", v1, uiRimPage());
+    // a tap on the track jumps there, and does not back out of the box
+    click(466 - 8, y1 - 2);
+    pump(2);
+    CHECK(boxOpen && uiRimPage() == views - 1, "a tap at the track's foot jumps to the last view (%u)", uiRimPage());
+    // the bar's own thumb, tapped, does nothing
+    uiPhoneBarRect(&y0, &y1, &t0, &tl);
+    click(466 - 8, t0 + tl / 2);
+    CHECK(boxOpen && uiRimPage() == views - 1, "a tap on the thumb leaves the list where it is");
+    // a plain tap beside the thumb is still a tap on what is under it
+    uiRimSetView(0);
+    pump(3);
+  }
   scrollToView(1);
   CHECK(boxOpen && uiRimPage() == 1 && boxPage == bper / 6, "scrolling a view down shows the next slots (boxPage %u)", boxPage);
   partySlotPos(1, &sx, &sy);
@@ -1540,17 +1589,24 @@ int main() {
       for (int r = 0; r < BH - f; r += 5) body &= same(&shot[(size_t)(bt + r) * 466], bt + r, gfx->buffer() + (size_t)(bt + f + r) * 466, bt + f + r);
       CHECK(body && seam, "%s shows this view moved up and the next under it (body %d, seam %d)", what, body, seam);
       // ... and the scroll bar's lane holds one bar, not pieces of two: away
-      // from the bar itself (x 449..455) the lane is the page colour
+      // from the thumb's columns (x 448..459, asked of the bar) the lane is
+      // the page colour, below the track there is nothing, and down the
+      // thumb's edge column -- right of the track -- exactly one thumb's rows
+      int y0, y1, t0, tl;
+      const bool has = uiPhoneBarRect(&y0, &y1, &t0, &tl);
       const uint16_t bg = shot[(size_t)(bt + 5) * 466 + 466 - 4];
-      bool lane = true;
+      bool lane = has;
       for (int r = bt; r < bb; r += 3)
         for (int x = 466 - 20; x < 466; x++)
-          if ((x < 449 || x > 455) && shot[(size_t)r * 466 + x] != bg) lane = false;
+          if ((x < 448 || x > 459) && shot[(size_t)r * 466 + x] != bg) lane = false;
       bool bar = true;
-      for (int r = 415 + 4; r < bb; r += 3)   // below the bar's own track
-        for (int x = 449; x <= 455; x++)
+      for (int r = y1 + 4; r < bb; r += 3)   // below the bar's own track
+        for (int x = 448; x <= 459; x++)
           if (shot[(size_t)r * 466 + x] != bg) bar = false;
-      CHECK(lane && bar, "%s keeps its scroll bar whole (lane %d, below the track %d)", what, lane, bar);
+      int rows = 0;
+      for (int r = bt; r < bb; r++) if (shot[(size_t)r * 466 + 449] != bg) rows++;
+      if (rows > tl || rows < tl - 12) bar = false;
+      CHECK(lane && bar, "%s keeps its scroll bar whole (lane %d, bar %d: thumb rows %d of %d)", what, lane, bar, rows, tl);
     };
     uiTileGo(T_DEX);   // DEX
     pump(2);

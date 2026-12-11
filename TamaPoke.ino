@@ -55,6 +55,20 @@
 #include "fork_i18n.h"   // the fork's strings
 #include "fork_acc_art.h"   // the accessories' pixel art (fork.h section 14)
 #include "fork_ritual.h"   // the type ritual (section 19)
+// ANDROID FORK: the phone's box (fork_boxui.h, included at the end of the
+// sketch). Every hook asks forkBoxOn() first, false on the board.
+bool forkBoxOn();
+void forkBoxRender();
+void forkBoxTap(int16_t x, int16_t y);
+void forkBoxBack();
+void forkBoxSwipe(int dir);
+bool forkBoxHold(int16_t x, int16_t y);
+uint8_t *forkBoxRimTarget(uint8_t *n);
+bool forkBoxBand(int *top, int *h);
+void forkBoxKbDone(const char *text);
+void forkBoxOpenForTrade();
+bool forkBoxPicking();
+void forkBoxMetaBegin();
 #include "power.h"
 #include "blit.h"
 
@@ -317,7 +331,7 @@ bool screenOff = false;       // pulsacion corta del boton PWR
 bool gNvsLow = false;
 bool cardOpen = false;        // ficha del bicho (deslizar vertical)
 bool kbOpen = false;
-enum : uint8_t { KB_PET = 0, KB_TRAINER };
+enum : uint8_t { KB_PET = 0, KB_TRAINER, KB_BOX };   // ANDROID FORK: KB_BOX, fork_boxui.h
 uint8_t kbTarget = KB_PET;          // teclado para renombrar al bicho
 char nameBuf[12] = "";
 uint8_t nameLen = 0;
@@ -566,6 +580,7 @@ uint8_t uiRimPage();
 bool uiOnRim(int16_t x, int16_t y);
 float uiRimAngle(int16_t x, int16_t y);
 void uiDrawRimBar();
+void uiDrawPhoneBar();   // ANDROID FORK: the rectangle's bar, beside its list; draggable
 void uiChrome();
 
 // ---------- the panel's shape ----------
@@ -2779,6 +2794,7 @@ void setup() {
   forkData.begin();   // fork.h: does nothing unless the phone switched it on
   forkMythicalBind(&pet);   // fork.h section 21: whose Pokedex the boss pool asks
   forkKeptBegin();    // fork_adv.h: the adventures' kept forms; likewise phone-only
+  forkBoxMetaBegin(); // fork_boxui.h: the boxes' names and wallpapers; phone-only
   advBegin();         // fork_adv.h: a run in progress resumes; likewise phone-only
   denRunBegin();      // fork_denrun.h: a Den run in progress resumes; likewise phone-only
   // AFTER pet.begin(), because it compares against the pet checkpoint's loaded
@@ -3939,6 +3955,7 @@ void onSwipeV(int dir) {
   if (evoPickOpen)  { if (back) evoPickOpen = false; return; }
   if (movePickOpen) { if (back) movePickOpen = false; return; }
   if (boxOpen) {
+    if (forkBoxOn() && !boxDetail) { if (back) forkBoxBack(); return; }   // ANDROID FORK
     if (back) {
       if (boxJumpOpen) boxJumpOpen = false;
       else if (boxDetail) { boxDetail = 0; releaseConfirm = false; }
@@ -4671,6 +4688,7 @@ void onSwipe(int dir) {
   if (evoPickOpen) return;
   if (movePickOpen) { movePickOpen = false; return; }
   if (boxOpen) {
+    if (forkBoxOn() && !boxDetail) { forkBoxSwipe(dir); return; }   // ANDROID FORK: the next box
     if (boxJumpOpen) { boxJumpOpen = false; return; }
     boxOpen = false; boxSel = 0; return;
   }
@@ -4748,6 +4766,9 @@ void onTap(int16_t x, int16_t y) {
     battleTap(x, y);
     return;
   }
+  // ANDROID FORK: the box, picking an offer, sits over the trade room and the
+  // gym screen it was reached from; both are asked before the party below.
+  if (forkBoxPicking()) { partyTap(x, y); return; }
   if (exploreOpen) {
     if (forkExploreTap(x, y)) return;   // ANDROID FORK: its EXPEDITION tab; false on the board
     int8_t regionStep = exploreRegionHit(x, y);
@@ -7116,8 +7137,12 @@ static uint8_t *uiRimTarget(uint8_t *pages) {
     case SCR_GALLERY: p = &galleryPage; n = galleryPages(); break;
     case SCR_PLAYER:  p = &playerPage;  n = PLAYER_PAGES; break;
     case SCR_MEDALS:  p = &medalsPage;  n = medalsPageCount(); break;
+    // Not under a creature's sheet either: it is one screen, and paging the
+    // box behind it made a swipe on the sheet scroll forever with nothing
+    // visibly moving (ANDROID FORK; the board's sheet draws no rim bar).
     case SCR_BOX:
-      if (!boxJumpOpen) { p = &boxPage; n = BOX_SLOTS / BOX_PER_PAGE; }
+      if (forkBoxOn()) { if (!boxDetail) p = forkBoxRimTarget(&n); break; }   // ANDROID FORK
+      if (!boxJumpOpen && !boxDetail) { p = &boxPage; n = BOX_SLOTS / BOX_PER_PAGE; }
       break;
     case SCR_BAGSCR:  p = &bagPage;     n = bagPages(); break;
     case SCR_CARD:    p = &cardPage;    n = cardPageCount(); break;
@@ -7180,6 +7205,7 @@ static uint8_t uiRimViewStarts(uint8_t n, uint8_t *starts) {
     case SCR_MEDALS:
       return 0;
     case SCR_BOX: {
+      if (forkBoxOn()) return 0;   // ANDROID FORK: one view a page
       const uint8_t ppv = boxPerView() / BOX_PER_PAGE;
       for (int i = 0; i < n && k < RIM_MAX_VIEWS; i += ppv) starts[k++] = (uint8_t)i;
       return k;
@@ -7885,17 +7911,11 @@ void uiDrawTileDots() {
 // longest, and dots show position without showing extent. Both this and the
 // rim drag read uiRimTarget(), so they cannot disagree about where you are.
 void uiDrawRimBar() {
-  float colAt, colLen;
-  if (uiStackColumn()) {   // ANDROID FORK: a column's thumb is its band, to scale
-    if (!uiStackBar(&colAt, &colLen)) return;
-    const int x = 466 - 14, len = RIM_BAR_Y1 - RIM_BAR_Y0;
-    int tl = (int)(colLen * len);
-    if (tl < 24) tl = 24;
-    const int t0 = RIM_BAR_Y0 + (int)((len - tl) * colAt);
-    gfx->fillRoundRect(x - 3, RIM_BAR_Y0, 7, len, 3, UI_TRACK);
-    gfx->fillRoundRect(x - 3, t0, 7, tl, 3, uiChromeInk());
-    return;
-  }
+  // ANDROID FORK: a rectangle's bar sits beside the list it scrolls, and a
+  // finger can take it (uiDrawPhoneBar(), by the scroller). It used to be
+  // drawn at the board's rows 106..415 on every canvas, a short strip at the
+  // top of a phone's list, often over a title or the battle's sky.
+  if (!gPanelRound) { uiDrawPhoneBar(); return; }
   uint8_t n = uiRimPages();
   if (n < 2) return;
   uint8_t p = uiRimPage();
@@ -7904,15 +7924,6 @@ void uiDrawRimBar() {
   int thumb = span / n;
   if (thumb < 9) thumb = 9;
   int a0 = RIM_BAR_A0 + (span - thumb) * (int)p / (int)(n - 1);
-  if (!gPanelRound) {
-    // between two views while scrolling: the thumb sits between them too
-    a0 += (int)((span - thumb) * uiScrollFrac() / (n - 1));   // a straight bar in the edge strip, same proportions
-    const int x = 466 - 14, len = RIM_BAR_Y1 - RIM_BAR_Y0;
-    int t0 = RIM_BAR_Y0 + (a0 - RIM_BAR_A0) * len / span, tl = thumb * len / span;
-    gfx->fillRoundRect(x - 3, RIM_BAR_Y0, 7, len, 3, UI_TRACK);
-    gfx->fillRoundRect(x - 3, t0, 7, tl, 3, uiChromeInk());
-    return;
-  }
   uiArc(CX, CY, RIM_BAR_R, RIM_BAR_A0, RIM_BAR_A1, 7, UI_TRACK);
   uiArc(CX, CY, RIM_BAR_R, a0, a0 + thumb, 7, uiChromeInk());
 }
@@ -17909,7 +17920,7 @@ void pvpGamePoll() {
     gPvp.setTeam(pickChosen());
     pvpView = PVPV_LOBBY;
   }
-  gPvp.setBusy(battleOpen || pickOpen);
+  gPvp.setBusy(battleOpen || pickOpen || forkBoxPicking());   // ANDROID FORK: the box, picking
   // A start: both phones build the Link from the team they chose, as the board's
   // lanOffer() does, and pair over the room's socket.
   if (gPvp.battleDue && !battleOpen) {
@@ -18217,6 +18228,8 @@ void pvpTap(int16_t x, int16_t y) {
     uiPvpOfferRect(0, &bx, &by, &bw, &bh);
     if (pvpHit(x, y, bx, by, bw, bh)) {
       sfxPlay(SFX_TAP);
+      // the phone's box, picking (fork_boxui.h): boxes, search and portraits
+      if (forkBoxOn()) { forkBoxOpenForTrade(); return; }
       pvpPickPage = 0;
       pvpView = PVPV_PICK;
       return;
@@ -21240,6 +21253,8 @@ const char *boxSortName() {
 }
 
 bool boxHubHold(int16_t x, int16_t y) {
+  if (forkBoxOn())   // ANDROID FORK: a hold on a box's tile edits it
+    return uiCurrentScreen() == SCR_BOX && !boxDetail && !releaseConfirm && forkBoxHold(x, y);
   if (uiCurrentScreen() != SCR_BOX || boxDetail || boxJumpOpen ||
       movePickOpen || releaseConfirm || !partyHubAt(x, y)) return false;
   boxJumpOpen = true;
@@ -21320,6 +21335,7 @@ void renderBox() {
 
 void boxTap(int16_t x, int16_t y) {
   if (!party.box.data()) { boxOpen = false; boxDetail = 0; sfxPlay(SFX_DENY); return; }
+  if (forkBoxOn() && !boxDetail) { forkBoxTap(x, y); return; }   // ANDROID FORK
   if (boxJumpOpen) {
     for (int dir = -1; dir <= 1; dir += 2) {
       int bx, by, w, h;
@@ -21632,6 +21648,7 @@ void keyboardTap(int16_t x, int16_t y) {
     if (nameLen) nameBuf[--nameLen] = 0;
   } else if (i == 29) {  // OK
     if (kbTarget == KB_TRAINER) pet.renameTrainer(nameBuf);
+    else if (kbTarget == KB_BOX) forkBoxKbDone(nameBuf);   // ANDROID FORK
     else pet.rename(nameBuf);
     kbOpen = false;
   } else if (nameLen < sizeof(nameBuf) - 1) {
@@ -22359,6 +22376,7 @@ static void renderPartyTall() {
 }
 
 static void renderBoxTall() {
+  if (forkBoxOn()) { forkBoxRender(); return; }   // ANDROID FORK: forty boxes (fork_boxui.h)
   uiPanelBg();
   const PartyTallLayout L = partyTall(true);
   char head[32];
@@ -25081,7 +25099,9 @@ static bool scrollBand(int *top, int *bot) {
       case SCR_BAGSCR:   { const TallList R = bagTall().rows;      t = R.top; h = R.rows * R.pitch; break; }
       case SCR_MOVEPICK: { const TallList R = movePickTall().rows; t = R.top; h = R.rows * R.pitch; break; }
       case SCR_GALLERY:  { const GalLayout L = galLayout(); t = L.y; h = L.rows * L.pitchY; break; }
-      case SCR_BOX:      { const PartyTallLayout L = partyTall(true); t = L.gridTop; h = L.rows * (L.cellH + L.gapY); break; }
+      case SCR_BOX:
+        if (forkBoxOn()) { if (boxDetail || !forkBoxBand(&t, &h)) return false; break; }   // ANDROID FORK
+        { const PartyTallLayout L = partyTall(true); t = L.gridTop; h = L.rows * (L.cellH + L.gapY); break; }
       case SCR_PICK:     { const PickTallLayout L = pickTall(); t = L.gridTop; h = L.rows * (L.cellH + L.gapY); break; }
       default: return false;
     }
@@ -25152,10 +25172,174 @@ float uiScrollFrac() {
   return gScroll.frac / (float)(bot - top);
 }
 
+// ---------- ANDROID FORK: the scroll bar, which a finger can take ----------
+//
+// On a rectangle the bar runs beside the rows it scrolls -- the scroller's
+// band, a stacked column's band, the battle bag's grid -- and its thumb has a
+// grip: three notches, the usual sign that a thing can be dragged. Pressing
+// near it and moving up or down drags it, and the list follows. A press that
+// does not move is still a tap on whatever is under it, so the lane costs the
+// list nothing. Never on the round board, whose rim is its scroll bar.
+#define BAR_LANE_X (466 - 12)   // the centre line: even a held thumb (16) stays right of x 446,
+                                // the lane no page draws in and no splice copies
+#define BAR_GRAB_W 40           // a press this close to the right edge may take the bar
+#define BAR_GRAB_SLOP 28        // or this far above or below the thumb, nearer the content
+#define BAR_DRAG_SLOP 8         // px of vertical move before the bar is taken
+#define BAR_THUMB_MIN 48
+
+struct PhoneBar {
+  int y0, y1;      // the track's rows, in the current screen's coordinates
+  int t0, tl;      // the thumb's top and length
+  float at;        // where the list is, 0 at the top .. 1 at the bottom
+};
+static struct {
+  bool candidate = false, engaged = false;
+  bool lane = false;   // the press began in the lane itself, not beside the thumb
+  int16_t x0 = 0, y0 = 0;
+  float at0 = 0;
+} gBarDrag;
+
+// The track's rows on the screen that is up. False when the screen has no
+// list to scroll (and so no bar).
+static bool phoneBarTrack(int *y0, int *y1) {
+  int top, bot;
+  if (uiStackColumn()) {
+    if (!uiStackBand(&top, &bot)) return false;
+    *y0 = top + 8; *y1 = bot - 8;
+    return true;
+  }
+  if (uiRimPages() < 2) return false;
+  if (scrollBand(&top, &bot)) { *y0 = top + 4; *y1 = bot - 4; return true; }
+  if (uiCurrentScreen() == SCR_BATTLE && uiBattleTall()) {   // the bag's 2x2 grid
+    const BtlLayout L = btlLayout();
+    *y0 = L.gridY; *y1 = L.gridY + 2 * L.cellH + L.gap;
+    return true;
+  }
+  // a square screen (help, jukebox, ...): the board's own rows in its square
+  *y0 = RIM_BAR_Y0; *y1 = RIM_BAR_Y1;
+  return true;
+}
+
+static bool phoneBar(PhoneBar *b) {
+  if (gPanelRound) return false;
+  if (!phoneBarTrack(&b->y0, &b->y1)) return false;
+  const int len = b->y1 - b->y0;
+  if (len < BAR_THUMB_MIN * 2) return false;
+  float frac;
+  if (uiStackColumn()) {
+    float colLen;
+    if (!uiStackBar(&b->at, &colLen)) return false;
+    frac = colLen;
+  } else {
+    const uint8_t n = uiRimPages();
+    uint8_t p = uiRimPage();
+    if (p >= n) p = n - 1;
+    b->at = ((float)p + uiScrollFrac()) / (float)(n - 1);
+    frac = 1.0f / n;
+  }
+  if (b->at < 0) b->at = 0;
+  if (b->at > 1) b->at = 1;
+  b->tl = (int)(frac * len);
+  if (b->tl < BAR_THUMB_MIN) b->tl = BAR_THUMB_MIN;
+  if (b->tl > len) b->tl = len;
+  b->t0 = b->y0 + (int)((len - b->tl) * b->at);
+  return true;
+}
+
+void uiDrawPhoneBar() {
+  // Not in the splice's own renders: the thumb is wider than its track, so
+  // the one they draw would show at its edges beside the true one,
+  // which uiScrollRender() draws once the frame is put together.
+  if (gScrollComposing) return;
+  PhoneBar b;
+  if (!phoneBar(&b)) return;
+  const bool held = gBarDrag.engaged;
+  const int tw = held ? 16 : 12;          // the thumb swells while a finger has it
+  gfx->fillRoundRect(BAR_LANE_X - 3, b.y0, 7, b.y1 - b.y0, 3, UI_TRACK);
+  gfx->fillRoundRect(BAR_LANE_X - tw / 2, b.t0, tw, b.tl, tw / 2, uiChromeInk());
+  // the grip
+  const int cy = b.t0 + b.tl / 2;
+  for (int k = -1; k <= 1; k++)
+    gfx->drawFastHLine(BAR_LANE_X - tw / 2 + 3, cy + k * 6, tw - 6, UI_BG_DAY);
+}
+
+// Whether a press at (x, y) may take the bar: anywhere down the lane at the
+// right edge, or a little wider beside the thumb itself.
+static bool phoneBarInLane(const PhoneBar &b, int16_t x, int16_t y) {
+  return x >= 466 - BAR_GRAB_W / 2 && y >= b.y0 - BAR_GRAB_SLOP && y <= b.y1 + BAR_GRAB_SLOP;
+}
+bool uiPhoneBarHit(int16_t x, int16_t y) {
+  PhoneBar b;
+  if (!phoneBar(&b)) return false;
+  if (phoneBarInLane(b, x, y)) return true;
+  return x >= 466 - BAR_GRAB_W && y >= b.t0 - BAR_GRAB_SLOP && y <= b.t0 + b.tl + BAR_GRAB_SLOP;
+}
+// The track and thumb, for tall_test. False when there is no bar.
+bool uiPhoneBarRect(int *y0, int *y1, int *t0, int *tl) {
+  PhoneBar b;
+  if (!phoneBar(&b)) return false;
+  *y0 = b.y0; *y1 = b.y1; *t0 = b.t0; *tl = b.tl;
+  return true;
+}
+
+// Put the list at `at` (0..1) of its length.
+static void phoneBarSet(float at) {
+  if (at < 0) at = 0;
+  if (at > 1) at = 1;
+  if (uiStackColumn()) { uiStackScrollSet(at * stackMaxPos()); return; }
+  const int n = uiRimPages();
+  int top, bot;
+  if (scrollBand(&top, &bot)) {
+    scrollSync();
+    scrollSetPos(at * (float)(n - 1) * (float)(bot - top), bot - top);
+    return;
+  }
+  // a list that pages whole views: the nearest one
+  const int v = (int)(at * (n - 1) + 0.5f);
+  if (v != uiRimPage()) uiRimSetView(v);
+}
+
+// A press that begins on the bar. Called from uiScrollGrab().
+static void phoneBarGrab(int16_t x, int16_t y, bool swallow) {
+  gBarDrag.candidate = gBarDrag.engaged = false;
+  if (swallow || gPanelRound || !uiPhoneBarHit(x, y)) return;
+  PhoneBar b;
+  phoneBar(&b);
+  gBarDrag.candidate = true;
+  gBarDrag.lane = phoneBarInLane(b, x, y);
+  gBarDrag.x0 = x; gBarDrag.y0 = y;
+  gBarDrag.at0 = b.at;
+}
+
+// True while the bar has this press, so the list's own scroll stays out of it.
+static bool phoneBarMove(int16_t x, int16_t y) {
+  if (!gBarDrag.candidate) return false;
+  const int dx = x - gBarDrag.x0, dy = y - gBarDrag.y0;
+  if (!gBarDrag.engaged) {
+    if (abs(dx) > 2 * BAR_DRAG_SLOP && abs(dx) > abs(dy)) {   // sideways: not ours
+      gBarDrag.candidate = false;
+      return false;
+    }
+    if (abs(dy) < BAR_DRAG_SLOP) return true;
+    gBarDrag.engaged = true;
+    gScroll.vel = 0;
+    gScroll.candidate = gScroll.engaged = false;
+  }
+  PhoneBar b;
+  if (!phoneBar(&b)) return true;
+  const int room = (b.y1 - b.y0) - b.tl;
+  // the thumb follows the finger one to one, so the press point stays under it
+  if (room > 0) phoneBarSet(gBarDrag.at0 + (float)dy / (float)room);
+  return true;
+}
+
+bool uiPhoneBarHeld() { return gBarDrag.engaged; }   // for tall_test
+
 void uiScrollGrab(int16_t x, int16_t y, bool swallow) {
   int top, bot;
   gScroll.engaged = false;
   gScroll.candidate = false;
+  phoneBarGrab(x, y, swallow);   // ANDROID FORK: the bar, on any screen that has one
   if (!scrollBand(&top, &bot)) return;
   scrollSync();
   gScroll.vel = 0;                        // a finger on a coasting list stops it
@@ -25166,6 +25350,7 @@ void uiScrollGrab(int16_t x, int16_t y, bool swallow) {
 }
 
 void uiScrollMove(int16_t x, int16_t y) {
+  if (phoneBarMove(x, y)) return;   // ANDROID FORK: the bar has this press
   if (!gScroll.candidate) return;
   int top, bot;
   if (!scrollBand(&top, &bot)) { gScroll.candidate = gScroll.engaged = false; return; }
@@ -25197,6 +25382,25 @@ void uiScrollMove(int16_t x, int16_t y) {
 
 // True if the gesture just ended was a scroll, which then owns it entirely.
 bool uiScrollRelease() {
+  // ANDROID FORK: a bar drag owns its gesture; a press on it that never
+  // moved is a tap on what is under it
+  bool bar = gBarDrag.engaged;
+  const bool laneTap = gBarDrag.candidate && !bar && gBarDrag.lane;
+  gBarDrag.candidate = gBarDrag.engaged = false;
+  if (laneTap) {
+    // A tap on the track jumps the thumb there, as a desktop scroll bar's
+    // does; on the thumb itself it does nothing. Either way it is the bar's:
+    // the lane is right of every page, so what is "under" it was only ever
+    // the screen's background (which on the box backs out to the party).
+    PhoneBar b;
+    const int y = gBarDrag.y0;
+    if (phoneBar(&b) && (y < b.t0 || y >= b.t0 + b.tl) && b.y1 - b.y0 > b.tl) {
+      phoneBarSet((float)(y - b.y0 - b.tl / 2) / (float)(b.y1 - b.y0 - b.tl));
+      sfxPlay(SFX_TAP);
+    }
+    bar = true;
+  }
+  if (bar) { gScroll.engaged = gScroll.candidate = false; gScroll.vel = 0; return true; }
   const bool was = gScroll.engaged;
   gScroll.engaged = gScroll.candidate = false;
   if (!was) { gScroll.vel = 0; return false; }
@@ -26526,3 +26730,6 @@ void forkDrawWeather(uint8_t biome, uint32_t now, bool night) {
   }
   (void)biome;
 }
+
+// ANDROID FORK: the phone's box and the trade picker (see the file's header).
+#include "fork_boxui.h"

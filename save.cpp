@@ -44,6 +44,8 @@ const SaveField SAVE_FIELDS[] = {
   {"albA", SK_BYTES}, {"albB", SK_BYTES},
   // ...and the adventures' kept forms (fork_adv.h), another of its own.
   {"frmA", SK_BYTES}, {"frmB", SK_BYTES},
+  // ANDROID FORK: the boxes' names and wallpapers (fork_boxui.h)
+  {"bxmA", SK_BYTES}, {"bxmB", SK_BYTES},
   // ...and the adventure run in progress (fork_adv.h), so a backup carries it.
   {"advA", SK_BYTES}, {"advB", SK_BYTES},
   // ...and the Deep Den's run in progress (fork_denrun.h), likewise.
