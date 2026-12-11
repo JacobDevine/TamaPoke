@@ -492,7 +492,7 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   if (!strcmp(screen, "starter")) onTap(uiRegionRowX(), uiRegionRowCenterY(0));   // KANTO
   if (!strcmp(screen, "starterj")) onTap(uiRegionRowX(), uiRegionRowCenterY(1));  // JOHTO
   for (int i = 0; i < 2; i++) loop();          // pick up the sprite for the new species
-  if (!strcmp(screen, "main") || !strncmp(screen, "eat", 3) || !strcmp(screen, "dance") ||
+  if (!strcmp(screen, "main") || !strncmp(screen, "sick", 4) || !strncmp(screen, "eat", 3) || !strcmp(screen, "dance") ||
       !strcmp(screen, "steps") || !strcmp(screen, "stepsoff") || !strcmp(screen, "scrub") ||
       !strcmp(screen, "ritual")) {   // let the hatch/level medal toast expire
     emuSetTimeScale(5000);
@@ -598,6 +598,12 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   // The choice dialog over the pet screen: RETIRE (with its price, since the
   // shot's creature retires early) and EVOLVE.
   else if (!strcmp(screen, "retire"))  { choiceKind = 3; choiceUntil = deadlineIn(60000); }
+  // ANDROID FORK: the sick mark, and the medicine prompt a tap on it opens
+  else if (!strcmp(screen, "sick") || !strcmp(screen, "sickask")) {
+    forkData.st.sickKey = forkCreatureKey(pet);
+    forkData.st.medicine = 2;
+    if (!strcmp(screen, "sickask")) { choiceKind = 4; choiceUntil = deadlineIn(60000); }
+  }
   else if (!strcmp(screen, "evolveq")) { choiceKind = 1; choiceUntil = deadlineIn(60000); }
   else if (!strcmp(screen, "releaseq")) confirmUntil = deadlineIn(60000);   // the long press on the pet
   else if (!strcmp(screen, "resetq"))  { clockOpen = true; clockPage = 0; resetConfirm = true; }

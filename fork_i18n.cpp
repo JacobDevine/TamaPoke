@@ -171,6 +171,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "FUEGO", "CUEVA", "NIEVE", "NOCHE", "DESIERTO", "LISO", "OFRECER", "Toca una criatura",
     "Toca un hueco vacio para moverla", "Toca una caja para abrirla, manten para editarla",
     "Cualquier nombre", "Movida a %s",
+    "Darle una medicina?", "%u en la bolsa", "DAR MEDICINA", "No queda medicina", "La tienda la vende", "AHORA NO",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -336,6 +337,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "FIRE", "CAVE", "SNOW", "NIGHT", "DESERT", "PLAIN", "OFFER", "Tap a creature",
     "Tap an empty slot to move it there", "Tap a box to open it, hold to edit it", "Any name",
     "Moved to %s",
+    "Give it medicine?", "%u in the bag", "GIVE MEDICINE", "No medicine left", "The shop sells it", "NOT NOW",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -504,6 +506,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "PRAIRIE", "OCEAN", "FEU", "GROTTE", "NEIGE", "NUIT", "DESERT", "UNI", "PROPOSER",
     "Touche une creature", "Touche une place vide pour l'y mettre",
     "Touche une boite pour l'ouvrir, maintiens pour la modifier", "Tout nom", "Deplace vers %s",
+    "Lui donner un remede?", "%u dans le sac", "DONNER REMEDE", "Plus de remede", "La boutique en vend", "PLUS TARD",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -671,6 +674,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "LOESCHEN", "FERTIG", "WIESE", "OZEAN", "FEUER", "HOEHLE", "SCHNEE", "NACHT", "WUESTE",
     "SCHLICHT", "ANBIETEN", "Tippe ein Wesen an", "Tippe einen freien Platz zum Verschieben",
     "Tippe eine Box zum Oeffnen, halte zum Bearbeiten", "Jeder Name", "Nach %s verschoben",
+    "Medizin geben?", "%u in der Tasche", "MEDIZIN GEBEN", "Keine Medizin mehr", "Der Laden hat welche", "SPAETER",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -836,6 +840,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "FUOCO", "GROTTA", "NEVE", "NOTTE", "DESERTO", "SEMPLICE", "OFFRI", "Tocca una creatura",
     "Tocca un posto vuoto per spostarla", "Tocca un box per aprirlo, tieni premuto per modificarlo",
     "Qualsiasi nome", "Spostato in %s",
+    "Dargli una medicina?", "%u nella borsa", "DAI MEDICINA", "Niente medicine", "Il negozio le vende", "NON ORA",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -1000,6 +1005,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "FEITO", "PRADO", "OCEANO", "FOGO", "GRUTA", "NEVE", "NOITE", "DESERTO", "LISO", "OFERECER",
     "Toca numa criatura", "Toca num lugar vazio para a mover",
     "Toca numa caixa para a abrir, mantem para editar", "Qualquer nome", "Movido para %s",
+    "Dar um remedio?", "%u na bolsa", "DAR REMEDIO", "Acabaram os remedios", "A loja vende", "AGORA NAO",
   },
   { // NL
     "MEER BAND NODIG",
@@ -1167,6 +1173,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "WISSEN", "KLAAR", "WEIDE", "OCEAAN", "VUUR", "GROT", "SNEEUW", "NACHT", "WOESTIJN", "EFFEN",
     "AANBIEDEN", "Tik een wezen aan", "Tik een lege plek om het te verplaatsen",
     "Tik een box om te openen, houd vast om te bewerken", "Elke naam", "Verplaatst naar %s",
+    "Medicijn geven?", "%u in de tas", "GEEF MEDICIJN", "Geen medicijn meer", "De winkel verkoopt het", "NIET NU",
   },
 };
 
