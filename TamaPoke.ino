@@ -11498,6 +11498,11 @@ bool uiAdv2x() { return adv2x; }
 // each offending pair. Also how many it recorded, so a check cannot pass by
 // recording nothing.
 int uiAdvLabels() { return advLblN; }
+bool uiAdvLabel(uint8_t i, int *x, int *y, int *w, int *h) {   // the i-th, for a test to place
+  if (i >= advLblN) return false;
+  *x = advLbl[i].x; *y = advLbl[i].y; *w = advLbl[i].w; *h = advLbl[i].h;
+  return true;
+}
 int uiAdvOverlaps(bool dump) {
   int n = advLblOver ? 1 : 0;
   if (advLblOver && dump) printf("      more labels than ADV_LBL_MAX\n");

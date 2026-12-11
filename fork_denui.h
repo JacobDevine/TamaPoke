@@ -1137,25 +1137,30 @@ static void dnStatsSheet(const DenFight &f, int top, int bot) {
   const int closeH = 56;
   if (n) {
     int ix = L.x + 16;
-    for (uint8_t i = 0; i < n && ix + 48 <= L.x + L.w - 16; i++) {
-      if (i == dnCharmSel) gfx->fillRoundRect(ix - 3, y + 1, 54, 54, 12, UI_TRACK);
+    // 44 px icons, not 48: at 48 the description's second line came 4 px from
+    // CLOSE on the S24.
+    for (uint8_t i = 0; i < n && ix + 44 <= L.x + L.w - 16; i++) {
+      if (i == dnCharmSel) gfx->fillRoundRect(ix - 3, y + 1, 50, 50, 12, UI_TRACK);
       const uint8_t id = gDen.charms[i];
-      if (!forkDrawIcon(dnCharmIcon(id), ix + 24, y + 28, 48)) {
+      if (!forkDrawIcon(dnCharmIcon(id), ix + 22, y + 26, 44)) {
         // no icon pack: its initial, so there is still something to tap
         const char ini[2] = { id < DEN_CHARM_COUNT ? DEN_CHARMS[id].name[0] : '?', 0 };
-        gfx->drawRoundRect(ix + 4, y + 8, 40, 40, 10, UI_INK_SOFT);
-        dnTxtC(ix + 24, y + 20, 2, ini, 40, UI_INK);
+        gfx->drawRoundRect(ix + 4, y + 8, 36, 36, 10, UI_INK_SOFT);
+        dnTxtC(ix + 22, y + 18, 2, ini, 36, UI_INK);
       }
-      if (i == dnCharmSel) gfx->drawRoundRect(ix - 3, y + 1, 54, 54, 12, UI_INK);
-      dnHit(ix - 3, y, 54, 56, DNH_CHARM_SEL, i);
-      ix += 56;
+      if (i == dnCharmSel) gfx->drawRoundRect(ix - 3, y + 1, 50, 50, 12, UI_INK);
+      dnHit(ix - 3, y, 50, 52, DNH_CHARM_SEL, i);
+      ix += 52;
     }
-    y += 60;
+    y += 52;
     const uint8_t id = gDen.charms[dnCharmSel];
     char fx[64] = "", b[112];
     if (id < DEN_CHARM_COUNT) dnFxText(DEN_CHARMS[id].fx, DEN_CHARMS[id].param, fx, sizeof(fx));
     snprintf(b, sizeof(b), "%s: %s", id < DEN_CHARM_COUNT ? DEN_CHARMS[id].name : "?", fx);
-    dnWrap(L.x + 16, y + 4, L.w - 32, 2, b, UI_INK, 2, 22);
+    // Two lines where they clear CLOSE; a shorter phone than the S24 gets one,
+    // a size down if need be, rather than text over the button.
+    if (y + 4 + 21 + 19 <= bot - closeH - 10 - 6) dnWrap(L.x + 16, y + 4, L.w - 32, 2, b, UI_INK, 2, 21);
+    else dnTxt(L.x + 16, y + 4, dnFit(2, b, L.w - 32), b, UI_INK);
   } else {
     char b[48];
     snprintf(b, sizeof(b), "%s: %s", FT(FS_DN_ST_CHARMS), FT(FS_DN_NONE));
