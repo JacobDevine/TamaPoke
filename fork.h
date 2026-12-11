@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
 #include <Preferences.h>
+#include "fork_hint.h"   // section 23: the ghost finger
 struct Link;   // link.h, section 15
 struct RaidNet;   // fork_raidnet.h, section 15
 struct PvpNet;    // fork_pvp.h, section 15
@@ -1407,6 +1408,7 @@ void forkFramePoll(const Pet &p);
 #define FORK_SCRUB_PER_PX     1     // ...and what each px of rubbing over it wipes
 #define FORK_SCRUB_MS     20000u    // the whole scrub, before it stops by itself
 #define FORK_SCRUB_JOY        4     // joy for wiping every spot (inside the touch cap)
+#define FORK_SCRUB_TAP       50     // what a TAP on a spot wipes: two taps clear one
 
 // How many spots for this hygiene (pure): more the dirtier.
 uint8_t forkScrubSpotsFor(uint8_t hygiene);
@@ -1420,6 +1422,16 @@ bool forkScrubActive();
 // (wipes nothing); each move after it wipes every spot it passes near, by the
 // length of the move.
 void forkScrubRub(int16_t dx, int16_t dy, bool down);
+// A tap (a finger that went down and up without travelling): wipes
+// FORK_SCRUB_TAP off the nearest dirty spot within reach. Playtesters TAPPED the
+// dirt and saw nothing happen, so the obvious attempt now works, just slower
+// than rubbing. True if it hit one.
+bool forkScrubTap(int16_t dx, int16_t dy, uint32_t ms);
+// The finger lifted: the ghost finger (fork_hint.h) counts its idle from here.
+void forkScrubUp(uint32_t ms);
+// The ghost finger: after FORK_HINT_IDLE_MS with no finger, a hand rubs the
+// first spot with dirt left. Off while a finger is down or nothing is running.
+bool forkScrubHint(uint32_t ms, struct ForkHint *h);
 // Spot i: where, and how much dirt is left (0 = gone). False past the end.
 bool forkScrubSpot(uint8_t i, int16_t *dx, int16_t *dy, uint8_t *dirt);
 uint8_t forkScrubCount();
@@ -1643,3 +1655,10 @@ void forkOnBallThrown();
 // After a win paid coins: the first time, a banner says what they buy.
 void forkOnCoinsWon(uint32_t n);
 
+// --- 23. the ghost finger: see fork_hint.h --------------------------------------
+//
+// Playtesters did not know what to do in the scrub or the ritual. Rather than
+// more words (written seven times, read by nobody), a hand performs the gesture
+// after a moment idle. The scrub's is forkScrubHint() (section 17), the
+// ritual's forkRitualHint() (fork_ritual.h); the sketch draws both with
+// drawForkHint(). Nothing on the board.

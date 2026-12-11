@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include "fork_hint.h"
 
 // --- 19. the type ritual (android/FEATURES_PLAN.md, Phase 13) ------------------
 //
@@ -79,6 +80,7 @@ struct ForkRit {
   int16_t fx = 0, fy = 0;     // where it is
   int16_t x0 = 0, y0 = 0;     // where it went down
   uint32_t downT = 0, moveT = 0;
+  uint32_t upT = 0;           // when the finger last lifted (or it began): the ghost finger's idle
   int8_t grab = -1;           // the prop it holds, if any
   // per-ritual scalars
   float a = 0, b = 0, sum = 0, prevAng = 0;
@@ -125,6 +127,15 @@ uint8_t forkRitualPoll(Pet &p, bool onMain, uint32_t ms);
 // Stops it now, paying nothing (Back, or a tap below the scene).
 void forkRitualCancel();
 uint32_t forkRitualMsLeft(uint32_t ms);
+
+// The ghost finger (fork_hint.h): after FORK_HINT_IDLE_MS with no finger, a hand
+// performs this ritual's gesture on its real props -- flicks the fire, taps the
+// lit pad, joins the fireflies in order. The header's one line says WHAT; this
+// shows HOW, which is what playtesters could not work out from a line. The two
+// memory games (PSYCHIC, DARK) are never answered: the hand only points from one
+// orb or shadow to the next without pressing, and is off while they are shown.
+// Off while a finger is down. Offsets from the creature's feet, as the props.
+bool forkRitualHint(uint32_t ms, ForkHint *h);
 
 // The glow: did this creature do today's ritual?
 bool forkRitualGlowing(const Pet &p);

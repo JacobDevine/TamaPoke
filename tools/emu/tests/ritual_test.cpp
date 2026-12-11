@@ -397,6 +397,74 @@ int main() {
     CHECK(idled == TYPE_COUNT, "and none by a player who does nothing: each runs out of time and pays nothing (%d)", idled);
   }
 
+  // ===================== the ghost finger (fork_hint.h) =====================
+  // Playtesters could not tell what each ritual wanted. After a moment idle a
+  // hand performs the gesture on the real props. The test FOLLOWS the hand:
+  // the hint is pure, so one loop of it is read ahead without moving the clock,
+  // then replayed as a real finger. A hand that shows a gesture which does not
+  // work fails here, ritual by ritual -- not just "a hand appears".
+  {
+    int shown = 0, worked = 0, early = 0, whileDown = 0;
+    for (uint8_t t = 0; t < TYPE_COUNT; t++) {
+      if (t == T_PSYCHIC || t == T_DARK) continue;   // below: never answered
+      if (!begin(t)) continue;
+      ForkHint h;
+      early += forkRitualHint(gT + FORK_HINT_IDLE_MS - 40, &h);
+      bool any = false;
+      for (int loops = 0; loops < 8 && res == FORK_RIT_GOING && R().prog <= 0 && R().count == 0; loops++) {
+        tick((FORK_HINT_IDLE_MS + 60) / 20);   // idle until the hand is due
+        // read one loop of it ahead
+        struct { float x, y; bool on, press; } path[150];
+        for (int k = 0; k < 150; k++) {
+          ForkHint q;
+          forkRitualHint(gT + k * 20, &q);
+          path[k] = { q.x, q.y, q.on, q.press };
+          any |= q.on && q.press;
+        }
+        // and do it
+        bool fingerDown = false;
+        float lx = 0, ly = 0;
+        for (int k = 0; k < 150 && res == FORK_RIT_GOING; k++) {
+          if (path[k].press && !fingerDown) {
+            fDown(path[k].x, path[k].y); fingerDown = true;
+            whileDown += forkRitualHint(gT + 5000, &h);
+          } else if (path[k].press) fMove(path[k].x, path[k].y);
+          else {
+            if (fingerDown) { fUp(lx, ly); fingerDown = false; }
+            else tick();
+          }
+          lx = path[k].x; ly = path[k].y;
+        }
+        if (fingerDown) fUp(lx, ly);
+      }
+      shown += any;
+      const bool ok = R().prog > 0 || R().count > 0 || res == FORK_RIT_DONE;
+      worked += ok;
+      if (!ok) printf("  %s: following the hand did nothing (prog %.0f, hand %s)\n", typeName(t), R().prog, any ? "shown" : "never shown");
+    }
+    CHECK(early == 0, "no hand before %u ms idle, in any ritual", FORK_HINT_IDLE_MS);
+    CHECK(shown == TYPE_COUNT - 2, "every ritual but the two memory games shows a hand that touches (%d)", shown);
+    CHECK(worked == TYPE_COUNT - 2, "and doing what the hand does makes progress in every one of them (%d)", worked);
+    CHECK(whileDown == 0, "the hand is gone while a finger is down");
+
+    // The memory games are never answered: the hand points, never presses,
+    // and is off while the order or the shuffle is being shown.
+    int pressed = 0, duringShow = 0, pointed = 0;
+    for (uint8_t t : { (uint8_t)T_PSYCHIC, (uint8_t)T_DARK }) {
+      begin(t);
+      for (int i = 0; i < 1500 && res == FORK_RIT_GOING; i++) {
+        tick();
+        ForkHint q;
+        const bool on = forkRitualHint(gT, &q);
+        pressed += on && q.press;
+        duringShow += on && R().phase != FORK_RIT_PH_INPUT;
+        pointed += on;
+      }
+    }
+    CHECK(pointed > 0, "PSYCHIC and DARK do point, while it is their turn (%d frames)", pointed);
+    CHECK(pressed == 0 && duringShow == 0, "but never press, nor show while the answer is shown (%d, %d)", pressed, duringShow);
+  }
+
   // ===================== the rules, broken on purpose =====================
   {
     // FIRE: stoked too hard it flares, and loses progress

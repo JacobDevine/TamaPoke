@@ -905,8 +905,17 @@ nothing announced.
 The BATH button starts a scrub instead of washing at once: 3 to 9 dirt spots
 (more the dirtier the creature) sit on its own pixels, and rubbing a finger
 across them wipes them off, one point of dirt for each pixel the finger moves
-within 34 px of a spot (100 a spot). The creature stands still meanwhile, and
-the status line says "Rub off the dirt!".
+within 34 px of a spot (100 a spot). A TAP on a spot wipes 50 of it, so two
+taps clear one: playtesters tapped the dirt and saw nothing happen, and the
+obvious attempt should work, just slower than rubbing. Each spot has a thin
+pulsing ring so a small one still reads as a target. The creature stands still
+meanwhile, and the status line says "Rub off the dirt!".
+
+**The ghost finger.** After 1.5 s with no finger on the glass, a hand appears
+and rubs the first spot that still has dirt. It goes the moment a finger
+touches and comes back after the next idle, so it never gets in the way of
+somebody who already knows. The same hand teaches the type ritual (below);
+both read their gesture from `fork_hint.h`.
 
 - **Every spot gone** runs upstream's bath exactly: the bubbles, the pose,
   hygiene to 100, the poops cleared and its bond point. On top of that, 4 joy,
@@ -1025,6 +1034,19 @@ sit under the header. Each type has its own:
 | Dark | Hide and seek | watch which shadow it hides under, three rounds, faster each time |
 | Steel | Polish | rub in little circles (back and forth does nothing) until it shines |
 | Fairy | Stardust | paint a sparkle trail across the sky above its head |
+
+**The ghost finger** (`fork_hint.h`, as in the scrub): after 1.5 s with no
+finger, a hand performs the ritual's gesture on its real props: it flicks the
+fire three times in a row, taps the pad that is lit, strokes through the
+fireflies in order, drags a loose stone to the pile, holds the roar and lets go
+in the green. Near the ground it points down from above, so the lower panel
+does not cover it. The two memory games are never answered: in MIND LINK and
+HIDE AND SEEK the hand only points from one orb or shadow to the next without
+pressing, and is off while the order or the shuffle is shown. `ritual_test`
+FOLLOWS the hand (it reads one loop ahead, then plays it as a real finger) and
+fails any ritual where doing what the hand does makes no progress. That is how
+the fire got its three flicks: one flick a loop adds less heat than a loop
+loses.
 
 A two-typed creature alternates: its first type on even days, its second on
 odd ones. Each ritual is played with a finger, on the scene, around the creature;

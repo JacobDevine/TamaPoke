@@ -183,7 +183,7 @@ bool forkRitualBegin(const Pet &p, const ForkRitGeom &g, uint32_t ms) {
   if (R.g.sky > R.g.head - 60) R.g.sky = (int16_t)(R.g.head - 60);
   if (R.g.half < 120) R.g.half = 120;
   if (R.g.bodyHalf < 20) R.g.bodyHalf = 20;
-  R.start = R.lastTick = ms;
+  R.start = R.lastTick = R.upT = ms;
   R.until = ms + FORK_RIT_MS;
   setup(ms);
   Serial.printf("fork: ritual %s\n", typeName(R.type));
@@ -466,6 +466,119 @@ void forkRitualUp(int16_t x, int16_t y, uint32_t ms) {
   R.down = false;
   R.grab = -1;
   R.hasPrev = false;
+  R.upT = ms;
+}
+
+// --- the ghost finger -------------------------------------------------------------
+
+bool forkRitualHint(uint32_t ms, ForkHint *h) {
+  *h = ForkHint();
+  if (!forkRitualActive() || R.down || !forkHintDue(ms, R.upT)) return false;
+  const uint32_t t = forkHintT(ms, R.upT);
+  const ForkRitGeom &g = R.g;
+  const float mid = g.head * 0.5f;   // half way up the creature
+  switch (R.type) {
+    case T_NORMAL: {   // grab the ball and fling it away from the creature
+      const ForkRitProp &b = R.p[0];
+      if (b.st != 0) return false;
+      const float out = b.x >= 0 ? 1.0f : -1.0f;
+      forkHintDrag(h, t, b.x, b.y, b.x + out * 110, b.y - 70, true);
+      break;
+    }
+    case T_FIRE: {     // flick up from the fire, three in a row: one flick
+      // adds less than the heat loses in a loop, so a hand showing one at a
+      // time would show a pace at which the fire never warms (ritual_test)
+      const uint32_t u = t % 2400, f = u % 600;
+      const float x = R.p[0].x, y0 = R.p[0].y - 10;
+      h->on = u < 1800;
+      h->x = x;
+      h->y = f < 100 ? y0 : y0 - 100 * forkHintEase((f - 100) / 250.0f);
+      h->press = f >= 100 && f < 350;
+      break;
+    }
+    case T_WATER: {    // tap a bubble: the lowest, which has the longest left
+      int8_t best = -1;
+      for (uint8_t i = 0; i < R.n; i++)
+        if (R.p[i].st == 1 && (best < 0 || R.p[i].y > R.p[best].y)) best = (int8_t)i;
+      if (best < 0) return false;
+      forkHintTap(h, t, R.p[best].x, R.p[best].y);
+      break;
+    }
+    case T_ELECTRIC:   // rub the creature, fast
+      forkHintRub(h, t, 0, mid, g.bodyHalf * 0.7f, 0, 4.0f);
+      break;
+    case T_GRASS:      // hold the can where it is, over its head
+      forkHintHold(h, t, R.p[0].x, R.p[0].y, 1800);
+      break;
+    case T_ICE:        // pat the snow
+      forkHintTap(h, t, R.p[0].x, R.p[0].y - 10);
+      break;
+    case T_FIGHTING:   // hit the pad that is lit; nothing between pads
+      if (R.lit < 0 || R.lit > 1) return false;
+      forkHintTap(h, t, R.p[R.lit].x, R.p[R.lit].y);
+      break;
+    case T_POISON:     // laps round the cauldron
+      forkHintCircle(h, t, R.p[0].x, R.p[0].y, 45);   // inside the 18-125 band, and on screen at the edge
+      break;
+    case T_GROUND:     // drag down from the mound
+      forkHintDrag(h, t, R.p[0].x, R.p[0].y - 30, R.p[0].x, R.p[0].y + 60);
+      break;
+    case T_FLYING: {   // flick sideways by the pinwheel, one way then the other
+      const float dir = (t / 1900) % 2 ? -1.0f : 1.0f;
+      forkHintDrag(h, t, R.p[0].x - dir * 60, R.p[0].y + 50, R.p[0].x + dir * 60, R.p[0].y + 50, true);
+      break;
+    }
+    case T_PSYCHIC:    // point at the orbs in turn, never in the answer's order
+    case T_DARK: {
+      if (R.phase != FORK_RIT_PH_INPUT) return false;
+      const uint8_t n = R.type == T_PSYCHIC ? 4 : 3;
+      const uint8_t k = (uint8_t)((t / 700) % n);
+      h->on = true;
+      h->x = R.p[k].x + 10;
+      h->y = R.p[k].y + 24;
+      h->press = false;
+      break;
+    }
+    case T_BUG: {      // one stroke through the fireflies, 1 to 5
+      const uint32_t u = t % 2600;
+      h->on = u < 2300;
+      if (u < 300) { h->x = R.p[0].x; h->y = R.p[0].y; h->press = u >= 200; break; }
+      const float f = (u - 300) / 1700.0f * 4;
+      const uint8_t seg = f >= 4 ? 3 : (uint8_t)f;
+      const float e = forkHintEase(f >= 4 ? 1 : f - seg);
+      h->x = R.p[seg].x + (R.p[seg + 1].x - R.p[seg].x) * e;
+      h->y = R.p[seg].y + (R.p[seg + 1].y - R.p[seg].y) * e;
+      h->press = u < 2000;
+      break;
+    }
+    case T_ROCK: {     // drag a loose stone onto the pile
+      for (uint8_t i = 0; i < 3; i++) {
+        if (R.p[i].st != 0) continue;
+        forkHintDrag(h, t, R.p[i].x, R.p[i].y, R.p[3].x, R.p[3].y - 24.0f * R.count - 12);
+        return h->on;
+      }
+      return false;
+    }
+    case T_GHOST: {    // hold the light on a wisp not yet found
+      for (uint8_t i = 0; i < R.n; i++) {
+        if (R.p[i].st) continue;
+        forkHintHold(h, t, R.p[i].x, R.p[i].y, 900);
+        return true;
+      }
+      return false;
+    }
+    case T_DRAGON:     // hold, and let go with the gauge in the green (~860-1100 ms)
+      forkHintHold(h, t, 0, mid, 1000);
+      break;
+    case T_STEEL:      // little circles on the creature
+      forkHintCircle(h, t, 0, mid, 24, 3);
+      break;
+    case T_FAIRY:      // a trail across the sky above its head
+      forkHintDrag(h, t, -g.half * 0.6f, g.head - 40, g.half * 0.6f, g.head - 70);
+      break;
+    default: return false;
+  }
+  return h->on;
 }
 
 // --- the clock --------------------------------------------------------------------

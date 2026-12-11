@@ -12,6 +12,7 @@
 #include "fork.h"
 #include "fork_adv.h"
 #include "fork_denrun.h"
+#include "fork_ritual.h"   // the "ritual" shot picks its type
 void uiDenOpen(uint8_t what);
 extern bool denLobbyRaid;
 void uiDenShowTurn(const DenTurn &t);
@@ -486,7 +487,8 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   if (!strcmp(screen, "starterj")) onTap(uiRegionRowX(), uiRegionRowCenterY(1));  // JOHTO
   for (int i = 0; i < 2; i++) loop();          // pick up the sprite for the new species
   if (!strcmp(screen, "main") || !strncmp(screen, "eat", 3) || !strcmp(screen, "dance") ||
-      !strcmp(screen, "steps") || !strcmp(screen, "stepsoff")) {   // let the hatch/level medal toast expire
+      !strcmp(screen, "steps") || !strcmp(screen, "stepsoff") || !strcmp(screen, "scrub") ||
+      !strcmp(screen, "ritual")) {   // let the hatch/level medal toast expire
     emuSetTimeScale(5000);
     uint32_t t0 = millis();
     while (millis() - t0 < 4500) {}
@@ -556,6 +558,24 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
     galleryOpenEntry(getenv("TAMA_SHOT_DEX") ? atoi(getenv("TAMA_SHOT_DEX")) : 25);
   }
   else if (!strcmp(screen, "keyboard")) { openKeyboardFor(0); }   // naming the pet
+  // ANDROID FORK: the bath scrub and a type ritual, each left idle long enough
+  // for the ghost finger (fork_hint.h) to show. TAMA_SHOT_RIT picks the ritual's
+  // type (a PkType number) and TAMA_SHOT_MS how long after it began to shoot.
+  else if (!strcmp(screen, "scrub") || !strcmp(screen, "ritual")) {
+    extern void startBath();
+    extern bool uiRitualSparkleAt(int *x, int *y);
+    pet.hygiene = 25;
+    if (screen[0] == 's') {
+      startBath();
+    } else {
+      forkRitualTestType(getenv("TAMA_SHOT_RIT") ? atoi(getenv("TAMA_SHOT_RIT")) : -1);
+      int sx, sy;
+      if (uiRitualSparkleAt(&sx, &sy)) onTap(sx, sy);
+    }
+    const uint32_t wait = getenv("TAMA_SHOT_MS") ? (uint32_t)atoi(getenv("TAMA_SHOT_MS")) : 2300;
+    extern void emuAdvanceMs(uint32_t ms);   // the shot's clock does not run by itself
+    for (uint32_t t = 0; t < wait; t += 20) { emuAdvanceMs(20); loop(); }
+  }
   else if (!strcmp(screen, "helpitems")) {   // ANDROID FORK: the help's items page (section 22)
     extern bool helpOpen; extern uint8_t helpPage;
     helpOpen = true; helpPage = FORK_HELP_PAGES - 1;

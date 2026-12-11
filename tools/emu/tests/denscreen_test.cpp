@@ -41,6 +41,7 @@ void uiExploreTabRect(int i, int *x, int *y, int *w, int *h);
 int uiAdvLabels();
 int uiAdvOverlaps(bool dump);
 bool uiDenHit(uint8_t id, uint8_t arg, int *x, int *y, int *w, int *h, bool *on);
+uint8_t uiDenCharmShown();
 bool uiDenPlaying();
 bool uiDenOn();
 uint8_t uiDenPicker();
@@ -197,6 +198,25 @@ int main() {
         if (!sawStats && f.state == DEN_ON) {   // STATS and SWAP, opened and closed by taps
           sawStats = true;
           ck(tap(DNH_STATS), "STATS is drawn");
+          // Each charm is one tap from what it does: a row of bare names was
+          // all the sheet said, and playtesters could not tell what they held.
+          {
+            uint8_t keep[DEN_CHARMS_MAX];
+            memcpy(keep, gDen.charms, sizeof(keep));
+            memset(gDen.charms, 0, sizeof(gDen.charms));
+            gDen.charms[0] = 1; gDen.charms[1] = 2; gDen.charms[2] = 3;
+            render();
+            int x, y, w, h;
+            ck(uiDenHit(DNH_CHARM_SEL, 0, &x, &y, &w, &h, nullptr) && uiDenHit(DNH_CHARM_SEL, 2, &x, &y, &w, &h, nullptr),
+               "every charm held has its tap on the STATS sheet");
+            ck(uiDenCharmShown() == 0, "the first is explained before anything is tapped");
+            ck(tap(DNH_CHARM_SEL, 2) && uiDenCharmShown() == 2, "tapping the third explains the third");
+            ck(uiDenHit(DNH_CLOSE, 0, &x, &y, &w, &h, nullptr), "and the sheet stays open");
+            page("the STATS sheet, a charm picked");
+            memcpy(gDen.charms, keep, sizeof(keep));
+            render();
+            ck(uiDenCharmShown() < denCharmCount(gDen) || denCharmCount(gDen) == 0, "back to the run's own charms, the pick in range");
+          }
           page("the STATS sheet");
           ck(tap(DNH_CLOSE) && lit(DNH_MOVE, MOVE_SLOTS) >= 0, "CLOSE shuts it, the moves back");
         }
