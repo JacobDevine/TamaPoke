@@ -729,6 +729,93 @@ int main() {
     }
   }
 
+  // --- trainer cards: every seat sees every person's card ----------------------
+  {
+    auto card = [](Phone &p, uint8_t body, const char *motto) {
+      TrainerCard c;
+      c.tid = p.id;
+      snprintf(c.name, sizeof(c.name), "%s", p.name);
+      cardDefaultLook(c, body);
+      snprintf(c.motto, sizeof(c.motto), "%s", motto);
+      return c;
+    };
+    // Does phone `p` hold `who`'s card, with this motto?
+    auto holds = [](Phone &p, const Phone &who, const char *motto) {
+      const TrainerCard *c = p.net.cardOf(who.id);
+      return c && !strcmp(c->name, who.name) && !strcmp(c->motto, motto);
+    };
+    auto everyoneHolds = [&](int guests, const char *const *mottos) {
+      for (int a = 0; a <= guests; a++)
+        for (int b = 0; b <= guests; b++)
+          if (!holds(ph[a], ph[b], mottos[b])) return false;
+      return true;
+    };
+    const char *m1[4] = { "HOST HERE", "ANA SAYS HI", "BEN", "CAL ROCKS" };
+    ck(lobby(3), "three guests in a lobby, for cards");
+    for (int i = 0; i <= 3; i++) ph[i].net.setCard(card(ph[i], (uint8_t)i, m1[i]));
+    ck(pumpUntil([&] { return everyoneHolds(3, m1); }, 5000), "every phone holds every player's card");
+    ck(!ph[1].net.cardOf(0) && !ph[0].net.cardOf(0), "player 0, an AI companion, never has a card");
+
+    // a card changed mid-lobby, over a bad network, still lands everywhere
+    gLossPct = 40;
+    gDupPct = 10;
+    const char *m2[4] = { "HOST HERE", "NEW MOTTO", "BEN", "CAL ROCKS" };
+    ph[2].net.setCard(card(ph[2], 2, "BEN"));
+    ph[1].net.setCard(card(ph[1], 5, "NEW MOTTO"));
+    ck(pumpUntil([&] { return everyoneHolds(3, m2); }, 20000), "a changed card reaches everyone over a lossy bus");
+    const TrainerCard *seen = ph[3].net.cardOf(ph[1].id);
+    ck(seen && seen->body == 5, "with its new look");
+    gLossPct = gDupPct = 0;
+
+    // a card claiming somebody else's id is filed under its sender
+    {
+      TrainerCard fake = card(ph[3], 1, "I AM ANA");
+      fake.tid = ph[1].id;
+      uint8_t pkt[RNET_HDR + CARD_WIRE_LEN];
+      pkt[0] = RN_CARD;
+      ckptWr16(pkt + 1, CARD_WIRE_LEN);
+      cardEncode(fake, pkt + RNET_HDR);
+      as(ph[0], [&] { ph[0].net.onPacket(ph[3].addr, pkt, sizeof(pkt)); });
+      const TrainerCard *ana = ph[0].net.cardOf(ph[1].id), *cal = ph[0].net.cardOf(ph[3].id);
+      ck(ana && !strcmp(ana->motto, "NEW MOTTO") && cal && !strcmp(cal->motto, "I AM ANA"),
+         "a card is filed under the player who sent it, not the id it claims");
+    }
+
+    // a hostile set: a count that lies about its length, and a motto with junk
+    {
+      const TrainerCard *held = ph[2].net.cardOf(ph[1].id);
+      const TrainerCard before = held ? *held : TrainerCard();
+      uint8_t pkt[RNET_HDR + 1 + CARD_WIRE_LEN];
+      pkt[0] = RN_CARDS;
+      ckptWr16(pkt + 1, 1 + CARD_WIRE_LEN);
+      pkt[RNET_HDR] = 3;   // three cards claimed, one sent
+      TrainerCard evil = card(ph[1], 1, "x");
+      cardEncode(evil, pkt + RNET_HDR + 1);
+      as(ph[2], [&] { ph[2].net.onPacket(0, pkt, sizeof(pkt)); });
+      const TrainerCard *after = ph[2].net.cardOf(ph[1].id);
+      ck(held && after && !strcmp(after->motto, before.motto), "a card set shorter than its count is dropped whole");
+      pkt[RNET_HDR] = 1;
+      evil.body = 0xEE;                                    // past every body
+      snprintf(evil.motto, sizeof(evil.motto), "a\x07\x7f\xc3b");   // a bell, DEL, half a UTF-8 letter
+      cardEncode(evil, pkt + RNET_HDR + 1);                // encode copies them raw
+      as(ph[2], [&] { ph[2].net.onPacket(0, pkt, sizeof(pkt)); });
+      const TrainerCard *c = ph[2].net.cardOf(ph[1].id);
+      bool clean = c != nullptr;
+      for (const char *q = c ? c->motto : ""; clean && *q; q++) clean = *q >= 32 && *q < 127;
+      ck(clean && c->body < TRAINER_BODIES, "a card off the wire is cleaned before it is held");
+      pump(3000);   // and the host's real set puts it right again
+      ck(holds(ph[2], ph[1], "NEW MOTTO"), "the host's next set replaces it");
+    }
+
+    // a guest who leaves takes its card out of the set
+    as(ph[3], [&] { ph[3].net.leave(); });
+    pump(3000);
+    bool ai = false;
+    as(ph[1], [&] { for (uint8_t i = 1; i < RAID_SEATS; i++) ai |= gAdv.net.player[i] == 0; });
+    ck(ai && !ph[1].net.cardOf(ph[3].id) && !ph[2].net.cardOf(ph[3].id),
+       "a guest who left (its seat back to an AI) is no longer shown with a card");
+  }
+
   printf("%s raidnet_test (%d failed)\n", bad ? "FAIL" : "PASS", bad);
   return bad ? 1 : 0;
 }

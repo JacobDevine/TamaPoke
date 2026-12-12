@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include "link.h"    // the resend and timeout constants, and the Link the battle runs on
 #include "party.h"   // PartyMon: what a trade moves
+#include "fork_card.h"   // TrainerCard: who is in the room, and who raised what is offered
 
 // The phone's LINK ROOM: battle or trade with one other phone
 // (android/FEATURES_PLAN.md, Phase 15). Fork-only: the board keeps upstream's
@@ -47,11 +48,19 @@
 // generals); the window is one packet, and the host says so on screen only if
 // the room is lost with a commit unacknowledged.
 //
+// TRAINER CARDS (fork_card.h). Each STATE carries the sender's own card, so
+// the lobby shows who is there. A creature on offer carries its ORIGINAL
+// TRAINER's card in a PV_OT beside every STATE (both will not fit one
+// datagram), named by the offer's nonce, so it can never be read as another
+// offer's. Nobody may confirm a pair before holding the OT card for the
+// creature they would receive: the card is part of what is traded, and a
+// creature must never arrive without its history.
+//
 // Packets are [type][len][payload], link.cpp's frame on link.cpp's socket. The
 // types are not link.cpp's (1..8) nor the raid's (0x51..), so one can never
 // parse as another; phone_net.cpp routes them by the first byte.
 
-#define PVP_PROTO 1          // bump on ANY wire change; a mismatch is refused
+#define PVP_PROTO 2          // bump on ANY wire change; a mismatch is refused
 #define PVP_HDR 2
 #define PVP_NAME_LEN 12
 #define PVP_RESEND_MS LINK_RESEND_MS
@@ -62,9 +71,10 @@
 enum PvpMsg : uint8_t {
   PV_STATE = 0x61,   // either way: my whole view of the room
   PV_BYE,            // either way: leaving on purpose
+  PV_OT,             // either way: the original trainer of what I offer
 };
 #define PV_FIRST PV_STATE
-#define PV_LAST PV_BYE
+#define PV_LAST PV_OT
 
 enum PvpState : uint8_t {
   PVP_OFF = 0,
@@ -83,6 +93,9 @@ struct PvpSide {
   uint32_t confirmFor = 0;    // the OTHER side's offer nonce this side accepts
   PartyMon offer;
   uint8_t offerForm = 0;      // a kept form travelling with it (fork_adv.h), or 0
+  TrainerCard card;           // the trainer's own card (tid 0 = none heard yet)
+  TrainerCard offerOt;        // the offer's original trainer
+  uint32_t otFor = 0;         // the offer nonce offerOt belongs to; 0 = none held
 };
 
 // Where a trade happens on this phone: the slot the given creature leaves and
@@ -96,6 +109,7 @@ struct PvpSlot {
 struct PvpTradeNews {
   bool fresh = false;
   PartyMon gave, got;         // got: as it arrived, after any trade evolution
+  TrainerCard ot;             // got's original trainer
   int16_t evolvedFrom = 0;    // the species it was sent as, when it evolved
 };
 
@@ -120,6 +134,7 @@ struct PvpNet {
   PvpSlot pendSlot;
   PartyMon pendGive, pendGet;
   uint8_t pendGetForm = 0;
+  TrainerCard pendGetOt;
   PvpTradeNews news;
   bool tradeFailed = false;       // the last apply could not be stored
 
@@ -136,8 +151,9 @@ struct PvpNet {
   // evolved if it does) takes its place and is stored, with its kept form.
   // False when it could not be stored, and then nothing may have changed.
   // Set by the game (forkPvpGame()) or a test.
+  // `getOt` is the received creature's original trainer.
   bool (*apply)(void *ctx, const PvpSlot &at, const PartyMon &give, const PartyMon &get,
-                uint8_t getForm) = nullptr;
+                uint8_t getForm, const TrainerCard &getOt) = nullptr;
   void *applyCtx = nullptr;
 
   void host(uint32_t player, const char *name);
@@ -151,12 +167,16 @@ struct PvpNet {
   // My side. Each takes effect here at once and is sent.
   void setTeam(uint8_t n);
   void setBusy(bool b);
-  bool offer(const PvpSlot &at, const PartyMon &m, uint8_t form);
+  void setCard(const TrainerCard &c);  // this phone's card, as shown now
+  // `ot`: the creature's original trainer (forkCardOutgoing()).
+  bool offer(const PvpSlot &at, const PartyMon &m, uint8_t form, const TrainerCard &ot);
   void withdraw();
   bool confirm();                      // accept the pair on screen
   bool confirmed() const;              // my acceptance still stands
   bool peerConfirmed() const;          // theirs does, for my current offer
   bool peerOffering() const { return peer.offerNonce != 0; }
+  // The OT card for the peer's current offer has arrived: confirming may happen.
+  bool peerOtHeld() const { return peer.offerNonce && peer.otFor == peer.offerNonce; }
   // Host: both have chosen a team, neither is busy, and no trade is on the table.
   bool canStart() const;
   bool start();
