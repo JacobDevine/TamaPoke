@@ -65,7 +65,17 @@ uint8_t townCanGo(const Pet &p) {
 }
 
 // Pet::today()'s day, from the same clock reading. Pet keeps today() private.
-static uint32_t townDay(const Pet &p) { return p.lastSeenEpoch ? p.lastSeenEpoch / 86400 : 0; }
+uint32_t townDayOf(const Pet &p) { return p.lastSeenEpoch ? p.lastSeenEpoch / 86400 : 0; }
+static uint32_t townDay(const Pet &p) { return townDayOf(p); }
+
+uint8_t townClerkLine(const Pet &p) {
+  if (forkSick(p)) return TOWN_CLERK_SICK;
+  if (p.fullness < FORK_SAY_LOW) return TOWN_CLERK_HUNGRY;
+  if (p.hygiene < FORK_SAY_LOW) return TOWN_CLERK_DIRTY;
+  if (p.energy < FORK_SAY_LOW) return TOWN_CLERK_SLEEPY;
+  if (p.joy < FORK_SAY_LOW) return TOWN_CLERK_SAD;
+  return TOWN_CLERK_FINE;
+}
 
 bool townGo(Pet &p, uint8_t place, TownOuting *out) {
   if (!forkFeatures() || place >= TOWN_PLACES || townCanGo(p) != TOWN_OK) return false;

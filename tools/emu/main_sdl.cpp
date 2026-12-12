@@ -648,9 +648,13 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
     usleep((screen[4] == '_' ? atoi(screen + 5) : 0) * 1000);
   }
   else if (!strcmp(screen, "explore")) exploreOpen = true;
-  // ANDROID FORK (android/TOWN_PLAN.md), with --fork: the town map, and the
-  // pet inside the cafe after an outing there.
+  // ANDROID FORK (android/TOWN_PLAN.md), with --fork: the town map, the pet
+  // inside place N after an outing there, and the shop opened at the Mart.
   else if (!strcmp(screen, "town")) { extern void townOpenMap(); townOpenMap(); }
+  else if (!strcmp(screen, "martshop")) {
+    extern void townShowPlace(uint8_t); extern void townOpenShop();
+    townShowPlace(0); townOpenShop();
+  }
   else if (!strncmp(screen, "town", 4) && screen[4] >= '0' && screen[4] <= '3') {
     extern void townShowPlace(uint8_t); townShowPlace((uint8_t)(screen[4] - '0'));
   }

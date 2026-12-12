@@ -133,7 +133,8 @@ Everything in the board game is here. On top of it, only in the app:
   there for a bit of joy and bond. It has favourites from its type and its
   nature, and it is not keen on a place whose type beats its own. It cannot go
   asleep, worn out or away on an expedition, and the fun it gets from outings
-  stops at a daily limit.
+  stops at a daily limit. The Mart has the shop, with one item 30% off each
+  day (only there), and a shopkeeper who notices how your creature is doing.
 - **Expeditions.** Send it to the coast, a volcano and other places for 15, 30
   or 60 minutes, and it comes back with items. Walking while it's out brings
   back more.
