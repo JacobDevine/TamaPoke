@@ -110,14 +110,14 @@ bounded 60 -- node "$ROOT/tools/check_packs.mjs"
 
 # arrays, not a string: the sprite dir has to reach the compiler still quoted,
 # and passing these through eval silently strips them
-CORE=("$ROOT/gbsynth.cpp" "$ROOT/pet.cpp" "$ROOT/i18n.cpp" "$ROOT/party.cpp" "$ROOT/battle.cpp" "$ROOT/link.cpp" "$ROOT/save.cpp" "$ROOT/inventory.cpp" "$ROOT/wild.cpp" "$ROOT/fork.cpp" "$ROOT/fork_i18n.cpp" "$ROOT/fork_adv.cpp" "$ROOT/fork_den.cpp" "$ROOT/fork_denrun.cpp" "$ROOT/fork_denloot.cpp" "$ROOT/fork_denevent.cpp" "$ROOT/fork_denmeta.cpp" "$ROOT/fork_raidnet.cpp" "$ROOT/fork_pvp.cpp" "$ROOT/fork_ritual.cpp" "$ROOT/steps.cpp")
+CORE=("$ROOT/gbsynth.cpp" "$ROOT/pet.cpp" "$ROOT/i18n.cpp" "$ROOT/party.cpp" "$ROOT/battle.cpp" "$ROOT/link.cpp" "$ROOT/save.cpp" "$ROOT/inventory.cpp" "$ROOT/wild.cpp" "$ROOT/fork.cpp" "$ROOT/fork_i18n.cpp" "$ROOT/fork_adv.cpp" "$ROOT/fork_den.cpp" "$ROOT/fork_denrun.cpp" "$ROOT/fork_denloot.cpp" "$ROOT/fork_denevent.cpp" "$ROOT/fork_denmeta.cpp" "$ROOT/fork_town.cpp" "$ROOT/fork_raidnet.cpp" "$ROOT/fork_pvp.cpp" "$ROOT/fork_ritual.cpp" "$ROOT/steps.cpp")
 # _FORTIFY_SOURCE: the phone's release build aborts on a write sized past its
 # buffer (android-11 crashed on every Den spoils screen that way); glibc's
 # checks do the same here, so a test dies where a phone would.
 FLAGS=(-std=c++17 -O1 -D_FORTIFY_SOURCE=2 -w -I"$EMU" -I"$ROOT" -DSPRITE_DIR="\"$SPRITE_DIR\"")
 
 # these drive setup()/loop()/render(), so they need the sketch itself
-needs_sketch() { case "$1" in fps_test|btlplay_test|phone_test|touch_test|flush_test|joy_test|anim_test|swipe_test|lan_test|console_test|capture_test|hit_test|starter_test|release_test|focus_test|explore_test|evopick_test|view_test|transfer_test|tall_test|sick_test|forksteps_test|exped_test|gesture_test|behave_test|motion_test|polish_test|world_test|weather_test|farm_test|advscreen_test|advboss_test|advshield_test|advteam_test|advmove_test|advround_test|advden_test|denscreen_test|icon_test|keptform_test|formfight_test|netlan_test|raidscreen_test|pvpscreen_test|acc_test|cardtab_test|menuplate_test|shop_test|fivetab_test|smaller_test|hdthumb_test|portrait_test|ritual_test|dim_test|jukebox_test|farewelldlg_test|forkwrap_test|trainlevel_test|mythical_test|grid_test|box_ui_test) return 0;; *) return 1;; esac; }
+needs_sketch() { case "$1" in fps_test|btlplay_test|phone_test|touch_test|flush_test|joy_test|anim_test|swipe_test|lan_test|console_test|capture_test|hit_test|starter_test|release_test|focus_test|explore_test|evopick_test|view_test|transfer_test|tall_test|sick_test|forksteps_test|exped_test|gesture_test|behave_test|motion_test|polish_test|world_test|weather_test|farm_test|advscreen_test|advboss_test|advshield_test|advteam_test|advmove_test|advround_test|advden_test|denscreen_test|icon_test|keptform_test|formfight_test|netlan_test|raidscreen_test|pvpscreen_test|acc_test|cardtab_test|menuplate_test|shop_test|fivetab_test|smaller_test|hdthumb_test|portrait_test|ritual_test|dim_test|jukebox_test|farewelldlg_test|forkwrap_test|trainlevel_test|mythical_test|grid_test|box_ui_test|townscreen_test) return 0;; *) return 1;; esac; }
 
 # and these are standalone: gbsynth.cpp has no Arduino dependency at all, which
 # is the point of it -- linking the game core in would only demand stubs for

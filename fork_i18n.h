@@ -412,6 +412,9 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // line under it ("%u", how many are carried) is size 2; the two buttons are
   // size 3 (at most 21). With none carried it says so and offers the shop.
   FS_MED_Q, FS_MED_LEFT_FMT, FS_MED_GIVE, FS_MED_NONE_Q, FS_MED_NONE_SUB, FS_MED_LATER,
+  // ANDROID FORK: the Town (fork_town.h, android/TOWN_PLAN.md). The pill is size 2
+  // in a third of the width (10 characters); place names sit on signs.
+  FS_TOWN, FS_TOWN_HINT, FS_TOWN_MART, FS_TOWN_CAFE, FS_TOWN_PARK, FS_TOWN_CENTER, FS_TOWN_LIKES, FS_TOWN_NOTFAN, FS_TOWN_WHY_EGG, FS_TOWN_WHY_ASLEEP, FS_TOWN_WHY_AWAY, FS_TOWN_WHY_TIRED, FS_TOWN_WHY_BUSY, FS_TOWN_SAY_LIKE, FS_TOWN_SAY_MEH, FS_TOWN_SAY_DISLIKE, FS_TOWN_SAY_SICK, FS_TOWN_SAY_DONE, FS_TOWN_JOY_FMT, FS_TOWN_BOND_FMT, FS_TOWN_LEAVE, FS_TOWN_CAPPED,
   FS_COUNT
 };
 
