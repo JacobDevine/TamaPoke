@@ -420,6 +420,11 @@ void forkSickTick(Pet &p, int roll = -1);
 // Uses one medicine. False, and nothing used, when it is not sick or there is
 // no medicine.
 bool forkCure(Pet &p);
+// Cures with no medicine: the Pokemon Center's treatment (fork_town.h), which
+// is paid for in coins or free once a day. False when it is not sick. The
+// sickness is cleared by the same code as forkCure(), so the two can never
+// leave a creature half cured in different ways.
+bool forkHeal(Pet &p);
 // The live pet's combatant, weakened while sick. Nothing else is touched.
 void forkSickBattle(const Pet &p, Combatant &c);
 // Coins: add (capped), and buy one medicine at `price` (the list price unless

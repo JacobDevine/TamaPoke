@@ -216,6 +216,40 @@ struct TownPlay {
 // townCanPlay() refuses.
 bool townPlay(Pet &p, TownPlay *out);
 
+// THE POKEMON CENTER (phase 5). Two things only happen here:
+//
+//  - THE CURE: a sick pet is treated with no medicine. The first cure each day
+//    is FREE; any later one that day costs TOWN_CURE_PRICE, the medicine's
+//    price. It never takes a medicine from the bag. That closes the dead end of
+//    a sick creature, no medicine and no coins: come to the Center tomorrow at
+//    the latest. The free one is per PLAYER, not per creature.
+//  - THE CHECK-UP: the nurse reads the pet's state in words, every visit and
+//    free: its lowest need, its care mistakes, and how near its next evolution
+//    is (the card's own line, cardEvoStatus(), never a copy of the rule).
+//    Which need she names first is townClerkLine()'s answer, so the Mart's
+//    shopkeeper and the nurse can never notice different things.
+#define TOWN_CURE_PRICE FORK_MED_PRICE
+enum : uint8_t { TOWN_NOTSICK = 0x41 };
+enum : uint8_t { TOWN_NEED_FOOD = 0, TOWN_NEED_JOY, TOWN_NEED_ENERGY, TOWN_NEED_HYGIENE, TOWN_NEEDS };
+// The need that is lowest (the first in that order on a tie), and its value.
+uint8_t townLowestNeed(const Pet &p, uint8_t *value = nullptr);
+// Is today's free cure still unused?
+bool townCureFree(const Pet &p);
+// What a cure would cost now: 0 when it is free.
+uint16_t townCurePrice(const Pet &p);
+// Can the Center cure the live pet now? TOWN_OK, or why not: an egg, a
+// ceremony, asleep, away, TOWN_NOTSICK, or TOWN_NOCOINS (not free today and
+// fewer coins than the price).
+uint8_t townCanCure(const Pet &p);
+// What a cure did.
+struct TownCure {
+  bool free = false;     // it was today's free one
+  uint16_t paid = 0;     // coins it cost
+};
+// Cure the live pet: free once a day, then TOWN_CURE_PRICE. False, changing
+// nothing, if townCanCure() refuses.
+bool townCure(Pet &p, TownCure *out);
+
 // The player's town record. The day's counters reset when the day changes.
 struct TownState {
   uint32_t day = 0;                     // Pet::today() the counters below are for
@@ -233,6 +267,9 @@ struct TownState {
   uint8_t playToday = 0;                // joy play gave on `day`
   uint32_t fetches = 0;                 // fetches ever
   uint8_t met[TOWN_MET_BYTES] = {};     // species met in the park, bit d = dex d
+  // phase 5, the Center
+  uint32_t cureDay = 0;                 // townDayOf() + 1 of the last free cure; 0 = never
+  uint32_t cures = 0;                   // cures ever, free or paid
 };
 extern TownState gTown;
 // How many species a record has met in the park (townMetCount() is gTown's).
@@ -254,12 +291,14 @@ bool townGo(Pet &p, uint8_t place, TownOuting *out);
 
 // The record: its own keys on the "tamapoke" namespace, loaded at boot.
 #define TOWN_MAGIC   0x57545054u   // "TPTW", little-endian
-#define TOWN_VERSION 3
+#define TOWN_VERSION 4
 // The largest record this build writes, worked out from its parts (see the
 // layout in fork_town.cpp), with room for what a later phase appends.
 #define TOWN_CAFE_BLOCK 12                        // phase 3's block, after the outings
 #define TOWN_PARK_BLOCK (8 + TOWN_MET_BYTES)      // phase 4's, after the cafe's
-#define TOWN_CAP     (CKPT_HDR + 8 + 2 * TOWN_PLACES + 4 + TOWN_CAFE_BLOCK + TOWN_PARK_BLOCK + CKPT_CRC + 64)
+#define TOWN_CENTER_BLOCK 8                       // phase 5's, after the park's
+#define TOWN_CAP     (CKPT_HDR + 8 + 2 * TOWN_PLACES + 4 + TOWN_CAFE_BLOCK + TOWN_PARK_BLOCK + \
+                      TOWN_CENTER_BLOCK + CKPT_CRC + 64)
 void townBegin();
 bool townSave();
 uint16_t townEncode(const TownState &s, uint8_t *buf, size_t cap, uint32_t generation);
