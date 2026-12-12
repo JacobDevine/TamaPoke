@@ -672,11 +672,11 @@ uint32_t forkAddCoins(uint32_t n) {
   return n;
 }
 
-bool forkBuyMedicine() {
+bool forkBuyMedicine(uint16_t price) {
   if (!forkFeatures()) return false;
   ForkState &s = forkData.st;
-  if (s.coins < FORK_MED_PRICE || s.medicine >= 99) return false;
-  s.coins -= FORK_MED_PRICE;
+  if (s.coins < price || s.medicine >= 99) return false;
+  s.coins -= price;
   s.medicine++;
   forkData.markDirty();
   forkFlush();
@@ -2899,7 +2899,42 @@ static const uint16_t SHOP_PRICE[FORK_SHOP_ROWS] = {
   FORK_PRICE_POKEBALL, FORK_PRICE_GREATBALL, FORK_PRICE_ULTRABALL, FORK_MED_PRICE };
 
 uint8_t forkShopItem(uint8_t row) { return row < FORK_SHOP_ROWS ? SHOP_ITEM[row] : ITEM_NONE; }
-uint16_t forkShopPrice(uint8_t row) { return row < FORK_SHOP_ROWS ? SHOP_PRICE[row] : 0; }
+// Days come in blocks of FORK_SHOP_ROWS, each block a shuffle of the rows
+// (from a hash of its number), so every row is the deal once per block and
+// the order is not just down the list. Where two blocks meet, a block whose
+// first row would repeat the previous block's last swaps its first two; that
+// never touches the last row, so the check never depends on itself and the
+// deal never repeats two days running. Derived from the day alone.
+static_assert(FORK_SHOP_ROWS >= 3, "the block swap must not touch the last row");
+static void dealBlock(uint32_t block, uint8_t *order) {
+  for (uint8_t i = 0; i < FORK_SHOP_ROWS; i++) order[i] = i;
+  uint32_t h = block * 2654435761u + 0x9E37u;
+  for (uint8_t i = FORK_SHOP_ROWS - 1; i > 0; i--) {
+    h ^= h >> 15;
+    h *= 2246822519u;
+    h ^= h >> 13;
+    const uint8_t j = (uint8_t)(h % (i + 1u));
+    const uint8_t t = order[i]; order[i] = order[j]; order[j] = t;
+  }
+}
+uint8_t forkShopDealRow(uint32_t day) {
+  const uint32_t block = day / FORK_SHOP_ROWS;
+  uint8_t order[FORK_SHOP_ROWS], prev[FORK_SHOP_ROWS];
+  dealBlock(block, order);
+  dealBlock(block - 1, prev);
+  if (order[0] == prev[FORK_SHOP_ROWS - 1]) { const uint8_t t = order[0]; order[0] = order[1]; order[1] = t; }
+  return order[day % FORK_SHOP_ROWS];
+}
+
+bool forkShopOnDeal(uint8_t row, uint32_t martDay) {
+  return martDay != 0 && row < FORK_SHOP_ROWS && row == forkShopDealRow(martDay);
+}
+
+uint16_t forkShopPrice(uint8_t row, uint32_t martDay) {
+  if (row >= FORK_SHOP_ROWS) return 0;
+  const uint16_t list = SHOP_PRICE[row];
+  return forkShopOnDeal(row, martDay) ? (uint16_t)(list - list * FORK_DEAL_PCT / 100) : list;
+}
 
 uint8_t forkShopOwned(uint8_t row) {
   if (row >= FORK_SHOP_ROWS) return 0;
@@ -2907,19 +2942,20 @@ uint8_t forkShopOwned(uint8_t row) {
   return k == ITEM_NONE ? forkData.st.medicine : bag.count(k);
 }
 
-uint8_t forkShopBuy(uint8_t row) {
+uint8_t forkShopBuy(uint8_t row, uint32_t martDay) {
   if (!forkFeatures() || row >= FORK_SHOP_ROWS) return FORK_BUY_OFF;
   const ItemKey k = (ItemKey)SHOP_ITEM[row];
+  const uint16_t price = forkShopPrice(row, martDay);
   if (k == ITEM_NONE) {   // the medicine: the one path that has always sold it
     if (forkData.st.medicine >= 99) return FORK_BUY_FULL;
-    return forkBuyMedicine() ? FORK_BUY_OK : FORK_BUY_COINS;
+    return forkBuyMedicine(price) ? FORK_BUY_OK : FORK_BUY_COINS;
   }
   ForkState &s = forkData.st;
   // Room first, then coins, so a full stack never costs anything.
   if (bag.count(k) >= BAG_STACK_MAX) return FORK_BUY_FULL;
-  if (s.coins < SHOP_PRICE[row]) return FORK_BUY_COINS;
+  if (s.coins < price) return FORK_BUY_COINS;
   if (!bag.add(k)) return FORK_BUY_FULL;
-  s.coins -= SHOP_PRICE[row];
+  s.coins -= price;
   forkData.markDirty();
   forkFlush();
   return FORK_BUY_OK;

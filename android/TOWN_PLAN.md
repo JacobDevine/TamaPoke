@@ -1,7 +1,8 @@
 # The Town: places the pet goes
 
-**Status (2026-12-12): phase 0 (the mockup) approved; phase 1 built** on
-`feat/town`. Phase 1 is the TOWN pill (TOWN | WILD | GYMS), the map with all
+**Status (2026-12-12): phase 0 (the mockup) approved; phase 1 merged
+(PR #86); phase 2, the Mart, built** on `feat/town-mart` (see "What phase 2
+settled" below). Phase 1 is the TOWN pill (TOWN | WILD | GYMS), the map with all
 four buildings, the instant outing with its walk, likes and dislikes, the
 daily caps and the `twnA`/`twnB` record. The places inside are scenery only
 so far: each place's own action comes in its phase (2 to 5).
@@ -21,6 +22,27 @@ What phase 1 settled while it was built:
   screens through the real sketch, the three-pill fit in all seven
   languages). The plan's `subtab_test` became part of `townscreen_test`, and
   `fivetab_test` now aims pills by what they open instead of by position.
+
+What phase 2 settled while it was built:
+
+- **The Mart's SHOP opens the existing shop screen in a fourth mode**
+  (`bagShop` 3). Back from it uncovers the Mart. The bag's SHOP row and the
+  menu's SHOP tile are unchanged and charge the list price.
+- **One price function.** The row draws its price and the tap pays it
+  through `forkShopPrice(row, martDay)`; `martDay` is 0 anywhere but the
+  Mart. `town_test` checks the deal against the numbers (7/21/42/21), not
+  against the rule.
+- **The deal never repeats two days running.** A plain hash of the day gave
+  the same deal three days in a row. Days now come in blocks of four, each a
+  shuffle of the four rows, with a swap where two blocks meet.
+- **The shop over the Mart needed a tap fix.** The tap dispatcher asked
+  `townOpen` before `bagOpen`, so the shop drew but its rows did not answer.
+  The town now takes a tap only when `uiCurrentScreen()` says it is showing.
+  `townscreen_test` buys the deal by tapping its row and caught this.
+- **Text fit is checked on what was drawn.** Each Mart frame records the first
+  text it could not fit (bubble lines, the deal card, the two buttons), and
+  `townscreen_test` renders every shopkeeper line with an 11-letter name and
+  every deal row in all seven languages.
 
 ### Settled with the owner (2026-12-12)
 

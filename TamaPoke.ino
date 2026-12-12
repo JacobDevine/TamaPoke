@@ -1747,7 +1747,8 @@ static ExploreLayout exploreLayout() {
 bool bagOpen = false;
 // ANDROID FORK (fork.h section 22): the bag screen as the shop. 0 the bag, 1 the
 // shop opened from the bag (back returns to it), 2 the shop opened from the
-// menu (back closes it). Always 0 on the board.
+// menu (back closes it), 3 the shop opened at the town's Mart (back closes it,
+// which is the Mart again, and today's deal applies). Always 0 on the board.
 uint8_t bagShop = 0;
 extern uint8_t bagPage;
 static void bagBack() {
@@ -4796,7 +4797,9 @@ void onTap(int16_t x, int16_t y) {
   // ANDROID FORK: the box, picking an offer, sits over the trade room and the
   // gym screen it was reached from; both are asked before the party below.
   if (forkBoxPicking()) { partyTap(x, y); return; }
-  if (townOpen) { townTap(x, y); return; }   // ANDROID FORK: the Town
+  // ANDROID FORK: the Town, when it is the screen showing -- the shop opened
+  // at its Mart sits over it and takes its own taps (bagOpen, below).
+  if (uiCurrentScreen() == SCR_TOWN) { townTap(x, y); return; }
   if (exploreOpen) {
     if (forkExploreTap(x, y)) return;   // ANDROID FORK: its EXPEDITION tab; false on the board
     int8_t regionStep = exploreRegionHit(x, y);
@@ -20948,8 +20951,13 @@ static void forkBagTap(uint8_t row) {
 // ANDROID FORK (fork.h section 22): a row of the shop -- what it sells, how
 // many are already in the bag, and its price after a coin. Greyed when the
 // purse cannot pay for it.
+// The day the Mart's deal is for, or 0 anywhere but the Mart: the row's price
+// and the tap's both come from forkShopPrice(row, shopMartDay()).
+static uint32_t shopMartDay() { return bagShop == 3 ? townDayOf(pet) : 0; }
 static void drawShopRow(uint8_t row, int rx, int y, int rw, int rh, bool tall) {
-  const uint16_t price = forkShopPrice(row);
+  const uint32_t martDay = shopMartDay();
+  const uint16_t price = forkShopPrice(row, martDay);
+  const bool deal = forkShopOnDeal(row, martDay);
   const bool can = forkData.st.coins >= price;
   uiBoxDraw(rx, y, rw, rh, 10, can ? UI_WHITE : UI_TRACK);
   const int ts = tall ? 3 : 2;
@@ -20977,10 +20985,29 @@ static void drawShopRow(uint8_t row, int rx, int y, int rw, int rh, bool tall) {
   const int cr = 4 * ts;
   gfx->fillCircle(rx + rw - 16 - rw2 - cr - 6, y + rh / 2, cr, UI_BAR_WARN);
   gfx->drawCircle(rx + rw - 16 - rw2 - cr - 6, y + rh / 2, cr, UI_INK);
+  if (deal) {   // the Mart's deal: the list price struck out, and how much off
+    char was[8], off[8];
+    snprintf(was, sizeof(was), "%u", (unsigned)forkShopPrice(row));
+    snprintf(off, sizeof(off), "-%u%%", (unsigned)FORK_DEAL_PCT);
+    const int wx = rx + rw - 16 - rw2 - 2 * cr - 18 - (int)strlen(was) * 12;
+    const int wy = y + (rh - 16) / 2;
+    gfx->setTextSize(2);
+    gfx->setTextColor(UI_INK_SOFT);
+    gfx->setCursor(wx, wy);
+    gfx->print(was);
+    gfx->fillRect(wx - 2, wy + 6, (int)strlen(was) * 12 + 2, 3, UI_BAR_BAD);
+    if (tall) {   // a red tag after what is carried, under the name
+      const int tw = (int)strlen(off) * 12 + 16, tx = rx + 16 + (int)strlen(have) * 12 + 14, ty = y + rh / 2 + 6;
+      gfx->fillRoundRect(tx, ty, tw, 24, 12, UI_BAR_BAD);
+      gfx->setTextColor(UI_WHITE);
+      gfx->setCursor(tx + 8, ty + 4);
+      gfx->print(off);
+    }
+  }
 }
 
 static void shopTap(uint8_t row) {
-  const uint8_t r = forkShopBuy(row);
+  const uint8_t r = forkShopBuy(row, shopMartDay());
   if (r == FORK_BUY_OK) {
     sfxPlay(SFX_TAP);
     // what was bought and how many are carried now: "POKE BALL x6"
