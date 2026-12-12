@@ -535,6 +535,23 @@ exactly as upstream. What the rules add is which form, and for some, whether.
   the Mart's shopkeeper would notice (`townClerkLine()`). Her CHECK-UP card on
   the floor shows the lowest need (`townLowestNeed()`), the care mistakes and
   the card's own evolution line (`cardEvoStatus()`).
+- **The town's stamp card** (android/TOWN_PLAN.md, phase 6, `fork_town.h`,
+  `fork_stampui.h`) is the PLAYER tab's third pill, PLAYER | MEDALS | STAMPS,
+  and the stamp count on the town map's plate opens it too. Sixteen stamps,
+  a row of four per place (`TOWN_STAMP_DEF`): Mart = first visit, 10 visits,
+  a purchase there, the day's deal; cafe = first visit, a treat, 10 treats, all
+  5 flavours; park = first visit, 10 fetches, 10 and 25 species met; Center =
+  first visit, 10 visits, a cure, 3 cures. A stamp is DERIVED from the town
+  record's counters (`townStampOf()`), so a save from before the card already
+  holds what it earned, announced by one banner at the next 30 s poll. Only
+  `stampSeen` (announced) and `stampPaid` (rewards given) are stored, so
+  nothing is announced or paid twice. A full row gives its hat
+  (`FORK_ACC_VISOR`/`CHEF`/`SUNHAT`/`NURSE`, appended after the charms and
+  shown in the wardrobe's third row); the full card adds one to the player's
+  medal total, once ever. Purchases count only when made at the Mart
+  (`townMartBought()`, from the shop in `bagShop` 3). The town record grew a
+  12-byte block (`TOWN_VERSION` 5); an older record loads with nothing
+  announced or paid.
 - **Tips that say where items come from**, each shown once and kept in the
   record: in a wild fight the prompt strip reads "Tap BAG to throw a ball!"
   until the first throw; throwing the last ball queues an OUT OF BALLS banner;

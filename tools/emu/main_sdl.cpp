@@ -506,6 +506,12 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   menuOpen = partyOpen = partyPick = trainOpen = movePickOpen = false;
   if (!strcmp(screen, "battle"))      { cardOpen = true; cardPage = 1; }
   else if (!strcmp(screen, "profile")){ cardOpen = true; cardPage = 0; }
+  // ANDROID FORK, with --fork: the wardrobe with every accessory owned
+  else if (!strcmp(screen, "wardrobe")) {
+    extern uint8_t uiCardWardrobePage();
+    for (uint8_t a = 1; a < FORK_ACC_COUNT; a++) forkAccBitSet(forkData.st, a);
+    cardOpen = true; cardPage = uiCardWardrobePage();
+  }
   else if (!strcmp(screen, "today"))  { medalsOpen = true; medalsPage = 0; }
   else if (!strcmp(screen, "medals") || !strcmp(screen, "medals2")) {
     pet.medals = 0x5B; pet.totalMedals = 12; medalsOpen = true; medalsPage = 1;
@@ -653,6 +659,13 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   // ANDROID FORK (android/TOWN_PLAN.md), with --fork: the town map, the pet
   // inside place N after an outing there, and the shop opened at the Mart.
   else if (!strcmp(screen, "town")) { extern void townOpenMap(); townOpenMap(); }
+  // the stamp card, with a few stamps earned (phase 6)
+  else if (!strcmp(screen, "stamps")) {
+    extern void stampsShow();
+    gTown.visits[TOWN_MART] = 12; gTown.martBuys = 2; gTown.visits[TOWN_CAFE] = 3; gTown.treats = 4;
+    gTown.visits[TOWN_PARK] = 2; gTown.fetches = 11; gTown.met[0] = 0x7E;
+    stampsShow();
+  }
   else if (!strcmp(screen, "martshop")) {
     extern void townShowPlace(uint8_t); extern void townOpenShop();
     townShowPlace(0); townOpenShop();

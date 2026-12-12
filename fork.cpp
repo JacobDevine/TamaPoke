@@ -2284,6 +2284,7 @@ uint8_t forkAccCharmFor(uint8_t type) {
 
 const char *forkAccName(uint8_t a) {
   if (a == FORK_ACC_NONE || a >= FORK_ACC_COUNT) return "";
+  if (a >= FORK_ACC_TOWN_FIRST) return FT((FStrId)(FS_ACC_VISOR + a - FORK_ACC_TOWN_FIRST));
   if (a >= FORK_ACC_CHARM_FIRST) {
     // "<TYPE> CHARM": the type's name is English in every language, as on
     // every type chip in the game. Two buffers, so a caller may hold one name
@@ -2299,6 +2300,7 @@ const char *forkAccName(uint8_t a) {
 
 const char *forkAccHint(uint8_t a) {
   if (a == FORK_ACC_NONE || a >= FORK_ACC_COUNT) return "";
+  if (a >= FORK_ACC_TOWN_FIRST) return FT((FStrId)(FS_ACCHINT_VISOR + a - FORK_ACC_TOWN_FIRST));
   if (a >= FORK_ACC_CHARM_FIRST) return FT(FS_ACCHINT_CHARM);
   return FT((FStrId)(FS_ACCHINT_BOW + a - FORK_ACC_BOW));
 }

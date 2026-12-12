@@ -1291,9 +1291,26 @@ enum : uint8_t {
   FORK_ACC_CHARM_DARK,
   FORK_ACC_CHARM_STEEL,
   FORK_ACC_CHARM_FAIRY,
+  // The town's hats (fork_town.h, the stamp card): a full row of a place's
+  // stamps gives its hat. In the wardrobe, after the first eight.
+  FORK_ACC_VISOR,      // the Mart's row
+  FORK_ACC_CHEF,       // the cafe's row
+  FORK_ACC_SUNHAT,     // the park's row
+  FORK_ACC_NURSE,      // the Pokemon Center's row
   FORK_ACC_COUNT,
 };
 #define FORK_ACC_CHARM_FIRST FORK_ACC_CHARM_NORMAL
+#define FORK_ACC_CHARM_END   FORK_ACC_VISOR   // one past the last charm
+#define FORK_ACC_TOWN_FIRST  FORK_ACC_VISOR
+#define FORK_WARDROBE_N      (FORK_ACC_CHARM_FIRST - 1 + FORK_ACC_COUNT - FORK_ACC_TOWN_FIRST)
+// Is a in the wardrobe (not a charm, which has its own page)?
+inline bool forkAccInWardrobe(uint8_t a) {
+  return (a >= 1 && a < FORK_ACC_CHARM_FIRST) || (a >= FORK_ACC_TOWN_FIRST && a < FORK_ACC_COUNT);
+}
+// Its tile in the wardrobe, 0..FORK_WARDROBE_N-1; the first eight, then the town's.
+inline int forkAccWardrobeSlot(uint8_t a) {
+  return a < FORK_ACC_CHARM_FIRST ? a - 1 : FORK_ACC_CHARM_FIRST - 1 + (a - FORK_ACC_TOWN_FIRST);
+}
 // The charm for a type (PkType), or NONE for one that is not a type.
 uint8_t forkAccCharmFor(uint8_t type);
 // The chance an expedition brings back its site's accessory, by trip length
