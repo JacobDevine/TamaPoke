@@ -523,6 +523,9 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   FS_VISIT_GONE_FMT, FS_VISIT_REFUSED, FS_VISIT_ADDR, FS_VISIT_RETRY, FS_VISIT_ME_FMT, FS_VISIT_GIFT,
   FS_VISIT_GIFT_HINT_FMT, FS_VISIT_LOVED_FMT, FS_VISIT_ATE_FMT, FS_VISIT_YUCK_FMT, FS_VISIT_CANT_FMT,
   FS_VISIT_FROM_FMT, FS_VISIT_WITH_FMT, FS_NET_VISIT_OPEN,
+  // The help's TOWN page, titled FS_TOWN: FORK_HELP_LINES lines (each at
+  // most 30). After the rest because the table is positional.
+  FS_HELP_9_0, FS_HELP_9_1, FS_HELP_9_2, FS_HELP_9_3, FS_HELP_9_4,
   FS_COUNT
 };
 

@@ -1050,6 +1050,7 @@ static bool ritCloseHit(int x, int y);   // ...its close button
 void ritualLoop(uint32_t now);            // ...and its clock
 void onTap(int16_t x, int16_t y);   // ANDROID FORK: the scrub hands a CTA tap on (section 17)
 void renderForkHelp();         // ANDROID FORK: the help (section 18)
+void townHelpIcon(int cx, int cy);   // ANDROID FORK: fork_townui.h, the help's TOWN page
 // ANDROID FORK: the Town (fork_townui.h), included at the end of the sketch.
 void renderTown();
 void townTap(int16_t x, int16_t y);
@@ -26715,6 +26716,11 @@ void renderForkHelp() {
   const int iconY = top + 70;
   if (pg == 0) helpGestureIcon(CX, iconY);
   else if (pg == 8) menuBallIcon(CX, iconY, 40);   // items (section 22): no tab of its own
+  else if (pg == 9 || pg - 1 >= TILE_COUNT) {         // the town: a pill, not a tile
+    gfx->fillCircle(CX, iconY, 50, UI_WHITE);
+    gfx->drawCircle(CX, iconY, 50, UI_INK);
+    townHelpIcon(CX, iconY);
+  }
   else {
     gfx->fillCircle(CX, iconY, 50, UI_WHITE);
     gfx->drawCircle(CX, iconY, 50, UI_INK);

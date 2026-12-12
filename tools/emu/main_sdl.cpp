@@ -612,7 +612,11 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   }
   else if (!strcmp(screen, "helpitems")) {   // ANDROID FORK: the help's items page (section 22)
     extern bool helpOpen; extern uint8_t helpPage;
-    helpOpen = true; helpPage = FORK_HELP_PAGES - 1;
+    helpOpen = true; helpPage = 8;
+  }
+  else if (!strcmp(screen, "helptown")) {    // ANDROID FORK: the help's town page
+    extern bool helpOpen; extern uint8_t helpPage;
+    helpOpen = true; helpPage = 9;
   }
   else if (!strcmp(screen, "shop")) {     // ANDROID FORK (fork.h section 22), with --fork
     extern uint8_t bagShop;

@@ -1487,7 +1487,7 @@ uint8_t forkScrubPartial(uint8_t hygiene0, uint16_t wiped, uint16_t total);
 // menu's shade has the room for its button), opened from the menu, and once by
 // itself when a new save picks its starter. An existing save is never shown it
 // unasked: the trigger is the starter, which it has already chosen.
-#define FORK_HELP_PAGES 9   // the gestures, the seven tiles in axis order, then items (section 22)
+#define FORK_HELP_PAGES 10   // the gestures, the seven tiles in axis order, items (section 22), then the town
 // Should the help open by itself now (a starter just chosen)? True once per
 // save; marks it seen.
 bool forkHelpFirstRun();

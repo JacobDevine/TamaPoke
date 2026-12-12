@@ -422,6 +422,27 @@ static void twBuilding(uint8_t place, int x, int y, int k) {
   }
 }
 
+// The help's TOWN page icon, inside the help's circle (radius 50): two
+// little houses on a strip of grass, in the map's colours. The buildings
+// themselves do not shrink that far, their signs' text keeps its size.
+void townHelpIcon(int cx, int cy) {
+  auto house = [](int x, int base, int w, int h, uint16_t roof) {
+    const int top = base - h;
+    gfx->fillRect(x, top, w, h, TW_CREAM);
+    gfx->drawRect(x, top, w, h, TW_INK);
+    // the roof: an ink triangle, the colour inset in it (the canvas has no outline triangle)
+    gfx->fillTriangle(x - 6, top + 2, x + w + 5, top + 2, x + w / 2, top - w / 2 - 3, TW_INK);
+    gfx->fillTriangle(x - 2, top, x + w + 1, top, x + w / 2, top - w / 2, roof);
+    const int dw = w / 3, dh = h * 11 / 20;
+    gfx->fillRect(x + (w - dw) / 2, base - dh, dw, dh, TW_GLASS_DK);
+    gfx->drawRect(x + (w - dw) / 2, base - dh, dw, dh, TW_INK);
+  };
+  const int base = cy + 22;
+  gfx->fillRoundRect(cx - 40, base - 1, 80, 9, 4, TW_GRASS);
+  house(cx - 34, base, 28, 26, TW_RED);
+  house(cx - 2, base, 36, 34, TW_BLUE);
+}
+
 // The pet: its PMD sprite when it has one (the home screen's), else its icon.
 static void twPet(int cx, int groundY, int fitH, uint8_t act, bool sil = false) {
   if (pmd.loaded && !pmd.has(act)) act = PMD_IDLE;
