@@ -677,6 +677,17 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
     }
     if (!strcmp(screen, "cafecard")) { extern bool townOpen; townOpen = false; cardOpen = true; cardPage = 0; }
   }
+  // The park (phase 4): greeting its first wanderer, and the ball in the air.
+  else if (!strcmp(screen, "parkhi") || !strcmp(screen, "parkthrow")) {
+    extern void townShowPlace(uint8_t); extern void townTap(int16_t, int16_t);
+    extern bool uiTownHit(uint8_t, uint8_t, int *, int *, int *, int *);
+    extern void renderTown(); extern void townParkRelease(int16_t, int16_t, int16_t, int16_t);
+    townShowPlace(TOWN_PARK);
+    renderTown();
+    int x, y, w, h;
+    if (!strcmp(screen, "parkhi")) { if (uiTownHit(TWH_WANDER, 0, &x, &y, &w, &h)) townTap(x + w / 2, y + h / 2); }
+    else townParkRelease(150, 640, 330, 600);
+  }
   else if (!strncmp(screen, "town", 4) && screen[4] >= '0' && screen[4] <= '3') {
     extern void townShowPlace(uint8_t); townShowPlace((uint8_t)(screen[4] - '0'));
   }

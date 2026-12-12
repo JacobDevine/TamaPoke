@@ -7,6 +7,7 @@
 #include "types.h"
 #include "fork.h"
 #include "fork_i18n.h"
+#include "noart.h"
 
 TownState gTown;
 
@@ -86,6 +87,7 @@ static void townRollDay(const Pet &p) {
   gTown.joyToday = 0;
   gTown.bondToday = 0;
   gTown.treatsToday = 0;
+  gTown.playToday = 0;
 }
 
 bool townGo(Pet &p, uint8_t place, TownOuting *out) {
@@ -230,6 +232,156 @@ bool townTreat(Pet &p, uint8_t flavor, TownTreat *out) {
   return true;
 }
 
+// --- the park (phase 4) ------------------------------------------------------------
+
+uint8_t townParkCondition(uint8_t weather, uint8_t sky) {
+  switch (weather) {
+    case FORK_WX_RAIN:  return TOWN_PARK_RAIN;
+    case FORK_WX_STORM: return TOWN_PARK_STORM;
+    case FORK_WX_SNOW:  return TOWN_PARK_SNOW;
+    case FORK_WX_FOG:   return TOWN_PARK_FOG;
+    default: break;
+  }
+  switch (sky) {
+    case FORK_SKY_NIGHT: return TOWN_PARK_NIGHT;
+    case FORK_SKY_DAWN:  return TOWN_PARK_DAWN;
+    case FORK_SKY_DUSK:  return TOWN_PARK_DUSK;
+    default:             return weather == FORK_WX_CLEAR ? TOWN_PARK_SUNNY : TOWN_PARK_DAY;
+  }
+}
+
+// Fire and grass in the sun, water in the rain, ghosts at dusk, dark at night.
+const uint8_t *townParkTypes(uint8_t cond) {
+  // No two conditions share more than one type, so each one looks like itself
+  // even in a region missing some types (Kanto has almost no DARK).
+  static const uint8_t T[TOWN_PARK_CONDS][TOWN_WANDER_TYPES] = {
+    { T_FIRE, T_GRASS, T_GROUND },      // SUNNY
+    { T_NORMAL, T_FLYING, T_FIGHTING }, // DAY
+    { T_BUG, T_FAIRY, T_ROCK },         // DAWN
+    { T_GHOST, T_PSYCHIC, T_FAIRY },    // DUSK
+    { T_DARK, T_POISON, T_GHOST },      // NIGHT
+    { T_WATER, T_BUG, T_GRASS },        // RAIN
+    { T_ELECTRIC, T_DRAGON, T_WATER },  // STORM
+    { T_ICE, T_STEEL, T_WATER },        // SNOW
+    { T_PSYCHIC, T_DRAGON, T_ICE },     // FOG
+  };
+
+  return T[cond < TOWN_PARK_CONDS ? cond : TOWN_PARK_DAY];
+}
+
+// A species that may wander: drawable, its pack installed, not a legendary
+// and not a mythical. The wild pool's filters, minus the level (nothing here
+// is fought), plus the mythicals, which are met their own way.
+static bool townCanWander(int16_t d) {
+  return DEX_TBL[d].rarity != R_LEGENDARIO && speciesHasArt(d) && regionAvailable(regionOfDex(d)) &&
+         !forkIsMythical(d);
+}
+static bool townFavoured(int16_t d, const uint8_t *types) {
+  for (uint8_t i = 0; i < TOWN_WANDER_TYPES; i++)
+    if (DEX_TBL[d].type1 == types[i] || DEX_TBL[d].type2 == types[i]) return true;
+  return false;
+}
+static uint32_t townMix(uint32_t h) {
+  h ^= h >> 16; h *= 0x7FEB352Du;
+  h ^= h >> 15; h *= 0x846CA68Bu;
+  h ^= h >> 16;
+  return h;
+}
+
+uint8_t townWanderers(uint8_t region, uint32_t day, uint8_t hour, uint8_t cond, int16_t out[TOWN_WANDER_MAX]) {
+  uint16_t lo = 1, hi = DEX_COUNT;
+  if (region < REGION_COUNT && region != REGION_ALL) { lo = REGIONS[region].lo; hi = REGIONS[region].hi; }
+  if (hi > DEX_COUNT) hi = DEX_COUNT;
+  const uint8_t *types = townParkTypes(cond);
+  // Two passes rather than a candidate list, as wildPickSpecies() does.
+  uint16_t all = 0, fav = 0;
+  for (uint16_t d = lo; d <= hi; d++) {
+    if (!townCanWander((int16_t)d)) continue;
+    all++;
+    if (townFavoured((int16_t)d, types)) fav++;
+  }
+  if (!all) return 0;
+  const uint32_t seed = townMix(day * 24u + hour) ^ townMix(0x51ED0000u + region * 64u + cond);
+  uint8_t n = 1 + seed % TOWN_WANDER_MAX;
+  if (n > all) n = (uint8_t)all;
+  uint8_t got = 0;
+  for (uint8_t i = 0; got < n && i < 4 * TOWN_WANDER_MAX; i++) {
+    const uint32_t r = townMix(seed + 0x9E3779B9u * (i + 1));
+    const bool wantFav = fav && r % 100 < TOWN_WANDER_FAV_PCT;
+    uint16_t want = (uint16_t)((r >> 8) % (wantFav ? fav : all));
+    int16_t pick = 0;
+    for (uint16_t d = lo; d <= hi && !pick; d++) {
+      if (!townCanWander((int16_t)d) || (wantFav && !townFavoured((int16_t)d, types))) continue;
+      if (!want) pick = (int16_t)d;
+      else want--;
+    }
+    bool dup = false;
+    for (uint8_t k = 0; k < got; k++) dup |= out[k] == pick;
+    if (pick && !dup) out[got++] = pick;
+  }
+  return got;
+}
+
+uint8_t townWanderersNow(const Pet &p, int16_t out[TOWN_WANDER_MAX]) {
+  const uint32_t e = p.lastSeenEpoch;
+  const uint8_t cond = townParkCondition(forkWeather(), forkSkyPhase(e));
+  return townWanderers(p.region, townDayOf(p), (uint8_t)((e % 86400u) / 3600u), cond, out);
+}
+
+bool townMet(int16_t dex) {
+  return dex >= 1 && dex <= DEX_COUNT && (gTown.met[dex >> 3] >> (dex & 7)) & 1;
+}
+uint16_t townMetCountOf(const TownState &s) {
+  uint16_t n = 0;
+  for (int16_t d = 1; d <= DEX_COUNT; d++) n += (s.met[d >> 3] >> (d & 7)) & 1;
+  return n;
+}
+uint16_t townMetCount() { return townMetCountOf(gTown); }
+uint8_t townParkSee(const Pet &p) {
+  if (!forkFeatures()) return 0;
+  int16_t w[TOWN_WANDER_MAX];
+  const uint8_t n = townWanderersNow(p, w);
+  uint8_t fresh = 0;
+  for (uint8_t i = 0; i < n; i++)
+    if (!townMet(w[i])) { gTown.met[w[i] >> 3] |= 1u << (w[i] & 7); fresh++; }
+  if (fresh) townSave();
+  return fresh;
+}
+
+uint8_t townCanPlay(const Pet &p) {
+  if (p.isEgg() || p.awaitingStarter()) return TOWN_EGG;
+  if (p.ceremony != CER_NONE) return TOWN_BUSY;
+  if (p.sleeping) return TOWN_ASLEEP;
+  if (forkAway(p)) return TOWN_AWAY;
+  if (p.energy < TOWN_PLAY_ENERGY) return TOWN_TIRED;
+  return TOWN_OK;
+}
+
+bool townPlay(Pet &p, TownPlay *out) {
+  if (!forkFeatures() || townCanPlay(p) != TOWN_OK) return false;
+  townRollDay(p);
+  TownPlay t;
+  t.sick = forkSick(p);
+  t.capped = gTown.playToday >= TOWN_PLAY_DAY;
+  uint8_t joy = TOWN_PLAY_JOY;
+  if (t.sick) joy /= 2;
+  if (joy > TOWN_PLAY_DAY - gTown.playToday) joy = TOWN_PLAY_DAY - gTown.playToday;
+  gTown.fetches++;
+  if (joy) {
+    const uint8_t joy0 = p.joy;
+    p.forkTouchCare((int8_t)joy, 0);
+    t.joy = p.joy - joy0;
+    gTown.playToday += joy;
+    // Only a fetch that gave something is worth a write: past the cap a
+    // player may throw all evening, and the count rides with the next save.
+    p.saveNow();
+    townSave();
+  }
+  if (out) *out = t;
+  Serial.printf("town: fetch, joy +%u%s%s\n", t.joy, t.sick ? " (sick)" : "", t.capped ? " (capped)" : "");
+  return true;
+}
+
 // --- the record ------------------------------------------------------------------
 //
 // Body, by byte offset, APPEND ONLY:
@@ -238,15 +390,24 @@ bool townTreat(Pet &p, uint8_t flavor, TownTreat *out) {
 //   phase 3, after outings (call it +o):
 //   +o  u32 tasteKey   +4 u8 tasteTried   +5 u8 treatsToday   +6 u8 flavorsEver
 //   +7  u8 pad         +8 u32 treats
+//   phase 4, after the cafe (call it +k):
+//   +k  u8 playToday   +1 u8 pad   +2 u16 metBytes   +4 u32 fetches
+//   +8  u8 met[metBytes]   bit d = dex d
+// The met bitmap carries its own length, like the visits: a build with a
+// bigger dex reads this one's prefix, and this one ignores a bigger tail.
 // The visit array carries its own length, so a later build with more places
 // reads this one's prefix and a this-build reader ignores a later one's extra.
 // A record from before phase 3 ends at outings and reads the cafe as empty.
 #define TWN_FIXED 8
-#define TWN_CAFE  12
+#define TWN_CAFE  TOWN_CAFE_BLOCK
+#define TWN_PARK  8
+static_assert(TOWN_MET_BYTES - 1 == (DEX_COUNT >> 3), "the met bitmap holds bit DEX_COUNT in its last byte");
+static_assert(TOWN_PARK_BLOCK == TWN_PARK + TOWN_MET_BYTES, "the park block is its fixed part and the bitmap");
 
 uint16_t townEncode(const TownState &s, uint8_t *buf, size_t cap, uint32_t generation) {
   const size_t cafe = CKPT_HDR + TWN_FIXED + 2 * TOWN_PLACES + 4;
-  const size_t bodyEnd = cafe + TWN_CAFE;
+  const size_t park = cafe + TWN_CAFE;
+  const size_t bodyEnd = park + TWN_PARK + TOWN_MET_BYTES;
   if (cap < bodyEnd + CKPT_CRC) return 0;
   memset(buf, 0, bodyEnd + CKPT_CRC);
   uint8_t *b = buf + CKPT_HDR;
@@ -262,6 +423,11 @@ uint16_t townEncode(const TownState &s, uint8_t *buf, size_t cap, uint32_t gener
   c[5] = s.treatsToday;
   c[6] = s.flavorsEver;
   ckptWr32(c + 8, s.treats);
+  uint8_t *k = buf + park;
+  k[0] = s.playToday;
+  ckptWr16(k + 2, TOWN_MET_BYTES);
+  ckptWr32(k + 4, s.fetches);
+  memcpy(k + TWN_PARK, s.met, TOWN_MET_BYTES);
   return ckptSeal(buf, bodyEnd, TOWN_MAGIC, TOWN_VERSION, generation);
 }
 
@@ -288,6 +454,17 @@ bool townDecode(const uint8_t *buf, uint16_t n, TownState &out) {
     s.treatsToday = c[5];
     s.flavorsEver = c[6] & all;
     s.treats = ckptRd32(c + 8);
+    const size_t park = cafe + TWN_CAFE;
+    if (park + TWN_PARK <= body) {   // absent before phase 4: the park reads empty
+      const uint8_t *k = b + park;
+      const uint16_t metBytes = ckptRd16(k + 2);
+      if (park + TWN_PARK + metBytes > body || k[0] > TOWN_PLAY_DAY) return false;
+      s.playToday = k[0];
+      s.fetches = ckptRd32(k + 4);
+      memcpy(s.met, k + TWN_PARK, metBytes < TOWN_MET_BYTES ? metBytes : TOWN_MET_BYTES);
+      s.met[0] &= ~1u;   // there is no dex 0
+      s.met[DEX_COUNT >> 3] &= (uint8_t)((2u << (DEX_COUNT & 7)) - 1);   // nor anything past the dex
+    }
   }
   out = s;
   return true;
@@ -343,4 +520,10 @@ void townPrint(const Pet &p) {
                 gTown.treatsToday, TOWN_TREATS_DAY, (unsigned long)gTown.treats, t,
                 like < FLAVOR_COUNT ? FLAV[like] : "-", hate < FLAVOR_COUNT ? FLAV[hate] : "-",
                 townTasteTried(p), known < FLAVOR_COUNT ? FLAV[known] : known == FLAVOR_COUNT ? "any" : "?");
+  int16_t w[TOWN_WANDER_MAX];
+  const uint8_t n = townWanderersNow(p, w);
+  Serial.printf("park: play %u/%u today, %lu fetches  met %u  out now:", gTown.playToday, TOWN_PLAY_DAY,
+                (unsigned long)gTown.fetches, townMetCount());
+  for (uint8_t i = 0; i < n; i++) Serial.printf(" %s", DEX_TBL[w[i]].name);
+  Serial.println();
 }

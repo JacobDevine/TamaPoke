@@ -1,4 +1,4 @@
-// ANDROID FORK: the Town's SCREENS (android/TOWN_PLAN.md, phases 1 and 2). Included by
+// ANDROID FORK: the Town's SCREENS (android/TOWN_PLAN.md, phases 1 to 4). Included by
 // TamaPoke.ino near its end, so it is part of the sketch: it draws with the
 // sketch's helpers (uiChunkyBox, the pet's PMD sprite) and sees its statics.
 // A separate file only so upstream's sketch and the fork's screens merge apart.
@@ -37,6 +37,7 @@ static TownTreat cafeLast;
 static uint64_t cafeAt = 0;           // when cafeLast was eaten: the reaction plays for a moment
 static bool cafeBroke = false;        // the last tap on the menu could not pay
 #define TW_REACT_MS 2400
+static void parkReset();              // the park's state (phase 4), cleared by every new outing
 // The first text the last frame inside a place could not fit (a bubble's
 // second line, a label wider than its button), or null. Set while drawing,
 // so townscreen_test checks what was really drawn in every language.
@@ -104,6 +105,7 @@ void townShowPlace(uint8_t place) {
   cafeMenu = false;
   cafeLast = TownTreat();
   cafeBroke = false;
+  parkReset();
 }
 // Down / Back: out of a place to the map, and from the map to the pet, as WILD does.
 void townBack() {
@@ -737,9 +739,9 @@ static void insideCafe(int x, int y, int w, int h) {
   gfx->fillCircle(tx + 21, ty - 28, 4, TW_RED);
 }
 
-static void insidePark(int x, int y, int w, int h) {
+static void insidePark(int x, int y, int w, int h, uint16_t sky = TW_SKY) {
   const int fl = placeFloorY(y, h);
-  gfx->fillRect(x, y, w, fl - y, TW_SKY);
+  gfx->fillRect(x, y, w, fl - y, sky);
   gfx->fillRoundRect(x + 30, y + 24, 90, 26, 13, UI_WHITE);
   gfx->fillRoundRect(x + w - 140, y + 50, 70, 22, 11, UI_WHITE);
   gfx->fillRect(x, fl - 40, w, y + h - fl + 40, TW_GRASS);
@@ -1023,6 +1025,310 @@ static void cafeTapTreat(uint8_t flavor) {
   uiHaptic(HAPTIC_TICK);
 }
 
+// --- the park (phase 4) ----------------------------------------------------------------------
+//
+// PLAY: a finger that goes down in the park's scene is the park's until it
+// lifts (the sketch's touch loop asks townParkFingerAt()), so a flick throws
+// the ball instead of turning into a swipe along the tabs. A flick throws it
+// the way the finger went; a tap throws it to where the finger was, or greets
+// the wanderer under it. The pet runs to the ball and brings it back, and only
+// then is the fetch counted (townPlay()). The whole run is worked out from the
+// time of the throw, so a frame dropped or skipped changes nothing.
+//
+// WANDERERS: townWanderersNow(), asked again only when the hour, the day, the
+// weather or the region changes, and put on the MET list as they are seen.
+
+#define PK_FLY_MS     600    // the ball in the air
+#define PK_RUN_PXMS   45     // the pet's run, px per 100 ms
+#define PK_FLICK_PX   30     // a finger that moved less than this is a tap
+static bool parkBusy = false;            // a ball is out: thrown, chased or carried
+static int parkFromX = 0, parkFromY = 0, parkToX = 0, parkToY = 0, parkArc = 80;
+static uint64_t parkThrowAt = 0;
+static TownPlay parkLast;
+static bool parkPlayed = false;          // a fetch has finished on this visit
+static bool parkTired = false;           // the last throw was refused: too tired
+static uint64_t parkAt = 0;              // when the last fetch finished, or was refused
+static int8_t parkGreet = -1;            // the wanderer greeted, or -1
+static uint64_t parkGreetAt = 0;
+static int16_t parkWho[TOWN_WANDER_MAX];
+static uint8_t parkWhoN = 0;
+static uint32_t parkWhoKey = 0xFFFFFFFFu;
+static uint8_t parkCond = TOWN_PARK_DAY;
+
+// For tests.
+bool uiParkBusy() { return parkBusy; }
+const TownPlay &uiParkLast() { return parkLast; }
+bool uiParkPlayed() { return parkPlayed; }
+int8_t uiParkGreeted() { return parkGreet; }
+uint8_t uiParkWho(int16_t *out) { for (uint8_t i = 0; i < parkWhoN; i++) out[i] = parkWho[i]; return parkWhoN; }
+
+static void parkReset() {
+  parkBusy = parkPlayed = parkTired = false;
+  parkGreet = -1;
+  parkLast = TownPlay();
+  parkWhoKey = 0xFFFFFFFFu;
+}
+
+// Who is out, asked again only when what decides it has changed.
+static void parkRefreshWho() {
+  const uint32_t e = pet.lastSeenEpoch;
+  parkCond = townParkCondition(forkWeather(), forkSkyPhase(e));
+  const uint32_t key = (e / 3600u) * 0x9E3779B1u ^ (uint32_t)parkCond << 24 ^ (uint32_t)pet.region << 16;
+  if (key == parkWhoKey) return;
+  parkWhoKey = key;
+  parkWhoN = townWanderersNow(pet, parkWho);
+  townParkSee(pet);
+  if (parkGreet >= parkWhoN) parkGreet = -1;
+}
+
+// The scene's box and the places in it, the same for the frame and the finger.
+struct ParkGeom { int x, y, w, h, floorY, homeX, petH, ballY; };
+static ParkGeom parkGeom() {
+  const PlaceLayout P = placeLayout();
+  ParkGeom G;
+  G.x = 12 + UI_CHUNK_LINE; G.y = P.sceneY + UI_CHUNK_LINE;
+  G.w = 442 - 2 * UI_CHUNK_LINE; G.h = P.sceneH - 2 * UI_CHUNK_LINE;
+  G.floorY = placeFloorY(G.y, G.h);
+  G.homeX = G.x + G.w * 26 / 100;
+  G.petH = G.h * 24 / 100;
+  G.ballY = G.floorY + 26;
+  return G;
+}
+// For tests: the park's scene, where a finger is the ball's.
+void uiParkScene(int *x, int *y, int *w, int *h) {
+  const ParkGeom G = parkGeom();
+  *x = G.x; *y = G.y; *w = G.w; *h = G.h;
+}
+static int parkWanderX(const ParkGeom &G, uint8_t i, uint32_t now) {
+  const int base = G.x + G.w * (56 + 16 * i) / 100;
+  return base + (int)(22 * sin(now / 1700.0 + i * 2.1));
+}
+static int parkWanderFeet(const ParkGeom &G, uint8_t i) { return G.floorY + 8 - 14 * (i % 2); }
+
+// Where the pet is and where the ball is at `now`, from the time of the throw.
+// The pet runs out once the ball is thrown, picks it up when both have
+// arrived, and walks it home. Returns true once it is home with it.
+static bool parkRun(const ParkGeom &G, uint32_t now, int *petX, int *ballX, int *ballY, bool *carried, bool *left) {
+  const uint32_t t = (uint32_t)(now - parkThrowAt);
+  const int dist = abs(parkToX - G.homeX);
+  const uint32_t runMs = (uint32_t)dist * 100 / PK_RUN_PXMS;
+  const uint32_t pick = runMs > PK_FLY_MS ? runMs : PK_FLY_MS, home = pick + runMs;
+  const int dir = parkToX >= G.homeX ? 1 : -1;
+  *carried = false;
+  if (t < pick) {   // out
+    const int run = (int)((uint64_t)t * PK_RUN_PXMS / 100);
+    *petX = G.homeX + dir * (run < dist ? run : dist);
+    *left = dir < 0;
+  } else {          // back
+    const int run = (int)((uint64_t)(t - pick) * PK_RUN_PXMS / 100);
+    *petX = parkToX - dir * (run < dist ? run : dist);
+    *left = dir > 0;
+    *carried = true;
+  }
+  if (t < PK_FLY_MS) {
+    const int f = (int)(t * 100 / PK_FLY_MS);
+    *ballX = parkFromX + (parkToX - parkFromX) * f / 100;
+    *ballY = parkFromY + (parkToY - parkFromY) * f / 100 - parkArc * 4 * f * (100 - f) / 10000;
+  } else if (!*carried) {
+    *ballX = parkToX; *ballY = parkToY;
+  } else {
+    *ballX = *petX + (*left ? -26 : 26); *ballY = G.ballY - 10;
+  }
+  return t >= home;
+}
+
+// The fetch ends when the pet is home with the ball: it counts then.
+static void parkTick() {
+  if (!parkBusy) return;
+  const ParkGeom G = parkGeom();
+  int px, bx, by; bool c, l;
+  if (!parkRun(G, millis(), &px, &bx, &by, &c, &l)) return;
+  parkBusy = false;
+  TownPlay t;
+  if (townPlay(pet, &t)) { parkLast = t; parkPlayed = true; parkTired = false; }
+  else parkTired = true;
+  parkAt = millis();
+}
+
+// Throw the ball to (x, y) in canvas pixels, kept on the grass in the scene.
+static void parkThrow(int x, int y, int arc) {
+  if (parkBusy) return;
+  const ParkGeom G = parkGeom();
+  if (townCanPlay(pet) != TOWN_OK) {
+    parkTired = true;
+    parkAt = millis();
+    sfxPlay(SFX_DENY);
+    uiHaptic(HAPTIC_DENY);
+    return;
+  }
+  const int lo = G.x + 34, hi = G.x + G.w - 34;
+  parkFromX = G.homeX + 44; parkFromY = G.ballY;
+  parkToX = x < lo ? lo : x > hi ? hi : x;
+  const int ylo = G.floorY + 8, yhi = G.floorY + 44;
+  parkToY = y < ylo ? ylo : y > yhi ? yhi : y;
+  parkArc = arc;
+  parkThrowAt = millis();
+  parkBusy = true;
+  parkGreet = -1;
+  parkTired = false;
+  sfxPlay(SFX_TAP);
+  uiHaptic(HAPTIC_TICK);
+}
+
+// For the sketch's touch loop: does a finger going down here belong to the park?
+bool townParkFingerAt(int16_t x, int16_t y) {
+  if (!townOpen || townPlace != TOWN_PARK || townWalkTo != TW_NONE) return false;
+  const ParkGeom G = parkGeom();
+  return x >= G.x && x < G.x + G.w && y >= G.y && y < G.y + G.h;
+}
+// ...and what it did when it lifted: a tap, or a flick from (x0, y0) to (x1, y1).
+void townParkRelease(int16_t x0, int16_t y0, int16_t x1, int16_t y1) {
+  const int dx = x1 - x0, dy = y1 - y0;
+  if (abs(dx) < PK_FLICK_PX && abs(dy) < PK_FLICK_PX) { townTap(x0, y0); return; }
+  // The way the finger went, further for a longer flick; an upward flick
+  // throws it higher.
+  const ParkGeom G = parkGeom();
+  const int arc = 60 + (dy < 0 ? (-dy > 300 ? 150 : -dy / 2) : 0);
+  parkThrow(G.homeX + 44 + dx * 3 / 2, G.floorY + 26 + dy / 8, arc);
+}
+
+static void parkGreetTap(uint8_t i) {
+  if (i >= parkWhoN) return;
+  parkGreet = (int8_t)i;
+  parkGreetAt = millis();
+  sfxPlay(SFX_TAP);
+  uiHaptic(HAPTIC_TICK);
+}
+
+static bool parkSharesType(int16_t a, int16_t b) {
+  const DexEntry &x = DEX_TBL[a], &y = DEX_TBL[b];
+  return x.type1 == y.type1 || (y.type2 != T_NONE && x.type1 == y.type2) ||
+         (x.type2 != T_NONE && (x.type2 == y.type1 || x.type2 == y.type2));
+}
+
+// The park's weather and light, over the sky drawn by insidePark().
+static uint16_t parkSkyColor(uint8_t cond) {
+  switch (cond) {
+    case TOWN_PARK_NIGHT: return C565(44, 56, 104);
+    case TOWN_PARK_DUSK:  return C565(246, 170, 140);
+    case TOWN_PARK_DAWN:  return C565(255, 212, 176);
+    case TOWN_PARK_RAIN:
+    case TOWN_PARK_STORM: return C565(150, 164, 186);
+    case TOWN_PARK_SNOW:  return C565(206, 218, 232);
+    case TOWN_PARK_FOG:   return C565(204, 208, 212);
+    default:              return TW_SKY;
+  }
+}
+static void parkWeather(const ParkGeom &G, uint32_t now) {
+  if (parkCond == TOWN_PARK_RAIN || parkCond == TOWN_PARK_STORM) {
+    for (int i = 0; i < 26; i++) {
+      const int rx = G.x + (i * 97 + (int)(now / 9)) % G.w;
+      const int ry = G.y + (i * 53 + (int)(now / 4)) % (G.h - 20);
+      gfx->drawLine(rx, ry, rx - 4, ry + 12, C565(220, 232, 250));
+      gfx->drawLine(rx + 1, ry, rx - 3, ry + 12, C565(220, 232, 250));
+    }
+  } else if (parkCond == TOWN_PARK_SNOW) {
+    for (int i = 0; i < 30; i++) {
+      const int sx = G.x + (i * 89 + (int)(18 * sin(now / 900.0 + i))) % G.w;
+      const int sy = G.y + (i * 61 + (int)(now / 30)) % (G.h - 10);
+      if (sx > G.x && sx < G.x + G.w) gfx->fillCircle(sx, sy, 3, UI_WHITE);
+    }
+  } else if (parkCond == TOWN_PARK_FOG) {
+    for (int b = 0; b < 3; b++)
+      for (int x = G.x + (b * 37) % 60; x < G.x + G.w - 50; x += 120)
+        gfx->fillRoundRect(x, G.floorY - 70 + b * 22, 90, 14, 7, C565(232, 234, 236));
+  }
+}
+
+// A ball: red top, white bottom, the band and the button.
+static void parkBall(int cx, int cy) {
+  gfx->fillCircle(cx, cy, 12, TW_INK);
+  gfx->fillCircle(cx, cy, 10, UI_WHITE);
+  gfx->fillRect(cx - 10, cy - 10, 21, 9, TW_RED);
+  gfx->fillRect(cx - 10, cy - 1, 21, 3, TW_INK);
+  gfx->fillCircle(cx, cy, 4, TW_INK);
+  gfx->fillCircle(cx, cy, 2, UI_WHITE);
+}
+
+// The scene's live part: the wanderers, the pet, the ball. Returns where the
+// pet is, for its bubble.
+static void parkDraw(const ParkGeom &G) {
+  const uint32_t now = millis();
+  parkWeather(G, now);
+  // the wanderers, behind the pet
+  for (uint8_t i = 0; i < parkWhoN; i++) {
+    const int wx = parkWanderX(G, i, now);
+    int feet = parkWanderFeet(G, i);
+    const bool greeted = parkGreet == (int8_t)i && (uint32_t)(now - parkGreetAt) < TW_REACT_MS;
+    if (greeted) feet -= (int)(18 * fabs(sin((now - parkGreetAt) / 160.0)));
+    const bool right = cos(now / 1700.0 + i * 2.1) > 0;
+    gfx->fillRoundRect(wx - 22, parkWanderFeet(G, i) - 5, 44, 10, 5, TW_GRASS_DK);
+    if (const uint8_t *th = thumbs.get(parkWho[i])) {
+      const int S = 3;
+      drawForkThumbFacing(th, wx, feet - (forkThumbFeet(th) - th[1] / 2) * S, S, right);
+    } else {
+      gfx->fillCircle(wx, feet - 22, 20, TW_INK);
+      gfx->fillCircle(wx, feet - 22, 17, TW_STONE);
+    }
+    if (greeted) {
+      if (!pet.isEgg() && parkSharesType(pet.speciesId, parkWho[i])) twHeart(wx, feet - 110, 12, TW_PINK);
+      else {
+        gfx->fillRoundRect(wx - 9, feet - 130, 18, 34, 8, TW_INK);
+        gfx->fillRoundRect(wx - 5, feet - 126, 10, 20, 4, TW_YELLOW);
+        gfx->fillCircle(wx, feet - 100, 5, TW_YELLOW);
+      }
+    }
+    twHit(wx - UI_TAP_FINGER / 2, feet - UI_TAP_FINGER + 10, UI_TAP_FINGER, UI_TAP_FINGER, TWH_WANDER, i);
+  }
+  // the pet and the ball
+  int px = G.homeX, bx = G.homeX + 44, by = G.ballY;
+  bool carried = false, left = false;
+  uint8_t act = PMD_IDLE;
+  if (parkBusy) {
+    parkRun(G, now, &px, &bx, &by, &carried, &left);
+    act = left ? PMD_WALKL : PMD_WALKR;
+  } else if ((parkPlayed && parkLast.joy && (uint32_t)(now - parkAt) < TW_REACT_MS) ||
+             (parkGreet >= 0 && (uint32_t)(now - parkGreetAt) < TW_REACT_MS)) {
+    act = PMD_HOP;
+  }
+  if (!pet.isEgg()) twPet(px, G.floorY + 34, G.petH, act);
+  if (!(parkBusy && (uint32_t)(now - parkThrowAt) < PK_FLY_MS)) gfx->fillRoundRect(bx - 12, by + 8, 24, 6, 3, TW_GRASS_DK);
+  parkBall(bx, by);
+  // the hint, in the sky, while the ball waits
+  if (!parkBusy && !parkPlayed) {
+    const char *h = FT(FS_PARK_HINT);
+    const int w = uiTextW(2, h) + 24;
+    twChip(G.x + G.w - 14 - w, G.y + 12, UI_WHITE, UI_INK, h);
+    if (w > G.w - 28) twOver(h);
+  }
+}
+
+// The pet's line in the park: the latest of a fetch, a refusal or a greeting,
+// else what it thought of coming.
+static const char *parkSay(char *buf, size_t n) {
+  const bool greet = parkGreet >= 0 && parkGreet < parkWhoN && ((!parkPlayed && !parkTired) || parkGreetAt > parkAt);
+  if (greet) {
+    const int16_t d = parkWho[parkGreet];
+    snprintf(buf, n, FT(!pet.isEgg() && parkSharesType(pet.speciesId, d) ? FS_PARK_SAY_PAL_FMT : FS_PARK_SAY_HI_FMT),
+             DEX_TBL[d].name);
+    return buf;
+  }
+  if (parkTired) return FT(FS_PARK_SAY_TIRED);
+  if (parkPlayed) {
+    if (parkLast.sick) return FT(FS_TOWN_SAY_SICK);
+    return parkLast.capped ? FT(FS_TOWN_SAY_DONE) : FT(FS_PARK_SAY_AGAIN);
+  }
+  return nullptr;
+}
+
+// TRAIN: upstream's training menu, over the park. Leaving it, or the game
+// it opens, uncovers the park.
+static void parkTrain() {
+  if (pet.isEgg() || pet.sleeping || pet.ceremony) { sfxPlay(SFX_DENY); uiHaptic(HAPTIC_DENY); return; }
+  sfxPlay(SFX_TAP);
+  trainOpen = true;
+}
+
 static const char *twSay(const TownOuting &o) {
   if (o.sick && o.place != TOWN_CENTER) return FT(FS_TOWN_SAY_SICK);
   if (o.capped) return FT(FS_TOWN_SAY_DONE);
@@ -1039,6 +1345,7 @@ static void renderTownPlace() {
   twOverflow = nullptr;
   gfx->fillScreen(UI_BG_DAY);
   const uint8_t p = townPlace;
+  if (p == TOWN_PARK) parkRefreshWho();   // before the plate, which counts them
 
   // the back arrow and the place's plate
   const int bs = P.headH;
@@ -1052,6 +1359,13 @@ static void renderTownPlace() {
   uiChunkyBox(px, P.headY, pw, P.headH, 16, placeColor(p), false);
   gfx->setTextColor(UI_WHITE);
   btlTextAt(px + 18, P.headY + (P.headH - 3 - 24) / 2, 3, placeName(p));
+  if (p == TOWN_PARK) {   // how many species the park has shown, ever
+    char m[24];
+    snprintf(m, sizeof(m), FT(FS_PARK_MET_FMT), (unsigned)townMetCount());
+    const int mw = uiTextW(2, m) + 24;
+    twChip(px + pw - 16 - mw, P.headY + (P.headH - 3 - 30) / 2, UI_WHITE, TW_GREEN, m);
+    if (px + 18 + uiTextW(3, placeName(p)) + 12 > px + pw - 16 - mw) twOver(m);
+  }
 
   // the inside, with the pet in it
   const int sx = 12, sw = 442;
@@ -1061,16 +1375,20 @@ static void renderTownPlace() {
   switch (p) {
     case TOWN_MART: insideMart(ix, iy, iw, ih); break;
     case TOWN_CAFE: insideCafe(ix, iy, iw, ih); break;
-    case TOWN_PARK: insidePark(ix, iy, iw, ih); break;
+    case TOWN_PARK: insidePark(ix, iy, iw, ih, parkSkyColor(parkCond)); break;
     default:        insideCenter(ix, iy, iw, ih); break;
   }
   const int floorY = placeFloorY(iy, ih);
   const int petX = ix + iw * 26 / 100;
   const int petH = ih * 24 / 100;
   const bool ate = p == TOWN_CAFE && cafeLast.flavor != FLAVOR_NONE;
-  if (!pet.isEgg()) twPet(petX, floorY + 34, petH, ate ? cafeAct() : PMD_IDLE);
+  const bool park = p == TOWN_PARK;
+  if (park) parkDraw(parkGeom());
+  else if (!pet.isEgg()) twPet(petX, floorY + 34, petH, ate ? cafeAct() : PMD_IDLE);
   const int sayY = floorY + 34 - petH - 76;
-  twBubble(petX + 40, sayY, 230, ate ? cafeSay(cafeLast) : twSay(townLast));
+  char parkLine[64];
+  const char *pl = park ? parkSay(parkLine, sizeof(parkLine)) : nullptr;
+  twBubble(petX + 40, sayY, 230, pl ? pl : ate ? cafeSay(cafeLast) : twSay(townLast));
   if (ate) twCake(petX + 64, floorY + 18, 14, flavorColor(cafeLast.flavor));
   // the favourite found just now, on the floor in its flavour's colour
   if (ate && cafeLast.found) {
@@ -1092,11 +1410,13 @@ static void renderTownPlace() {
   const int cy = P.leaveY - 50;
   char b[32];
   // after a treat, what the treat did; the favourite found shows as a chip of its own
-  const uint8_t gJoy = ate ? cafeLast.joy : townLast.joy, gBond = ate ? cafeLast.bond : townLast.bond;
+  const bool fetched = park && parkPlayed;
+  const uint8_t gJoy = fetched ? parkLast.joy : ate ? cafeLast.joy : townLast.joy;
+  const uint8_t gBond = fetched ? 0 : ate ? cafeLast.bond : townLast.bond;
   if (ate && cafeLast.food) { snprintf(b, sizeof(b), FT(FS_CAFE_FOOD_FMT), cafeLast.food); cx += twChip(cx, cy, UI_BAR_WARN, UI_WHITE, b) + 12; }
   if (gJoy) { snprintf(b, sizeof(b), FT(FS_TOWN_JOY_FMT), gJoy); cx += twChip(cx, cy, C565(224, 86, 154), UI_WHITE, b) + 12; }
   if (gBond) { snprintf(b, sizeof(b), FT(FS_TOWN_BOND_FMT), gBond); cx += twChip(cx, cy, UI_PHONE_NAVY, UI_WHITE, b) + 12; }
-  if (!ate && !townLast.joy && !townLast.bond) {
+  if (fetched ? !parkLast.joy : !ate && !townLast.joy && !townLast.bond) {
     gfx->setTextSize(2);
     gfx->setTextColor(UI_INK_SOFT);
     btlTextAt(24, cy + 8, 2, FT(FS_TOWN_CAPPED));
@@ -1110,7 +1430,7 @@ static void renderTownPlace() {
 
   // LEAVE, the whole width -- or at the Mart and the cafe, the right half,
   // with SHOP or ORDER beside it
-  const bool shop = p == TOWN_MART || p == TOWN_CAFE;
+  const bool shop = p == TOWN_MART || p == TOWN_CAFE || p == TOWN_PARK;
   const int lx = shop ? 12 + 221 + 8 : 12, lw = shop ? 442 - 221 - 8 : 442;
   uiChunkyBox(lx, P.leaveY, lw, P.leaveH, 18, UI_BAR_OK, false);
   gfx->setTextColor(UI_WHITE);
@@ -1122,13 +1442,13 @@ static void renderTownPlace() {
   twHit(lx, P.leaveY, lw, P.leaveH + UI_CHUNK_SHADOW, TWH_LEAVE);
   if (shop) {
     const bool cafe = p == TOWN_CAFE;
-    uiChunkyBox(12, P.leaveY, 221, P.leaveH, 18, cafe ? TW_PINK : TW_BLUE, cafe && cafeMenu);
-    const char *sh = cafe ? FT(FS_CAFE_ORDER) : FT(FS_SHOP);
+    uiChunkyBox(12, P.leaveY, 221, P.leaveH, 18, cafe ? TW_PINK : park ? TW_GREEN : TW_BLUE, cafe && cafeMenu);
+    const char *sh = cafe ? FT(FS_CAFE_ORDER) : park ? FT(FS_PARK_TRAIN) : FT(FS_SHOP);
     gfx->setTextColor(UI_WHITE);
     gfx->setCursor(12 + 221 / 2 - (int)strlen(sh) * 9, P.leaveY + (P.leaveH - 3 - 24) / 2);
     gfx->print(sh);
     if (uiTextW(3, sh) > 221 - 32) twOver(sh);
-    twHit(12, P.leaveY, 221, P.leaveH + UI_CHUNK_SHADOW, cafe ? TWH_ORDER : TWH_SHOP);
+    twHit(12, P.leaveY, 221, P.leaveH + UI_CHUNK_SHADOW, cafe ? TWH_ORDER : park ? TWH_TRAIN : TWH_SHOP);
   }
   uiChrome();
   gfx->flush();
@@ -1140,6 +1460,7 @@ void renderTown() {
     townPlace = townWalkTo;
     townWalkTo = TW_NONE;
   }
+  if (townPlace == TOWN_PARK) parkTick();
   if (townPlace != TW_NONE) renderTownPlace();
   else renderTownMap();
 }
@@ -1155,8 +1476,18 @@ void townTap(int16_t x, int16_t y) {
     return;
   }
   const TwHit *h = twHitAt(x, y);
+  // In the park, a tap on the grass that is nothing else throws the ball there.
+  if (townPlace == TOWN_PARK && (!h || h->id == TWH_WANDER) && townParkFingerAt(x, y)) {
+    if (h && !parkBusy) { parkGreetTap(h->arg); return; }
+    if (!h) { parkThrow(x, y, 80); return; }
+    return;
+  }
   if (!h) return;
   switch (h->id) {
+    case TWH_TRAIN:
+      if (townPlace != TOWN_PARK) return;
+      parkTrain();
+      return;
     case TWH_PLACE: {
       TownOuting o;
       if (!townGo(pet, h->arg, &o)) { sfxPlay(SFX_DENY); uiHaptic(HAPTIC_DENY); return; }
@@ -1164,6 +1495,7 @@ void townTap(int16_t x, int16_t y) {
       cafeMenu = false;
       cafeLast = TownTreat();
       cafeBroke = false;
+      parkReset();
       townWalkTo = h->arg;
       townWalkFrom = millis();
       sfxPlay(SFX_TAP);
