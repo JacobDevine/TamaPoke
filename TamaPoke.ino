@@ -2936,6 +2936,9 @@ void loop() {
   pvpGamePoll();
   if (forkFeatures()) {
     const uint32_t e = rtcEpoch();
+    // ANDROID FORK: trainer cards. Only while connected: building the card
+    // reads the whole Pokedex, and nothing else needs it every frame.
+    if (gRaid.state != RNET_OFF) gRaid.setCard(forkCardMine(pet));
     forkRaidPoll(now, (e ? e : pet.lastSeenEpoch) / 86400,
                  pet.trainerName[0] ? pet.trainerName : "TRAINER");
   }
@@ -9264,6 +9267,23 @@ static const char *advSeatOwner(uint8_t i) {
   if (gAdv.net.player[i] && gAdv.net.name[i][0]) return gAdv.net.name[i];
   return gAdv.net.player[i] ? "?" : FT(FS_RAID_AI);
 }
+// ANDROID FORK: trainer cards (fork_card.h). The card of whoever plays seat i,
+// as this phone holds it: none for an AI companion, a solo run, or a person
+// whose card has not arrived yet. Seat 0 is this phone's on every phone.
+static const TrainerCard *advSeatCard(uint8_t i) {
+  if (!advNet() || i >= RAID_SEATS) return nullptr;
+  return gRaid.cardOf(i == 0 ? gRaid.player : gAdv.net.player[i]);
+}
+// Opens seat i's card as a sheet, its creature named under it. False, and
+// nothing opened, for a seat with no card.
+static bool advOpenSeatCard(uint8_t i) {
+  const TrainerCard *c = advSeatCard(i);
+  if (!c) return false;
+  const int16_t dex = gAdv.seatMon[i].dex;
+  openCardSheet(*c, i == 0 ? FT(FS_RAID_YOU) : FT(FS_TC_THEIR_CARD),
+                dex > 0 && dex <= DEX_COUNT ? DEX_TBL[dex].name : "");
+  return tcardOpen;
+}
 // Seats whose loan is settled: the AI's from the start, a person's once picked.
 static uint8_t advLobbyPicked() {
   uint8_t m = gRaid.isHost ? (uint8_t)(gRaid.loanMask | (gRaid.hostLoan >= 0 ? 1 : 0)) : gRaid.loanSeen;
@@ -9321,19 +9341,26 @@ static void renderAdvLoan() {
       const bool done = (picked >> i) & 1;
       uiBoxDrawL(x, y, w, h, 10, i == 0 ? UI_BG_DAY : UI_TRACK, UI_INK_SOFT);
       gfx->fillCircle(x + 20, y + h / 2, 7, done ? UI_BAR_OK : UI_INK_SOFT);
+      // ANDROID FORK: a person's own trainer beside their name (tap: the card);
+      // an AI companion has none, which is how you tell who is real.
+      int nx = x + 40;
+      if (const TrainerCard *tc = advSeatCard(i)) {
+        drawCardTrainer(*tc, x + 34, y + (h - TRAINER_H) / 2, 1);
+        nx = x + 34 + TRAINER_W + 8;
+      }
       gfx->setTextColor(UI_INK);
       const int16_t dex = gAdv.seatMon[i].dex;
       if (den) {   // who, and on the right the creature, a size down if they would meet
-        const int ow = advText(x + 40, y + h / 2 - 8, 2, advSeatOwner(i));
+        const int ow = advText(nx, y + h / 2 - 8, 2, advSeatOwner(i));
         if (done && dex > 0 && dex <= DEX_COUNT) {
           const char *nm = DEX_TBL[dex].name;
-          const int ns = uiTextW(2, nm) <= w - 14 - (40 + ow + 16) ? 2 : 1;
+          const int ns = uiTextW(2, nm) <= w - 14 - (nx - x + ow + 16) ? 2 : 1;
           advText(x + w - 14 - uiTextW(ns, nm), y + h / 2 - 4 * ns, ns, nm);
         }
         continue;
       }
       gfx->setTextSize(2);
-      gfx->setCursor(x + 40, y + h / 2 - 8);
+      gfx->setCursor(nx, y + h / 2 - 8);
       gfx->print(advSeatOwner(i));
       if (done && dex > 0 && dex <= DEX_COUNT) {
         const char *nm = DEX_TBL[dex].name;
@@ -10265,6 +10292,15 @@ static AdvFightLayout advFightLayout() {
   return F;
 }
 
+// Seat i in a fight: a row, or on the den a chip in the strip.
+static void advFightSeatRect(uint8_t i, int *x, int *y, int *w, int *h) {
+  const AdvLayout L = advLayout();
+  const AdvFightLayout F = advFightLayout();
+  *h = F.seatH;
+  if (advDen()) { *y = F.seatY; advStripRect(i, F.seatY, F.seatH, x, w); return; }
+  *x = L.x; *w = L.w; *y = F.seatY + i * (F.seatH + 4);
+}
+
 static void advCellRect(uint8_t i, int *x, int *y, int *w, int *h) {
   const AdvLayout L = advLayout();
   const AdvFightLayout F = advFightLayout();
@@ -10855,6 +10891,15 @@ static void renderAdvFight() {
 // The fight's own taps. A turn being played back takes every tap before this
 // (forkAdvTap()), so here the moves are on screen.
 static bool advFightTap(int16_t x, int16_t y) {
+  if (advNet())   // ANDROID FORK: tap a person's seat for their trainer card
+    for (uint8_t i = 0; i < RAID_SEATS; i++) {
+      int sx, sy, sw, sh;
+      advFightSeatRect(i, &sx, &sy, &sw, &sh);
+      if (x >= sx && x <= sx + sw && y >= sy && y <= sy + sh && advOpenSeatCard(i)) {
+        sfxPlay(SFX_TAP);
+        return true;
+      }
+    }
   int mx, my, mw, mh;
   advMegaRect(&mx, &my, &mw, &mh);
   if (advCanMega() && y >= my && y <= my + mh && x >= mx && x <= mx + mw) {
@@ -11565,6 +11610,13 @@ bool forkAdvTap(int16_t x, int16_t y) {
           return true;
         }
       }
+      if (advNet()) {   // ANDROID FORK: a person's seat opens their trainer card
+        for (uint8_t i = 0; i < RAID_SEATS; i++) {
+          int bx, by, bw, bh;
+          advLobbySeatRect(i, &bx, &by, &bw, &bh);
+          if (advTapIn(x, y, bx, by, bw, bh) && advOpenSeatCard(i)) { sfxPlay(SFX_TAP); return true; }
+        }
+      }
       if (advNet() && gRaid.isHost) {
         int bx, by, bw, bh;
         advLobbyStartRect(&bx, &by, &bw, &bh);
@@ -11707,6 +11759,7 @@ void uiAdvRect(uint8_t what, uint8_t i, int *x, int *y, int *w, int *h) {
     case 13: advAwayRect(x, y, w, h); break;
     case 14: advSpeedRect(x, y, w, h); break;   // 2X
     case 15: advMegaRect(x, y, w, h); break;   // TRANSFORM
+    case 16: advFightSeatRect(i, x, y, w, h); break;   // a seat in a fight (trainer cards)
     default: *x = *y = *w = *h = 0;
   }
 }

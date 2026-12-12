@@ -287,6 +287,7 @@ void openCardSheet(const TrainerCard &c, const char *caption, const char *foot) 
   tcardOpen = true;
 }
 void closeCardSheet() { tcardOpen = false; }
+const char *uiTcardName() { return gTcard.name; }   // whose card the sheet shows (tests)
 
 static int tcardTop() {
   const int H = trainerCardH(CARD_W);
