@@ -4220,6 +4220,62 @@ void uiSheetBtnRect(bool left, int *x, int *y, int *w, int *h) {
   *y = L.btnY; *h = L.btnH;
 }
 
+// ANDROID FORK: ORIGIN -- a creature received in a trade shows its original
+// trainer (fork_card.h) in a chip left of its thumbnail, and the chip opens the
+// card. Phone only, and only for a creature the card book knows. Draw, tap and
+// card_test read this one rect.
+static bool sheetOt(const PartyMon &m, int *x, int *y, int *w, int *h, TrainerCard *ot,
+                    uint8_t *flags, uint32_t *day) {
+  const MonSheetLayout L = monSheetLayout();
+  if (!forkFeatures() || !L.tall || L.thumbScale < 3 || m.empty()) return false;
+  TrainerCard c;
+  if (!forkCardOtOf(monKey(m), m.dex, c, flags, day)) return false;
+  if (ot) *ot = c;
+  *w = 112; *h = 120; *x = 20; *y = L.thumbCy - *h / 2;
+  return true;
+}
+// For the tests: the chip's rect, false with no chip.
+bool uiSheetOtRect(const PartyMon &m, int *x, int *y, int *w, int *h) {
+  return sheetOt(m, x, y, w, h, nullptr, nullptr, nullptr);
+}
+static void drawSheetOt(const PartyMon &m) {
+  int x, y, w, h;
+  TrainerCard c;
+  uint8_t fl = 0;
+  if (!sheetOt(m, &x, &y, &w, &h, &c, &fl, nullptr)) return;
+  uiChunkyBox(x, y, w, h, 14, CARD_COLOR[c.banner % CARD_COLORS], false);
+  const uint16_t ink = cardColorDark(c.banner) ? UI_WHITE : UI_INK;
+  gfx->setTextColor(ink);
+  const char *lab = (fl & CARD_OT_RETURNED) ? "OT <>" : "OT";
+  uiTinyAt(x + (w - uiTinyW(lab)) / 2, y + 10, lab);
+  drawCardTrainer(c, x + (w - TRAINER_W * 2) / 2, y + 28, 2);
+  char nm[CARD_NAME_LEN];
+  snprintf(nm, sizeof(nm), "%s", c.name[0] ? c.name : T(S_TRAINER));
+  while (uiTinyW(nm) > w - 12 && strlen(nm) > 1) nm[strlen(nm) - 1] = 0;
+  uiTinyAt(x + (w - uiTinyW(nm)) / 2, y + h - 22, nm);
+}
+// A tap on the chip: the card, whole. True when it was the chip.
+bool monSheetOtTap(const PartyMon &m, int16_t px, int16_t py) {
+  int x, y, w, h;
+  TrainerCard c;
+  uint8_t fl = 0;
+  uint32_t day = 0;
+  if (!sheetOt(m, &x, &y, &w, &h, &c, &fl, &day)) return false;
+  if (px < x || px > x + w || py < y || py > y + h) return false;
+  char foot[48];
+  if (fl & CARD_OT_RETURNED) {
+    snprintf(foot, sizeof(foot), "%s", FT(FS_TC_OT_RETURNED));
+  } else {
+    const ForkDate d = forkDate(day * 86400u);
+    char ds[16];
+    snprintf(ds, sizeof(ds), "%04u-%02u-%02u", (unsigned)d.year, (unsigned)d.month, (unsigned)d.day);
+    snprintf(foot, sizeof(foot), FT(FS_TC_OT_RECEIVED_FMT), ds);
+  }
+  sfxPlay(SFX_TAP);
+  openCardSheet(c, FT(FS_TC_OT), foot);
+  return true;
+}
+
 void renderMonSheet(const PartyMon &m, bool fromBox) {
   const MonSheetLayout L = monSheetLayout();
   const DexEntry &d = DEX_TBL[m.dex];
@@ -4258,6 +4314,7 @@ void renderMonSheet(const PartyMon &m, bool fromBox) {
   if (L.thumbScale > 0) {
     const uint8_t *th = monThumb(m);
     if (th) drawThumbCentred(th, CX, L.thumbCy, L.thumbScale);
+    drawSheetOt(m);   // ANDROID FORK: ORIGIN
   }
 
   for (int i = 0; i < MOVE_SLOTS; i++)
@@ -4590,6 +4647,7 @@ void partyTap(int16_t x, int16_t y) {
     // The confirm is modal: while it is up nothing else on the sheet responds,
     // or a miss on YES would fall through to the move rows underneath it.
     if (releaseConfirm) { monSheetConfirmTap(x, y, false); return; }
+    if (monSheetOtTap(party.slots[partyDetail - 1], x, y)) return;   // ANDROID FORK: ORIGIN
     if (monSheetBtn(x, y, true)) {           // MAKE ACTIVE
       if (pet.ceremony != CER_NONE || pet.awaitingStarter()) { sfxPlay(SFX_DENY); return; }
       if (!focusSwap((uint8_t)(partyDetail - 1))) { sfxPlay(SFX_DENY); return; }
@@ -17908,7 +17966,7 @@ static uint16_t pvpPickPages() {
 // checkpoint), and only then is anything else touched -- the kept form and the
 // Pokedex follow a stored creature, never one that could still be rolled back.
 static bool pvpApplyTrade(void *, const PvpSlot &at, const PartyMon &give, const PartyMon &get,
-                          uint8_t form) {
+                          uint8_t form, const TrainerCard &ot) {
   if (!party.writable()) return false;
   PartyMon *cur = pvpSlotMon(at);
   if (!cur || memcmp(cur, &give, sizeof(PartyMon))) {
@@ -17924,6 +17982,9 @@ static bool pvpApplyTrade(void *, const PvpSlot &at, const PartyMon &give, const
   *cur = get;
   if (!party.savePair()) { *cur = before; return false; }
   if (form) forkKeepForm(monKey(get), get.dex, form);
+  // Its original trainer goes in the card book (fork_card.h). The creature is
+  // stored already; a book that cannot be written costs its history, not it.
+  forkCardReceived(monKey(get), get.dex, ot, rtcEpoch() / 86400u);
   pet.noteCaught(get.dex, get.shiny != 0);
   pet.saveNow();
   return true;
@@ -17972,6 +18033,7 @@ void pvpGamePoll() {
     pvpView = PVPV_LOBBY;
   }
   gPvp.setBusy(battleOpen || pickOpen || forkBoxPicking());   // ANDROID FORK: the box, picking
+  gPvp.setCard(forkCardMine(pet));   // the lobby shows it; sent only when it changes
   // A start: both phones build the Link from the team they chose, as the board's
   // lanOffer() does, and pair over the room's socket.
   if (gPvp.battleDue && !battleOpen) {
@@ -18018,7 +18080,8 @@ static void pvpDrawOffer(int i) {
   uiBoxDraw(x, y, w, h, 14, ok ? UI_BAR_OK : UI_BG_DAY);
   const uint16_t ink = ok ? UI_WHITE : UI_INK;
   gfx->setTextColor(ok ? UI_WHITE : UI_INK_SOFT);
-  pvpText(mine ? FT(FS_PVP_YOU_OFFER) : FT(FS_PVP_THEY_OFFER), x + w / 2, y + 16, 2, w - 16);
+  pvpText(ok ? FT(FS_PVP_CONFIRMED) : mine ? FT(FS_PVP_YOU_OFFER) : FT(FS_PVP_THEY_OFFER), x + w / 2,
+          y + 16, 2, w - 16);
   if (!has) {
     gfx->setTextColor(UI_INK_SOFT);
     pvpText(mine ? FT(FS_PVP_TAP_PICK) : FT(FS_PVP_NOTHING), x + w / 2, y + h / 2 - 8, 2, w - 16);
@@ -18031,7 +18094,15 @@ static void pvpDrawOffer(int i) {
   char b[24];
   snprintf(b, sizeof(b), "LV %u%s", (unsigned)m.level, m.shiny ? " *" : "");
   pvpText(b, x + w / 2, y + 240, 2, w - 16);
-  if (ok) pvpText(FT(FS_PVP_CONFIRMED), x + w / 2, y + h - 30, 2, w - 16);
+  // ANDROID FORK: its original trainer travels with it (fork_pvp.h); theirs
+  // opens the card on a tap.
+  const char *ot = mine ? gPvp.me.offerOt.name
+                        : gPvp.peerOtHeld() ? gPvp.peer.offerOt.name : FT(FS_TC_WAIT_CARD);
+  char ol[40];
+  snprintf(ol, sizeof(ol), "OT %s", ot[0] ? ot : T(S_TRAINER));
+  gfx->setTextColor(ok ? UI_WHITE : UI_INK_SOFT);
+  while (uiTinyW(ol) > w - 20 && strlen(ol) > 4) ol[strlen(ol) - 1] = 0;
+  uiTinyAt(x + (w - uiTinyW(ol)) / 2, y + 272, ol);
 }
 
 static void pvpDrawLobby() {
@@ -18039,21 +18110,26 @@ static void pvpDrawLobby() {
     int x, y, w, h;
     uiPvpCardRect(i, &x, &y, &w, &h);
     const PvpSide &s = i == 0 ? gPvp.me : gPvp.peer;
-    uiBoxDraw(x, y, w, h, 14, i == 0 ? UI_BG_DAY : UI_WHITE);
-    gfx->setTextColor(UI_INK);
-    pvpText(i == 0 ? pet.trainerName : s.name, CX, y + 22, 3, w - 24);
     char b[40];
     if (s.busy) snprintf(b, sizeof(b), "%s", FT(FS_PVP_BUSY));
     else if (!s.teamN) snprintf(b, sizeof(b), "%s", FT(FS_PVP_NO_TEAM));
     else snprintf(b, sizeof(b), FT(FS_PVP_TEAM_FMT), (unsigned)s.teamN);
-    gfx->setTextColor(s.teamN && !s.busy ? UI_BAR_OK : UI_INK_SOFT);
-    pvpText(b, CX, y + 66, 2, w - 24);
-    if (i == 0) {
-      gfx->setTextColor(UI_INK_SOFT);
-      gfx->setTextSize(2);
-      gfx->setCursor(x + 16, y + 12);
-      gfx->print(FT(FS_RAID_YOU));
+    // ANDROID FORK: each side's trainer card (fork_card.h), its caption above;
+    // the rival's opens whole on a tap.
+    gfx->setTextColor(UI_INK_SOFT);
+    const char *cap = i == 0 ? FT(FS_RAID_YOU) : s.card.valid() ? FT(FS_TC_TAP_CARD) : FT(FS_TC_RIVAL);
+    uiTinyAt(x + 8, y, cap);
+    const int cy = y + h - MINI_CARD_H;
+    if (s.card.valid()) {
+      drawMiniCard(s.card, x, cy, w, b);
+      continue;
     }
+    // no card heard yet: the name and the team, as before cards
+    uiBoxDraw(x, cy, w, MINI_CARD_H - UI_CHUNK_SHADOW, 14, i == 0 ? UI_BG_DAY : UI_WHITE);
+    gfx->setTextColor(UI_INK);
+    pvpText(i == 0 ? pet.trainerName : s.name, CX, cy + 14, 3, w - 24);
+    gfx->setTextColor(s.teamN && !s.busy ? UI_BAR_OK : UI_INK_SOFT);
+    pvpText(b, CX, cy + 52, 2, w - 24);
   }
   int x, y, w, h;
   uiPvpLobbyRect(0, &x, &y, &w, &h);
@@ -18079,7 +18155,7 @@ static void pvpDrawTrade() {
     if (pvpNews[i][0]) pvpText(pvpNews[i], CX, oy + oh + 30 + i * 34, 2, 426);
   int x, y, w, h;
   uiPvpButtonRect(0, -1, &x, &y, &w, &h);
-  const bool can = gPvp.me.offerNonce && gPvp.peerOffering() && !gPvp.confirmed();
+  const bool can = gPvp.me.offerNonce && gPvp.peerOtHeld() && !gPvp.confirmed();
   pvpButton(x, y, w, h, gPvp.confirmed() ? FT(FS_PVP_CONFIRMED) : FT(FS_PVP_CONFIRM),
             can ? UI_BAR_OK : UI_TRACK, can ? UI_WHITE : UI_INK_SOFT);
   if (gPvp.me.offerNonce) {
@@ -18264,7 +18340,8 @@ void pvpTap(int16_t x, int16_t y) {
       uiPvpPickRowRect(r, &bx, &by, &bw, &bh);
       if (!pvpHit(x, y, bx, by, bw, bh)) continue;
       const PartyMon &m = *pvpSlotMon(at);
-      const bool ok = gPvp.offer(at, m, forkKeptForm(monKey(m), m.dex));
+      const bool ok = gPvp.offer(at, m, forkKeptForm(monKey(m), m.dex),
+                                 forkCardOutgoing(pet, monKey(m), m.dex));
       sfxPlay(ok ? SFX_TAP : SFX_DENY);
       pvpView = PVPV_TRADE;
       return;
@@ -18285,14 +18362,30 @@ void pvpTap(int16_t x, int16_t y) {
       pvpView = PVPV_PICK;
       return;
     }
+    // ANDROID FORK: their creature's original trainer, whole
+    uiPvpOfferRect(1, &bx, &by, &bw, &bh);
+    if (pvpHit(x, y, bx, by, bw, bh) && gPvp.peerOtHeld()) {
+      sfxPlay(SFX_TAP);
+      openCardSheet(gPvp.peer.offerOt, FT(FS_TC_OT), pvpMonName(gPvp.peer.offer));
+      return;
+    }
     uiPvpButtonRect(0, -1, &bx, &by, &bw, &bh);
     if (pvpHit(x, y, bx, by, bw, bh)) {
-      const bool can = gPvp.me.offerNonce && gPvp.peerOffering() && !gPvp.confirmed();
+      const bool can = gPvp.me.offerNonce && gPvp.peerOtHeld() && !gPvp.confirmed();
       sfxPlay(can && gPvp.confirm() ? SFX_TAP : SFX_DENY);
       return;
     }
     uiPvpButtonRect(1, -1, &bx, &by, &bw, &bh);
     if (gPvp.me.offerNonce && pvpHit(x, y, bx, by, bw, bh)) { sfxPlay(SFX_TAP); gPvp.withdraw(); }
+    return;
+  }
+  // ANDROID FORK: a trainer card opens whole
+  for (int i = 0; i < 2; i++) {
+    uiPvpCardRect(i, &bx, &by, &bw, &bh);
+    const TrainerCard &c = i == 0 ? gPvp.me.card : gPvp.peer.card;
+    if (!c.valid() || !pvpHit(x, y, bx, by, bw, bh)) continue;
+    sfxPlay(SFX_TAP);
+    openCardSheet(c, i == 0 ? FT(FS_RAID_YOU) : FT(FS_TC_THEIR_CARD), "");
     return;
   }
   uiPvpLobbyRect(0, &bx, &by, &bw, &bh);
@@ -21405,6 +21498,7 @@ void boxTap(int16_t x, int16_t y) {
   // The sheet is checked first and is modal in the same way the party's is.
   if (boxDetail) {
     if (releaseConfirm) { monSheetConfirmTap(x, y, true); return; }
+    if (monSheetOtTap(party.box[boxDetail - 1], x, y)) return;   // ANDROID FORK: ORIGIN
     if (monSheetBtn(x, y, true)) {          // TO PARTY
       int free = party.firstFree();
       if (free < 0) {

@@ -250,8 +250,7 @@ void drawTrainerCard(const TrainerCard &c, int x, int y, int w, uint8_t view) {
 }
 
 // The card in one row: the trainer on the banner's colour, the name, the title
-// and a line of the caller's. h is MINI_CARD_H.
-#define MINI_CARD_H 92
+// and a line of the caller's. h is MINI_CARD_H (fork_card.h).
 void drawMiniCard(const TrainerCard &c, int x, int y, int w, const char *line) {
   const uint16_t band = CARD_COLOR[c.banner % CARD_COLORS];
   const uint16_t base = CARD_COLOR[c.base % CARD_COLORS];

@@ -1088,7 +1088,8 @@ static void fbOffer() {
   PvpSlot at;
   at.inBox = fbSelBox;
   at.slot = fbSelSlot;
-  const bool ok = gPvp.offer(at, *m, forkKeptForm(monKey(*m), m->dex));
+  const bool ok = gPvp.offer(at, *m, forkKeptForm(monKey(*m), m->dex),
+                             forkCardOutgoing(pet, monKey(*m), m->dex));
   sfxPlay(ok ? SFX_TAP : SFX_DENY);
   fbClose();
 }

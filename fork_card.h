@@ -249,6 +249,8 @@ inline CardLayout cardLayout(int x, int y, int w) {
   return L;
 }
 inline int trainerCardH(int w) { return cardLayout(0, 0, w).h; }
+// A card in one row (drawMiniCard()): the link room, the Den.
+#define MINI_CARD_H 92
 
 // Where sticker spot i sits (its top-left), round the edges of the card's
 // content so a sticker decorates rather than covers.
