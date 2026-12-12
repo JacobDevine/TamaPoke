@@ -475,6 +475,8 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   FS_TC_TAP_CARD,
   FS_TC_PARTNER,
   FS_TC_WAIT_CARD,
+  FS_VS_TITLE_FMT,
+  FS_VS_HINT,
   FS_COUNT
 };
 

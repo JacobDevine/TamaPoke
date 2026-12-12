@@ -69,6 +69,8 @@ void forkCardMottoDone(const char *text);
 void drawTrainerCard(const TrainerCard &c, int x, int y, int w, uint8_t view);
 void drawCardTrainer(const TrainerCard &c, int x, int y, int s);
 void drawMiniCard(const TrainerCard &c, int x, int y, int w, const char *line);
+const char *cardTitleName(uint8_t t);
+void forkFrameRingAt(uint8_t f, int x, int y, int w, int h);   // section 16
 uint8_t kbMaxLen();
 // ANDROID FORK: the phone's box (fork_boxui.h, included at the end of the
 // sketch). Every hook asks forkBoxOn() first, false on the board.
@@ -7517,6 +7519,7 @@ static inline uint16_t uiChromeInk() {
 // sheets that close on a tap outside, the win screen, the learn prompt or a
 // minigame, and not on first boot's region chooser, where there is nowhere to
 // go back to. The starters after it go back to it.
+bool uiPvpVsShowing();   // ANDROID FORK: the link room's VS splash
 bool uiBackArrowOn() {
   if (gPanelRound || !uiTall()) return false;
   switch (uiCurrentScreen()) {
@@ -7531,9 +7534,10 @@ bool uiBackArrowOn() {
     case SCR_CLOCK:     // settings
     case SCR_MOVEPICK:
     case SCR_PICK:
-    case SCR_LAN:
     case SCR_GAME:      // leaves a game, keeping what was earned (leaveGame() etc.)
       return true;
+    case SCR_LAN:       // ANDROID FORK: not on the VS splash, which ignores Back
+      return !uiPvpVsShowing();
     // NOT the keyboard: it ignores Back on purpose, OK being its only way out,
     // and an arrow that does nothing is worse than no arrow.
     case SCR_PARTY:     // only a creature's sheet: the grid is the tile's root
@@ -15464,6 +15468,32 @@ static int btlPhonePlate(int x, int y, const Combatant &c, uint8_t who, bool dra
   return h;
 }
 
+// The combatants as the plates show them: the turn as played so far.
+static void btlPlateShown(Combatant &sf, Combatant &sy) {
+  sf = btlFoe; sy = btlYou;
+  if (btlMsgCount) {
+    sf.hp = btlShowHp[1]; sf.ailment = btlShowAil[1];
+    sy.hp = btlShowHp[0]; sy.ailment = btlShowAil[0];
+  }
+}
+// Where plate `who` (0 yours, 1 the foe's) sits in the redesign's scene. False
+// where those plates are not drawn (the board, or the phone without the
+// redesign). The drawing, battleTap() and the tests all read it.
+bool uiBtlPlateRect(uint8_t who, int *x, int *y, int *w, int *h) {
+  if (!forkFeatures() || !uiBattleTall()) return false;
+  Combatant sf, sy;
+  btlPlateShown(sf, sy);
+  *w = BTL_PLATE_W;
+  if (who) {
+    *x = 20; *y = gInsetTop + 18;
+    *h = btlPhonePlate(0, 0, sf, 1, false);
+  } else {
+    *h = btlPhonePlate(0, 0, sy, 0, false);
+    *x = 466 - 20 - BTL_PLATE_W; *y = btlLayout().sceneBot - 12 - *h;
+  }
+  return true;
+}
+
 // The scene above the grid: both creatures, what hits them, both plates.
 static void btlPhoneScene(const BtlLayout &BL) {
   const uint32_t now = millis();
@@ -15474,16 +15504,14 @@ static void btlPhoneScene(const BtlLayout &BL) {
   btlPhoneMon(1, 334, foeFeet, 170, now);
   btlPhoneMon(0, 128, youFeet, 210, now);
   btlPhoneFx(now);
-  Combatant sf = btlFoe, sy = btlYou;   // the plates read the turn as played so far
-  if (btlMsgCount) {
-    sf.hp = btlShowHp[1]; sf.ailment = btlShowAil[1];
-    sy.hp = btlShowHp[0]; sy.ailment = btlShowAil[0];
-  }
-  if (forkFeatures()) {   // the 2026-12 redesign's plates
-    const int fy = gInsetTop + 18;
-    const int fh = btlPhonePlate(20, fy, sf, 1, true);
-    btlFoePips(28, fy + fh + UI_CHUNK_SHADOW + 14);
-    btlPhonePlate(466 - 20 - BTL_PLATE_W, BL.sceneBot - 12 - btlPhonePlate(0, 0, sy, 0, false), sy, 0, true);
+  Combatant sf, sy;   // the plates read the turn as played so far
+  btlPlateShown(sf, sy);
+  int px, py, pw, ph;
+  if (uiBtlPlateRect(1, &px, &py, &pw, &ph)) {   // the 2026-12 redesign's plates
+    btlPhonePlate(px, py, sf, 1, true);
+    btlFoePips(28, py + ph + UI_CHUNK_SHADOW + 14);
+    uiBtlPlateRect(0, &px, &py, &pw, &ph);
+    btlPhonePlate(px, py, sy, 0, true);
     return;
   }
   const int foeTy = gInsetTop + 26;
@@ -16107,7 +16135,25 @@ static void btlRun() {
   btlMenu = 0;
 }
 
+// ANDROID FORK: in a link-room fight, a plate opens its trainer's card. False
+// when (x, y) is not on one, or there is no card to show.
+static bool btlPlateCardTap(int16_t x, int16_t y) {
+  if (!btlLink || btlWinUntil || !forkPvpActive()) return false;
+  for (uint8_t who = 0; who < 2; who++) {
+    int px, py, pw, ph;
+    if (!uiBtlPlateRect(who, &px, &py, &pw, &ph)) return false;
+    if (x < px || x >= px + pw || y < py || y >= py + ph) continue;
+    const TrainerCard &c = who ? gPvp.peer.card : gPvp.me.card;
+    if (!c.valid()) return false;
+    sfxPlay(SFX_TAP);
+    openCardSheet(c, who ? FT(FS_TC_THEIR_CARD) : FT(FS_RAID_YOU), who ? btlFoe.name : btlYou.name);
+    return true;
+  }
+  return false;
+}
+
 void battleTap(int16_t x, int16_t y) {
+  if (btlPlateCardTap(x, y)) return;   // ANDROID FORK: before the playback takes the tap
   if (btlPlayTap()) return;   // ANDROID FORK: a tap finishes the event on screen
   if (btlWinUntil) {          // dismiss the win screen and leave the fight
     btlWinUntil = 0;
@@ -17910,8 +17956,12 @@ const char *lanButtonText() { return forkPvpOn() ? FT(FS_PVP_TITLE) : T(S_LAN); 
 // list, and a room that ended (LOST / REFUSED, then OK). All of them lay out on
 // lanLayout(): the title and the status line at the top, the two 100 px rows
 // at the bottom, nearest the thumb, and the room's content between.
-enum : uint8_t { PVPV_LOBBY = 0, PVPV_TRADE, PVPV_PICK };
+enum : uint8_t { PVPV_LOBBY = 0, PVPV_TRADE, PVPV_PICK, PVPV_VS };
 static uint8_t pvpView = PVPV_LOBBY;
+// The VS splash: both trainer cards while the fight's Link pairs. It holds at
+// least this long, so a fast pairing still shows who is fighting whom.
+#define PVP_VS_MS 2500
+static uint32_t pvpVsAt = 0;
 static uint16_t pvpPickPage = 0;
 static bool pvpRefused = false;        // HOST / JOIN was refused: forkNetFailText() says why
 static bool pvpLinkFresh = false;    // a fight's Link was begun and has not started yet
@@ -18092,6 +18142,8 @@ void pvpGamePoll() {
   if (gPvp.battleDue && !battleOpen) {
     gPvp.battleDue = false;
     pickOpen = false;
+    pvpView = PVPV_VS;   // the splash shows while the Link pairs
+    pvpVsAt = millis();
     lan.begin(gPvp.isHost, pet.trainerName);
     snprintf(lan.peerName, sizeof(lan.peerName), "%s", gPvp.peer.name);
     buildSquad(0, TRAINER_TEAM_MAX, squadMask, false);   // plain species: the link carries no forms
@@ -18103,13 +18155,14 @@ void pvpGamePoll() {
     lan.start();
     pvpLinkFresh = true;
   }
-  if (pvpLinkFresh && lan.ready() && !battleOpen) {
+  if (pvpLinkFresh && lan.ready() && !battleOpen && millis() - pvpVsAt >= PVP_VS_MS) {
     pvpLinkFresh = false;
     lanOpen = false;
     pvpView = PVPV_LOBBY;
     startLinkBattle();   // the room is back when the fight closes (lanOpen)
   } else if (pvpLinkFresh && !lan.live()) {
     pvpLinkFresh = false;   // the pairing failed: back to the lobby to try again
+    pvpView = PVPV_LOBBY;
   }
   if (gPvp.news.fresh) {
     gPvp.news.fresh = false;
@@ -18260,7 +18313,82 @@ static void pvpDrawPick() {
   pvpButton(x, y, w, h, ">", next ? UI_BG_DAY : UI_TRACK, next ? UI_INK : UI_INK_SOFT);
 }
 
+// --- the VS splash ---------------------------------------------------------------
+// Both cards, staggered: the rival's high on the right, yours low on the left,
+// a VS disc between them. Draw and pvpscreen_test read this one layout.
+#define PVP_VS_CARD_W 392
+#define PVP_VS_R 46
+static bool pvpVsFull() {   // room for both whole cards; else the one-row cards
+  return gPanelH - gInsetTop - gInsetBot >= 64 + 2 * trainerCardH(PVP_VS_CARD_W) + 2 * PVP_VS_R + 40;
+}
+// i 0 = this phone's card, 1 = the rival's.
+void uiPvpVsCardRect(int i, int *x, int *y, int *w, int *h) {
+  const bool full = pvpVsFull();
+  const int ch = full ? trainerCardH(PVP_VS_CARD_W) : MINI_CARD_H;
+  const int top = gInsetTop + 64, bot = gPanelH - gInsetBot - 40;
+  *w = full ? PVP_VS_CARD_W : 466 - 2 * 40;
+  *h = ch;
+  if (i == 1) { *x = 466 - 16 - *w; *y = top; }
+  else { *x = 16; *y = bot - ch; }
+}
+void uiPvpVsCenter(int *cx, int *cy) {
+  int x0, y0, w0, h0, x1, y1, w1, h1;
+  uiPvpVsCardRect(0, &x0, &y0, &w0, &h0);
+  uiPvpVsCardRect(1, &x1, &y1, &w1, &h1);
+  *cx = CX;
+  *cy = (y1 + h1 + y0) / 2;
+}
+bool uiPvpVsShowing() { return forkPvpActive() && gPvp.state == PVP_LOBBY && pvpView == PVPV_VS; }
+
+static void pvpVsCard(int i) {
+  const TrainerCard &c = i == 0 ? gPvp.me.card : gPvp.peer.card;
+  int x, y, w, h;
+  uiPvpVsCardRect(i, &x, &y, &w, &h);
+  if (!c.valid()) {   // not heard yet: the name, on a plain card
+    uiChunkyBox(x, y, w, h, 22, UI_BG_DAY, false);
+    gfx->setTextColor(UI_INK);
+    pvpText(i == 0 ? (pet.trainerName[0] ? pet.trainerName : T(S_TRAINER)) : gPvp.peer.name,
+            x + w / 2, y + h / 2 - 12, 3, w - 24);
+    return;
+  }
+  if (!pvpVsFull()) { drawMiniCard(c, x, y, w, cardTitleName(c.title)); return; }
+  forkFrameRingAt(c.frame, x - 6, y - 6, w + 12, h + UI_CHUNK_SHADOW + 12);
+  drawTrainerCard(c, x, y, w, CARD_VIEW_OTHER);
+}
+static void pvpDrawVs() {
+  const uint16_t navy = C565(0x1b, 0x21, 0x40), teal = C565(0x1f, 0x8a, 0x8a);
+  const int top = gInsetTop, bot = gPanelH - gInsetBot, H = bot - top;
+  gfx->fillRect(0, 0, 466, gPanelH, navy);
+  // the rival's half: a band cut on a slant, high on the right
+  const int yl = top + H * 56 / 100, yr = top + H * 44 / 100;
+  gfx->fillRect(0, 0, 466, yr, teal);
+  gfx->fillTriangle(0, yr, 466, yr, 0, yl, teal);
+  // speed lines across both halves
+  const uint16_t ln = lerp565(teal, C565(0xff, 0xff, 0xff), 1, 6), ld = lerp565(navy, C565(0xff, 0xff, 0xff), 1, 9);
+  for (int k = -2; k < 14; k++) {
+    const int y0 = top + k * 80;
+    for (int t = 0; t < 6; t++) gfx->drawLine(0, y0 + t + 100, 466, y0 + t, k < 6 ? ln : ld);
+  }
+  char l[40];
+  snprintf(l, sizeof(l), FT(FS_VS_TITLE_FMT), (unsigned)gPvp.me.teamN, (unsigned)gPvp.peer.teamN);
+  gfx->setTextColor(UI_WHITE);
+  btlTextAt(CX - uiTextW(2, l) / 2, top + 24, 2, l);
+  pvpVsCard(1);
+  pvpVsCard(0);
+  int cx, cy;
+  uiPvpVsCenter(&cx, &cy);
+  gfx->fillCircle(cx, cy, PVP_VS_R + 10, navy);
+  gfx->fillCircle(cx, cy, PVP_VS_R + 5, UI_WHITE);
+  gfx->fillCircle(cx, cy, PVP_VS_R, C565(0xff, 0xd8, 0x4a));
+  gfx->setTextColor(navy);
+  btlTextAt(cx - uiTextW(5, "VS") / 2, cy - 17, 5, "VS");
+  const char *hint = FT(FS_VS_HINT);
+  gfx->setTextColor(UI_WHITE);
+  uiTinyAt(CX - uiTinyW(hint) / 2, bot - 28, hint);
+}
+
 void renderPvp() {
+  if (uiPvpVsShowing()) { pvpDrawVs(); gfx->flush(); return; }
   const LanLayout L = lanLayout();
   uiPanelBg();
   gfx->setTextColor(UI_INK);
@@ -18325,6 +18453,9 @@ void renderPvp() {
 // --- taps ------------------------------------------------------------------------
 // Back (the arrow, the phone's key, a swipe down): one level at a time.
 void pvpBack() {
+  // The fight is starting: the Link is pairing, and it either opens the fight or
+  // times out back to the lobby. RUN is the way out once it is open.
+  if (forkPvpActive() && gPvp.state == PVP_LOBBY && pvpView == PVPV_VS) return;
   if (forkPvpActive() && gPvp.state == PVP_LOBBY && pvpView != PVPV_LOBBY) {
     pvpView = pvpView == PVPV_PICK ? PVPV_TRADE : PVPV_LOBBY;
     return;
@@ -18385,6 +18516,7 @@ void pvpTap(int16_t x, int16_t y) {
     return;
   }
   // --- the lobby ---
+  if (pvpView == PVPV_VS) return;   // the splash: nothing to press while it pairs
   if (pvpView == PVPV_PICK) {
     const uint16_t per = uiPvpPickRows();
     for (uint16_t r = 0; r < per; r++) {

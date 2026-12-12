@@ -62,6 +62,12 @@ void uiPvpButtonRect(int i, int half, int *x, int *y, int *w, int *h);
 void uiPvpLobbyRect(int r, int *x, int *y, int *w, int *h);
 void uiPvpOfferRect(int i, int *x, int *y, int *w, int *h);
 void uiPvpPickRowRect(int i, int *x, int *y, int *w, int *h);
+void uiPvpVsCardRect(int i, int *x, int *y, int *w, int *h);
+bool uiPvpVsShowing();
+bool uiBackArrowOn();
+bool uiBtlPlateRect(uint8_t who, int *x, int *y, int *w, int *h);
+const char *uiTcardName();
+void pvpBack();
 // ANDROID FORK: the box's picker (fork_boxui.h)
 bool forkBoxTrading(); int forkBoxCurrent(); bool forkBoxSelected(uint16_t *slot);
 void uiFbStripBtn(int i, int *x, int *y, int *w, int *h);
@@ -320,8 +326,56 @@ int main() {
   step(5);
   ck(RP.canStart() && RP.start(), "the host may start");
   rFight(true);
-  for (int i = 0; i < 200 && !battleOpen; i++) step();
+  // ---- the VS splash: both cards while the Link pairs ----
+  {
+    int vsFrames = 0;
+    bool readyOnSplash = false;
+    for (int i = 0; i < 200 && !battleOpen; i++) {
+      step();
+      if (!uiPvpVsShowing()) continue;
+      vsFrames++;
+      if (lan.ready()) readyOnSplash = true;
+      if (vsFrames == 2) {
+        ck(flushes(), "the splash flushes");
+        shot("pvp_vs");
+        // both cards, a different trainer on each half
+        int x0, y0, w0, h0, x1, y1, w1, h1;
+        uiPvpVsCardRect(0, &x0, &y0, &w0, &h0);
+        uiPvpVsCardRect(1, &x1, &y1, &w1, &h1);
+        ck(y1 + h1 <= y0 && y1 >= gInsetTop && y0 + h0 <= H - gInsetBot,
+           "the rival's card above, this phone's below, neither off the panel");
+        const uint16_t *fb = gfx->getFramebuffer();
+        const uint16_t bg = fb[(H - gInsetBot - 8) * 466 + 4];
+        int inside = 0;
+        for (int yy = y1 + 10; yy < y1 + h1 - 10; yy += 7)
+          for (int xx = x1 + 10; xx < x1 + w1 - 10; xx += 7)
+            if (fb[yy * 466 + xx] != bg) inside++;
+        ck(inside > 500, "the rival's card is drawn on it");
+        pvpBack();
+        onTap((int16_t)(x1 + w1 / 2), (int16_t)(y1 + h1 / 2));
+        ck(uiPvpVsShowing() && !tcardOpen && lanOpen, "back and taps leave the splash alone");
+        ck(!uiBackArrowOn(), "and it draws no back arrow, there being no back");
+      }
+    }
+    ck(vsFrames >= 2500 / 50 - 2, "the splash holds for its time even when pairing is quick");
+    ck(readyOnSplash, "and the Link was ready while it still showed");
+  }
   ck(battleOpen && btlLink, "both phones pair a Link and the fight opens by itself");
+  ck(!uiPvpVsShowing(), "the splash is gone once the fight opens");
+  // ---- mid-fight, a plate opens its trainer's card ----
+  {
+    int x, y, w, h;
+    ck(uiBtlPlateRect(1, &x, &y, &w, &h), "the phone's fight has plates");
+    tapMid(x, y, w, h);
+    ck(tcardOpen && !strcmp(uiTcardName(), "RIVAL"), "tapping the foe's plate opens the rival's card");
+    shot("pvp_fight_card");
+    onTap(233, 500);
+    ck(!tcardOpen && battleOpen, "a tap closes it, back in the fight");
+    uiBtlPlateRect(0, &x, &y, &w, &h);
+    tapMid(x, y, w, h);
+    ck(tcardOpen && !strcmp(uiTcardName(), gPvp.me.card.name), "and your own plate opens your card");
+    onTap(233, 500);
+  }
   ck(lan.theirsN == 1 && lan.theirs[0].dex == 7 && !lan.isHost, "with the host's team, this phone the guest");
   ck(RL.ready() && RL.theirsN == gPvp.me.teamN, "and the host has this phone's chosen team");
   // the fight ends (a RUN, as battleTap's does)

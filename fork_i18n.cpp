@@ -234,6 +234,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "TOCA PARA VER SU TARJETA",
     "COMPANERO DE IA",
     "ESPERANDO SU TARJETA...",
+    "COMBATE LINK  %u V %u",
+    "TOCA UN NOMBRE PARA VER SU TARJETA",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -462,6 +464,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "TAP TO SEE THEIR CARD",
     "AI COMPANION",
     "WAITING FOR THEIR CARD...",
+    "LINK BATTLE  %u V %u",
+    "TAP A NAME IN THE FIGHT TO SEE A CARD",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -693,6 +697,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "TOUCHE POUR VOIR SA CARTE",
     "PARTENAIRE IA",
     "ATTENTE DE SA CARTE...",
+    "COMBAT LINK  %u V %u",
+    "TOUCHE UN NOM POUR VOIR SA CARTE",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -923,6 +929,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "TIPPEN FUER SEINEN PASS",
     "KI-BEGLEITER",
     "WARTE AUF SEINEN PASS...",
+    "LINK-KAMPF  %u V %u",
+    "TIPPE EINEN NAMEN FUER DEN PASS",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -1151,6 +1159,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "TOCCA PER LA SUA TESSERA",
     "COMPAGNO IA",
     "IN ATTESA DELLA TESSERA...",
+    "LOTTA LINK  %u V %u",
+    "TOCCA UN NOME PER LA TESSERA",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -1378,6 +1388,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "TOCA PARA VER O CARTAO",
     "COMPANHEIRO IA",
     "A ESPERA DO CARTAO...",
+    "BATALHA LINK  %u V %u",
+    "TOCA NUM NOME PARA VER O CARTAO",
   },
   { // NL
     "MEER BAND NODIG",
@@ -1608,6 +1620,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "TIK VOOR HUN KAART",
     "AI-MAATJE",
     "WACHT OP HUN KAART...",
+    "LINK-GEVECHT  %u V %u",
+    "TIK OP EEN NAAM VOOR DE KAART",
   },
 };
 
