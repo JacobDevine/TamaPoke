@@ -57,6 +57,8 @@
     "audio_test": "Resumable audio task with host queue and I2S doubles; board codec not modeled",
     "net_test": "The Android app's UDP link transport over a real localhost socket: it needs the host OS's sockets",
     "pvpscreen_test": "The Android fork's link room on the LAN screen (Phase 15), through the real sketch and the app's UDP transport against a second phone over localhost; needs host sockets, and the board keeps upstream's LAN screen",
+    "visitscreen_test": "The Android fork's Town live visits on screen (TOWN_PLAN.md phase 9): VISIT, the lobby, the park with a friend in it, throws and gifts both ways, leaving and silence, through the real sketch against a second phone in the process; the board has no town",
+    "visitnet_test": "The Android fork's Town live visits (TOWN_PLAN.md phase 9): two phones in one process over a lossy bus; who may come in, throws seen once and never replayed, gifts eaten once and paid once, refusals, goodbye and silence; the board has no town",
     "pvpnet_test": "The Android fork's link room protocol (Phase 15): two phones in one process over a lossy bus (lobby, START, one-for-one trades applied exactly once on each side, trade evolutions); the board never opens a room",
     "raidnet_test": "The Android fork's adventure raid protocol: a host and up to four guest phones in one process, each with its own run record, over a lossy bus (lobby, turns, catches, drops, rejoins, the keep); the board never builds a run",
     "raidscreen_test": "The Android fork's adventure screens with other players, through the real sketch and the app's UDP transport against a second phone over localhost; needs host sockets, and the board never builds a run",

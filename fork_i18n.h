@@ -513,6 +513,16 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // an 11-letter name in); FOOT is the card sheet's line under a friend's card.
   FS_FRIENDS, FS_FRIENDS_EMPTY1, FS_FRIENDS_EMPTY2,
   FS_FRIEND_VISIT_FMT, FS_FRIEND_AGAIN_FMT, FS_FRIEND_FUN_FMT, FS_FRIEND_DONE, FS_FRIEND_FOOT,
+  // ANDROID FORK: the Town's live visits (fork_visit.h, phase 9). VISIT, ADDRESS,
+  // RETRY and GIFT are size 3 buttons and plates; the lobby's lines size 2
+  // across it (at most 34, a trainer name of 11 in the FMTs); the gift's
+  // lines are the pet's bubble, "%s" a species or a trainer (at most 34);
+  // WITH is a size 2 chip; NET_VISIT_OPEN is HOST/JOIN refused while a visit
+  // holds the link, as NET_ADV_OPEN.
+  FS_VISIT, FS_VISIT_LOOKING, FS_VISIT_ASK, FS_VISIT_PICK, FS_VISIT_CALLING_FMT, FS_VISIT_NOANSWER_FMT,
+  FS_VISIT_GONE_FMT, FS_VISIT_REFUSED, FS_VISIT_ADDR, FS_VISIT_RETRY, FS_VISIT_ME_FMT, FS_VISIT_GIFT,
+  FS_VISIT_GIFT_HINT_FMT, FS_VISIT_LOVED_FMT, FS_VISIT_ATE_FMT, FS_VISIT_YUCK_FMT, FS_VISIT_CANT_FMT,
+  FS_VISIT_FROM_FMT, FS_VISIT_WITH_FMT, FS_NET_VISIT_OPEN,
   FS_COUNT
 };
 

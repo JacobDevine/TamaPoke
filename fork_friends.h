@@ -44,6 +44,7 @@ struct Friend {
   uint32_t metDay = 0;            // the day you first met
   uint32_t seenDay = 0;           // the day you last met
   uint32_t playDay = 0;           // the day you last played with their pet; 0 = never
+  uint32_t liveDay = 0;           // the day you last played together LIVE (phase 9); 0 = never
 };
 
 // Hearts, 0..FRIEND_HEARTS, from points: 1, 3, 7, 14 and 30 days of play.
@@ -72,6 +73,12 @@ int16_t friendVisitor(uint32_t day);
 // Played with friend i's pet on `day`: one point, once a day. False (and
 // nothing changes) if already played with today, or no such friend.
 bool friendPlay(uint8_t i, uint32_t day);
+// Played with friend i LIVE on `day` (a visit, fork_visit.h): the friendship
+// rises faster than with a snapshot -- FRIEND_LIVE_POINTS for the day, once a
+// day, counting a snapshot point already given that day. Returns the points
+// added (0 when today's live play was already counted, or no such friend).
+#define FRIEND_LIVE_POINTS 2
+uint8_t friendPlayLive(uint8_t i, uint32_t day);
 bool friendPlayedOn(uint8_t i, uint32_t day);
 
 // The record. Nothing without forkFeatures().
@@ -81,7 +88,8 @@ bool friendsSave();
 #define FRIENDS_MAGIC 0x52465054u   // "TPFR"
 #define FRIENDS_VERSION 1
 #define FRIENDS_HDR 4               // u8 count, u8 card size, u8 tail size, 1 reserved
-#define FRIEND_TAIL 16              // points, meets, metDay, seenDay, playDay
+#define FRIEND_TAIL 20              // points, meets, metDay, seenDay, playDay, liveDay
+#define FRIEND_TAIL_V1 16           // phase 8's tail, without liveDay: still read
 #define FRIENDS_CAP 4096
 uint16_t friendsEncode(uint8_t *buf, size_t cap, uint32_t generation);
 bool friendsDecode(const uint8_t *buf, uint16_t n);

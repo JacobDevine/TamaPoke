@@ -2,6 +2,7 @@
 #include "link.h"
 #include "fork_raidnet.h"
 #include "fork_pvp.h"
+#include "fork_visit.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -35,12 +36,15 @@ static sockaddr_in gSlot[RNET_PEERS];
 static bool gSlotUsed[RNET_PEERS];
 // The link room's lobby (netPvpBegin()), beside the Link on the same socket.
 static PvpNet *gPvpIn = nullptr;
+// A live visit (netVisitBegin()), and the port it actually got.
+static VisitNet *gVisitIn = nullptr;
+static uint16_t gVisitPort = 0;
 
 void netRole(bool host, const char *name, uint8_t kind) {
   gHost = host;
   snprintf(gName, sizeof(gName), "%s", name ? name : "");
   gLocked = false;
-  gKind = kind == NET_RAID ? NET_RAID : NET_LINK;
+  gKind = kind == NET_RAID ? NET_RAID : kind == NET_VISIT ? NET_VISIT : NET_LINK;
 }
 bool netHosting() { return gHost; }
 uint8_t netKind() { return gKind; }
@@ -70,8 +74,12 @@ static int openSock() {
   me.sin_family = AF_INET;
   me.sin_addr.s_addr = htonl(INADDR_ANY);
   me.sin_port = htons(gHost ? gPort : 0);
-  if (bind(s, (const sockaddr *)&me, sizeof(me)) != 0 ||
-      fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK) != 0) {
+  bool bound = bind(s, (const sockaddr *)&me, sizeof(me)) == 0;
+  if (!bound && gKind == NET_VISIT) {   // the port is taken: any port, joined by address
+    me.sin_port = 0;
+    bound = bind(s, (const sockaddr *)&me, sizeof(me)) == 0;
+  }
+  if (!bound || fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK) != 0) {
     close(s);
     return -1;
   }
@@ -104,6 +112,8 @@ void netEnd() {
   if (gLink) { gLink->send = nullptr; gLink = nullptr; }
   if (gRaidIn) { gRaidIn->send = nullptr; gRaidIn = nullptr; }
   if (gPvpIn) { gPvpIn->send = nullptr; gPvpIn = nullptr; }
+  if (gVisitIn) { gVisitIn->send = nullptr; gVisitIn = nullptr; }
+  gVisitPort = 0;
   for (bool &u : gSlotUsed) u = false;
   gLocked = false;
 }
@@ -209,6 +219,47 @@ int netRaidPeers() {
   return n;
 }
 
+// --- a live visit -------------------------------------------------------------
+
+bool netVisitBegin(VisitNet *v) {
+  netEnd();
+  if (!v) return false;
+  const int s = openSock();
+  if (s < 0) return false;
+  gSock = s;
+  gVisitIn = v;
+  gStats = NetStats{};
+  sockaddr_in me;
+  socklen_t ml = sizeof(me);
+  gVisitPort = getsockname(s, (sockaddr *)&me, &ml) == 0 ? ntohs(me.sin_port) : gPort;
+  v->send = netSend;   // nothing goes out until a friend is locked in
+  v->ctx = nullptr;
+  return true;
+}
+
+uint16_t netVisitPort() { return gVisitPort; }
+
+void netVisitPoll() {
+  if (gSock < 0 || !gVisitIn) return;
+  uint8_t buf[2 + LINK_MAX_PAYLOAD + 8];
+  for (int guard = 0; guard < 32; guard++) {
+    sockaddr_in from;
+    socklen_t fl = sizeof(from);
+    ssize_t n = recvfrom(gSock, buf, sizeof(buf), 0, (sockaddr *)&from, &fl);
+    if (n < 0) break;
+    if (n == 0 || n > 2 + LINK_MAX_PAYLOAD) continue;
+    if (gLocked && !sameAddr(from, gPeer)) { gStats.foreign++; continue; }
+    gStats.rx++;
+    const uint8_t before = gVisitIn->state;
+    gVisitIn->onPacket(buf, (uint8_t)n);
+    // Let in: from now on this address is the only one (linknow.cpp's MAC lock).
+    if (!gLocked && before == VISIT_LOOKING && gVisitIn->state != VISIT_LOOKING) {
+      gPeer = from;
+      gLocked = true;
+    }
+  }
+}
+
 static bool parseAddr(const char *addr, sockaddr_in *out) {
   if (!addr) return false;
   char ip[NET_ADDR_LEN];
@@ -229,7 +280,7 @@ static bool parseAddr(const char *addr, sockaddr_in *out) {
 }
 
 bool netJoin(const char *addr) {
-  if (gHost) return false;
+  if (gHost && gKind != NET_VISIT) return false;
   sockaddr_in a;
   if (!parseAddr(addr, &a)) return false;
   gPeer = a;
@@ -237,7 +288,7 @@ bool netJoin(const char *addr) {
   return true;
 }
 
-bool netTargeted() { return !gHost && gLocked; }
+bool netTargeted() { return (!gHost || gKind == NET_VISIT) && gLocked; }
 bool netLocked() { return gLocked; }
 
 bool netMyAddress(char *out, int n) {

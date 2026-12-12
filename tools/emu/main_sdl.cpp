@@ -174,6 +174,15 @@ static uint8_t emuNetHosts(ForkNetHost *out, uint8_t max) {
 static void emuNetAsk(const char *) { printf("emu: type JOIN <address> on the console\n"); }
 static bool emuNetMine(char *out, uint8_t n) { return netMyAddress(out, n); }
 static void emuNetEnd() { netEnd(); }
+// A visit listens on NET_PORT, or on any port when a second emulator on this
+// machine already has it: say which, since that is the address to JOIN.
+static bool emuVisitBegin(VisitNet *v) {
+  if (!netVisitBegin(v)) return false;
+  char ip[24];
+  printf("emu: open for a visit on %s:%u (the friend types JOIN <that>)\n",
+         netMyAddress(ip, sizeof(ip)) ? ip : "127.0.0.1", (unsigned)netVisitPort());
+  return true;
+}
 // The adventure's player number: beside the save, so two emulators with two
 // saves are two players and one restarted is the same one (it can rejoin).
 static std::string g_idPath = "tamapoke.nvs.id";
@@ -185,6 +194,9 @@ static void emuPlugNet() {
   gForkHost.pvpEnd = emuNetEnd;
   gForkHost.raidPoll = netRaidPoll;
   gForkHost.raidEnd = emuNetEnd;
+  gForkHost.visitBegin = emuVisitBegin;      // the Town's live visits (phase 9)
+  gForkHost.visitPoll = netVisitPoll;
+  gForkHost.visitEnd = emuNetEnd;
   gForkHost.deviceId = emuDeviceId;
   gLinkRadio.begin = netBegin;
   gLinkRadio.end = emuNetEnd;

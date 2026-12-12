@@ -21,11 +21,13 @@
 // app loses nothing but the walk.
 
 #include "fork_townhit.h"
+#include "fork_visit.h"     // phase 9: live visits
 
 #define TW_WALK_MS   1100   // the walk from the road to the door
 #define TW_HITS_MAX  24   // the stamp card registers the most: 16 stamps and 4 hats
 #define TW_NONE      0xFF   // townPlace: on the map
 #define TW_FRIENDS   0xFE   // townPlace: the friend list (fork_friends.h), a level under the map
+#define TW_VISIT     0xFD   // townPlace: a live visit's lobby (fork_visit.h), a level under the list
 
 static uint8_t townPlace = TW_NONE;   // the place the pet is in, or the map
 static uint8_t townWalkTo = TW_NONE;  // walking towards this place
@@ -39,6 +41,19 @@ static uint64_t cafeAt = 0;           // when cafeLast was eaten: the reaction p
 static bool cafeBroke = false;        // the last tap on the menu could not pay
 #define TW_REACT_MS 2400
 static void parkReset();              // the park's state (phase 4), cleared by every new outing
+// A LIVE VISIT (phase 9, fork_visit.h): the friend in the park with us, by
+// friend-list index, while gVisit is ON; and the last thing the visit said.
+static int16_t visitFriend = -1;
+static bool visitLive() { return gVisit.state == VISIT_ON && visitFriend >= 0; }
+static char visitLine[48] = "";       // the pet's bubble for a visit's latest event
+static uint64_t visitLineAt = 0;
+static char visitWho[CARD_NAME_LEN] = "";   // the friend's name, kept after they leave
+static uint8_t visitFail = NETFAIL_NONE;   // the lobby could not open: why
+static bool giftMenu = false;         // the gift menu is over the park
+static bool giftBroke = false;        // the last gift tap could not pay
+static TownTreat visitAte;            // the friend's last gift, as this pet ate it
+static uint64_t visitAteAt = 0;
+#define TW_VISIT_SAY_MS 4000
 // The Center (phase 5): what the last tap on CURE did on this visit. A new
 // outing clears both.
 static bool centerCured = false;      // cured on this visit: the nurse says so
@@ -118,6 +133,17 @@ void townShowPlace(uint8_t place) {
 void townBack() {
   if (townWalkTo != TW_NONE) { townWalkTo = TW_NONE; return; }   // the walk is cut short: stay on the map
   if (cafeMenu) { cafeMenu = false; sfxPlay(SFX_TAP); return; }   // the menu first, then the cafe
+  if (giftMenu) { giftMenu = false; sfxPlay(SFX_TAP); return; }   // ...and the gift menu, then the park
+  // A visit ends by leaving: the lobby backs out to the friend list, the park
+  // (with a friend in it or not) to the map, and either says goodbye.
+  if (townPlace == TW_VISIT || (townPlace == TOWN_PARK && forkVisitIsOpen())) {
+    const bool lobby = townPlace == TW_VISIT;
+    forkVisitStop();
+    visitFriend = -1;
+    townPlace = lobby ? TW_FRIENDS : TW_NONE;
+    sfxPlay(SFX_TAP);
+    return;
+  }
   if (townPlace != TW_NONE) { townPlace = TW_NONE; sfxPlay(SFX_TAP); return; }
   uiTileGo(TILE_PET);
 }
@@ -1060,11 +1086,15 @@ static CafeMenuLayout cafeMenuLayout(const PlaceLayout &P) {
   return M;
 }
 
-static void renderCafeMenu(const PlaceLayout &P) {
+// `gift`: the same menu in the park on a live visit (phase 9), a treat for the
+// friend's pet. Their taste is unknown here, so it shows no marks; the hint
+// names whom it is for; and a row is a TWH_GIFTROW.
+static void renderCafeMenu(const PlaceLayout &P, bool gift = false) {
   const CafeMenuLayout M = cafeMenuLayout(P);
   uiChunkyBox(M.x, M.y, M.w, M.h, 18, C565(47, 59, 53), false);   // the chalkboard
   gfx->setTextColor(UI_WHITE);
-  btlTextAt(M.x + 22, M.y + 18, 3, FT(FS_CAFE_MENU));
+  const char *title = gift ? FT(FS_VISIT_GIFT) : FT(FS_CAFE_MENU);
+  btlTextAt(M.x + 22, M.y + 18, 3, title);
   // the purse, at the right of the title
   char coins[16];
   snprintf(coins, sizeof(coins), "%lu", (unsigned long)forkData.st.coins);
@@ -1074,10 +1104,17 @@ static void renderCafeMenu(const PlaceLayout &P) {
   gfx->drawCircle(cx + 16, M.y + 31, 8, TW_INK);
   gfx->setTextColor(UI_INK);
   btlTextAt(cx + 32, M.y + 24, 2, coins);
-  if (M.x + 22 + uiTextW(3, FT(FS_CAFE_MENU)) + 12 > cx) twOver(FT(FS_CAFE_MENU));
+  if (M.x + 22 + uiTextW(3, title) + 12 > cx) twOver(title);
   // the hint, or why the last tap could not pay
-  const char *hint = cafeBroke ? FT(FS_CAFE_NOCOINS) : FT(FS_CAFE_HINT);
-  gfx->setTextColor(cafeBroke ? C565(255, 150, 130) : C565(190, 206, 198));
+  const bool broke = gift ? giftBroke : cafeBroke;
+  char gh[48];
+  if (gift) {
+    const Friend *fr = visitFriend >= 0 ? friendAt((uint8_t)visitFriend) : nullptr;
+    const int16_t fd = fr ? friendPet(*fr) : 0;
+    snprintf(gh, sizeof(gh), FT(FS_VISIT_GIFT_HINT_FMT), fd ? DEX_TBL[fd].name : visitWho);
+  }
+  const char *hint = broke ? FT(FS_CAFE_NOCOINS) : gift ? gh : FT(FS_CAFE_HINT);
+  gfx->setTextColor(broke ? C565(255, 150, 130) : C565(190, 206, 198));
   btlTextAt(M.x + 22, M.y + 58, 2, hint);
   if (uiTextW(2, hint) > M.w - 44) twOver(hint);
 
@@ -1101,7 +1138,9 @@ static void renderCafeMenu(const PlaceLayout &P) {
     btlTextAt(px, mid - 8, 2, pr);
     // what it has shown about this flavour, left of the price
     const int mx = px - 56;
-    if (!((tried >> f) & 1)) {
+    if (gift) {
+      // a gift: their taste is theirs to show
+    } else if (!((tried >> f) & 1)) {
       gfx->setTextColor(UI_INK_SOFT);
       btlTextAt(mx - 9, mid - 12, 3, "?");
     } else {
@@ -1120,7 +1159,7 @@ static void renderCafeMenu(const PlaceLayout &P) {
       }
     }
     if (rx + 72 + uiTextW(3, nm) + 12 > mx - 14) twOver(nm);
-    twHit(rx, ry, rw, M.rowH, TWH_TREAT, f);
+    twHit(rx, ry, rw, M.rowH, gift ? TWH_GIFTROW : TWH_TREAT, f);
   }
 }
 
@@ -1190,6 +1229,15 @@ static uint8_t parkCond = TOWN_PARK_DAY;
 static int16_t parkFriend = -1;          // friendAt() index, or -1
 static uint64_t parkFriendAt = 0;        // when it was last tapped; 0 = not this visit
 static bool parkFriendFun = false;       // that tap raised the friendship
+// A live visit (phase 9): whose pet runs for the ball out now, where it runs
+// from, the friend's throw waiting for the ball to come home, and whether the
+// friend has gone (their pet leaves the park with them).
+static uint8_t parkRunner = 0;           // 0 this phone's pet, 1 the friend's
+static int parkRunHome = 0;
+static bool parkPendOk = false;
+static VisitThrow parkPend;
+static bool parkVisitOver = false;
+static bool parkNextFriend = true;       // whose turn my next throw is, when both can play
 
 // For tests.
 bool uiParkBusy() { return parkBusy; }
@@ -1206,6 +1254,10 @@ static void parkReset() {
   parkFriend = -1;
   parkFriendAt = 0;
   parkFriendFun = false;
+  parkRunner = 0;
+  parkPendOk = false;
+  parkVisitOver = false;
+  giftMenu = giftBroke = false;
 }
 
 // Who is out, asked again only when what decides it has changed.
@@ -1221,6 +1273,13 @@ static void parkRefreshWho() {
   const int16_t was = parkFriend;
   parkFriend = friendVisitor(townDayOf(pet));
   if (parkFriend != was) parkFriendAt = 0;
+}
+// The friend in the park: the live one during a visit, nobody once they have
+// gone home, else the day's snapshot visitor (parkRefreshWho()).
+static void parkWhoFriend() {
+  if (visitLive()) {
+    if (parkFriend != visitFriend) { parkFriend = visitFriend; parkFriendAt = 0; }
+  } else if (parkVisitOver) parkFriend = -1;
 }
 
 // The scene's box and the places in it, the same for the frame and the finger.
@@ -1247,20 +1306,23 @@ static int parkWanderX(const ParkGeom &G, uint8_t i, uint32_t now) {
   return base + (int)(22 * sin(now / 1700.0 + i * 2.1));
 }
 static int parkWanderFeet(const ParkGeom &G, uint8_t i) { return G.floorY + 8 - 14 * (i % 2); }
+static int parkFriendX(const ParkGeom &G) { return G.x + G.w * 44 / 100; }
+static int parkFriendFeet(const ParkGeom &G) { return G.floorY + 20; }
 
 // Where the pet is and where the ball is at `now`, from the time of the throw.
 // The pet runs out once the ball is thrown, picks it up when both have
 // arrived, and walks it home. Returns true once it is home with it.
 static bool parkRun(const ParkGeom &G, uint32_t now, int *petX, int *ballX, int *ballY, bool *carried, bool *left) {
   const uint32_t t = (uint32_t)(now - parkThrowAt);
-  const int dist = abs(parkToX - G.homeX);
+  const int homeX = parkRunHome;   // this phone's pet's, or a visiting friend's (phase 9)
+  const int dist = abs(parkToX - homeX);
   const uint32_t runMs = (uint32_t)dist * 100 / PK_RUN_PXMS;
   const uint32_t pick = runMs > PK_FLY_MS ? runMs : PK_FLY_MS, home = pick + runMs;
-  const int dir = parkToX >= G.homeX ? 1 : -1;
+  const int dir = parkToX >= homeX ? 1 : -1;
   *carried = false;
   if (t < pick) {   // out
     const int run = (int)((uint64_t)t * PK_RUN_PXMS / 100);
-    *petX = G.homeX + dir * (run < dist ? run : dist);
+    *petX = homeX + dir * (run < dist ? run : dist);
     *left = dir < 0;
   } else {          // back
     const int run = (int)((uint64_t)(t - pick) * PK_RUN_PXMS / 100);
@@ -1281,46 +1343,100 @@ static bool parkRun(const ParkGeom &G, uint32_t now, int *petX, int *ballX, int 
 }
 
 // The fetch ends when the pet is home with the ball: it counts then.
+static void visitSay(const char *t);
+static void parkLaunch(int fromX, int x, int y, int arc, uint8_t runner);
+
+// Played together on a live visit: the friendship's day, once (friendPlayLive()).
+static void visitPlayed() {
+  if (!visitLive()) return;
+  if (friendPlayLive((uint8_t)visitFriend, townDayOf(pet))) {
+    parkFriendFun = true;
+    parkFriendAt = millis();
+    if (!parkFriendAt) parkFriendAt = 1;
+    sfxPlay(SFX_MEDAL);
+  }
+}
+
+// The friend's throw (phase 9): in park units, from where their pet stands.
+static void parkPeerLaunch(const VisitThrow &t) {
+  const ParkGeom G = parkGeom();
+  // t.fetch is the THROWER's word: their own pet, or the other one -- mine
+  const uint8_t runner = t.fetch == VISIT_FETCH_OTHER ? 0 : 1;
+  parkLaunch(parkFriendX(G) - 44, G.x + (int)t.x * G.w / VISIT_X_MAX, G.floorY + 8 + t.y, t.arc, runner);
+}
+// A throw of the friend's arrived: now, or when the ball is home.
+static void parkPeerThrow(const VisitThrow &t) {
+  if (parkBusy) { parkPend = t; parkPendOk = true; return; }   // only the newest waits
+  parkPeerLaunch(t);
+}
+
 static void parkTick() {
-  if (!parkBusy) return;
+  if (!parkBusy) {
+    if (parkPendOk && visitLive()) { parkPendOk = false; parkPeerLaunch(parkPend); }
+    return;
+  }
   const ParkGeom G = parkGeom();
   int px, bx, by; bool c, l;
   if (!parkRun(G, millis(), &px, &bx, &by, &c, &l)) return;
   parkBusy = false;
-  TownPlay t;
-  if (townPlay(pet, &t)) { parkLast = t; parkPlayed = true; parkTired = false; }
-  else parkTired = true;
-  parkAt = millis();
+  if (parkRunner == 0) {   // this phone's pet brought it: the fetch is its own
+    TownPlay t;
+    if (townPlay(pet, &t)) { parkLast = t; parkPlayed = true; parkTired = false; }
+    else parkTired = true;
+    parkAt = millis();
+  }
+  visitPlayed();   // either pet: played together
 }
 
-// Throw the ball to (x, y) in canvas pixels, kept on the grass in the scene.
+// The ball goes from fromX to (x, y), canvas pixels kept on the grass, and
+// `runner` (0 this phone's pet, 1 a visiting friend's) runs for it.
+static void parkLaunch(int fromX, int x, int y, int arc, uint8_t runner) {
+  const ParkGeom G = parkGeom();
+  const int lo = G.x + 34, hi = G.x + G.w - 34;
+  parkFromX = fromX; parkFromY = G.ballY;
+  parkToX = x < lo ? lo : x > hi ? hi : x;
+  const int ylo = G.floorY + 8, yhi = G.floorY + 44;
+  parkToY = y < ylo ? ylo : y > yhi ? yhi : y;
+  parkArc = arc;
+  parkRunner = runner;
+  parkRunHome = runner ? parkFriendX(G) : G.homeX;
+  parkThrowAt = millis();
+  parkBusy = true;
+  parkGreet = -1;
+  parkTired = false;
+  sfxPlay(SFX_TAP);
+}
+
+// Throw the ball to (x, y) in canvas pixels. On a live visit either pet may
+// run for it: they take turns while both can play, and the friend's pet goes
+// alone when this one is too tired. The friend's phone is told whose turn it
+// was, so both screens show the same pet running.
 static void parkThrow(int x, int y, int arc) {
   if (parkBusy) return;
   const ParkGeom G = parkGeom();
-  if (townCanPlay(pet) != TOWN_OK) {
+  const bool mine = townCanPlay(pet) == TOWN_OK;
+  const bool theirs = visitLive() && gVisit.peerCanPlay;
+  if (!mine && !theirs) {
     parkTired = true;
     parkAt = millis();
     sfxPlay(SFX_DENY);
     uiHaptic(HAPTIC_DENY);
     return;
   }
-  const int lo = G.x + 34, hi = G.x + G.w - 34;
-  parkFromX = G.homeX + 44; parkFromY = G.ballY;
-  parkToX = x < lo ? lo : x > hi ? hi : x;
-  const int ylo = G.floorY + 8, yhi = G.floorY + 44;
-  parkToY = y < ylo ? ylo : y > yhi ? yhi : y;
-  parkArc = arc;
-  parkThrowAt = millis();
-  parkBusy = true;
-  parkGreet = -1;
-  parkTired = false;
-  sfxPlay(SFX_TAP);
+  const uint8_t runner = mine && theirs ? (parkNextFriend ? 1 : 0) : mine ? 0 : 1;
+  if (mine && theirs) parkNextFriend = !parkNextFriend;
+  parkLaunch(G.homeX + 44, x, y, arc, runner);
   uiHaptic(HAPTIC_TICK);
+  if (visitLive()) {
+    const int px = (parkToX - G.x) * VISIT_X_MAX / G.w, py = parkToY - (G.floorY + 8);
+    gVisit.throwBall((uint16_t)(px < 0 ? 0 : px), (uint8_t)(py < 0 ? 0 : py), (uint8_t)(arc > 255 ? 255 : arc),
+                     runner ? VISIT_FETCH_OTHER : VISIT_FETCH_THROWER);
+  }
 }
 
 // For the sketch's touch loop: does a finger going down here belong to the park?
 bool townParkFingerAt(int16_t x, int16_t y) {
-  if (!townOpen || townPlace != TOWN_PARK || townWalkTo != TW_NONE) return false;
+  if (!townOpen || townPlace != TOWN_PARK || townWalkTo != TW_NONE || giftMenu) return false;
   const ParkGeom G = parkGeom();
   return x >= G.x && x < G.x + G.w && y >= G.y && y < G.y + G.h;
 }
@@ -1350,15 +1466,13 @@ bool uiParkFriendFun() { return parkFriendFun; }
 // Playing with a friend's pet: the friendship rises once a day (friendPlay()).
 static void parkFriendTap() {
   if (parkFriend < 0) return;
-  parkFriendFun = friendPlay((uint8_t)parkFriend, townDayOf(pet));
+  parkFriendFun = visitLive() ? friendPlayLive((uint8_t)parkFriend, townDayOf(pet)) > 0
+                              : friendPlay((uint8_t)parkFriend, townDayOf(pet));
   parkFriendAt = millis();
   if (!parkFriendAt) parkFriendAt = 1;
   sfxPlay(parkFriendFun ? SFX_MEDAL : SFX_TAP);
   uiHaptic(HAPTIC_TICK);
 }
-static int parkFriendX(const ParkGeom &G) { return G.x + G.w * 44 / 100; }
-static int parkFriendFeet(const ParkGeom &G) { return G.floorY + 20; }
-
 static bool parkSharesType(int16_t a, int16_t b) {
   const DexEntry &x = DEX_TBL[a], &y = DEX_TBL[b];
   return x.type1 == y.type1 || (y.type2 != T_NONE && x.type1 == y.type2) ||
@@ -1414,6 +1528,10 @@ static void parkBall(int cx, int cy) {
 static void parkDraw(const ParkGeom &G) {
   const uint32_t now = millis();
   parkWeather(G, now);
+  // the ball's run, whoever is running it
+  int runX = parkRunHome, bx = G.homeX + 44, by = G.ballY;
+  bool carried = false, left = false;
+  if (parkBusy) parkRun(G, now, &runX, &bx, &by, &carried, &left);
   // the wanderers, behind the pet
   for (uint8_t i = 0; i < parkWhoN; i++) {
     const int wx = parkWanderX(G, i, now);
@@ -1441,9 +1559,10 @@ static void parkDraw(const ParkGeom &G) {
   }
   // a friend's pet on a visit, with its trainer's name over it
   if (const Friend *fr = parkFriend >= 0 ? friendAt((uint8_t)parkFriend) : nullptr) {
-    const int fx = parkFriendX(G);
+    const bool running = parkBusy && parkRunner == 1;   // a live visit's fetch
+    const int fx = running ? runX : parkFriendX(G);
     int feet = parkFriendFeet(G);
-    const bool hop = parkFriendAt && (uint32_t)(now - parkFriendAt) < TW_REACT_MS;
+    const bool hop = !running && parkFriendAt && (uint32_t)(now - parkFriendAt) < TW_REACT_MS;
     if (hop) feet -= (int)(18 * fabs(sin((now - parkFriendAt) / 160.0)));
     bool shiny = false;
     const int16_t d = friendPet(*fr, &shiny);
@@ -1452,7 +1571,7 @@ static void parkDraw(const ParkGeom &G) {
     if (const uint8_t *th = thumbs.get(d)) {
       const int S = 3;
       const int y0 = feet - (forkThumbFeet(th) - th[1] / 2) * S;
-      drawForkThumbFacing(th, fx, y0, S, false);
+      drawForkThumbFacing(th, fx, y0, S, running && !left);
       top = y0 - th[1] * S / 2;
     } else {
       gfx->fillCircle(fx, feet - 22, 20, TW_INK);
@@ -1466,20 +1585,25 @@ static void parkDraw(const ParkGeom &G) {
     (void)shiny;
   }
   // the pet and the ball
-  int px = G.homeX, bx = G.homeX + 44, by = G.ballY;
-  bool carried = false, left = false;
+  int px = G.homeX;
   uint8_t act = PMD_IDLE;
-  if (parkBusy) {
-    parkRun(G, now, &px, &bx, &by, &carried, &left);
+  if (parkBusy && parkRunner == 0) {
+    px = runX;
     act = left ? PMD_WALKL : PMD_WALKR;
+  } else if (parkBusy) {
+    act = PMD_HOP;   // the friend's pet is running: this one cheers it on
+  } else if (visitAteAt && (uint32_t)(now - visitAteAt) < TW_REACT_MS) {
+    act = visitAte.like == TOWN_LIKE ? PMD_HOP : visitAte.like == TOWN_DISLIKE ? PMD_HURT : PMD_EAT;
   } else if ((parkPlayed && parkLast.joy && (uint32_t)(now - parkAt) < TW_REACT_MS) ||
              (parkGreet >= 0 && (uint32_t)(now - parkGreetAt) < TW_REACT_MS) ||
              (parkFriendAt && (uint32_t)(now - parkFriendAt) < TW_REACT_MS)) {
     act = PMD_HOP;
   }
   if (!pet.isEgg()) twPet(px, G.floorY + 34, G.petH, act);
+  if (visitAteAt && (uint32_t)(now - visitAteAt) < TW_REACT_MS) twCake(px + 38, G.floorY + 18, 14, flavorColor(visitAte.flavor));
   if (!(parkBusy && (uint32_t)(now - parkThrowAt) < PK_FLY_MS)) gfx->fillRoundRect(bx - 12, by + 8, 24, 6, 3, TW_GRASS_DK);
   parkBall(bx, by);
+  (void)carried;
   // the hint, in the sky, while the ball waits
   if (!parkBusy && !parkPlayed) {
     const char *h = FT(FS_PARK_HINT);
@@ -1492,6 +1616,8 @@ static void parkDraw(const ParkGeom &G) {
 // The pet's line in the park: the latest of a fetch, a refusal or a greeting,
 // else what it thought of coming.
 static const char *parkSay(char *buf, size_t n) {
+  // a live visit's news (a gift, its answer, the friend going home) for a moment
+  if (visitLineAt && (uint32_t)(millis() - visitLineAt) < TW_VISIT_SAY_MS) return visitLine;
   // a friend's pet: the latest tap on it wins over everything before it
   const Friend *fr = parkFriend >= 0 ? friendAt((uint8_t)parkFriend) : nullptr;
   if (fr && parkFriendAt && parkFriendAt >= parkAt && parkFriendAt >= parkGreetAt) {
@@ -1544,7 +1670,7 @@ static void renderTownPlace() {
   twOverflow = nullptr;
   gfx->fillScreen(UI_BG_DAY);
   const uint8_t p = townPlace;
-  if (p == TOWN_PARK) parkRefreshWho();   // before the plate, which counts them
+  if (p == TOWN_PARK) { parkRefreshWho(); parkWhoFriend(); }   // before the plate, which counts them
 
   // the back arrow and the place's plate
   const int bs = P.headH;
@@ -1613,13 +1739,22 @@ static void renderTownPlace() {
   const int cy = P.leaveY - 50;
   char b[32];
   // after a treat, what the treat did; the favourite found shows as a chip of its own
-  const bool fetched = park && parkPlayed;
-  const uint8_t gJoy = fetched ? parkLast.joy : ate ? cafeLast.joy : townLast.joy;
-  const uint8_t gBond = fetched ? 0 : ate ? cafeLast.bond : townLast.bond;
+  // a gift from a visiting friend counts as a treat eaten, and shows as one
+  const bool gifted = park && visitAteAt && (!parkPlayed || visitAteAt > parkAt);
+  const bool fetched = park && parkPlayed && !gifted;
+  const uint8_t gJoy = gifted ? visitAte.joy : fetched ? parkLast.joy : ate ? cafeLast.joy : townLast.joy;
+  const uint8_t gBond = gifted ? visitAte.bond : fetched ? 0 : ate ? cafeLast.bond : townLast.bond;
+  if (gifted && visitAte.food) { snprintf(b, sizeof(b), FT(FS_CAFE_FOOD_FMT), visitAte.food); cx += twChip(cx, cy, UI_BAR_WARN, UI_WHITE, b) + 12; }
   if (ate && cafeLast.food) { snprintf(b, sizeof(b), FT(FS_CAFE_FOOD_FMT), cafeLast.food); cx += twChip(cx, cy, UI_BAR_WARN, UI_WHITE, b) + 12; }
   if (gJoy) { snprintf(b, sizeof(b), FT(FS_TOWN_JOY_FMT), gJoy); cx += twChip(cx, cy, C565(224, 86, 154), UI_WHITE, b) + 12; }
   if (gBond) { snprintf(b, sizeof(b), FT(FS_TOWN_BOND_FMT), gBond); cx += twChip(cx, cy, UI_PHONE_NAVY, UI_WHITE, b) + 12; }
-  if (fetched ? !parkLast.joy : !ate && !townLast.joy && !townLast.bond) {
+  if (park && (visitLive() || parkVisitOver) && !gJoy && !gBond && !(gifted && visitAte.food)) {
+    // on a visit, with whom -- and nothing about outings, which a visit is not
+    snprintf(b, sizeof(b), FT(FS_VISIT_WITH_FMT), visitWho);
+    const int w = twChip(cx, cy, visitLive() ? C565(255, 222, 234) : C565(222, 222, 216), TW_PINK_DK, b);
+    if (cx + w > 442) twOver(b);
+  } else if (gifted ? !visitAte.joy && !visitAte.bond && !visitAte.food
+                    : fetched ? !parkLast.joy : !ate && !townLast.joy && !townLast.bond) {
     gfx->setTextSize(2);
     gfx->setTextColor(UI_INK_SOFT);
     btlTextAt(24, cy + 8, 2, FT(FS_TOWN_CAPPED));
@@ -1629,6 +1764,13 @@ static void renderTownPlace() {
   if (p == TOWN_CAFE && cafeMenu) {
     gfx->fillRect(0, P.sceneY - 4, 466, P.leaveY - P.sceneY, UI_BG_DAY);   // the scene's corners too
     renderCafeMenu(P);
+  }
+  // ...and the park's gift menu on a live visit, the same chalkboard
+  const bool live = park && visitLive();
+  if (!live) giftMenu = false;
+  if (live && giftMenu) {
+    gfx->fillRect(0, P.sceneY - 4, 466, P.leaveY - P.sceneY, UI_BG_DAY);
+    renderCafeMenu(P, true);
   }
 
   // LEAVE, the whole width -- or at the Mart and the cafe, the right half,
@@ -1646,15 +1788,19 @@ static void renderTownPlace() {
   twHit(lx, P.leaveY, lw, P.leaveH + UI_CHUNK_SHADOW, TWH_LEAVE);
   if (shop) {
     const bool cafe = p == TOWN_CAFE;
-    uiChunkyBox(12, P.leaveY, 221, P.leaveH, 18, cure ? TW_RED : cafe ? TW_PINK : park ? TW_GREEN : TW_BLUE,
-                cafe && cafeMenu);
-    const char *sh = cure ? FT(FS_CENTER_CURE) : cafe ? FT(FS_CAFE_ORDER) : park ? FT(FS_PARK_TRAIN) : FT(FS_SHOP);
+    // on a live visit the park's button is GIFT, greyed while one is on its way
+    const bool sending = live && gVisit.giftPending();
+    uiChunkyBox(12, P.leaveY, 221, P.leaveH, 18,
+                sending ? C565(200, 196, 204) : cure ? TW_RED : cafe || live ? TW_PINK : park ? TW_GREEN : TW_BLUE,
+                (cafe && cafeMenu) || (live && giftMenu));
+    const char *sh = cure ? FT(FS_CENTER_CURE) : cafe ? FT(FS_CAFE_ORDER) : live ? FT(FS_VISIT_GIFT)
+                   : park ? FT(FS_PARK_TRAIN) : FT(FS_SHOP);
     gfx->setTextColor(UI_WHITE);
     gfx->setCursor(12 + 221 / 2 - (int)strlen(sh) * 9, P.leaveY + (P.leaveH - 3 - 24) / 2);
     gfx->print(sh);
     if (uiTextW(3, sh) > 221 - 32) twOver(sh);
     twHit(12, P.leaveY, 221, P.leaveH + UI_CHUNK_SHADOW,
-          cure ? TWH_CURE : cafe ? TWH_ORDER : park ? TWH_TRAIN : TWH_SHOP);
+          cure ? TWH_CURE : cafe ? TWH_ORDER : live ? TWH_GIFT : park ? TWH_TRAIN : TWH_SHOP);
     if (cure) {   // its price, as a tag on the button's top edge
       char pr[12];
       if (townCureFree(pet)) snprintf(pr, sizeof(pr), "%s", FT(FS_CENTER_FREE));
@@ -1682,7 +1828,8 @@ static FriendsLayout friendsLayout() {
   L.listY = P.sceneY;
   L.rowGap = 12;
   L.rowH = MINI_CARD_H;
-  const int room = uiTabBarTop() - 20 - L.listY;
+  // VISIT (phase 9) sits where a place's LEAVE does, when the phone can visit
+  const int room = (forkVisitOn() ? P.leaveY - 16 : uiTabBarTop() - 20) - L.listY;
   L.perPage = (room + L.rowGap) / (L.rowH + UI_CHUNK_SHADOW + L.rowGap);
   if (L.perPage < 1) L.perPage = 1;
   return L;
@@ -1768,6 +1915,266 @@ static void renderFriends() {
       twHit(12, y, 442, L.rowH + UI_CHUNK_SHADOW, TWH_FRIEND, i);
     }
   }
+  // VISIT: meet a friend in the park, live, on this Wi-Fi (phase 9). Only
+  // where there is a network to visit over; greyed, saying why, when the pet
+  // cannot go; and with nobody on the list there is nobody to visit.
+  if (forkVisitOn()) {
+    const uint8_t why = friendsCount() ? townCanEatGift(pet) : TOWN_BUSY;
+    const bool ok = why == TOWN_OK;
+    uiChunkyBox(12, P.leaveY, 442, P.leaveH, 18, ok ? TW_PINK : C565(200, 196, 204), false);
+    const char *v = FT(FS_VISIT);
+    gfx->setTextColor(UI_WHITE);
+    btlTextAt(12 + 221 - uiTextW(3, v) / 2, P.leaveY + (P.leaveH - 3 - 24) / 2, 3, v);
+    if (uiTextW(3, v) > 442 - 32) twOver(v);
+    if (!ok && friendsCount()) {
+      const char *w = twWhyNot(why);
+      if (w) {
+        const int ww = uiTextW(2, w) + 24;
+        twChip(12 + 442 - ww - 10, P.leaveY - 18, TW_RED, UI_WHITE, w);
+      }
+    }
+    twHit(12, P.leaveY, 442, P.leaveH + UI_CHUNK_SHADOW, TWH_VISIT);
+  }
+  uiChrome();
+  gfx->flush();
+}
+
+// --- a live visit (fork_visit.h, phase 9) ----------------------------------------------------
+//
+// VISIT on the friend list opens the LOBBY: the socket is open, this phone is
+// advertised, and the friends found on the same Wi-Fi are listed -- tap one to
+// call them, or be called. Either way both phones land in the PARK together:
+// the friend's pet stands where a snapshot visitor would, a ball either player
+// throws goes to one pet or the other, and GIFT buys a treat for theirs.
+//
+// The visit lives while the Town shows the lobby or the park; anywhere else
+// ends it (townVisitPoll()), so a pet is never "in the park" on the friend's
+// phone while its player is elsewhere.
+
+static void visitSay(const char *t) {
+  snprintf(visitLine, sizeof(visitLine), "%s", t);
+  visitLineAt = millis();
+  if (!visitLineAt) visitLineAt = 1;
+}
+
+// The game's hooks for gVisit. known(): only a friend may come in.
+static bool visitKnownHook(void *, uint32_t tid) { return friendFind(tid) >= 0; }
+// eat(): the friend's gift, for this pet, by its own taste; nothing paid here.
+static uint8_t visitEatHook(void *, uint8_t flavor, const TrainerCard &from) {
+  TownTreat t;
+  if (!townTreatGift(pet, flavor, &t)) return VISIT_GIFT_REFUSED;
+  visitAte = t;
+  visitAteAt = millis();
+  if (!visitAteAt) visitAteAt = 1;
+  char b[48];
+  snprintf(b, sizeof(b), FT(FS_VISIT_FROM_FMT), from.name[0] ? from.name : visitWho);
+  visitSay(b);
+  sfxPlay(t.like == TOWN_LIKE ? SFX_MEDAL : SFX_TAP);
+  visitPlayed();
+  return t.like;
+}
+// paid(): my gift was eaten -- its price now, once (fork_visit.h, rule 2).
+static void visitPaidHook(void *, uint8_t, uint8_t) {
+  forkData.st.coins = forkData.st.coins >= TOWN_TREAT_PRICE ? forkData.st.coins - TOWN_TREAT_PRICE : 0;
+  forkData.markDirty();
+  forkFlush();
+}
+
+// VISIT: open the lobby.
+static void visitOpenLobby() {
+  gVisit.known = visitKnownHook;
+  gVisit.eat = visitEatHook;
+  gVisit.paid = visitPaidHook;
+  gVisit.gameCtx = nullptr;
+  gVisit.setCard(forkCardMine(pet));
+  visitFail = forkVisitOpen() ? NETFAIL_NONE : gForkNetFail;
+  visitFriend = -1;
+  visitWho[0] = 0;
+  townPlace = TW_VISIT;
+  sfxPlay(visitFail == NETFAIL_NONE ? SFX_TAP : SFX_DENY);
+}
+
+// Both pets in the park: the friend met today (their card refreshed, as phase
+// 8 does for the link room), and the lobby turns into the park.
+static void visitArrive() {
+  const uint32_t e = pet.lastSeenEpoch;
+  visitFriend = friendMeet(gVisit.peerCard, forkRaidPlayer(), townDayOf(pet) ? townDayOf(pet) : e / 86400);
+  snprintf(visitWho, sizeof(visitWho), "%s", gVisit.peerCard.name[0] ? gVisit.peerCard.name : T(S_TRAINER));
+  if (visitFriend < 0) { forkVisitStop(); return; }
+  if (townPlace == TW_VISIT) {
+    TownOuting o;
+    o.place = TOWN_PARK;
+    o.like = townLikeOf(pet, TOWN_PARK);
+    townLast = o;
+    cafeMenu = false;
+    cafeLast = TownTreat();
+    parkReset();
+    visitAteAt = visitLineAt = 0;
+    townPlace = TOWN_PARK;
+  }
+  sfxPlay(SFX_MEDAL);
+  uiHaptic(HAPTIC_TICK);
+}
+// The friend went home (or went quiet): their pet leaves the park with them.
+static void visitDepart() {
+  char b[48];
+  snprintf(b, sizeof(b), FT(FS_VISIT_GONE_FMT), visitWho);
+  visitSay(b);
+  parkVisitOver = true;
+  parkPendOk = false;
+  if (parkBusy && parkRunner == 1) parkBusy = false;   // the ball goes home with them
+  giftMenu = false;
+  forkVisitStop();
+  visitFriend = -1;
+}
+// My gift's answer: how their pet took it.
+static void visitGiftAnswered(uint8_t, uint8_t reaction) {
+  const Friend *fr = visitFriend >= 0 ? friendAt((uint8_t)visitFriend) : nullptr;
+  const int16_t d = fr ? friendPet(*fr) : 0;
+  const char *who = d ? DEX_TBL[d].name : visitWho;
+  const FStrId id = reaction == TOWN_LIKE ? FS_VISIT_LOVED_FMT : reaction == TOWN_DISLIKE ? FS_VISIT_YUCK_FMT
+                  : reaction == VISIT_GIFT_REFUSED ? FS_VISIT_CANT_FMT : FS_VISIT_ATE_FMT;
+  char b[48];
+  snprintf(b, sizeof(b), FT(id), who);
+  visitSay(b);
+  if (reaction != VISIT_GIFT_REFUSED) {
+    parkFriendAt = millis();   // their pet hops
+    if (!parkFriendAt) parkFriendAt = 1;
+    visitPlayed();
+  }
+  sfxPlay(reaction == TOWN_LIKE ? SFX_MEDAL : SFX_TAP);
+}
+
+// Once a frame, on every screen (the sketch's loop).
+void townVisitPoll(uint32_t now) {
+  if (!forkFeatures() || !forkVisitIsOpen()) return;
+  const bool here = townOpen && (townPlace == TW_VISIT || townPlace == TOWN_PARK);
+  if (!here) { forkVisitStop(); visitFriend = -1; return; }
+  gVisit.setCanPlay(townCanPlay(pet) == TOWN_OK);
+  const uint8_t was = gVisit.state;
+  forkVisitPoll(now);
+  if (gVisit.state == VISIT_ON && (was != VISIT_ON || visitFriend < 0)) visitArrive();
+  if (!forkVisitIsOpen()) return;
+  if (was == VISIT_ON && gVisit.state != VISIT_ON) { visitDepart(); return; }
+  if (gVisit.state == VISIT_ON) {
+    VisitThrow t;
+    if (gVisit.takeThrow(&t) && townPlace == TOWN_PARK) parkPeerThrow(t);
+    uint8_t f, r;
+    if (gVisit.takeGiftDone(&f, &r)) visitGiftAnswered(f, r);
+  }
+}
+
+// GIFT, and a row of its menu.
+static void giftTapRow(uint8_t flavor) {
+  if (forkData.st.coins < TOWN_TREAT_PRICE) {
+    giftBroke = true;
+    sfxPlay(SFX_DENY);
+    uiHaptic(HAPTIC_DENY);
+    return;
+  }
+  if (!gVisit.gift(flavor)) { sfxPlay(SFX_DENY); return; }
+  giftBroke = false;
+  giftMenu = false;
+  sfxPlay(SFX_TAP);
+  uiHaptic(HAPTIC_TICK);
+}
+
+// For tests.
+bool uiTownVisit() { return townOpen && townPlace == TW_VISIT; }
+bool uiGiftMenu() { return giftMenu; }
+int16_t uiVisitFriend() { return visitFriend; }
+const char *uiVisitLine() { return visitLineAt ? visitLine : ""; }
+const TownTreat &uiVisitAte() { return visitAte; }
+uint8_t uiParkRunner() { return parkRunner; }
+
+static const char *visitFailText() {
+  switch (visitFail) {
+    case NETFAIL_ADVENTURE: return FT(FS_NET_ADV_OPEN);
+    case NETFAIL_PVP:       return FT(FS_NET_PVP_OPEN);
+    default:                return FT(FS_NET_NO_START);
+  }
+}
+
+static void renderVisitLobby() {
+  const PlaceLayout P = placeLayout();
+  const FriendsLayout L = friendsLayout();
+  twHitN = 0;
+  twOverflow = nullptr;
+  gfx->fillScreen(UI_BG_DAY);
+  const int bs = P.headH;
+  uiChunkyBox(12, P.headY, bs, bs, 16, UI_WHITE, false);
+  for (int o = -2; o <= 2; o++) {
+    gfx->drawLine(12 + bs / 2 + 6, P.headY + bs / 2 - 14 + o, 12 + bs / 2 - 8, P.headY + bs / 2 + o, UI_INK);
+    gfx->drawLine(12 + bs / 2 - 8, P.headY + bs / 2 + o, 12 + bs / 2 + 6, P.headY + bs / 2 + 14 + o, UI_INK);
+  }
+  twHit(0, P.headY - 8, 12 + bs + 8, bs + 16, TWH_BACK);
+  const int px = 12 + bs + 10, pw = 454 - px;
+  uiChunkyBox(px, P.headY, pw, P.headH, 16, TW_PINK, false);
+  gfx->setTextColor(UI_WHITE);
+  btlTextAt(px + 18, P.headY + (P.headH - 3 - 24) / 2, 3, FT(FS_VISIT));
+
+  const uint8_t st = forkVisitIsOpen() ? gVisit.state : VISIT_OFF;
+  // the line under the plate: what is happening
+  char line[64] = "";
+  const int16_t ci = gVisit.target ? friendFind(gVisit.target) : -1;
+  const Friend *callee = ci >= 0 ? friendAt((uint8_t)ci) : nullptr;
+  const char *calleeName = callee ? callee->card.name : visitWho[0] ? visitWho : T(S_TRAINER);
+  if (visitFail != NETFAIL_NONE || st == VISIT_OFF) snprintf(line, sizeof(line), "%s", visitFailText());
+  else if (st == VISIT_CALLING) snprintf(line, sizeof(line), FT(FS_VISIT_CALLING_FMT), calleeName);
+  else if (st == VISIT_REFUSED) snprintf(line, sizeof(line), "%s", FT(FS_VISIT_REFUSED));
+  else if (st == VISIT_LOST) snprintf(line, sizeof(line), FT(gVisit.peerLeft ? FS_VISIT_GONE_FMT : FS_VISIT_NOANSWER_FMT), calleeName);
+  else snprintf(line, sizeof(line), "%s", FT(FS_VISIT_LOOKING));
+  const bool trouble = visitFail != NETFAIL_NONE || st == VISIT_OFF || st == VISIT_REFUSED || st == VISIT_LOST;
+  gfx->setTextColor(trouble ? TW_RED_DK : UI_INK_SOFT);
+  btlTextAt(CX - uiTextW(2, line) / 2, L.listY, 2, line);
+  if (uiTextW(2, line) > 430) twOver(line);
+  // this phone's address, for a friend whose list does not find it
+  char me[24], mine[48];
+  if (!trouble && forkNetMyAddress(me, sizeof(me))) {
+    snprintf(mine, sizeof(mine), FT(FS_VISIT_ME_FMT), me);
+    const int w = uiTextW(2, mine) + 24;
+    twChip(CX - w / 2, L.listY + 30, UI_WHITE, UI_INK_SOFT, mine);
+    if (w > 442) twOver(mine);
+  }
+
+  const int y0 = L.listY + 80;
+  if (st == VISIT_LOOKING) {
+    uint8_t near[FRIENDS_MAX];
+    const uint8_t n = forkVisitNearby(near, (uint8_t)L.perPage);
+    if (!n) {
+      twHeart(CX, y0 + 50, 30, C565(255, 222, 234));
+      const char *t = FT(FS_VISIT_ASK);
+      gfx->setTextColor(UI_INK_SOFT);
+      btlTextAt(CX - uiTextW(2, t) / 2, y0 + 110, 2, t);
+      if (uiTextW(2, t) > 430) twOver(t);
+    } else {
+      const char *t = FT(FS_VISIT_PICK);
+      gfx->setTextColor(UI_INK);
+      btlTextAt(24, y0 - 8, 2, t);
+      if (uiTextW(2, t) > 430) twOver(t);
+      for (uint8_t k = 0; k < n; k++) {
+        const Friend &f = *friendAt(near[k]);
+        const int y = y0 + 22 + k * (L.rowH + UI_CHUNK_SHADOW + L.rowGap);
+        if (y + L.rowH > P.leaveY - 16) break;
+        const int16_t d = friendPet(f);
+        drawMiniCard(f.card, 12, y, 442, d ? DEX_TBL[d].name : "");
+        twHit(12, y, 442, L.rowH + UI_CHUNK_SHADOW, TWH_VCALL, near[k]);
+      }
+    }
+  } else if (callee && st == VISIT_CALLING) {
+    const int16_t d = friendPet(*callee);
+    drawMiniCard(callee->card, 12, y0 + 22, 442, d ? DEX_TBL[d].name : "");
+  }
+
+  // ADDRESS while looking (the friend is not listed: type theirs), else TRY AGAIN
+  if (st == VISIT_LOOKING || trouble) {
+    const char *b = trouble ? FT(FS_VISIT_RETRY) : FT(FS_VISIT_ADDR);
+    uiChunkyBox(12, P.leaveY, 442, P.leaveH, 18, trouble ? TW_PINK : TW_SLATE, false);
+    gfx->setTextColor(UI_WHITE);
+    btlTextAt(12 + 221 - uiTextW(3, b) / 2, P.leaveY + (P.leaveH - 3 - 24) / 2, 3, b);
+    if (uiTextW(3, b) > 442 - 32) twOver(b);
+    twHit(12, P.leaveY, 442, P.leaveH + UI_CHUNK_SHADOW, TWH_VADDR);
+  }
   uiChrome();
   gfx->flush();
 }
@@ -1780,6 +2187,7 @@ void renderTown() {
   }
   if (townPlace == TOWN_PARK) parkTick();
   if (townPlace == TW_FRIENDS) renderFriends();
+  else if (townPlace == TW_VISIT) renderVisitLobby();
   else if (townPlace != TW_NONE) renderTownPlace();
   else renderTownMap();
 }
@@ -1817,6 +2225,33 @@ void townTap(int16_t x, int16_t y) {
     case TWH_FRIEND:
       if (townPlace != TW_FRIENDS) return;
       friendOpenCard(h->arg);
+      return;
+    case TWH_VISIT:
+      if (townPlace != TW_FRIENDS || !forkVisitOn()) return;
+      if (!friendsCount() || townCanEatGift(pet) != TOWN_OK) { sfxPlay(SFX_DENY); uiHaptic(HAPTIC_DENY); return; }
+      visitOpenLobby();
+      return;
+    case TWH_VCALL:
+      if (townPlace != TW_VISIT) return;
+      sfxPlay(forkVisitCall(h->arg) ? SFX_TAP : SFX_DENY);
+      return;
+    case TWH_VADDR: {
+      if (townPlace != TW_VISIT) return;
+      const uint8_t st = forkVisitIsOpen() ? gVisit.state : VISIT_OFF;
+      if (st == VISIT_LOOKING && visitFail == NETFAIL_NONE) { sfxPlay(SFX_TAP); forkVisitAskAddress(); return; }
+      visitOpenLobby();   // TRY AGAIN: a fresh start
+      return;
+    }
+    case TWH_GIFT:
+      if (townPlace != TOWN_PARK || !visitLive()) return;
+      if (gVisit.giftPending()) { sfxPlay(SFX_DENY); return; }
+      giftMenu = !giftMenu;
+      giftBroke = false;
+      sfxPlay(SFX_TAP);
+      return;
+    case TWH_GIFTROW:
+      if (townPlace != TOWN_PARK || !giftMenu) return;
+      giftTapRow(h->arg);
       return;
     case TWH_TRAIN:
       if (townPlace != TOWN_PARK) return;
@@ -1857,12 +2292,12 @@ void townTap(int16_t x, int16_t y) {
       cafeTapTreat(h->arg);
       return;
     case TWH_BACK:
-      if (cafeMenu) { cafeMenu = false; sfxPlay(SFX_TAP); return; }
-      townPlace = TW_NONE;
-      sfxPlay(SFX_TAP);
+      townBack();
       return;
     case TWH_LEAVE:
       cafeMenu = false;
+      giftMenu = false;
+      if (forkVisitIsOpen()) forkVisitStop();   // goodbye: the friend's park empties too
       townPlace = TW_NONE;
       sfxPlay(SFX_TAP);
       return;

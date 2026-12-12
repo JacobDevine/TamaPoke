@@ -28,6 +28,11 @@ final class Net {
     // only the game it is for (phone_net.h's NET_SERVICE / NET_RAID_SERVICE).
     private static final String TYPE_LINK = "_tamapoke._udp";
     private static final String TYPE_RAID = "_tamaraid._udp";
+    // A phone open for a live visit (the Town, phase 9) has no host: it
+    // advertises itself AND looks for the others, under "V-" and its trainer
+    // id. Native code offers only the ones on the friend list.
+    private static final String TYPE_VISIT = "_tamavisit._udp";
+    static final int KIND_LINK = 0, KIND_RAID = 1, KIND_VISIT = 2;   // phone_net.h's NET_*
     private String type = TYPE_LINK;
 
     private final Context ctx;
@@ -44,12 +49,15 @@ final class Net {
     static native void nativeHostSeen(String name, String ip, int port);
     static native void nativeHostGone(String name);
 
-    synchronized void start(boolean host, String name, int port, boolean raid) {
+    synchronized void start(boolean host, String name, int port, int kind) {
         stop();
         if (nsd == null) return;
-        type = raid ? TYPE_RAID : TYPE_LINK;
+        type = kind == KIND_RAID ? TYPE_RAID : kind == KIND_VISIT ? TYPE_VISIT : TYPE_LINK;
         holdLock(true);
-        if (host) advertise(name, port);
+        if (kind == KIND_VISIT) {
+            advertise(name, port);
+            browse();
+        } else if (host) advertise(name, port);
         else browse();
     }
 

@@ -180,21 +180,41 @@ uint8_t townTasteKnown(const Pet &p) {
   return tried == (1u << FLAVOR_COUNT) - 1 ? FLAVOR_COUNT : FLAVOR_NONE;
 }
 
-uint8_t townCanTreat(const Pet &p) {
+uint8_t townCanEatGift(const Pet &p) {
   if (p.isEgg() || p.awaitingStarter()) return TOWN_EGG;
   if (p.ceremony != CER_NONE) return TOWN_BUSY;
   if (p.sleeping) return TOWN_ASLEEP;
   if (forkAway(p)) return TOWN_AWAY;
+  return TOWN_OK;
+}
+
+uint8_t townCanTreat(const Pet &p) {
+  const uint8_t why = townCanEatGift(p);
+  if (why != TOWN_OK) return why;
   if (forkData.st.coins < TOWN_TREAT_PRICE) return TOWN_NOCOINS;
   return TOWN_OK;
 }
 
+static bool townEat(Pet &p, uint8_t flavor, bool paid, TownTreat *out);
+
 bool townTreat(Pet &p, uint8_t flavor, TownTreat *out) {
   if (!forkFeatures() || flavor >= FLAVOR_COUNT || townCanTreat(p) != TOWN_OK) return false;
+  return townEat(p, flavor, true, out);
+}
+
+bool townTreatGift(Pet &p, uint8_t flavor, TownTreat *out) {
+  if (!forkFeatures() || flavor >= FLAVOR_COUNT || townCanEatGift(p) != TOWN_OK) return false;
+  return townEat(p, flavor, false, out);
+}
+
+// One treat eaten, the cafe's and a gift's alike: one copy of the rule.
+static bool townEat(Pet &p, uint8_t flavor, bool paid, TownTreat *out) {
   townRollDay(p);
-  forkData.st.coins -= TOWN_TREAT_PRICE;
-  forkData.markDirty();
-  forkFlush();
+  if (paid) {
+    forkData.st.coins -= TOWN_TREAT_PRICE;
+    forkData.markDirty();
+    forkFlush();
+  }
 
   TownTreat t;
   t.flavor = flavor;
@@ -229,7 +249,7 @@ bool townTreat(Pet &p, uint8_t flavor, TownTreat *out) {
   townSave();
   townStampPoll(p);
   if (out) *out = t;
-  Serial.printf("town: treat %u, like %u, food +%u joy +%u bond +%u%s%s%s\n", flavor, t.like, t.food,
+  Serial.printf("town: %s %u, like %u, food +%u joy +%u bond +%u%s%s%s\n", paid ? "treat" : "gift", flavor, t.like, t.food,
                 t.joy, t.bond, t.sick ? " (sick)" : "", t.capped ? " (capped)" : "", t.found ? " (found)" : "");
   return true;
 }

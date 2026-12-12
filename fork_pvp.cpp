@@ -2,6 +2,7 @@
 #include "fork.h"
 #include "fork_adv.h"
 #include "fork_raidnet.h"
+#include "fork_visit.h"
 #include "fork_trade_evo.h"
 #include "pet.h"
 #include "dex.h"
@@ -422,6 +423,7 @@ static bool pvpOpen(Link &lan, bool host, const char *name) {
     gForkNetFail = NETFAIL_ADVENTURE;
     return false;
   }
+  if (forkVisitIsOpen()) { gForkNetFail = NETFAIL_VISIT; return false; }   // Town phase 9
   gForkHost.netRole(host, name ? name : "", FORK_NET_LINK);
   lan.state = LINK_OFF;   // the Link waits for a fight; the room owns the socket
   if (!gForkHost.pvpBegin(&lan, &gPvp)) {

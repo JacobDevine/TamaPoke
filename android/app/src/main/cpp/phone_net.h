@@ -27,18 +27,22 @@
 struct Link;
 struct RaidNet;
 struct PvpNet;
+struct VisitNet;
 
 #define NET_PORT 47474                // where a host listens
 #define NET_SERVICE "_tamapoke._udp"  // the NSD service type of a LAN battle host
 #define NET_RAID_SERVICE "_tamaraid._udp"  // ...and of an adventure host, so the
                                       // two lists never offer each other's games
+#define NET_VISIT_SERVICE "_tamavisit._udp"  // a phone open for a live visit (Town phase 9)
 #define NET_NAME_LEN 16
 #define NET_ADDR_LEN 24               // "255.255.255.255:65535"
 #define NET_HOSTS_MAX 8
 
 // What the socket carries: link.cpp's 1v1 LAN battle, or an adventure run
 // (fork_raidnet.h). One at a time: they share NET_PORT.
-enum : uint8_t { NET_LINK = 0, NET_RAID = 1 };
+// A live VISIT (fork_visit.h) has no host: each phone listens on NET_PORT,
+// advertises itself AND looks for others, and either may call the other.
+enum : uint8_t { NET_LINK = 0, NET_RAID = 1, NET_VISIT = 2 };
 
 // Set before linkNowBegin() / netRaidBegin(): which side this phone is, the
 // trainer name a host advertises under, and for which game. A guest's earlier
@@ -71,11 +75,21 @@ int netRaidPeers();
 // the Link. netPoll() drains both; netEnd() closes it.
 bool netPvpBegin(Link *l, PvpNet *p);
 
-// A guest's host: "a.b.c.d" or "a.b.c.d:port" (NET_PORT when omitted), set
+// A LIVE VISIT (Town phase 9): the socket on NET_PORT -- or, if that is taken
+// (two desktop emulators on one machine), any port -- for `v`. Unlike the
+// link it is NOT locked to the first sender: a packet goes to `v`, and the
+// socket locks onto its sender only once `v` has let them in (a friend). A
+// netJoin() locks it at once, to the friend being called.
+bool netVisitBegin(VisitNet *v);
+void netVisitPoll();
+// The port a visit's socket is listening on (NET_PORT unless it was taken).
+uint16_t netVisitPort();
+
+// A guest's host (or, for a visit, the friend being called): "a.b.c.d" or "a.b.c.d:port" (NET_PORT when omitted), set
 // AFTER netBegin() (which forgets any peer). False for anything that does not
-// parse, or when hosting.
+// parse, or when hosting (a visit is never "hosting" in that sense).
 bool netJoin(const char *addr);
-bool netTargeted();       // a guest has a host to talk to
+bool netTargeted();       // a guest has a host to talk to; a visit, a friend
 bool netLocked();         // either side has a peer
 
 // This device's own IPv4 address on the network, for a host to show so a guest

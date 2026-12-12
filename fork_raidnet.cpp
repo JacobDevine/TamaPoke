@@ -1,5 +1,6 @@
 #include "fork_raidnet.h"
 #include "fork_pvp.h"
+#include "fork_visit.h"
 #include "fork.h"
 #include "ckpt.h"
 #include "crc32.h"
@@ -878,6 +879,7 @@ static bool raidOpen(bool host, const char *name) {
   // Phase 15: the link room holds the port. Refused rather than taken, so a
   // battle or a trade in progress is never cut off by an adventure re-hosting.
   if (forkPvpActive()) { gForkNetFail = NETFAIL_PVP; return false; }
+  if (forkVisitIsOpen()) { gForkNetFail = NETFAIL_VISIT; return false; }   // Town phase 9
   gForkHost.netRole(host, name ? name : "", FORK_NET_RAID);
   if (!gForkHost.raidBegin(&gRaid)) {
     if (gForkHost.raidEnd) gForkHost.raidEnd();   // stop advertising or looking

@@ -1081,6 +1081,7 @@ void pvpTap(int16_t x, int16_t y);
 void lanBack();
 void pvpTeamChosen();
 void pvpGamePoll();
+void townVisitPoll(uint32_t now);   // ANDROID FORK: fork_townui.h, the Town's live visits
 const char *lanButtonText();
 void drawForkAway();
 uint8_t btlBagPages();   // the battle bag, paged by the rim like every other list
@@ -2959,6 +2960,7 @@ void loop() {
   // ANDROID FORK (Phase 15): the link room, likewise on every screen.
   forkPvpPoll(lan, now);
   pvpGamePoll();
+  townVisitPoll(now);   // ANDROID FORK: the Town's live visits (phase 9), likewise
   if (forkFeatures()) {
     const uint32_t e = rtcEpoch();
     // ANDROID FORK: trainer cards. Only while connected: building the card
@@ -8532,6 +8534,7 @@ static const char *forkNetFailText() {
   switch (gForkNetFail) {
     case NETFAIL_ADVENTURE: return FT(FS_NET_ADV_OPEN);
     case NETFAIL_PVP:       return FT(FS_NET_PVP_OPEN);
+    case NETFAIL_VISIT:     return FT(FS_NET_VISIT_OPEN);   // the Town's live visit holds it
     default:                return FT(FS_NET_NO_START);
   }
 }

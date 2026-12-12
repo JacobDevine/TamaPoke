@@ -569,6 +569,29 @@ exactly as upstream. What the rules add is which form, and for some, whether.
   book, so the town record is not rewritten for it. The heart count on the
   town map's plate opens the list; a row opens the card sheet; the rim pages
   it. The console's `FRIENDS` prints it.
+- **Live visits** (android/TOWN_PLAN.md, phase 9, `fork_visit.h`, the lobby
+  and the shared park in `fork_townui.h`): VISIT on the friend list opens a
+  LOBBY. There is no host: each phone listens on `NET_PORT`, advertises
+  itself as `_tamavisit._udp` under "V-" and its trainer id, and looks for
+  the others, and only trainers on its own friend list are offered or let in
+  (a typed address lets in whoever answers there). Either phone calls the
+  other; both calling at once simply meet. The socket locks onto the friend
+  only once the visit has let them in (`netVisitPoll()`), and falls back to any
+  port when `NET_PORT` is taken (two desktop emulators). In the park the
+  friend's live pet stands where a snapshot visitor would; a throw goes to
+  one pet or the other, alternating while both can play, and each pet's
+  fetch counts only on its own phone (`townPlay()`, its own caps). GIFT
+  offers the cafe's five treats for `TOWN_TREAT_PRICE` (15): the friend's
+  phone eats it by its pet's own taste under the cafe's daily cap
+  (`townTreatGift()`, nothing paid there), and the giver pays only when the
+  answer says it was eaten. Throws and gifts carry sequence numbers and only
+  a newer one counts, so a resend or an overtaken packet never acts twice.
+  Playing together live gives `FRIEND_LIVE_POINTS` (2) friendship points for
+  the day, once, counting a snapshot point already given (`friendPlayLive()`;
+  the friend entry's tail grew a `liveDay`, and a phase-8 tail still reads).
+  The visit lives while the Town shows the lobby or the park; any other screen
+  ends it with a goodbye. A visit refuses while a raid or the link room holds
+  the socket, and they refuse while it does (`NETFAIL_VISIT`).
 - **Tips that say where items come from**, each shown once and kept in the
   record: in a wild fight the prompt strip reads "Tap BAG to throw a ball!"
   until the first throw; throwing the last ball queues an OUT OF BALLS banner;
