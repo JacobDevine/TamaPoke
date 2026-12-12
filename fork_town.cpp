@@ -6,6 +6,7 @@
 #include "dex.h"
 #include "types.h"
 #include "fork.h"
+#include "fork_i18n.h"
 
 TownState gTown;
 
@@ -77,10 +78,19 @@ uint8_t townClerkLine(const Pet &p) {
   return TOWN_CLERK_FINE;
 }
 
+// A new day clears every daily counter: the outings' and the cafe's.
+static void townRollDay(const Pet &p) {
+  const uint32_t day = townDay(p);
+  if (day == gTown.day) return;
+  gTown.day = day;
+  gTown.joyToday = 0;
+  gTown.bondToday = 0;
+  gTown.treatsToday = 0;
+}
+
 bool townGo(Pet &p, uint8_t place, TownOuting *out) {
   if (!forkFeatures() || place >= TOWN_PLACES || townCanGo(p) != TOWN_OK) return false;
-  const uint32_t day = townDay(p);
-  if (day != gTown.day) { gTown.day = day; gTown.joyToday = 0; gTown.bondToday = 0; }
+  townRollDay(p);
 
   TownOuting o;
   o.place = place;
@@ -112,17 +122,131 @@ bool townGo(Pet &p, uint8_t place, TownOuting *out) {
   return true;
 }
 
+// --- the cafe (phase 3) ------------------------------------------------------------
+
+uint8_t tasteFromIVs(uint8_t ivAtk, uint8_t ivDef, uint8_t ivSpe, uint8_t ivHp, bool shiny) {
+  // The nature's 21 bits through a different mixer (splitmix32's, with its
+  // own seed), so the taste does not follow the nature. Never change this:
+  // see fork_town.h.
+  uint32_t h = (uint32_t)(ivAtk & 31) | (uint32_t)(ivDef & 31) << 5 |
+               (uint32_t)(ivSpe & 31) << 10 | (uint32_t)(ivHp & 31) << 15 |
+               (uint32_t)(shiny ? 1 : 0) << 20;
+  h += 0x7F4A7C15u;
+  h ^= h >> 15; h *= 0x2C1B3C6Du;
+  h ^= h >> 12; h *= 0x297A2D39u;
+  h ^= h >> 15;
+  return (uint8_t)(h % TASTE_COUNT);
+}
+
+// The games' grid: the row is the liked flavour, the column the disliked one.
+uint8_t tasteLikes(uint8_t taste) {
+  if (taste >= TASTE_COUNT || taste / FLAVOR_COUNT == taste % FLAVOR_COUNT) return FLAVOR_NONE;
+  return taste / FLAVOR_COUNT;
+}
+uint8_t tasteDislikes(uint8_t taste) {
+  if (taste >= TASTE_COUNT || taste / FLAVOR_COUNT == taste % FLAVOR_COUNT) return FLAVOR_NONE;
+  return taste % FLAVOR_COUNT;
+}
+
+const char *flavorName(uint8_t f) {
+  return f < FLAVOR_COUNT ? FT((FStrId)(FS_FLAV_SPICY + f)) : "";
+}
+
+static uint8_t tasteOfPet(const Pet &p) {
+  return tasteFromIVs(p.ivAtk, p.ivDef, p.ivSpe, p.ivHp, p.shiny);
+}
+
+uint8_t townTasteOf(const Pet &p, uint8_t flavor) {
+  if (p.isEgg() || flavor >= FLAVOR_COUNT) return TOWN_MEH;
+  const uint8_t t = tasteOfPet(p);
+  if (tasteLikes(t) == flavor) return TOWN_LIKE;
+  if (tasteDislikes(t) == flavor) return TOWN_DISLIKE;
+  return TOWN_MEH;
+}
+
+uint8_t townTasteTried(const Pet &p) {
+  const uint32_t key = forkCreatureKey(p);
+  return key && gTown.tasteKey == key ? gTown.tasteTried : 0;
+}
+
+uint8_t townTasteKnown(const Pet &p) {
+  if (p.isEgg()) return FLAVOR_NONE;
+  const uint8_t t = tasteOfPet(p), tried = townTasteTried(p);
+  const uint8_t like = tasteLikes(t);
+  if (like != FLAVOR_NONE) return (tried >> like) & 1 ? like : FLAVOR_NONE;
+  return tried == (1u << FLAVOR_COUNT) - 1 ? FLAVOR_COUNT : FLAVOR_NONE;
+}
+
+uint8_t townCanTreat(const Pet &p) {
+  if (p.isEgg() || p.awaitingStarter()) return TOWN_EGG;
+  if (p.ceremony != CER_NONE) return TOWN_BUSY;
+  if (p.sleeping) return TOWN_ASLEEP;
+  if (forkAway(p)) return TOWN_AWAY;
+  if (forkData.st.coins < TOWN_TREAT_PRICE) return TOWN_NOCOINS;
+  return TOWN_OK;
+}
+
+bool townTreat(Pet &p, uint8_t flavor, TownTreat *out) {
+  if (!forkFeatures() || flavor >= FLAVOR_COUNT || townCanTreat(p) != TOWN_OK) return false;
+  townRollDay(p);
+  forkData.st.coins -= TOWN_TREAT_PRICE;
+  forkData.markDirty();
+  forkFlush();
+
+  TownTreat t;
+  t.flavor = flavor;
+  t.like = townTasteOf(p, flavor);
+  t.sick = forkSick(p);
+  t.capped = gTown.treatsToday >= TOWN_TREATS_DAY;
+  uint8_t joy = t.like == TOWN_LIKE ? TOWN_TREAT_JOY_LIKE : t.like == TOWN_DISLIKE ? TOWN_TREAT_JOY_YUCK
+                                                                                   : TOWN_TREAT_JOY_MEH;
+  uint8_t bond = t.like == TOWN_LIKE ? TOWN_TREAT_BOND_LIKE : t.like == TOWN_DISLIKE ? 0 : TOWN_TREAT_BOND_MEH;
+  if (t.sick) joy /= 2;
+  if (t.capped) joy = bond = 0;
+
+  // The owner stamp: another creature's tastings do not count for this one.
+  const uint32_t key = forkCreatureKey(p);
+  if (gTown.tasteKey != key) { gTown.tasteKey = key; gTown.tasteTried = 0; }
+  const uint8_t known0 = townTasteKnown(p);
+  gTown.tasteTried |= 1u << flavor;
+  gTown.flavorsEver |= 1u << flavor;
+  t.found = known0 == FLAVOR_NONE && townTasteKnown(p) != FLAVOR_NONE;
+
+  // What it actually got: every stat stops at 100, and the bond also passes
+  // through Pet's own daily cap, so count what moved.
+  const uint8_t food0 = p.fullness, joy0 = p.joy, bond0 = p.bond;
+  p.fullness = p.fullness + TOWN_TREAT_FOOD > 100 ? 100 : p.fullness + TOWN_TREAT_FOOD;
+  p.forkTouchCare((int8_t)joy, bond);
+  t.food = p.fullness - food0;
+  t.joy = p.joy - joy0;
+  t.bond = p.bond - bond0;
+  if (gTown.treatsToday < 0xFF) gTown.treatsToday++;
+  gTown.treats++;
+  p.saveNow();
+  townSave();
+  if (out) *out = t;
+  Serial.printf("town: treat %u, like %u, food +%u joy +%u bond +%u%s%s%s\n", flavor, t.like, t.food,
+                t.joy, t.bond, t.sick ? " (sick)" : "", t.capped ? " (capped)" : "", t.found ? " (found)" : "");
+  return true;
+}
+
 // --- the record ------------------------------------------------------------------
 //
 // Body, by byte offset, APPEND ONLY:
 //   +0  u32 day   +4 u8 joyToday   +5 u8 bondToday   +6 u8 places (TOWN_PLACES when written)
 //   +7  u8 pad    +8 u16 visits[places]   then u32 outings
+//   phase 3, after outings (call it +o):
+//   +o  u32 tasteKey   +4 u8 tasteTried   +5 u8 treatsToday   +6 u8 flavorsEver
+//   +7  u8 pad         +8 u32 treats
 // The visit array carries its own length, so a later build with more places
 // reads this one's prefix and a this-build reader ignores a later one's extra.
+// A record from before phase 3 ends at outings and reads the cafe as empty.
 #define TWN_FIXED 8
+#define TWN_CAFE  12
 
 uint16_t townEncode(const TownState &s, uint8_t *buf, size_t cap, uint32_t generation) {
-  const size_t bodyEnd = CKPT_HDR + TWN_FIXED + 2 * TOWN_PLACES + 4;
+  const size_t cafe = CKPT_HDR + TWN_FIXED + 2 * TOWN_PLACES + 4;
+  const size_t bodyEnd = cafe + TWN_CAFE;
   if (cap < bodyEnd + CKPT_CRC) return 0;
   memset(buf, 0, bodyEnd + CKPT_CRC);
   uint8_t *b = buf + CKPT_HDR;
@@ -132,6 +256,12 @@ uint16_t townEncode(const TownState &s, uint8_t *buf, size_t cap, uint32_t gener
   b[6] = TOWN_PLACES;
   for (uint8_t i = 0; i < TOWN_PLACES; i++) ckptWr16(b + TWN_FIXED + 2 * i, s.visits[i]);
   ckptWr32(b + TWN_FIXED + 2 * TOWN_PLACES, s.outings);
+  uint8_t *c = buf + cafe;
+  ckptWr32(c + 0, s.tasteKey);
+  c[4] = s.tasteTried;
+  c[5] = s.treatsToday;
+  c[6] = s.flavorsEver;
+  ckptWr32(c + 8, s.treats);
   return ckptSeal(buf, bodyEnd, TOWN_MAGIC, TOWN_VERSION, generation);
 }
 
@@ -149,6 +279,16 @@ bool townDecode(const uint8_t *buf, uint16_t n, TownState &out) {
   if (s.joyToday > TOWN_JOY_DAY || s.bondToday > TOWN_BOND_DAY) return false;
   for (uint8_t i = 0; i < places && i < TOWN_PLACES; i++) s.visits[i] = ckptRd16(b + TWN_FIXED + 2 * i);
   s.outings = ckptRd32(b + TWN_FIXED + 2 * places);
+  const size_t cafe = TWN_FIXED + 2u * places + 4u;
+  if (cafe + TWN_CAFE <= body) {   // absent before phase 3: the cafe reads empty
+    const uint8_t *c = b + cafe;
+    const uint8_t all = (1u << FLAVOR_COUNT) - 1;
+    s.tasteKey = ckptRd32(c + 0);
+    s.tasteTried = c[4] & all;
+    s.treatsToday = c[5];
+    s.flavorsEver = c[6] & all;
+    s.treats = ckptRd32(c + 8);
+  }
   out = s;
   return true;
 }
@@ -196,4 +336,11 @@ void townPrint(const Pet &p) {
                 (unsigned long)gTown.outings, townCanGo(p));
   for (uint8_t i = 0; i < TOWN_PLACES; i++)
     Serial.printf("  %-6s visits %u  %s\n", NAME[i], gTown.visits[i], LIKE[townLikeOf(p, i)]);
+  static const char *const FLAV[FLAVOR_COUNT] = { "spicy", "dry", "sweet", "bitter", "sour" };
+  const uint8_t t = p.isEgg() ? 0 : tasteFromIVs(p.ivAtk, p.ivDef, p.ivSpe, p.ivHp, p.shiny);
+  const uint8_t like = tasteLikes(t), hate = tasteDislikes(t), known = townTasteKnown(p);
+  Serial.printf("cafe: treats %u/%u today, %lu ever  taste %u (likes %s, dislikes %s)  tried 0x%02x  card %s\n",
+                gTown.treatsToday, TOWN_TREATS_DAY, (unsigned long)gTown.treats, t,
+                like < FLAVOR_COUNT ? FLAV[like] : "-", hate < FLAVOR_COUNT ? FLAV[hate] : "-",
+                townTasteTried(p), known < FLAVOR_COUNT ? FLAV[known] : known == FLAVOR_COUNT ? "any" : "?");
 }
