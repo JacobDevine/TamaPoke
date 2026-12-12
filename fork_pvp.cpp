@@ -332,7 +332,11 @@ void PvpNet::onPacket(const uint8_t *buf, uint8_t len) {
   peer.busy = (b[SB_FLAGS] & 2) != 0;
   {
     TrainerCard c;
-    if (cardDecode(b + SB_CARD, CARD_WIRE_LEN, c)) peer.card = c;
+    // A card is the SENDER's own, so it must carry the id this room locked
+    // onto; one naming anybody else could pose as them (in the card book, and
+    // later as a friend). The raid and the visit refuse it the same way.
+    if (cardDecode(b + SB_CARD, CARD_WIRE_LEN, c) && (!c.valid() || c.tid == who))
+      peer.card = c;
   }
   peer.confirmFor = rd32(b + SB_CONFIRM);
   uint32_t nonce = rd32(b + SB_OFFER);

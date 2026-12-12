@@ -401,6 +401,17 @@ int main() {
       for (size_t i = 0; t[i]; i++) if (t[i] < 32 || t[i] > 126) clean = false;
     ck(clean && G.net.peer.card.body < TRAINER_BODIES && G.net.peer.card.title < CARD_TITLES,
        "a hostile card off the wire arrives cleaned and in range");
+
+    // a card naming a different trainer than the phone sending it is refused,
+    // and the same packet carrying the sender's own id is taken
+    cardEncode(cardOf(333, "FORGED", 1), raw + n - CARD_WIRE_LEN);
+    G.net.onPacket(raw, n);
+    ck(G.net.peer.card.tid == 111 && strcmp(G.net.peer.card.name, "FORGED"),
+       "a card claiming another trainer's id is refused");
+    cardEncode(cardOf(111, "FORGED", 1), raw + n - CARD_WIRE_LEN);
+    G.net.onPacket(raw, n);
+    ck(G.net.peer.card.tid == 111 && !strcmp(G.net.peer.card.name, "FORGED"),
+       "and the same card under the sender's own id is taken");
   }
 
   // ---- refused, silent, goodbye ------------------------------------------------
