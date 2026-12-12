@@ -507,6 +507,23 @@ exactly as upstream. What the rules add is which form, and for some, whether.
   creature: once all five are tried). What it has tried is kept in the town
   record stamped with the creature's key, so the next creature starts from
   nothing. Upstream's three berries are a separate, older taste and unchanged.
+- **The town's park** (android/TOWN_PLAN.md, phase 4, `fork_town.h`) is
+  for play. Flick the ball (or tap the grass) and the pet runs for it and
+  brings it back: each fetch gives `TOWN_PLAY_JOY` (5) joy and nothing else,
+  up to `TOWN_PLAY_DAY` (20) a day, halved when sick; past that it still
+  fetches. Below `TOWN_PLAY_ENERGY` (5) energy it will not run. A finger that
+  goes down in the park's scene belongs to the ball until it lifts, so a
+  flick there is never a swipe along the tabs. One to three wild creatures of
+  the pet's region wander about, chosen from the date, the hour and the
+  conditions, never stored: rain, a storm, snow and fog decide by themselves,
+  otherwise the sky (sunny, day, dawn, dusk, night). Each condition favours
+  three types, 70% of the time (fire, grass and ground in the sun; water, bug
+  and grass in the rain; ghost, psychic and fairy at dusk; dark, poison and
+  ghost at night; and so on). They come only from installed packs, always have
+  art, and are never legendary or mythical. Tapping one is a hello: no fight,
+  no catch. Every species seen joins the player's MET list, kept in the town
+  record and shown on the park's sign. TRAIN opens the training menu over the
+  park, and its games come back to the park.
 - **Tips that say where items come from**, each shown once and kept in the
   record: in a wild fight the prompt strip reads "Tap BAG to throw a ball!"
   until the first throw; throwing the last ball queues an OUT OF BALLS banner;

@@ -9,4 +9,6 @@ enum : uint8_t {
   TWH_SHOP,        // the Mart's SHOP button (arg 0) and deal card (arg 1): the shop, at Mart prices
   TWH_ORDER,       // the cafe's ORDER button: opens (or closes) the menu
   TWH_TREAT,       // a row of the cafe's menu; arg = FLAVOR_SPICY..FLAVOR_SOUR
+  TWH_TRAIN,       // the park's TRAIN button: upstream's training menu, over the park
+  TWH_WANDER,      // a wanderer in the park; arg = its slot, 0..TOWN_WANDER_MAX-1
 };

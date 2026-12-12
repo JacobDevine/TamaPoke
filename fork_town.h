@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
 #include "pet.h"
+#include "ckpt.h"
 
 // ANDROID FORK: the Town (android/TOWN_PLAN.md). Places the pet goes.
 //
@@ -150,6 +151,71 @@ struct TownTreat {
 // if townCanTreat() refuses or the flavour does not exist.
 bool townTreat(Pet &p, uint8_t flavor, TownTreat *out);
 
+// THE PARK (phase 4). Two things only happen here:
+//
+//  - PLAY: flick a ball and the pet chases it and brings it back. Pure joy, no
+//    score and no training, up to TOWN_PLAY_DAY joy a day. townPlay() is one
+//    fetch; the screen only animates it.
+//  - WANDERERS: one to three wild creatures of the pet's region walk about.
+//    WHO depends on the hour and on the weather, never on chance at the time:
+//    townWanderers() is a pure function of (region, day, hour, condition), so
+//    it needs no saving and two screens can never disagree. LOOK ONLY (settled
+//    with the owner): they cannot be fought or caught. Every one comes from a
+//    region whose pack is installed and has art, the same two filters as the
+//    wild pool, and none is a legendary or a mythical.
+//
+// Each species seen there joins the player's MET IN TOWN list (the stamp card
+// reads it), a bitmap in the town record that carries its own size.
+//
+// The training minigames are listed at the park too, but they are upstream's
+// screens, opened unchanged; nothing about them lives here.
+
+// What decides who is out: the weather when it is wet, snowy or foggy, else
+// the sky (a clear day is SUNNY). forkWeather() NONE means the sky alone.
+enum : uint8_t {
+  TOWN_PARK_SUNNY = 0, TOWN_PARK_DAY, TOWN_PARK_DAWN, TOWN_PARK_DUSK, TOWN_PARK_NIGHT,
+  TOWN_PARK_RAIN, TOWN_PARK_STORM, TOWN_PARK_SNOW, TOWN_PARK_FOG, TOWN_PARK_CONDS
+};
+#define TOWN_WANDER_MAX     3
+#define TOWN_WANDER_TYPES   3     // types each condition favours
+#define TOWN_WANDER_FAV_PCT 70    // chance a wanderer is of a favoured type
+#define TOWN_MET_BYTES      ((DEX_COUNT + 8) / 8)   // bit d = dex d
+
+// Fork balance, in one place. android/README.md quotes these.
+#define TOWN_PLAY_JOY       5     // one fetch
+#define TOWN_PLAY_DAY       20    // joy play may give in one day
+#define TOWN_PLAY_ENERGY    5     // below this it would rather sit
+
+// The condition from forkWeather()'s kind and forkSkyPhase()'s sky. Pure.
+uint8_t townParkCondition(uint8_t weather, uint8_t sky);
+// The types a condition favours (TOWN_WANDER_TYPES of them). Pure.
+const uint8_t *townParkTypes(uint8_t cond);
+// Who walks in the park: fills out[] and returns how many (1..TOWN_WANDER_MAX),
+// all different; 0 only if the region has nobody who can be drawn. Pure on its
+// arguments (and on which packs are installed). `region` is a REGIONS index or
+// REGION_ALL.
+uint8_t townWanderers(uint8_t region, uint32_t day, uint8_t hour, uint8_t cond, int16_t out[TOWN_WANDER_MAX]);
+// ...for the live pet now: its region, its clock, the weather and the sky.
+uint8_t townWanderersNow(const Pet &p, int16_t out[TOWN_WANDER_MAX]);
+// Put the wanderers out now on the MET list; returns how many were new, and
+// saves if any were.
+uint8_t townParkSee(const Pet &p);
+bool townMet(int16_t dex);
+uint16_t townMetCount();
+
+// Can the live pet play? TOWN_OK, or why not: an egg, asleep, a ceremony, away,
+// or TOWN_TIRED below TOWN_PLAY_ENERGY. It is at the park already.
+uint8_t townCanPlay(const Pet &p);
+// What one fetch did.
+struct TownPlay {
+  uint8_t joy = 0;       // what it actually gave, after the cap
+  bool sick = false;     // half the joy
+  bool capped = false;   // the day's TOWN_PLAY_DAY was already given
+};
+// One fetch: joy up to the day's cap. False, changing nothing, if
+// townCanPlay() refuses.
+bool townPlay(Pet &p, TownPlay *out);
+
 // The player's town record. The day's counters reset when the day changes.
 struct TownState {
   uint32_t day = 0;                     // Pet::today() the counters below are for
@@ -163,8 +229,14 @@ struct TownState {
   uint8_t treatsToday = 0;              // treats eaten on `day` (counts past the cap)
   uint8_t flavorsEver = 0;              // flavours any creature has eaten (the stamp card)
   uint32_t treats = 0;                  // treats ever
+  // phase 4, the park
+  uint8_t playToday = 0;                // joy play gave on `day`
+  uint32_t fetches = 0;                 // fetches ever
+  uint8_t met[TOWN_MET_BYTES] = {};     // species met in the park, bit d = dex d
 };
 extern TownState gTown;
+// How many species a record has met in the park (townMetCount() is gTown's).
+uint16_t townMetCountOf(const TownState &s);
 
 // What an outing did, for the screen to show.
 struct TownOuting {
@@ -182,8 +254,12 @@ bool townGo(Pet &p, uint8_t place, TownOuting *out);
 
 // The record: its own keys on the "tamapoke" namespace, loaded at boot.
 #define TOWN_MAGIC   0x57545054u   // "TPTW", little-endian
-#define TOWN_VERSION 2
-#define TOWN_CAP     96
+#define TOWN_VERSION 3
+// The largest record this build writes, worked out from its parts (see the
+// layout in fork_town.cpp), with room for what a later phase appends.
+#define TOWN_CAFE_BLOCK 12                        // phase 3's block, after the outings
+#define TOWN_PARK_BLOCK (8 + TOWN_MET_BYTES)      // phase 4's, after the cafe's
+#define TOWN_CAP     (CKPT_HDR + 8 + 2 * TOWN_PLACES + 4 + TOWN_CAFE_BLOCK + TOWN_PARK_BLOCK + CKPT_CRC + 64)
 void townBegin();
 bool townSave();
 uint16_t townEncode(const TownState &s, uint8_t *buf, size_t cap, uint32_t generation);

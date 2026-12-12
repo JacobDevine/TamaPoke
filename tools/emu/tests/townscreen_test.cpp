@@ -13,6 +13,13 @@
 // and closes the menu, Back closes the menu before the cafe, and the menu and
 // every reaction fit in all seven languages.
 //
+// The park (phase 4): wanderers are out and on the MET list, a flick throws
+// the ball without turning into a swipe along the tabs, the fetch counts only
+// when the pet is back with it, a tap on the grass throws too, a wanderer tapped
+// is greeted and nothing more, a pet too tired to run does not, TRAIN opens the
+// training menu over the park and a game from it comes back to the park, and
+// every line fits in all seven languages.
+//
 // Every tap is aimed through uiTownHit(), which reads the table the last frame
 // drew, so a building that moves takes its tap with it.
 #include "Arduino.h"
@@ -23,6 +30,8 @@
 #include "fork.h"
 #include "fork_town.h"
 #include "fork_townhit.h"
+#include "fork_i18n.h"
+#include "dex.h"
 #include "i18n.h"
 #include "items.h"
 #include "inventory.h"
@@ -69,6 +78,15 @@ const TownOuting &uiTownLast();
 bool uiCafeMenu();
 bool townOnMap();
 const TownTreat &uiCafeLast();
+bool uiParkBusy();
+const TownPlay &uiParkLast();
+bool uiParkPlayed();
+int8_t uiParkGreeted();
+uint8_t uiParkWho(int16_t *out);
+void uiParkScene(int *x, int *y, int *w, int *h);
+int uiTrainRowTop(int i);
+int uiTrainRowH();
+int uiTouchOy();
 
 static const int H = 1010;
 static int fails = 0;
@@ -413,6 +431,132 @@ int main() {
     }
     setLang(LANG_EN);
     CHECK(fit, "the menu, the no-coins hint and every reaction fit in all seven languages");
+    uiBackKey();
+    step(2);
+  }
+
+  // ===================== the park =====================
+  {
+    go("explore");
+    tapPill(0);
+    rested();
+    gTown.playToday = 0;
+    step(2);
+    tapHit(TWH_PLACE, TOWN_PARK);
+    step(80);
+    CHECK(uiTownPlace() == TOWN_PARK, "in the park");
+    int x, y, w, h, lx, ly, lw, lh, sx, sy, sw, sh;
+    CHECK(uiTownHit(TWH_TRAIN, 0, &x, &y, &w, &h) && w >= 94 && h >= 94, "the park has a finger-sized TRAIN button");
+    CHECK(uiTownHit(TWH_LEAVE, 0, &lx, &ly, &lw, &lh) && lw >= 94 && lh >= 94 && (lx >= x + w || lx + lw <= x),
+          "LEAVE is beside TRAIN");
+    CHECK(!uiTownOverflow(), "the park's text fits (%s)", uiTownOverflow() ? uiTownOverflow() : "");
+    int16_t who[TOWN_WANDER_MAX];
+    const uint8_t n = uiParkWho(who);
+    bool met = n >= 1, hits = true;
+    for (uint8_t i = 0; i < n; i++) {
+      met &= townMet(who[i]);
+      hits &= uiTownHit(TWH_WANDER, i, &x, &y, &w, &h) && w >= 94 && h >= 94;
+    }
+    CHECK(met, "%u wanderer(s) out, each on the MET list", n);
+    CHECK(hits, "each wanderer is a finger-sized target");
+    int16_t now[TOWN_WANDER_MAX];
+    const uint8_t n2 = townWanderersNow(pet, now);
+    CHECK(n2 == n && !memcmp(now, who, n * sizeof(int16_t)), "the screen shows exactly townWanderersNow()");
+
+    // A flick throws the ball: the finger is the park's, not a swipe.
+    uiParkScene(&sx, &sy, &sw, &sh);
+    const int gx = sx + 60, gy = sy + sh - 60;   // on the grass, clear of the wanderers
+    const int tile0 = uiTileIndex();
+    const uint8_t joy0 = pet.joy;
+    const uint32_t f0 = gTown.fetches;
+    down(gx, gy);
+    g_touchX = gx + 120; step(2);
+    g_touchX = gx + 260; g_touchY = gy - 40; step(2);
+    up();
+    CHECK(uiParkBusy(), "a flick throws the ball");
+    CHECK(townOpen && uiTownPlace() == TOWN_PARK && uiTileIndex() == tile0, "...and is not a swipe along the tabs (%s)", scr());
+    CHECK(gTown.fetches == f0 && pet.joy == joy0, "nothing counts until the ball is back");
+    // A second throw while it is out does nothing.
+    tap(gx, gy);
+    step(250);
+    CHECK(!uiParkBusy() && uiParkPlayed() && gTown.fetches == f0 + 1, "the pet brings it back, and that is one fetch");
+    CHECK(pet.joy == joy0 + TOWN_PLAY_JOY && uiParkLast().joy == TOWN_PLAY_JOY, "the fetch gave its joy (+%u)", pet.joy - joy0);
+    CHECK(!uiTownOverflow(), "the fetch's line fits (%s)", uiTownOverflow() ? uiTownOverflow() : "");
+
+    // A tap on the grass throws it there.
+    tap(gx + 200, gy);
+    CHECK(uiParkBusy(), "a tap on the grass throws too");
+    step(250);
+    CHECK(gTown.fetches == f0 + 2, "...and it comes back");
+
+    // A wanderer tapped is greeted: no throw, nothing given.
+    const uint8_t joy1 = pet.joy;
+    tapHit(TWH_WANDER, 0);
+    step(2);
+    CHECK(uiParkGreeted() == 0 && !uiParkBusy() && pet.joy == joy1 && gTown.fetches == f0 + 2,
+          "a wanderer tapped is greeted, and nothing else happens");
+
+    // Too tired to run: a throw is refused and nothing changes.
+    pet.energy = TOWN_PLAY_ENERGY - 1;
+    step(2);
+    tap(gx, gy);
+    step(2);
+    CHECK(!uiParkBusy() && gTown.fetches == f0 + 2 && pet.joy == joy1, "too tired: the ball stays put");
+    rested();
+
+    // TRAIN: upstream's training menu over the park, and back to the park.
+    tapHit(TWH_TRAIN);
+    step(2);
+    CHECK(!strcmp(scr(), "train") && townOpen, "TRAIN opens the training menu (%s)", scr());
+    uiBackKey();
+    step(2);
+    CHECK(!strcmp(scr(), "town") && uiTownPlace() == TOWN_PARK, "back from it is the park (%s)", scr());
+    tapHit(TWH_TRAIN);
+    step(2);
+    tap(233, uiTrainRowTop(0) + uiTrainRowH() / 2 + uiTouchOy());
+    step(2);
+    CHECK(!strcmp(scr(), "minigame") && townOpen, "a row of it starts a game over the park (%s)", scr());
+    uiBackKey();
+    step(4);
+    CHECK(!strcmp(scr(), "town") && uiTownPlace() == TOWN_PARK, "leaving the game is the park again (%s)", scr());
+
+    // Every language: the hint and MET chip, each line -- a fetch, past the
+    // cap, too tired, a greeting and a warm one -- and the buttons.
+    bool fit = true;
+    for (int l = 0; l < LANG_COUNT; l++) {
+      setLang((Lang)l);
+      for (int k = 0; k < 4; k++) {
+        rested();
+        gTown.playToday = k == 1 ? TOWN_PLAY_DAY : 0;
+        if (k == 2) pet.energy = TOWN_PLAY_ENERGY - 1;
+        if (k == 3) { tapHit(TWH_WANDER, 0); step(4); }
+        else { tap(gx, gy); step(250); }
+        if (uiTownOverflow()) { fit = false; printf("  language %d, line %d: \"%s\" does not fit\n", l, k, uiTownOverflow()); }
+      }
+      // Fresh in, so the hint shows.
+      rested();
+      tapHit(TWH_LEAVE);
+      step(2);
+      tapHit(TWH_PLACE, TOWN_PARK);
+      step(80);
+      if (uiTownOverflow()) { fit = false; printf("  language %d, hint: \"%s\" does not fit\n", l, uiTownOverflow()); }
+    }
+    // The longest species name, greeted both ways, in every language: two
+    // lines of the 230 px bubble hold 34 characters.
+    const char *longest = "";
+    for (int16_t d = 1; d <= DEX_COUNT; d++)
+      if (strlen(DEX_TBL[d].name) > strlen(longest)) longest = DEX_TBL[d].name;
+    for (int l = 0; l < LANG_COUNT; l++) {
+      setLang((Lang)l);
+      for (int warm = 0; warm < 2; warm++) {
+        char b[96];
+        snprintf(b, sizeof(b), FT(warm ? FS_PARK_SAY_PAL_FMT : FS_PARK_SAY_HI_FMT), longest);
+        if (strlen(b) > 34) { fit = false; printf("  language %d: \"%s\" is longer than two lines of the bubble\n", l, b); }
+      }
+    }
+    setLang(LANG_EN);
+    CHECK(fit, "the park's hint, MET chip, buttons and every line fit in all seven languages");
+    rested();
     uiBackKey();
     step(2);
   }
