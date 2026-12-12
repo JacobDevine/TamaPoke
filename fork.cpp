@@ -641,14 +641,25 @@ void forkSickTick(Pet &p, int roll) {
   forkFlush();
 }
 
-bool forkCure(Pet &p) {
-  if (!forkSick(p) || !forkData.st.medicine) return false;
+// What a cure does, whatever paid for it.
+static void sickClear(const Pet &p) {
   gForkEpoch = p.lastSeenEpoch;
-  forkData.st.medicine--;
   forkData.st.sickKey = 0;
   forkData.st.sickMinutes = 0;
   forkData.markDirty();
   forkFlush();
+}
+
+bool forkCure(Pet &p) {
+  if (!forkSick(p) || !forkData.st.medicine) return false;
+  forkData.st.medicine--;
+  sickClear(p);
+  return true;
+}
+
+bool forkHeal(Pet &p) {
+  if (!forkSick(p)) return false;
+  sickClear(p);
   return true;
 }
 

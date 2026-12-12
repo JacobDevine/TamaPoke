@@ -87,6 +87,7 @@ void uiParkScene(int *x, int *y, int *w, int *h);
 int uiTrainRowTop(int i);
 int uiTrainRowH();
 int uiTouchOy();
+const char *uiNurseLine();
 
 static const int H = 1010;
 static int fails = 0;
@@ -557,6 +558,87 @@ int main() {
     setLang(LANG_EN);
     CHECK(fit, "the park's hint, MET chip, buttons and every line fit in all seven languages");
     rested();
+    uiBackKey();
+    step(2);
+  }
+
+  // ===================== the Pokemon Center =====================
+  {
+    go("explore");
+    tapPill(0);
+    rested();
+    forkData.st.coins = 0;
+    forkData.st.medicine = 0;
+    gTown.cureDay = 0;
+    step(2);
+    tapHit(TWH_PLACE, TOWN_CENTER);
+    step(80);
+    CHECK(uiTownPlace() == TOWN_CENTER, "in the Center");
+    int x, y, w, h, lx, ly, lw, lh;
+    CHECK(!uiTownHit(TWH_CURE, 0, &x, &y, &w, &h), "a healthy pet is offered no CURE");
+    CHECK(uiTownHit(TWH_LEAVE, 0, &lx, &ly, &lw, &lh) && lw > 400, "and LEAVE takes the whole width");
+    CHECK(!uiTownOverflow(), "the Center's text fits (%s)", uiTownOverflow() ? uiTownOverflow() : "");
+
+    // sick, with no medicine and no coins: the dead end the Center closes
+    forkData.st.sickKey = forkCreatureKey(pet);
+    step(4);
+    CHECK(uiTownHit(TWH_CURE, 0, &x, &y, &w, &h) && w >= 94 && h >= 94, "sick, a finger-sized CURE appears");
+    CHECK(uiTownHit(TWH_LEAVE, 0, &lx, &ly, &lw, &lh) && (lx >= x + w || lx + lw <= x), "beside LEAVE");
+    char want[96];
+    snprintf(want, sizeof(want), FT(FS_NURSE_SICK_FREE), DEX_TBL[pet.speciesId].name);
+    CHECK(!strcmp(uiNurseLine(), want), "the nurse says today's cure is free");
+    tapHit(TWH_CURE);
+    step(4);
+    CHECK(!forkSick(pet) && forkData.st.medicine == 0 && forkData.st.coins == 0,
+          "CURE cures it with no medicine and no coins");
+    CHECK(!uiTownHit(TWH_CURE, 0, &x, &y, &w, &h), "and CURE goes away");
+    snprintf(want, sizeof(want), FT(FS_NURSE_CURED), DEX_TBL[pet.speciesId].name);
+    CHECK(!strcmp(uiNurseLine(), want), "the nurse says it is better");
+
+    // sick again the same day, still broke: refused, and told why
+    forkData.st.sickKey = forkCreatureKey(pet);
+    step(4);
+    tapHit(TWH_CURE);
+    step(4);
+    CHECK(forkSick(pet) && !strcmp(uiNurseLine(), FT(FS_NURSE_NOCOINS)), "a second cure without coins is refused, and she says why");
+    forkData.st.coins = TOWN_CURE_PRICE;
+    tapHit(TWH_CURE);
+    step(4);
+    CHECK(!forkSick(pet) && forkData.st.coins == 0, "with the price it cures");
+
+    // every nurse line, the check-up card and CURE, with the longest name, in every language
+    strcpy(pet.nick, "WWWWWWWWWWW");
+    bool fit = true;
+    for (int l = 0; l < LANG_COUNT; l++) {
+      setLang((Lang)l);
+      for (int k = 0; k < 9; k++) {
+        rested();
+        pet.joy = 80;
+        gTown.cureDay = 0;
+        forkData.st.coins = 0;
+        if (k == 1) pet.fullness = 0;
+        if (k == 2) pet.hygiene = 0;
+        if (k == 3) pet.energy = 0;
+        if (k == 4) pet.joy = 0;
+        if (k == 5 || k == 6) forkData.st.sickKey = forkCreatureKey(pet);
+        if (k == 6) gTown.cureDay = townDayOf(pet) + 1;   // the free one is used: the paid line
+        step(6);
+        if (k == 7 || k == 8) {   // cured; then sick again and broke
+          forkData.st.sickKey = forkCreatureKey(pet);
+          step(4);
+          tapHit(TWH_CURE);
+          if (k == 8) { forkData.st.sickKey = forkCreatureKey(pet); step(4); tapHit(TWH_CURE); }
+        }
+        pet.careMistakes = 9;
+        step(6);
+        if (uiTownOverflow()) { fit = false; printf("  language %d, case %d: \"%s\" does not fit\n", l, k, uiTownOverflow()); }
+      }
+    }
+    setLang(LANG_EN);
+    pet.nick[0] = 0;
+    pet.careMistakes = 0;
+    rested();
+    CHECK(fit, "every nurse line, the check-up and CURE fit in all seven languages");
     uiBackKey();
     step(2);
   }

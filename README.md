@@ -140,6 +140,10 @@ Everything in the board game is here. On top of it, only in the app:
   its card shows the favourite once it has tasted it. At the park you flick a
   ball for it to chase, and wild creatures wander through: who you meet
   depends on the time of day and the weather. They're just there to say hello.
+  At the Pokemon Center the nurse tells you how your creature is doing: its
+  lowest need, its care mistakes and how close it is to evolving. If it's
+  sick she cures it without using your medicine. The first cure each day is
+  free, and after that it costs 30 coins, the same as a medicine.
 - **Expeditions.** Send it to the coast, a volcano and other places for 15, 30
   or 60 minutes, and it comes back with items. Walking while it's out brings
   back more.

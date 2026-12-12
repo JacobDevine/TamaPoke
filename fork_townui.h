@@ -38,6 +38,11 @@ static uint64_t cafeAt = 0;           // when cafeLast was eaten: the reaction p
 static bool cafeBroke = false;        // the last tap on the menu could not pay
 #define TW_REACT_MS 2400
 static void parkReset();              // the park's state (phase 4), cleared by every new outing
+// The Center (phase 5): what the last tap on CURE did on this visit. A new
+// outing clears both.
+static bool centerCured = false;      // cured on this visit: the nurse says so
+static bool centerBroke = false;      // CURE could not pay
+static void centerReset() { centerCured = centerBroke = false; }
 // The first text the last frame inside a place could not fit (a bubble's
 // second line, a label wider than its button), or null. Set while drawing,
 // so townscreen_test checks what was really drawn in every language.
@@ -106,6 +111,7 @@ void townShowPlace(uint8_t place) {
   cafeLast = TownTreat();
   cafeBroke = false;
   parkReset();
+  centerReset();
 }
 // Down / Back: out of a place to the map, and from the map to the pet, as WILD does.
 void townBack() {
@@ -771,6 +777,7 @@ static void insidePark(int x, int y, int w, int h, uint16_t sky = TW_SKY) {
   for (int i = 0; i < 8; i++) gfx->fillCircle(x + 30 + i * 54, y + h - 18 - (i % 2) * 10, 6, fl3[i % 3]);
 }
 
+#define CENTER_NURSE_DX 70   // the nurse's head, right of the scene's middle
 static void insideCenter(int x, int y, int w, int h) {
   const int fl = placeFloorY(y, h);
   gfx->fillRect(x, y, w, fl - y, C565(255, 240, 243));
@@ -803,8 +810,28 @@ static void insideCenter(int x, int y, int w, int h) {
   const int cy = fl - 58;
   gfx->fillRect(x + w / 2 - 110, cy, 220, 12, TW_INK);
   gfx->fillRect(x + w / 2 - 108, cy + 2, 216, 8, UI_WHITE);
-  gfx->fillRect(x + w / 2 - 106, cy + 12, 212, fl - cy - 12, C565(250, 214, 222));
-  gfx->drawFastHLine(x + w / 2 - 106, cy + 12, 212, TW_INK);
+  // the nurse behind it, her head NURSE_DX right of the middle (nurseSay() aims there)
+  const int nx = x + w / 2 + CENTER_NURSE_DX, ny = cy - 30;
+  gfx->fillRoundRect(nx - 30, cy - 14, 60, 18, 9, TW_INK);
+  gfx->fillRoundRect(nx - 27, cy - 11, 54, 15, 7, TW_PINK);
+  gfx->fillCircle(nx, ny, 22, TW_INK);
+  gfx->fillCircle(nx - 18, ny + 6, 11, TW_INK);   // the hair, looped at both sides
+  gfx->fillCircle(nx + 18, ny + 6, 11, TW_INK);
+  gfx->fillCircle(nx - 18, ny + 6, 8, TW_PINK);
+  gfx->fillCircle(nx + 18, ny + 6, 8, TW_PINK);
+  gfx->fillCircle(nx, ny, 19, C565(246, 212, 182));
+  gfx->fillRoundRect(nx - 19, ny - 20, 38, 12, 6, TW_PINK);
+  gfx->fillRoundRect(nx - 14, ny - 30, 28, 14, 4, TW_INK);   // the cap, with its cross
+  gfx->fillRoundRect(nx - 12, ny - 28, 24, 10, 3, UI_WHITE);
+  gfx->fillRect(nx - 2, ny - 27, 4, 8, TW_RED);
+  gfx->fillRect(nx - 5, ny - 25, 10, 4, TW_RED);
+  gfx->fillCircle(nx - 7, ny + 2, 3, TW_INK);
+  gfx->fillCircle(nx + 7, ny + 2, 3, TW_INK);
+  gfx->drawLine(nx - 4, ny + 10, nx, ny + 12, TW_INK);
+  gfx->drawLine(nx, ny + 12, nx + 4, ny + 10, TW_INK);
+  // the counter's front again, over her
+  gfx->fillRect(x + w / 2 - 110, cy, 220, 12, TW_INK);
+  gfx->fillRect(x + w / 2 - 108, cy + 2, 216, 8, UI_WHITE);
 }
 
 // --- the Mart (phase 2) ----------------------------------------------------------------------
@@ -881,6 +908,90 @@ static void martDealCard(int x, int y, int w, int h) {
   twHit(x, y, w, h + UI_CHUNK_SHADOW, TWH_SHOP, 1);
 }
 
+
+// --- the Pokemon Center (phase 5) --------------------------------------------------------------
+//
+// The nurse reads the pet out loud (her bubble) and on a card on the floor
+// (CHECK-UP: its lowest need, its care mistakes, its evolution, the card's own
+// line). CURE shows beside LEAVE only while the pet is sick, with its price
+// on it: FREE once a day, then the medicine's price. All the rules are
+// fork_town.h's; nothing here decides anything.
+
+// What the nurse says, written into b.
+static const char *nurseLine(char *b, size_t n) {
+  const char *name = pet.nick[0] ? pet.nick : DEX_TBL[pet.speciesId >= 1 && pet.speciesId <= DEX_COUNT ? pet.speciesId : 0].name;
+  if (centerBroke) snprintf(b, n, "%s", FT(FS_NURSE_NOCOINS));
+  else if (centerCured) snprintf(b, n, FT(FS_NURSE_CURED), name);
+  else if (forkSick(pet)) {
+    if (townCureFree(pet)) snprintf(b, n, FT(FS_NURSE_SICK_FREE), name);
+    else snprintf(b, n, FT(FS_NURSE_SICK_PAY), name, (unsigned)TOWN_CURE_PRICE);
+  } else {
+    static const FStrId LINE[] = { FS_NURSE_FINE /* sick: not here */, FS_NURSE_HUNGRY, FS_NURSE_DIRTY,
+                                   FS_NURSE_SLEEPY, FS_NURSE_SAD, FS_NURSE_FINE };
+    const uint8_t l = townClerkLine(pet);
+    snprintf(b, n, FT(LINE[l < 6 ? l : 5]), name);
+  }
+  return b;
+}
+// For tests: the nurse's line, as the last frame drew it.
+const char *uiNurseLine() { static char b[96]; return nurseLine(b, sizeof(b)); }
+
+// Her bubble, across the scene with its tail down to her, its bottom at `bottom`.
+static void nurseSay(int x, int w, int bottom) {
+  char b[96];
+  nurseLine(b, sizeof(b));
+  const int bw = w - 28, bx = x + 14;
+  twBubble(bx, bottom - twBubbleH(bw, b), bw, b, (x + w / 2 + CENTER_NURSE_DX) - bx);
+}
+
+// The check-up card: three lines, under a title band when there is room. Skipped
+// when the floor cannot hold the three lines.
+static void centerCheckup(int x, int y, int w, int h) {
+  const int line = 25, rows = 3;
+  if (h < rows * line + 16) return;
+  uiChunkyBox(x, y, w, h, 14, UI_WHITE, false);
+  int ty = y + UI_CHUNK_LINE + 10;
+  if (h >= 32 + 10 + rows * line + 4) {
+    gfx->fillRoundRect(x + UI_CHUNK_LINE, y + UI_CHUNK_LINE, w - 2 * UI_CHUNK_LINE, 32, 10, TW_RED);
+    gfx->fillRect(x + UI_CHUNK_LINE, y + UI_CHUNK_LINE + 20, w - 2 * UI_CHUNK_LINE, 12, TW_RED);
+    gfx->setTextColor(UI_WHITE);
+    btlTextAt(x + 16, y + UI_CHUNK_LINE + 8, 2, FT(FS_CENTER_CHECKUP));
+    ty = y + UI_CHUNK_LINE + 32 + 10;
+  }
+  static const FStrId NEED[TOWN_NEEDS] = { FS_CENTER_NEED_FOOD, FS_CENTER_NEED_JOY, FS_CENTER_NEED_ENERGY,
+                                           FS_CENTER_NEED_CLEAN };
+  uint8_t v = 0;
+  const uint8_t lo = townLowestNeed(pet, &v);
+  char b[48];
+  snprintf(b, sizeof(b), FT(FS_CENTER_LOW_FMT), FT(NEED[lo]), (unsigned)v);
+  gfx->setTextColor(v < FORK_SAY_LOW ? UI_BAR_BAD : UI_INK);
+  btlTextAt(x + 16, ty, 2, b);
+  if (uiTextW(2, b) > w - 32) twOver(b);
+  snprintf(b, sizeof(b), T(S_MISTAKES_FMT), pet.careMistakes);
+  gfx->setTextColor(pet.careMistakes ? UI_BAR_WARN : UI_INK);
+  btlTextAt(x + 16, ty + line, 2, b);
+  if (uiTextW(2, b) > w - 32) twOver(b);
+  uint16_t col = UI_INK;
+  const char *evo = cardEvoStatus(b, sizeof(b), &col);
+  gfx->setTextColor(col);
+  btlTextAt(x + 16, ty + 2 * line, 2, evo);
+  if (uiTextW(2, evo) > w - 32) twOver(evo);
+}
+
+// CURE: free once a day, then paid; refused without the coins.
+static void centerTapCure() {
+  TownCure c;
+  if (townCure(pet, &c)) {
+    centerCured = true;
+    centerBroke = false;
+    sfxPlay(SFX_MEDAL);
+    uiHaptic(HAPTIC_TICK);
+    return;
+  }
+  centerBroke = townCanCure(pet) == TOWN_NOCOINS;
+  sfxPlay(SFX_DENY);
+  uiHaptic(HAPTIC_DENY);
+}
 
 // --- the cafe (phase 3) ----------------------------------------------------------------------
 //
@@ -1400,6 +1511,10 @@ static void renderTownPlace() {
     twChip(ix + (iw - fw) / 2, floorY + 70, k < FLAVOR_COUNT ? flavorColor(k) : TW_SLATE, UI_WHITE, f);
     if (fw > iw - 16) twOver(f);
   }
+  if (p == TOWN_CENTER) {
+    nurseSay(ix, iw, sayY - 34);
+    centerCheckup(ix + 14, floorY + 52, iw - 28, iy + ih - 14 - (floorY + 52));
+  }
   if (p == TOWN_MART) {
     martClerkSay(ix, iw, sayY - 34);
     martDealCard(ix + 14, floorY + 52, iw - 28, iy + ih - 14 - (floorY + 52));
@@ -1430,7 +1545,8 @@ static void renderTownPlace() {
 
   // LEAVE, the whole width -- or at the Mart and the cafe, the right half,
   // with SHOP or ORDER beside it
-  const bool shop = p == TOWN_MART || p == TOWN_CAFE || p == TOWN_PARK;
+  const bool cure = p == TOWN_CENTER && forkSick(pet);
+  const bool shop = p == TOWN_MART || p == TOWN_CAFE || p == TOWN_PARK || cure;
   const int lx = shop ? 12 + 221 + 8 : 12, lw = shop ? 442 - 221 - 8 : 442;
   uiChunkyBox(lx, P.leaveY, lw, P.leaveH, 18, UI_BAR_OK, false);
   gfx->setTextColor(UI_WHITE);
@@ -1442,13 +1558,22 @@ static void renderTownPlace() {
   twHit(lx, P.leaveY, lw, P.leaveH + UI_CHUNK_SHADOW, TWH_LEAVE);
   if (shop) {
     const bool cafe = p == TOWN_CAFE;
-    uiChunkyBox(12, P.leaveY, 221, P.leaveH, 18, cafe ? TW_PINK : park ? TW_GREEN : TW_BLUE, cafe && cafeMenu);
-    const char *sh = cafe ? FT(FS_CAFE_ORDER) : park ? FT(FS_PARK_TRAIN) : FT(FS_SHOP);
+    uiChunkyBox(12, P.leaveY, 221, P.leaveH, 18, cure ? TW_RED : cafe ? TW_PINK : park ? TW_GREEN : TW_BLUE,
+                cafe && cafeMenu);
+    const char *sh = cure ? FT(FS_CENTER_CURE) : cafe ? FT(FS_CAFE_ORDER) : park ? FT(FS_PARK_TRAIN) : FT(FS_SHOP);
     gfx->setTextColor(UI_WHITE);
     gfx->setCursor(12 + 221 / 2 - (int)strlen(sh) * 9, P.leaveY + (P.leaveH - 3 - 24) / 2);
     gfx->print(sh);
     if (uiTextW(3, sh) > 221 - 32) twOver(sh);
-    twHit(12, P.leaveY, 221, P.leaveH + UI_CHUNK_SHADOW, cafe ? TWH_ORDER : park ? TWH_TRAIN : TWH_SHOP);
+    twHit(12, P.leaveY, 221, P.leaveH + UI_CHUNK_SHADOW,
+          cure ? TWH_CURE : cafe ? TWH_ORDER : park ? TWH_TRAIN : TWH_SHOP);
+    if (cure) {   // its price, as a tag on the button's top edge
+      char pr[12];
+      if (townCureFree(pet)) snprintf(pr, sizeof(pr), "%s", FT(FS_CENTER_FREE));
+      else snprintf(pr, sizeof(pr), "%u", (unsigned)TOWN_CURE_PRICE);
+      const int tw = uiTextW(2, pr) + 24;
+      twChip(12 + 221 - tw - 10, P.leaveY - 18, townCureFree(pet) ? UI_BAR_OK : UI_BAR_WARN, UI_WHITE, pr);
+    }
   }
   uiChrome();
   gfx->flush();
@@ -1496,6 +1621,7 @@ void townTap(int16_t x, int16_t y) {
       cafeLast = TownTreat();
       cafeBroke = false;
       parkReset();
+      centerReset();
       townWalkTo = h->arg;
       townWalkFrom = millis();
       sfxPlay(SFX_TAP);
@@ -1512,6 +1638,10 @@ void townTap(int16_t x, int16_t y) {
       cafeMenu = !cafeMenu;
       cafeBroke = false;
       sfxPlay(SFX_TAP);
+      return;
+    case TWH_CURE:
+      if (townPlace != TOWN_CENTER) return;
+      centerTapCure();
       return;
     case TWH_TREAT:
       if (townPlace != TOWN_CAFE || !cafeMenu) return;
