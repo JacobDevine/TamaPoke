@@ -173,9 +173,55 @@ static void remap(AdvRun &v, uint8_t k) {
 void RaidNet::reset() {
   auto *s = send;
   void *c = ctx;
+  const TrainerCard mine = myCard;
   *this = RaidNet();
   send = s;
   ctx = c;
+  myCard = mine;
+}
+
+// --- trainer cards (see fork_raidnet.h) ---
+
+void RaidNet::setCard(const TrainerCard &c) {
+  myCard = c;
+  cardSanitize(myCard);
+}
+
+const TrainerCard *RaidNet::cardOf(uint32_t who) const {
+  if (!who) return nullptr;
+  if (who == player && myCard.valid()) return &myCard;
+  for (const TrainerCard &c : cards)
+    if (c.valid() && c.tid == who) return &c;
+  return nullptr;
+}
+
+static bool cardSame(const TrainerCard &a, const TrainerCard &b) {
+  uint8_t x[CARD_WIRE_LEN], y[CARD_WIRE_LEN];
+  cardEncode(a, x);
+  cardEncode(b, y);
+  return !memcmp(x, y, sizeof(x));
+}
+
+// The set a host sends: [count] then each seated player's card, its own as
+// seat 0. A seat's card counts only while that player still holds the seat.
+static uint16_t hostCards(const RaidNet &n, uint8_t *out) {
+  const AdvRun &a = gAdv;
+  uint8_t cnt = 0;
+  for (uint8_t i = 0; i < RAID_SEATS; i++) {
+    TrainerCard c;
+    if (i == 0) {
+      if (!n.myCard.valid()) continue;
+      c = n.myCard;
+      c.tid = n.player;
+    } else {
+      if (!a.net.player[i] || n.cards[i].tid != a.net.player[i]) continue;
+      c = n.cards[i];
+    }
+    cardEncode(c, out + 1 + cnt * CARD_WIRE_LEN);
+    cnt++;
+  }
+  out[0] = cnt;
+  return (uint16_t)(1 + cnt * CARD_WIRE_LEN);
 }
 
 // --- host ---
@@ -299,8 +345,19 @@ static void hostPacket(RaidNet &n, uint8_t p, uint8_t type, const uint8_t *b, ui
   AdvRun &a = gAdv;
   switch (type) {
     case RN_ACK:
-      if (len >= 8 && ckptRd32(b) == n.session) n.peer[p].acked = ckptRd32(b + 4);
+      if (len >= 8 && ckptRd32(b) == n.session) {
+        n.peer[p].acked = ckptRd32(b + 4);
+        if (len >= 12) n.peer[p].cardsAcked = ckptRd32(b + 8);
+      }
       return;
+    case RN_CARD: {
+      // Filed under the player this peer joined as, whatever the card says.
+      TrainerCard c;
+      if (!cardDecode(b, len, c)) return;
+      c.tid = n.peer[p].player;
+      n.cards[k] = c;
+      return;
+    }
     case RN_LOAN:
       if (len < 1 || a.phase != ADV_LOAN || b[0] >= ADV_LOANS) return;
       if (advSeatLoan((uint8_t)k, n.seatLoans[k][b[0]])) n.loanMask |= (uint8_t)(1u << k);
@@ -440,6 +497,13 @@ static void hostTick(RaidNet &n, uint32_t now) {
     n.gen++;
     for (RaidNetPeer &q : n.peer) q.sendNow = q.used;
   }
+  static uint8_t cardSet[1 + RAID_SEATS * CARD_WIRE_LEN];
+  const uint16_t cn = hostCards(n, cardSet);
+  const uint32_t ccrc = crc32Update(0, cardSet, cn);
+  if (ccrc != n.cardsCrc) {
+    n.cardsCrc = ccrc;
+    for (RaidNetPeer &q : n.peer) q.sendNow |= q.used;
+  }
   for (uint8_t p = 0; p < RNET_PEERS; p++) {
     RaidNetPeer &q = n.peer[p];
     if (!q.used) continue;
@@ -452,6 +516,7 @@ static void hostTick(RaidNet &n, uint32_t now) {
     // screen for a minute is not taken for gone.
     if (q.acked != n.gen) hostSendState(n, p, shared, sn);
     else rnSend(n, p, RN_PING, nullptr, 0);
+    if (q.cardsAcked != n.cardsCrc) rnSend(n, p, RN_CARDS, cardSet, cn);
   }
 }
 
@@ -503,10 +568,37 @@ static void guestSetPend(RaidNet &n, uint8_t type, const uint8_t *body, uint8_t 
 }
 
 static void guestAck(RaidNet &n) {
-  uint8_t b[8];
+  uint8_t b[12];
   ckptWr32(b, n.hostSession);
   ckptWr32(b + 4, n.appliedGen);
-  rnSend(n, 0, RN_ACK, b, 8);
+  ckptWr32(b + 8, n.cardsCrc);
+  rnSend(n, 0, RN_ACK, b, 12);
+}
+
+// The host's set, replacing whatever we held. Each card is cleaned on the way
+// in (cardDecode()); a malformed set is dropped whole and asked for again.
+static void guestCards(RaidNet &n, const uint8_t *b, uint16_t len) {
+  if (len < 1 || b[0] > RAID_SEATS || 1u + (uint32_t)b[0] * CARD_WIRE_LEN > len) return;
+  for (TrainerCard &c : n.cards) c = TrainerCard();
+  uint8_t k = 0;
+  for (uint8_t i = 0; i < b[0]; i++) {
+    TrainerCard c;
+    if (cardDecode(b + 1 + i * CARD_WIRE_LEN, CARD_WIRE_LEN, c) && c.valid()) n.cards[k++] = c;
+  }
+  n.cardsCrc = crc32Update(0, b, len);
+  guestAck(n);
+}
+
+// Does the host's set hold our card as it is now? Until it does, we send it.
+static void guestSendCard(RaidNet &n) {
+  if (n.state != RNET_IN || !n.myCard.valid()) return;
+  TrainerCard mine = n.myCard;
+  mine.tid = n.player;
+  for (const TrainerCard &c : n.cards)
+    if (c.tid == n.player && cardSame(c, mine)) return;
+  uint8_t b[CARD_WIRE_LEN];
+  cardEncode(mine, b);
+  rnSend(n, 0, RN_CARD, b, CARD_WIRE_LEN);
 }
 
 // Has the host taken the choice we keep resending? Read off the newest state.
@@ -609,6 +701,7 @@ static void guestState(RaidNet &n, const uint8_t *b, uint16_t len) {
   }
   guestSettlePend(n);
   guestAck(n);
+  guestSendCard(n);
 }
 
 static void guestPacket(RaidNet &n, uint8_t type, const uint8_t *b, uint16_t len) {
@@ -616,6 +709,7 @@ static void guestPacket(RaidNet &n, uint8_t type, const uint8_t *b, uint16_t len
   n.sawRx = true;
   switch (type) {
     case RN_STATE: guestState(n, b, len); return;
+    case RN_CARDS: guestCards(n, b, len); return;
     case RN_REFUSE:
       n.refused = len ? b[0] : RNR_GONE;
       n.state = RNET_REFUSED;
@@ -651,6 +745,7 @@ static void guestTick(RaidNet &n, uint32_t now) {
   if (n.state == RNET_JOINING) { guestJoinAgain(n); return; }
   guestAck(n);   // the keepalive, and a repeat of the last ack
   if (n.pendN) rnSend(n, 0, n.pend[0], n.pend + RNET_HDR, ckptRd16(n.pend + 1));
+  guestSendCard(n);
 }
 
 // --- both ---

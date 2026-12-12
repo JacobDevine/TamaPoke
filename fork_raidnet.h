@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include "fork_adv.h"
 #include "link.h"   // the resend and timeout constants, shared with the 1v1 link
+#include "fork_card.h"
 
 // Adventures with other players: one host and up to three guests on one run
 // (android/FEATURES_PLAN.md, step 12e part 2). Fork-only: the board never
@@ -48,8 +49,20 @@
 // host and three guests in one process over a lossy channel. A host's peers
 // are whatever the transport numbers its senders (0..RNET_PEERS-1); a guest
 // has one peer, the host, and ignores the number.
+//
+// TRAINER CARDS (fork_card.h) ride beside the state, not inside it: a state is
+// about 1 KB already, and four cards are another 320 bytes. They follow the
+// same three rules anyway. A guest SENDS ITS CARD (RN_CARD) until the host's
+// set holds an identical copy of it, so a lost packet, a late join and a card
+// changed mid-run all settle the same way. The host sends the WHOLE SET
+// (RN_CARDS: every seated player's card, its own included) until each guest
+// acknowledges that set's CRC in its ACK. A card is display only: nothing in
+// it decides a turn, and every card read off the wire goes through
+// cardDecode(), and is filed under the player id of the peer that sent it,
+// never the id the card claims.
 
-#define RNET_PROTO 3   // bump on ANY wire change; a mismatch is refused (3: 12m)
+#define RNET_PROTO 4   // bump on ANY wire change; a mismatch is refused (3: 12m)
+                       // (4: trainer cards, RN_CARD / RN_CARDS, a longer ACK)
                        // (2: each event carries the state it left behind)
 #define RNET_HDR 3     // type, u16 length
 #define RNET_MAX_PAYLOAD 1400   // a state is about 1 KB: one datagram on a LAN
@@ -79,6 +92,8 @@ enum RnetMsg : uint8_t {
   RN_CATCH,         // guest -> host: swap for the catch or not, stamped with stage
   RN_BYE,           // either way: leaving on purpose
   RN_PING,          // host -> guest: nothing new, still here
+  RN_CARD,          // guest -> host: my trainer card
+  RN_CARDS,         // host -> guest: every seated player's card, as a set
 };
 
 enum RnetState : uint8_t {
@@ -104,6 +119,7 @@ struct RaidNetPeer {
   uint8_t seat = 0;            // on the host's run
   uint32_t player = 0;
   uint32_t acked = 0;          // the state generation it confirmed
+  uint32_t cardsAcked = 0;     // the CRC of the card set it confirmed
   bool sawRx = false;
   bool armed = false;
   uint32_t lastRx = 0, txAt = 0;
@@ -117,6 +133,12 @@ struct RaidNet {
   uint32_t player = 0;                  // this phone's player id, never 0
   char name[ADV_NET_NAME] = "";
   RaidRoll roll = nullptr;              // the host's dice; nullptr = random()
+  // Trainer cards. `myCard` survives reset(), as the transport does: it is
+  // this phone's, not the session's. A host files `cards` by its own seat; a
+  // guest holds the host's set as it arrived, in no particular order.
+  TrainerCard myCard;
+  TrainerCard cards[RAID_SEATS];
+  uint32_t cardsCrc = 0;                // host: the set as sent; guest: as held
 
   // --- host ---
   RaidNetPeer peer[RNET_PEERS];
@@ -166,6 +188,12 @@ struct RaidNet {
   // REJOIN the run our mirror belongs to. False otherwise.
   bool join(uint32_t player, const char *name, uint32_t day);
   void leave();                         // goodbye; a guest keeps its mirror
+  // This phone's card, as it should be shown now. Cheap to call every frame:
+  // a card that has not changed changes nothing.
+  void setCard(const TrainerCard &c);
+  // The card of player `who` as this phone holds it, or nullptr: not heard
+  // yet, or an AI companion (who == 0).
+  const TrainerCard *cardOf(uint32_t who) const;
   void reset();                         // forget everything but the transport
 
   void onPacket(uint8_t peer, const uint8_t *buf, uint16_t len);

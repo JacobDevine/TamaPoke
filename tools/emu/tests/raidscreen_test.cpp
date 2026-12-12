@@ -10,6 +10,9 @@
 //   - the sketch JOINS: the host list, TYPE AN ADDRESS, the price, the lobby,
 //     a door it may not pick, a turn, the host lost, REJOIN, a refused rejoin,
 //     and giving up
+//
+// TAMA_RAID_SHOTS=<dir> writes the trainer-card views as .ppm files there, to
+// look at.
 #include "Arduino.h"
 #include "Arduino_GFX_Library.h"
 #include "Preferences.h"
@@ -59,7 +62,8 @@ int uiAdvHeaderBottom();
 uint32_t rtcEpoch();
 void rtcSetEpoch(uint32_t e);
 extern Pet pet;
-extern bool exploreOpen, forkExpMode, forkAdvMode;
+extern bool exploreOpen, forkExpMode, forkAdvMode, tcardOpen;
+const char *uiTcardName();
 extern uint8_t forkAdvDiff;
 extern uint16_t gRegionArt;
 extern Arduino_Canvas *gfx;
@@ -78,7 +82,7 @@ static const uint32_t DAY = T0 / 86400;
 static const uint16_t PORT = 47481;   // not NET_PORT: netlan_test may be running
 
 enum { R_DIFF, R_START, R_LOAN, R_DOOR, R_MOVE, R_TWO, R_KEEP, R_GIVEUP,
-       R_FRIEND, R_SEAT, R_LSTART, R_HOSTROW, R_TYPE, R_REJOIN };
+       R_FRIEND, R_SEAT, R_LSTART, R_HOSTROW, R_TYPE, R_REJOIN, R_FSEAT = 16 };
 static void tapRect(uint8_t what, uint8_t i = 0) {
   int x, y, w, h;
   uiAdvRect(what, i, &x, &y, &w, &h);
@@ -88,6 +92,23 @@ static bool flushes() {
   gfx->frameReady = false;
   render();
   return gfx->frameReady;
+}
+static void shot(const char *name) {
+  const char *dir = getenv("TAMA_RAID_SHOTS");
+  if (!dir) return;
+  render();
+  char path[256];
+  snprintf(path, sizeof(path), "%s/%s.ppm", dir, name);
+  FILE *f = fopen(path, "wb");
+  if (!f) return;
+  fprintf(f, "P6\n466 %d\n255\n", H);
+  const uint16_t *b = gfx->getFramebuffer();
+  for (int i = 0; i < 466 * H; i++) {
+    const uint16_t c = b[i];
+    const uint8_t px[3] = { (uint8_t)((c >> 11) << 3), (uint8_t)(((c >> 5) & 63) << 2), (uint8_t)((c & 31) << 3) };
+    fwrite(px, 1, 3, f);
+  }
+  fclose(f);
 }
 
 // --- the other phone ---------------------------------------------------------
@@ -295,6 +316,33 @@ int main() {
   ck(stepUntil([] { return gRaid.canStart(); }, 100), "once the guest has picked, the host can start");
   ck(flushes(), "the full lobby flushes");
   ck(uiAdvLabels() > 6 && uiAdvOverlaps(true) == 0, "the lobby's names, seats and START overlap nothing (part 12e)");
+
+  // Trainer cards: the guest's travels to the host, the host's to the guest.
+  {
+    TrainerCard c;
+    c.tid = 0x2222;
+    snprintf(c.name, sizeof(c.name), "MISTY");
+    cardDefaultLook(c, 3);
+    snprintf(c.motto, sizeof(c.motto), "WATER FIRST");
+    O.net.setCard(c);
+  }
+  ck(stepUntil([] { return gRaid.cardOf(0x2222) && O.net.cardOf(0x1111); }, 100),
+     "the guest's card reaches the host, and the host's the guest");
+  ck(O.net.cardOf(0x1111) && !strcmp(O.net.cardOf(0x1111)->name, "ASH"), "the host's card is its own, by its trainer name");
+  ck(!tcardOpen, "no card is open yet");
+  shot("lobby_cards");
+  tapRect(R_SEAT, 1);
+  ck(tcardOpen && !strcmp(uiTcardName(), "MISTY"), "tapping the guest's seat opens the guest's card");
+  ck(flushes(), "the card sheet flushes over the lobby");
+  shot("lobby_sheet");
+  onTap(233, 300);
+  ck(!tcardOpen, "a tap closes it, back on the lobby");
+  ck(gAdv.phase == ADV_LOAN && gRaid.hostLoan == 0, "and nothing in the lobby changed");
+  tapRect(R_SEAT, 2);
+  ck(!tcardOpen, "an AI companion's seat has no card to open");
+  tapRect(R_SEAT, 0);
+  ck(tcardOpen && !strcmp(uiTcardName(), "ASH"), "your own seat opens your card");
+  onTap(233, 300);
   {   // the host's address line sat under the first loan's card on the phone
     int lx, ly, lw, lh;
     uiAdvRect(R_LOAN, 0, &lx, &ly, &lw, &lh);
@@ -320,6 +368,17 @@ int main() {
   ck(uiAdvLabels() > 3 && uiAdvOverlaps(true) == 0, "the networked fight's chips and owners overlap nothing (part 12e)");
   tapRect(R_MOVE, 1);
   ck(gAdv.battle.seat[0].pick == 1, "a tap while waiting does not change the pick");
+  tapRect(R_FSEAT, 1);
+  ck(tcardOpen && !strcmp(uiTcardName(), "MISTY"), "in the fight, the guest's seat opens the guest's card");
+  ck(flushes(), "the card sheet flushes over the fight");
+  onTap(233, 300);
+  shot("fight_seats");
+  tapRect(R_FSEAT, 1);
+  onTap(233, 300);
+  ck(!tcardOpen && gAdv.battle.seat[0].pick == 1 && gAdv.battle.turn == turn,
+     "closing it changes nothing in the fight");
+  tapRect(R_FSEAT, 2);
+  ck(!tcardOpen, "an AI companion's seat in the fight opens nothing");
   // A frame just drawn, so the next is not due while the turn resolves: whether
   // a render lands in the same step otherwise depends on the cadence's phase
   // (upstream's first-frame flush moved it), not on what is being tested.

@@ -55,6 +55,21 @@
 #include "fork_i18n.h"   // the fork's strings
 #include "fork_acc_art.h"   // the accessories' pixel art (fork.h section 14)
 #include "fork_ritual.h"   // the type ritual (section 19)
+#include "fork_card.h"     // ANDROID FORK: trainer cards
+// ANDROID FORK: fork_cardui.h, included at the end of the sketch, defines these.
+extern bool studioOpen, tcardOpen;
+void openCardStudio();
+void closeCardStudio();
+void renderCardStudio();
+void cardStudioTap(int px, int py);
+void openCardSheet(const TrainerCard &c, const char *caption, const char *foot);
+void closeCardSheet();
+void renderCardSheet();
+void forkCardMottoDone(const char *text);
+void drawTrainerCard(const TrainerCard &c, int x, int y, int w, uint8_t view);
+void drawCardTrainer(const TrainerCard &c, int x, int y, int s);
+void drawMiniCard(const TrainerCard &c, int x, int y, int w, const char *line);
+uint8_t kbMaxLen();
 // ANDROID FORK: the phone's box (fork_boxui.h, included at the end of the
 // sketch). Every hook asks forkBoxOn() first, false on the board.
 bool forkBoxOn();
@@ -331,9 +346,12 @@ bool screenOff = false;       // pulsacion corta del boton PWR
 bool gNvsLow = false;
 bool cardOpen = false;        // ficha del bicho (deslizar vertical)
 bool kbOpen = false;
-enum : uint8_t { KB_PET = 0, KB_TRAINER, KB_BOX };   // ANDROID FORK: KB_BOX, fork_boxui.h
+enum : uint8_t { KB_PET = 0, KB_TRAINER, KB_BOX, KB_MOTTO };   // ANDROID FORK: KB_BOX (fork_boxui.h), KB_MOTTO (fork_cardui.h)
 uint8_t kbTarget = KB_PET;          // teclado para renombrar al bicho
-char nameBuf[12] = "";
+// ANDROID FORK: room for the trainer card's motto (24). Every other target
+// still stops at KB_NAME_MAX: kbMaxLen() is the limit, not this size.
+#define KB_NAME_MAX 11
+char nameBuf[25] = "";
 uint8_t nameLen = 0;
 #define CARD_PAGES 4   // profile, stats, moves, progress -- medals moved to
                        // the player card, where the totals already live
@@ -525,6 +543,8 @@ enum : uint8_t {
   SCR_EXPLORE, SCR_LAN, SCR_PICK, SCR_BATTLE, SCR_WIN, SCR_LEARN, SCR_TRAIN, SCR_MENU,
   SCR_BAGSCR, SCR_GAME, SCR_JUKEBOX, SCR_MAIN, SCR_TRANSFER, SCR_MEDALS, SCR_EVOPICK,
   SCR_HELP,   // ANDROID FORK: the help (fork.h section 18); never on the board
+  SCR_STUDIO, // ANDROID FORK: the trainer card's studio (fork_cardui.h); never on the board
+  SCR_TCARD,  // ANDROID FORK: anybody's trainer card, as a sheet (fork_cardui.h)
   SCR_COUNT
 };
 extern const char *const SCREEN_NAME[SCR_COUNT];   // const is internal linkage in C++
@@ -663,6 +683,8 @@ bool uiScreenTall(uint8_t scr) {
     // The minigames spread the board's layout down the canvas, see gameY().
     case SCR_GAME: return true;
     case SCR_HELP: return true;     // ANDROID FORK: a page of the canvas's height
+    case SCR_STUDIO: return true;   // ANDROID FORK: fork_cardui.h, phone only
+    case SCR_TCARD: return true;    // ANDROID FORK: fork_cardui.h, phone only
     default: return false;
   }
 }
@@ -1123,7 +1145,7 @@ const char *const SCREEN_NAME[SCR_COUNT] = {
   "party", "keyboard", "card", "player", "clock", "gym", "gympick",
   "explore", "lan", "pick", "battle", "win", "learn", "train", "menu",
   "bag", "minigame", "jukebox", "main", "transfer", "medals", "evopick",
-  "help"
+  "help", "studio", "tcard"
 };
 
 // Badge art for a region, or nullptr when that region has none yet.
@@ -2799,6 +2821,8 @@ void setup() {
   forkMythicalBind(&pet);   // fork.h section 21: whose Pokedex the boss pool asks
   forkKeptBegin();    // fork_adv.h: the adventures' kept forms; likewise phone-only
   forkBoxMetaBegin(); // fork_boxui.h: the boxes' names and wallpapers; phone-only
+  forkCardBegin(pet.avatar);   // fork_card.h: the trainer card; phone-only
+  forkCardBookBegin();         // ...and the card book of original trainers
   advBegin();         // fork_adv.h: a run in progress resumes; likewise phone-only
   denRunBegin();      // fork_denrun.h: a Den run in progress resumes; likewise phone-only
   // AFTER pet.begin(), because it compares against the pet checkpoint's loaded
@@ -2912,6 +2936,9 @@ void loop() {
   pvpGamePoll();
   if (forkFeatures()) {
     const uint32_t e = rtcEpoch();
+    // ANDROID FORK: trainer cards. Only while connected: building the card
+    // reads the whole Pokedex, and nothing else needs it every frame.
+    if (gRaid.state != RNET_OFF) gRaid.setCard(forkCardMine(pet));
     forkRaidPoll(now, (e ? e : pet.lastSeenEpoch) / 86400,
                  pet.trainerName[0] ? pet.trainerName : "TRAINER");
   }
@@ -3953,6 +3980,7 @@ void onSwipeV(int dir) {
   if (battleOpen) return;   // no swiping out of a fight
   const bool back = dir > 0;
   if (helpOpen) { if (back) closeForkHelp(); return; }   // ANDROID FORK: a modal, like the others
+  if (tcardOpen) { if (back) closeCardSheet(); return; }   // ANDROID FORK: fork_cardui.h
 
   // Modals and sheets: down backs out, up has nowhere deeper to go.
   if (pickOpen)     { if (back) pickOpen = false; return; }
@@ -4023,6 +4051,7 @@ void onSwipeV(int dir) {
     sfxPlay(SFX_TAP);
     return;
   }
+  if (studioOpen) { if (back) closeCardStudio(); return; }   // ANDROID FORK: back to the card
   if (playerOpen) { if (back) uiTileGo(TILE_PET); return; }
   if (medalsOpen) { if (back) uiTileGo(TILE_PET); return; }
   if (partyOpen) {
@@ -4194,6 +4223,62 @@ void uiSheetBtnRect(bool left, int *x, int *y, int *w, int *h) {
   *y = L.btnY; *h = L.btnH;
 }
 
+// ANDROID FORK: ORIGIN -- a creature received in a trade shows its original
+// trainer (fork_card.h) in a chip left of its thumbnail, and the chip opens the
+// card. Phone only, and only for a creature the card book knows. Draw, tap and
+// card_test read this one rect.
+static bool sheetOt(const PartyMon &m, int *x, int *y, int *w, int *h, TrainerCard *ot,
+                    uint8_t *flags, uint32_t *day) {
+  const MonSheetLayout L = monSheetLayout();
+  if (!forkFeatures() || !L.tall || L.thumbScale < 3 || m.empty()) return false;
+  TrainerCard c;
+  if (!forkCardOtOf(monKey(m), m.dex, c, flags, day)) return false;
+  if (ot) *ot = c;
+  *w = 112; *h = 120; *x = 20; *y = L.thumbCy - *h / 2;
+  return true;
+}
+// For the tests: the chip's rect, false with no chip.
+bool uiSheetOtRect(const PartyMon &m, int *x, int *y, int *w, int *h) {
+  return sheetOt(m, x, y, w, h, nullptr, nullptr, nullptr);
+}
+static void drawSheetOt(const PartyMon &m) {
+  int x, y, w, h;
+  TrainerCard c;
+  uint8_t fl = 0;
+  if (!sheetOt(m, &x, &y, &w, &h, &c, &fl, nullptr)) return;
+  uiChunkyBox(x, y, w, h, 14, CARD_COLOR[c.banner % CARD_COLORS], false);
+  const uint16_t ink = cardColorDark(c.banner) ? UI_WHITE : UI_INK;
+  gfx->setTextColor(ink);
+  const char *lab = (fl & CARD_OT_RETURNED) ? "OT <>" : "OT";
+  uiTinyAt(x + (w - uiTinyW(lab)) / 2, y + 10, lab);
+  drawCardTrainer(c, x + (w - TRAINER_W * 2) / 2, y + 28, 2);
+  char nm[CARD_NAME_LEN];
+  snprintf(nm, sizeof(nm), "%s", c.name[0] ? c.name : T(S_TRAINER));
+  while (uiTinyW(nm) > w - 12 && strlen(nm) > 1) nm[strlen(nm) - 1] = 0;
+  uiTinyAt(x + (w - uiTinyW(nm)) / 2, y + h - 22, nm);
+}
+// A tap on the chip: the card, whole. True when it was the chip.
+bool monSheetOtTap(const PartyMon &m, int16_t px, int16_t py) {
+  int x, y, w, h;
+  TrainerCard c;
+  uint8_t fl = 0;
+  uint32_t day = 0;
+  if (!sheetOt(m, &x, &y, &w, &h, &c, &fl, &day)) return false;
+  if (px < x || px > x + w || py < y || py > y + h) return false;
+  char foot[48];
+  if (fl & CARD_OT_RETURNED) {
+    snprintf(foot, sizeof(foot), "%s", FT(FS_TC_OT_RETURNED));
+  } else {
+    const ForkDate d = forkDate(day * 86400u);
+    char ds[16];
+    snprintf(ds, sizeof(ds), "%04u-%02u-%02u", (unsigned)d.year, (unsigned)d.month, (unsigned)d.day);
+    snprintf(foot, sizeof(foot), FT(FS_TC_OT_RECEIVED_FMT), ds);
+  }
+  sfxPlay(SFX_TAP);
+  openCardSheet(c, FT(FS_TC_OT), foot);
+  return true;
+}
+
 void renderMonSheet(const PartyMon &m, bool fromBox) {
   const MonSheetLayout L = monSheetLayout();
   const DexEntry &d = DEX_TBL[m.dex];
@@ -4232,6 +4317,7 @@ void renderMonSheet(const PartyMon &m, bool fromBox) {
   if (L.thumbScale > 0) {
     const uint8_t *th = monThumb(m);
     if (th) drawThumbCentred(th, CX, L.thumbCy, L.thumbScale);
+    drawSheetOt(m);   // ANDROID FORK: ORIGIN
   }
 
   for (int i = 0; i < MOVE_SLOTS; i++)
@@ -4564,6 +4650,7 @@ void partyTap(int16_t x, int16_t y) {
     // The confirm is modal: while it is up nothing else on the sheet responds,
     // or a miss on YES would fall through to the move rows underneath it.
     if (releaseConfirm) { monSheetConfirmTap(x, y, false); return; }
+    if (monSheetOtTap(party.slots[partyDetail - 1], x, y)) return;   // ANDROID FORK: ORIGIN
     if (monSheetBtn(x, y, true)) {           // MAKE ACTIVE
       if (pet.ceremony != CER_NONE || pet.awaitingStarter()) { sfxPlay(SFX_DENY); return; }
       if (!focusSwap((uint8_t)(partyDetail - 1))) { sfxPlay(SFX_DENY); return; }
@@ -4667,6 +4754,8 @@ void onSwipe(int dir) {
   if (menuOpen) { menuOpen = false; return; }   // any swipe closes the menu
   if (battleOpen) return;   // no swiping out of a fight
   if (helpOpen) { closeForkHelp(); return; }   // ANDROID FORK: off the axis, so it backs out
+  if (tcardOpen) { closeCardSheet(); return; }   // ANDROID FORK: likewise
+  if (studioOpen) return;                        // ANDROID FORK: off the axis; Back closes it
 
   int t = uiTileIndex();
   if (t >= 0) {
@@ -4759,6 +4848,16 @@ void onTap(int16_t x, int16_t y) {
     }
     return;
   }
+  if (tcardOpen) {   // ANDROID FORK: a card sheet closes on a tap anywhere
+    closeCardSheet();
+    sfxPlay(SFX_TAP);
+    return;
+  }
+  if (studioOpen) {   // ANDROID FORK: the studio, or the motto's keyboard over it
+    if (kbOpen) keyboardTap(x, y);
+    else cardStudioTap(x, y);
+    return;
+  }
   if (helpOpen) {   // ANDROID FORK: a tap turns the page; the last one closes
     sfxPlay(SFX_TAP);
     if (helpPage + 1 < FORK_HELP_PAGES) helpPage++;
@@ -4829,8 +4928,11 @@ void onTap(int16_t x, int16_t y) {
         openKeyboardFor(KB_TRAINER);
         sfxPlay(SFX_TAP);
       } else if (playerTallAvatarHit(x, y)) {
-        pet.avatar = (uint8_t)((pet.avatar + 1) % AVATAR_COUNT);
-        pet.saveNow();
+        if (forkFeatures()) openCardStudio();   // ANDROID FORK: the ID card is the trainer card (playerTall())
+        else {
+          pet.avatar = (uint8_t)((pet.avatar + 1) % AVATAR_COUNT);
+          pet.saveNow();
+        }
         sfxPlay(SFX_TAP);
       } else {
         playerOpen = false;
@@ -7028,6 +7130,7 @@ uint8_t uiCurrentScreen() {
   if (transferMode()) return SCR_TRANSFER;
   if (pet.awaitingStarter()) return starterRegionDone ? SCR_STARTER : SCR_REGION;
   if (helpOpen) return SCR_HELP;   // ANDROID FORK: over everything; never on the board
+  if (tcardOpen) return SCR_TCARD;  // ANDROID FORK: a card sheet, over everything
   if (evoPickOpen) return SCR_EVOPICK;
   if (galleryOpen) return galleryPick ? SCR_DEXPICK : SCR_GALLERY;
   if (movePickOpen) return SCR_MOVEPICK;
@@ -7035,6 +7138,7 @@ uint8_t uiCurrentScreen() {
   if (bagOpen) return SCR_BAGSCR;
   if (kbOpen) return SCR_KEYBOARD;
   if (cardOpen) return SCR_CARD;
+  if (studioOpen) return SCR_STUDIO;   // ANDROID FORK: over the PLAYER tab it opened from
   if (playerOpen) return SCR_PLAYER;
   if (medalsOpen) return SCR_MEDALS;
   if (clockOpen) return SCR_CLOCK;
@@ -9163,6 +9267,23 @@ static const char *advSeatOwner(uint8_t i) {
   if (gAdv.net.player[i] && gAdv.net.name[i][0]) return gAdv.net.name[i];
   return gAdv.net.player[i] ? "?" : FT(FS_RAID_AI);
 }
+// ANDROID FORK: trainer cards (fork_card.h). The card of whoever plays seat i,
+// as this phone holds it: none for an AI companion, a solo run, or a person
+// whose card has not arrived yet. Seat 0 is this phone's on every phone.
+static const TrainerCard *advSeatCard(uint8_t i) {
+  if (!advNet() || i >= RAID_SEATS) return nullptr;
+  return gRaid.cardOf(i == 0 ? gRaid.player : gAdv.net.player[i]);
+}
+// Opens seat i's card as a sheet, its creature named under it. False, and
+// nothing opened, for a seat with no card.
+static bool advOpenSeatCard(uint8_t i) {
+  const TrainerCard *c = advSeatCard(i);
+  if (!c) return false;
+  const int16_t dex = gAdv.seatMon[i].dex;
+  openCardSheet(*c, i == 0 ? FT(FS_RAID_YOU) : FT(FS_TC_THEIR_CARD),
+                dex > 0 && dex <= DEX_COUNT ? DEX_TBL[dex].name : "");
+  return tcardOpen;
+}
 // Seats whose loan is settled: the AI's from the start, a person's once picked.
 static uint8_t advLobbyPicked() {
   uint8_t m = gRaid.isHost ? (uint8_t)(gRaid.loanMask | (gRaid.hostLoan >= 0 ? 1 : 0)) : gRaid.loanSeen;
@@ -9220,19 +9341,26 @@ static void renderAdvLoan() {
       const bool done = (picked >> i) & 1;
       uiBoxDrawL(x, y, w, h, 10, i == 0 ? UI_BG_DAY : UI_TRACK, UI_INK_SOFT);
       gfx->fillCircle(x + 20, y + h / 2, 7, done ? UI_BAR_OK : UI_INK_SOFT);
+      // ANDROID FORK: a person's own trainer beside their name (tap: the card);
+      // an AI companion has none, which is how you tell who is real.
+      int nx = x + 40;
+      if (const TrainerCard *tc = advSeatCard(i)) {
+        drawCardTrainer(*tc, x + 34, y + (h - TRAINER_H) / 2, 1);
+        nx = x + 34 + TRAINER_W + 8;
+      }
       gfx->setTextColor(UI_INK);
       const int16_t dex = gAdv.seatMon[i].dex;
       if (den) {   // who, and on the right the creature, a size down if they would meet
-        const int ow = advText(x + 40, y + h / 2 - 8, 2, advSeatOwner(i));
+        const int ow = advText(nx, y + h / 2 - 8, 2, advSeatOwner(i));
         if (done && dex > 0 && dex <= DEX_COUNT) {
           const char *nm = DEX_TBL[dex].name;
-          const int ns = uiTextW(2, nm) <= w - 14 - (40 + ow + 16) ? 2 : 1;
+          const int ns = uiTextW(2, nm) <= w - 14 - (nx - x + ow + 16) ? 2 : 1;
           advText(x + w - 14 - uiTextW(ns, nm), y + h / 2 - 4 * ns, ns, nm);
         }
         continue;
       }
       gfx->setTextSize(2);
-      gfx->setCursor(x + 40, y + h / 2 - 8);
+      gfx->setCursor(nx, y + h / 2 - 8);
       gfx->print(advSeatOwner(i));
       if (done && dex > 0 && dex <= DEX_COUNT) {
         const char *nm = DEX_TBL[dex].name;
@@ -10164,6 +10292,15 @@ static AdvFightLayout advFightLayout() {
   return F;
 }
 
+// Seat i in a fight: a row, or on the den a chip in the strip.
+static void advFightSeatRect(uint8_t i, int *x, int *y, int *w, int *h) {
+  const AdvLayout L = advLayout();
+  const AdvFightLayout F = advFightLayout();
+  *h = F.seatH;
+  if (advDen()) { *y = F.seatY; advStripRect(i, F.seatY, F.seatH, x, w); return; }
+  *x = L.x; *w = L.w; *y = F.seatY + i * (F.seatH + 4);
+}
+
 static void advCellRect(uint8_t i, int *x, int *y, int *w, int *h) {
   const AdvLayout L = advLayout();
   const AdvFightLayout F = advFightLayout();
@@ -10754,6 +10891,15 @@ static void renderAdvFight() {
 // The fight's own taps. A turn being played back takes every tap before this
 // (forkAdvTap()), so here the moves are on screen.
 static bool advFightTap(int16_t x, int16_t y) {
+  if (advNet())   // ANDROID FORK: tap a person's seat for their trainer card
+    for (uint8_t i = 0; i < RAID_SEATS; i++) {
+      int sx, sy, sw, sh;
+      advFightSeatRect(i, &sx, &sy, &sw, &sh);
+      if (x >= sx && x <= sx + sw && y >= sy && y <= sy + sh && advOpenSeatCard(i)) {
+        sfxPlay(SFX_TAP);
+        return true;
+      }
+    }
   int mx, my, mw, mh;
   advMegaRect(&mx, &my, &mw, &mh);
   if (advCanMega() && y >= my && y <= my + mh && x >= mx && x <= mx + mw) {
@@ -11464,6 +11610,13 @@ bool forkAdvTap(int16_t x, int16_t y) {
           return true;
         }
       }
+      if (advNet()) {   // ANDROID FORK: a person's seat opens their trainer card
+        for (uint8_t i = 0; i < RAID_SEATS; i++) {
+          int bx, by, bw, bh;
+          advLobbySeatRect(i, &bx, &by, &bw, &bh);
+          if (advTapIn(x, y, bx, by, bw, bh) && advOpenSeatCard(i)) { sfxPlay(SFX_TAP); return true; }
+        }
+      }
       if (advNet() && gRaid.isHost) {
         int bx, by, bw, bh;
         advLobbyStartRect(&bx, &by, &bw, &bh);
@@ -11606,6 +11759,7 @@ void uiAdvRect(uint8_t what, uint8_t i, int *x, int *y, int *w, int *h) {
     case 13: advAwayRect(x, y, w, h); break;
     case 14: advSpeedRect(x, y, w, h); break;   // 2X
     case 15: advMegaRect(x, y, w, h); break;   // TRANSFORM
+    case 16: advFightSeatRect(i, x, y, w, h); break;   // a seat in a fight (trainer cards)
     default: *x = *y = *w = *h = 0;
   }
 }
@@ -11936,6 +12090,10 @@ void renderScreen() {
     renderForkHelp();
     return;
   }
+  if (tcardOpen) {   // ANDROID FORK: fork_cardui.h
+    renderCardSheet();
+    return;
+  }
   if (evoPickOpen) {
     renderEvoPick();
     return;
@@ -12013,6 +12171,10 @@ void renderScreen() {
   if (gymOpen) {
     if (gymPick) renderRegionPick(RPICK_FOR_GYMS);
     else renderGyms();
+    return;
+  }
+  if (studioOpen) {   // ANDROID FORK: fork_cardui.h; the keyboard above draws over it
+    renderCardStudio();
     return;
   }
   if (playerOpen) {
@@ -16145,6 +16307,7 @@ struct PlayerTallLayout {
   bool idCard;
   int cardX, cardY, cardW, cardH, bandH;
   int tileX, tileY, tileS;  // the avatar's tile
+  int tileH;                // ANDROID FORK: the trainer card's tile is taller than wide
   int chipY;                // the frame chip
   int selY, selH, arrowW;   // the region selector: an arrow pill at each end
   int caseY, caseH;         // the badge case
@@ -16160,11 +16323,14 @@ static PlayerTallLayout playerTall() {
   if (forkFeatures()) {
     L.idCard = true;
     L.cardX = 12; L.cardW = 466 - 12 - 26;   // clear of the scroll bar's lane
-    L.cardY = y0; L.bandH = 72; L.cardH = L.bandH + 132;
-    L.nameX = L.cardX + 20; L.nameY = L.cardY + 34;
-    L.tileS = 104; L.tileX = L.cardX + 18; L.tileY = L.cardY + L.bandH + 14;
-    L.avX = L.tileX + (L.tileS - AVATAR_PX * 4) / 2; L.avY = L.tileY + 10;
-    L.statsX = L.tileX + L.tileS + 18; L.statsY = L.cardY + L.bandH + 22;
+    L.cardY = y0;
+    // ANDROID FORK: the trainer card (fork_card.h) places everything on it
+    const CardLayout C = cardLayout(L.cardX, L.cardY, L.cardW);
+    L.bandH = C.bandH; L.cardH = C.h;
+    L.nameX = C.nameX; L.nameY = C.nameY;
+    L.tileS = C.tileW; L.tileH = C.tileH; L.tileX = C.tileX; L.tileY = C.tileY;
+    L.avX = C.trX; L.avY = C.trY;   // the trainer's top-left (tests aim at its middle)
+    L.statsX = C.statsX; L.statsY = C.statsY;
     L.chipY = L.cardY + L.cardH + UI_CHUNK_SHADOW + 18;
     L.selY = L.chipY + PT_FRAME_CHIP_H + UI_CHUNK_SHADOW + 22;
     L.selH = 56; L.arrowW = 72;
@@ -16175,6 +16341,7 @@ static PlayerTallLayout playerTall() {
     return L;
   }
   L.avX = 28; L.avY = y0;
+  L.tileH = 0;
   L.nameX = 28 + AVATAR_PX * 4 + 20; L.nameY = y0 + 2;
   L.statsX = L.nameX;
   L.statsY = y0 + 34;
@@ -16197,7 +16364,7 @@ bool playerTallNameHit(int16_t x, int16_t y) {
 bool playerTallAvatarHit(int16_t x, int16_t y) {
   const PlayerTallLayout L = playerTall();
   if (L.idCard)   // the tile
-    return x >= L.tileX && x < L.tileX + L.tileS && y >= L.tileY && y < L.tileY + L.tileS;
+    return x >= L.tileX && x < L.tileX + L.tileS && y >= L.tileY && y < L.tileY + L.tileH;
   return x >= L.avX - 10 && x < L.avX + AVATAR_PX * 4 + 10 &&
          y >= L.avY - 10 && y < L.avY + AVATAR_PX * 4 + 26;
 }
@@ -16362,56 +16529,12 @@ static void renderPlayerOverviewTall() {
 // one region's badge case. Positions from playerTall(), as the taps read them.
 static void renderPlayerIdCard(const PlayerTallLayout &L) {
   drawForkFrame();   // the border round the card, and the chip under it
-  // the card: a red band, the white body
-  uiChunkyBox(L.cardX, L.cardY, L.cardW, L.cardH, 22, UI_WHITE, false);
-  {
-    const int in = UI_CHUNK_LINE, r = 22 - UI_CHUNK_LINE;
-    const int bx = L.cardX + in, bw = L.cardW - 2 * in;
-    gfx->fillRoundRect(bx, L.cardY + in, bw, L.bandH - in, r, UI_PHONE_RED);
-    gfx->fillRect(bx, L.cardY + L.bandH - r, bw, r, UI_PHONE_RED);   // square at the foot
-    gfx->fillRect(bx, L.cardY + L.bandH, bw, 3, UI_INK);
-    // a faint ring in the corner, the band's one ornament
-    const int rcx = L.cardX + L.cardW - 40, rcy = L.cardY + 18;
-    for (int k = 0; k < 10; k++) {
-      const int rr = 54 - k;
-      for (int a = 0; a < 360; a += 2) {
-        const float t = a * 3.14159f / 180;
-        const int px = rcx + (int)(rr * cosf(t)), py = rcy + (int)(rr * sinf(t));
-        if (px > bx + 2 && px < bx + bw - 2 && py > L.cardY + in && py < L.cardY + L.bandH - 1)
-          gfx->fillRect(px, py, 1, 1, lerp565(UI_PHONE_RED, UI_WHITE, 1, 5));
-      }
-    }
-  }
-  const bool named = pet.trainerName[0] != 0;
-  const char *tn = named ? pet.trainerName : T(S_TRAINER);
-  if (named) {   // the label over the name; with no name, the name IS the label
-    gfx->setTextColor(lerp565(UI_PHONE_RED, UI_WHITE, 3, 4));
-    uiTinyAt(L.nameX, L.cardY + 10, T(S_TRAINER));
-  }
-  gfx->setTextColor(UI_WHITE);
-  btlTextAt(L.nameX, L.nameY, uiTextW(3, tn) <= L.cardW - 120 ? 3 : 2, tn);
-
-  // the avatar on its tile, named under it
-  uiChunkyBox(L.tileX, L.tileY, L.tileS, L.tileS, 16, C565(0xfd, 0xf5, 0xd2), false);
-  drawAvatar(pet.avatar, L.avX, L.avY, 4);
-  const char *an = AVATARS[pet.avatar % AVATAR_COUNT].name;
-  gfx->setTextColor(UI_INK_SOFT);
-  uiTinyAt(L.tileX + (L.tileS - uiTinyW(an)) / 2, L.avY + AVATAR_PX * 4 + 2, an);
-
-  char l[32];
-  gfx->setTextColor(UI_INK);
-  gfx->setTextSize(2);
-  snprintf(l, sizeof(l), T(S_STREAK_FMT), pet.streak, pet.bestStreak);
-  gfx->setCursor(L.statsX, L.statsY);
-  gfx->print(l);
-  snprintf(l, sizeof(l), T(S_POKEDEX_FMT),
-           pet.dexCountIn(DEXV_COMPLETE, false, 1, DEX_COUNT), DEX_COUNT);
-  gfx->setCursor(L.statsX, L.statsY + 24);
-  gfx->print(l);
-  snprintf(l, sizeof(l), T(S_PARTY_FMT), party.count());
-  gfx->setCursor(L.statsX, L.statsY + 48);
-  gfx->print(l);
+  // ANDROID FORK: the trainer card (fork_card.h): the player's own, as built
+  // in the studio (tap the trainer); the streak, Pokedex and party lines as
+  // they always were, the birthday chip on the last.
+  drawTrainerCard(forkCardMine(pet), L.cardX, L.cardY, L.cardW, CARD_VIEW_OWN);
   drawBdayChip();
+  char l[32];
 
   // the selector: an arrow pill each end, the region and its count between
   const uint8_t r = uiCaseRegion();
@@ -17896,7 +18019,7 @@ static uint16_t pvpPickPages() {
 // checkpoint), and only then is anything else touched -- the kept form and the
 // Pokedex follow a stored creature, never one that could still be rolled back.
 static bool pvpApplyTrade(void *, const PvpSlot &at, const PartyMon &give, const PartyMon &get,
-                          uint8_t form) {
+                          uint8_t form, const TrainerCard &ot) {
   if (!party.writable()) return false;
   PartyMon *cur = pvpSlotMon(at);
   if (!cur || memcmp(cur, &give, sizeof(PartyMon))) {
@@ -17912,6 +18035,9 @@ static bool pvpApplyTrade(void *, const PvpSlot &at, const PartyMon &give, const
   *cur = get;
   if (!party.savePair()) { *cur = before; return false; }
   if (form) forkKeepForm(monKey(get), get.dex, form);
+  // Its original trainer goes in the card book (fork_card.h). The creature is
+  // stored already; a book that cannot be written costs its history, not it.
+  forkCardReceived(monKey(get), get.dex, ot, rtcEpoch() / 86400u);
   pet.noteCaught(get.dex, get.shiny != 0);
   pet.saveNow();
   return true;
@@ -17960,6 +18086,7 @@ void pvpGamePoll() {
     pvpView = PVPV_LOBBY;
   }
   gPvp.setBusy(battleOpen || pickOpen || forkBoxPicking());   // ANDROID FORK: the box, picking
+  gPvp.setCard(forkCardMine(pet));   // the lobby shows it; sent only when it changes
   // A start: both phones build the Link from the team they chose, as the board's
   // lanOffer() does, and pair over the room's socket.
   if (gPvp.battleDue && !battleOpen) {
@@ -18006,7 +18133,8 @@ static void pvpDrawOffer(int i) {
   uiBoxDraw(x, y, w, h, 14, ok ? UI_BAR_OK : UI_BG_DAY);
   const uint16_t ink = ok ? UI_WHITE : UI_INK;
   gfx->setTextColor(ok ? UI_WHITE : UI_INK_SOFT);
-  pvpText(mine ? FT(FS_PVP_YOU_OFFER) : FT(FS_PVP_THEY_OFFER), x + w / 2, y + 16, 2, w - 16);
+  pvpText(ok ? FT(FS_PVP_CONFIRMED) : mine ? FT(FS_PVP_YOU_OFFER) : FT(FS_PVP_THEY_OFFER), x + w / 2,
+          y + 16, 2, w - 16);
   if (!has) {
     gfx->setTextColor(UI_INK_SOFT);
     pvpText(mine ? FT(FS_PVP_TAP_PICK) : FT(FS_PVP_NOTHING), x + w / 2, y + h / 2 - 8, 2, w - 16);
@@ -18019,7 +18147,15 @@ static void pvpDrawOffer(int i) {
   char b[24];
   snprintf(b, sizeof(b), "LV %u%s", (unsigned)m.level, m.shiny ? " *" : "");
   pvpText(b, x + w / 2, y + 240, 2, w - 16);
-  if (ok) pvpText(FT(FS_PVP_CONFIRMED), x + w / 2, y + h - 30, 2, w - 16);
+  // ANDROID FORK: its original trainer travels with it (fork_pvp.h); theirs
+  // opens the card on a tap.
+  const char *ot = mine ? gPvp.me.offerOt.name
+                        : gPvp.peerOtHeld() ? gPvp.peer.offerOt.name : FT(FS_TC_WAIT_CARD);
+  char ol[40];
+  snprintf(ol, sizeof(ol), "OT %s", ot[0] ? ot : T(S_TRAINER));
+  gfx->setTextColor(ok ? UI_WHITE : UI_INK_SOFT);
+  while (uiTinyW(ol) > w - 20 && strlen(ol) > 4) ol[strlen(ol) - 1] = 0;
+  uiTinyAt(x + (w - uiTinyW(ol)) / 2, y + 272, ol);
 }
 
 static void pvpDrawLobby() {
@@ -18027,21 +18163,26 @@ static void pvpDrawLobby() {
     int x, y, w, h;
     uiPvpCardRect(i, &x, &y, &w, &h);
     const PvpSide &s = i == 0 ? gPvp.me : gPvp.peer;
-    uiBoxDraw(x, y, w, h, 14, i == 0 ? UI_BG_DAY : UI_WHITE);
-    gfx->setTextColor(UI_INK);
-    pvpText(i == 0 ? pet.trainerName : s.name, CX, y + 22, 3, w - 24);
     char b[40];
     if (s.busy) snprintf(b, sizeof(b), "%s", FT(FS_PVP_BUSY));
     else if (!s.teamN) snprintf(b, sizeof(b), "%s", FT(FS_PVP_NO_TEAM));
     else snprintf(b, sizeof(b), FT(FS_PVP_TEAM_FMT), (unsigned)s.teamN);
-    gfx->setTextColor(s.teamN && !s.busy ? UI_BAR_OK : UI_INK_SOFT);
-    pvpText(b, CX, y + 66, 2, w - 24);
-    if (i == 0) {
-      gfx->setTextColor(UI_INK_SOFT);
-      gfx->setTextSize(2);
-      gfx->setCursor(x + 16, y + 12);
-      gfx->print(FT(FS_RAID_YOU));
+    // ANDROID FORK: each side's trainer card (fork_card.h), its caption above;
+    // the rival's opens whole on a tap.
+    gfx->setTextColor(UI_INK_SOFT);
+    const char *cap = i == 0 ? FT(FS_RAID_YOU) : s.card.valid() ? FT(FS_TC_TAP_CARD) : FT(FS_TC_RIVAL);
+    uiTinyAt(x + 8, y, cap);
+    const int cy = y + h - MINI_CARD_H;
+    if (s.card.valid()) {
+      drawMiniCard(s.card, x, cy, w, b);
+      continue;
     }
+    // no card heard yet: the name and the team, as before cards
+    uiBoxDraw(x, cy, w, MINI_CARD_H - UI_CHUNK_SHADOW, 14, i == 0 ? UI_BG_DAY : UI_WHITE);
+    gfx->setTextColor(UI_INK);
+    pvpText(i == 0 ? pet.trainerName : s.name, CX, cy + 14, 3, w - 24);
+    gfx->setTextColor(s.teamN && !s.busy ? UI_BAR_OK : UI_INK_SOFT);
+    pvpText(b, CX, cy + 52, 2, w - 24);
   }
   int x, y, w, h;
   uiPvpLobbyRect(0, &x, &y, &w, &h);
@@ -18067,7 +18208,7 @@ static void pvpDrawTrade() {
     if (pvpNews[i][0]) pvpText(pvpNews[i], CX, oy + oh + 30 + i * 34, 2, 426);
   int x, y, w, h;
   uiPvpButtonRect(0, -1, &x, &y, &w, &h);
-  const bool can = gPvp.me.offerNonce && gPvp.peerOffering() && !gPvp.confirmed();
+  const bool can = gPvp.me.offerNonce && gPvp.peerOtHeld() && !gPvp.confirmed();
   pvpButton(x, y, w, h, gPvp.confirmed() ? FT(FS_PVP_CONFIRMED) : FT(FS_PVP_CONFIRM),
             can ? UI_BAR_OK : UI_TRACK, can ? UI_WHITE : UI_INK_SOFT);
   if (gPvp.me.offerNonce) {
@@ -18252,7 +18393,8 @@ void pvpTap(int16_t x, int16_t y) {
       uiPvpPickRowRect(r, &bx, &by, &bw, &bh);
       if (!pvpHit(x, y, bx, by, bw, bh)) continue;
       const PartyMon &m = *pvpSlotMon(at);
-      const bool ok = gPvp.offer(at, m, forkKeptForm(monKey(m), m.dex));
+      const bool ok = gPvp.offer(at, m, forkKeptForm(monKey(m), m.dex),
+                                 forkCardOutgoing(pet, monKey(m), m.dex));
       sfxPlay(ok ? SFX_TAP : SFX_DENY);
       pvpView = PVPV_TRADE;
       return;
@@ -18273,14 +18415,30 @@ void pvpTap(int16_t x, int16_t y) {
       pvpView = PVPV_PICK;
       return;
     }
+    // ANDROID FORK: their creature's original trainer, whole
+    uiPvpOfferRect(1, &bx, &by, &bw, &bh);
+    if (pvpHit(x, y, bx, by, bw, bh) && gPvp.peerOtHeld()) {
+      sfxPlay(SFX_TAP);
+      openCardSheet(gPvp.peer.offerOt, FT(FS_TC_OT), pvpMonName(gPvp.peer.offer));
+      return;
+    }
     uiPvpButtonRect(0, -1, &bx, &by, &bw, &bh);
     if (pvpHit(x, y, bx, by, bw, bh)) {
-      const bool can = gPvp.me.offerNonce && gPvp.peerOffering() && !gPvp.confirmed();
+      const bool can = gPvp.me.offerNonce && gPvp.peerOtHeld() && !gPvp.confirmed();
       sfxPlay(can && gPvp.confirm() ? SFX_TAP : SFX_DENY);
       return;
     }
     uiPvpButtonRect(1, -1, &bx, &by, &bw, &bh);
     if (gPvp.me.offerNonce && pvpHit(x, y, bx, by, bw, bh)) { sfxPlay(SFX_TAP); gPvp.withdraw(); }
+    return;
+  }
+  // ANDROID FORK: a trainer card opens whole
+  for (int i = 0; i < 2; i++) {
+    uiPvpCardRect(i, &bx, &by, &bw, &bh);
+    const TrainerCard &c = i == 0 ? gPvp.me.card : gPvp.peer.card;
+    if (!c.valid() || !pvpHit(x, y, bx, by, bw, bh)) continue;
+    sfxPlay(SFX_TAP);
+    openCardSheet(c, i == 0 ? FT(FS_RAID_YOU) : FT(FS_TC_THEIR_CARD), "");
     return;
   }
   uiPvpLobbyRect(0, &bx, &by, &bw, &bh);
@@ -21393,6 +21551,7 @@ void boxTap(int16_t x, int16_t y) {
   // The sheet is checked first and is modal in the same way the party's is.
   if (boxDetail) {
     if (releaseConfirm) { monSheetConfirmTap(x, y, true); return; }
+    if (monSheetOtTap(party.box[boxDetail - 1], x, y)) return;   // ANDROID FORK: ORIGIN
     if (monSheetBtn(x, y, true)) {          // TO PARTY
       int free = party.firstFree();
       if (free < 0) {
@@ -21634,23 +21793,35 @@ void openKeyboardFor(uint8_t target) {
   kbTarget = target;
   kbOpen = true;
   const char *cur = (target == KB_TRAINER) ? pet.trainerName : pet.nick;
+  if (target == KB_MOTTO) cur = forkCardEdit().motto;   // ANDROID FORK
   strncpy(nameBuf, cur, sizeof(nameBuf) - 1);
   nameBuf[sizeof(nameBuf) - 1] = 0;
+  nameBuf[kbMaxLen()] = 0;
   nameLen = strlen(nameBuf);
 }
 void openKeyboard() { openKeyboardFor(KB_PET); }
+// ANDROID FORK: how long the text may be for what is being typed. A name is
+// KB_NAME_MAX, as it always was; only the trainer card's motto is longer.
+uint8_t kbMaxLen() { return kbTarget == KB_MOTTO ? (uint8_t)(sizeof(nameBuf) - 1) : (uint8_t)KB_NAME_MAX; }
+// ANDROID FORK: the motto needs spaces and the keys have none, so there the
+// last key ('-') types a space instead.
+static char kbKeyChar(int i) { return (kbTarget == KB_MOTTO && KB_KEYS[i] == '-') ? ' ' : KB_KEYS[i]; }
 
 void renderKeyboard() {
   const KbLayout L = kbLayout();
   uiPanelBg();
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(L.titleText);
-  gfx->setCursor(CX - strlen(T(S_NAME)) * 3 * L.titleText, L.titleY);
-  gfx->print(T(S_NAME));
+  const char *kbTitle = kbTarget == KB_MOTTO ? FT(FS_TC_MOTTO) : T(S_NAME);   // ANDROID FORK
+  gfx->setCursor(CX - strlen(kbTitle) * 3 * L.titleText, L.titleY);
+  gfx->print(kbTitle);
   // buffer actual
   uiBoxDraw(L.fieldX, L.fieldY, L.fieldW, L.fieldH, 8, UI_WHITE);
-  gfx->setTextSize(L.fieldText);
-  gfx->setCursor(L.fieldX + 12, L.fieldY + (L.fieldH - 8 * L.fieldText) / 2 + 2);
+  // ANDROID FORK: a motto steps the size down until it fits the field
+  int ft = L.fieldText;
+  while (ft > 1 && (int)nameLen * 6 * ft > L.fieldW - 24) ft--;
+  gfx->setTextSize(ft);
+  gfx->setCursor(L.fieldX + 12, L.fieldY + (L.fieldH - 8 * ft) / 2 + 2);
   gfx->print(nameLen ? nameBuf : "_");
 
   const int cw = 6 * L.keyText, ch = 8 * L.keyText;   // one glyph cell
@@ -21664,7 +21835,8 @@ void renderKeyboard() {
     gfx->setTextSize(L.keyText);
     if (i < 28) {
       gfx->setCursor(x + w / 2 - cw * 3 / 4, y + h / 2 - ch * 5 / 8);
-      gfx->print(KB_KEYS[i]);
+      if (kbKeyChar(i) == ' ') gfx->print('_');   // ANDROID FORK: the motto's space
+      else gfx->print(KB_KEYS[i]);
     } else {
       const char *lab = (i == 28) ? "<-" : "OK";
       gfx->setCursor(x + w / 2 - cw * 5 / 4, y + h / 2 - ch * 5 / 8);
@@ -21689,10 +21861,11 @@ void keyboardTap(int16_t x, int16_t y) {
   } else if (i == 29) {  // OK
     if (kbTarget == KB_TRAINER) pet.renameTrainer(nameBuf);
     else if (kbTarget == KB_BOX) forkBoxKbDone(nameBuf);   // ANDROID FORK
+    else if (kbTarget == KB_MOTTO) forkCardMottoDone(nameBuf);   // ANDROID FORK
     else pet.rename(nameBuf);
     kbOpen = false;
-  } else if (nameLen < sizeof(nameBuf) - 1) {
-    nameBuf[nameLen++] = KB_KEYS[i];
+  } else if (nameLen < kbMaxLen()) {   // ANDROID FORK: per target (kbMaxLen())
+    nameBuf[nameLen++] = kbKeyChar(i);
     nameBuf[nameLen] = 0;
   }
 }
@@ -26288,14 +26461,9 @@ static uint16_t frameColour(uint8_t f) {
     default:                 return UI_TRACK;
   }
 }
-// The border round the header, then the chip under it.
-void drawForkFrame() {
-  int cx, cy, cw, ch;
-  if (!uiFrameChipRect(&cx, &cy, &cw, &ch)) return;
-  const uint16_t reg = pet.registeredCount();
-  const uint8_t f = forkFrameShown(reg);
-  int x, y, w, h;
-  playerFrameBox(&x, &y, &w, &h);
+// Frame f's border, its outer edge the rounded rect (x, y, w, h). ANDROID FORK:
+// a function of its own so a trainer card (fork_cardui.h) draws any card's.
+void forkFrameRingAt(uint8_t f, int x, int y, int w, int h) {
   const uint16_t c = frameColour(f);
   switch (f) {
     case FORK_FRAME_BRONZE:
@@ -26332,6 +26500,18 @@ void drawForkFrame() {
     }
     default: break;   // NONE: no border
   }
+}
+
+// The border round the header, then the chip under it.
+void drawForkFrame() {
+  int cx, cy, cw, ch;
+  if (!uiFrameChipRect(&cx, &cy, &cw, &ch)) return;
+  const uint16_t reg = pet.registeredCount();
+  const uint8_t f = forkFrameShown(reg);
+  int x, y, w, h;
+  playerFrameBox(&x, &y, &w, &h);
+  const uint16_t c = frameColour(f);
+  forkFrameRingAt(f, x, y, w, h);
 
   // The chip: FRAME and its name, a swatch, and what the next one needs.
   uiBoxDraw(cx, cy, cw, ch, 14, UI_WHITE);
@@ -26866,3 +27046,6 @@ void forkDrawWeather(uint8_t biome, uint32_t now, bool night) {
 
 // ANDROID FORK: the phone's box and the trade picker (see the file's header).
 #include "fork_boxui.h"
+
+// ANDROID FORK: trainer cards -- the studio and the card sheet (fork_cardui.h).
+#include "fork_cardui.h"

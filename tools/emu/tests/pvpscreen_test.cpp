@@ -120,9 +120,12 @@ static void rSendRaw(const uint8_t *b, uint8_t n) {
   if (gToKnown && !gSilent) sendto(gSock, b, n, 0, (sockaddr *)&gTo, sizeof(gTo));
 }
 static void rSendL(void *, const uint8_t *b, uint8_t n) { rSendRaw(b, n); }
-static bool rApply(void *, const PvpSlot &at, const PartyMon &give, const PartyMon &get, uint8_t) {
+static TrainerCard rOt;   // the OT the rival was handed with what it received
+static bool rApply(void *, const PvpSlot &at, const PartyMon &give, const PartyMon &get, uint8_t,
+                   const TrainerCard &ot) {
   if (at.slot >= 2 || memcmp(&rSlot[at.slot], &give, sizeof(PartyMon))) return false;
   rSlot[at.slot] = get;
+  rOt = ot;
   rApplies++;
   return true;
 }
@@ -203,6 +206,18 @@ static void plug() {
   gForkHost.raidBegin = netRaidBegin; gForkHost.raidPoll = netRaidPoll; gForkHost.raidEnd = endNet;
 }
 static void rWire() { RP.send = rSendL; RP.ctx = nullptr; RP.apply = rApply; }
+static TrainerCard cardOf(uint32_t tid, const char *name, uint8_t body) {
+  TrainerCard c;
+  cardDefaultLook(c, body);
+  c.tid = tid;
+  snprintf(c.name, sizeof(c.name), "%s", name);
+  return c;
+}
+extern bool tcardOpen, partyOpen, boxOpen;
+extern uint16_t boxDetail;
+bool uiSheetOtRect(const PartyMon &m, int *x, int *y, int *w, int *h);
+uint32_t monKey(const PartyMon &m);
+void uiPvpCardRect(int i, int *x, int *y, int *w, int *h);
 
 int main() {
   gfx->resize(466, H);
@@ -258,6 +273,7 @@ int main() {
      "an adventure JOIN is refused as BATTLE & TRADE's, and the room stays open");
   RP.reset(); rWire();
   RP.host(900, "RIVAL");
+  RP.setCard(cardOf(900, "RIVAL", 4));
   gToKnown = false;
   rSlot[0] = PartyMon(); rSlot[0].dex = 64; rSlot[0].level = 33; rSlot[0].moves[0] = 1;   // KADABRA
   rSlot[1] = PartyMon(); rSlot[1].dex = 7; rSlot[1].level = 10; rSlot[1].moves[0] = 1;
@@ -274,7 +290,16 @@ int main() {
   step(10);
   ck(gPvp.me.teamN > 0 && RP.peer.teamN == gPvp.me.teamN, "arriving chooses the default team, and says so");
   ck(pvpViewNow() == 0 && !strcmp(pvpStatusText(), FT(FS_RAID_WAIT_HOST)), "a guest waits for the host");
+  ck(gPvp.peer.card.tid == 900 && !strcmp(gPvp.peer.card.name, "RIVAL"), "the rival's trainer card is here");
+  ck(RP.peer.card.tid == forkRaidPlayer() && gPvp.me.card.valid(), "and this phone's card reached the rival");
   shot("pvp_lobby_guest");
+  {
+    int x, y, w, h; uiPvpCardRect(1, &x, &y, &w, &h); tapMid(x, y, w, h);
+    ck(tcardOpen, "tapping the rival's card opens it whole");
+    shot("pvp_rival_card");
+    onTap(233, 500);
+    ck(!tcardOpen && lanOpen && pvpViewNow() == 0, "and a tap closes it, back in the lobby");
+  }
   tapLobby(2);
   step(10);
   ck(!lan.live() && !battleOpen, "a guest's bottom row starts nothing");
@@ -329,10 +354,12 @@ int main() {
      gPvp.mySlot.inBox && gPvp.mySlot.slot == 3, "OFFER offers the box's creature and goes back to the trade");
   {
     PvpSlot a; a.inBox = false; a.slot = 0;
-    RP.offer(a, rSlot[0], 0);
+    RP.offer(a, rSlot[0], 0, cardOf(777, "PROF", 6));   // raised by somebody else
   }
   for (int i = 0; i < 40 && !gPvp.peerOffering(); i++) step();
   ck(gPvp.peerOffering() && gPvp.peer.offer.dex == 64, "the rival's KADABRA is on screen");
+  for (int i = 0; i < 40 && !gPvp.peerOtHeld(); i++) step();
+  ck(gPvp.peerOtHeld() && !strcmp(gPvp.peer.offerOt.name, "PROF"), "with its original trainer's card");
   shot("pvp_trade_offers");
   tapBtn(0, -1);
   ck(gPvp.confirmed(), "CONFIRM accepts the pair");
@@ -342,6 +369,12 @@ int main() {
   ck(party.box[3].dex == 65, "the KADABRA arrives where the BULBASAUR was, as an ALAKAZAM");
   ck(rApplies == 1 && rSlot[0].dex == 1, "and the rival has the BULBASAUR");
   ck(pet.inDex(DEXV_CAUGHT, false, 65), "ALAKAZAM is in the Pokedex");
+  {
+    TrainerCard ot; uint8_t fl = 0;
+    ck(forkCardOtOf(monKey(party.box[3]), 65, ot, &fl, nullptr) && ot.tid == 777 && !(fl & CARD_OT_RETURNED),
+       "the card book names PROF as the ALAKAZAM's original trainer, through its evolution");
+    ck(rOt.tid == forkRaidPlayer(), "and the rival got this phone's card with the BULBASAUR it raised");
+  }
   step(5);
   shot("pvp_trade_done");
   {
@@ -349,6 +382,25 @@ int main() {
     ck(reread.box[3].dex == 65, "the trade is saved");
   }
   ck(!gPvp.me.offerNonce && !gPvp.peerOffering(), "and the table is clear for another");
+  {
+    // ORIGIN on the creature's sheet: a chip that opens PROF's card
+    const bool wasLan = lanOpen;
+    lanOpen = false; partyOpen = true; boxOpen = true; boxDetail = 4;
+    while (pet.hasLearnOffer()) pet.declineLearn();   // the pet aged meanwhile; its offer is modal
+    int x, y, w, h;
+    ck(uiSheetOtRect(party.box[3], &x, &y, &w, &h), "its sheet has an ORIGIN chip");
+    shot("pvp_sheet_origin");
+    tapMid(x, y, w, h);
+    ck(tcardOpen && boxDetail == 4, "tapping it opens the original trainer's card over the sheet");
+    shot("pvp_sheet_ot_card");
+    onTap(233, 500);
+    ck(!tcardOpen && boxDetail == 4, "and a tap goes back to the sheet");
+    int other = -1;
+    for (uint8_t i = 0; i < PARTY_SLOTS && other < 0; i++) if (!party.slots[i].empty()) other = i;
+    ck(other >= 0 && !uiSheetOtRect(party.slots[other], &x, &y, &w, &h),
+       "a creature never traded has no chip");
+    boxDetail = 0; boxOpen = false; partyOpen = false; lanOpen = wasLan;
+  }
 
   // ---- back, one level at a time --------------------------------------------------
   lanBack();

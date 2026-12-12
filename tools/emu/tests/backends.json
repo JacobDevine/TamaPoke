@@ -58,6 +58,7 @@
     "phoneaudio_test": "The Android app's real-time FreeRTOS/I2S layer under audio.cpp; real threads and wall-clock waits",
     "box_test": "Injected partial/refused NVS writes for atomic party/box tests",
     "box_ui_test": "The phone box: forty boxes, sort, moves, search, names and wallpapers, through real taps",
+    "card_test": "The Android fork's trainer cards: the codec against hostile bytes, the save records and card book reloaded from the store, and the studio through real taps; phone only",
     "capture_test": "1000 real wild capture UI/loop placements with semantic record checks and fork/exec cold reboots",
     "console_test": "Synthetic serial input and restart interception in the real sketch",
     "dim_test": "Synthetic touch I2C latency, boot darkness and panel brightness state in the real sketch",
