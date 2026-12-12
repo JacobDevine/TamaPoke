@@ -75,9 +75,13 @@ All screenshots come straight from the game at phone size
 |---|---|---|---|
 | <img src="docs/screens/phone/explore.png" width="180"> | <img src="docs/screens/phone/expedition.png" width="180"> | <img src="docs/screens/phone/adventure.png" width="180"> | <img src="docs/screens/phone/advfight.png" width="180"> |
 
-| The Deep Den | Its map | A Den fight | The spoils |
+| The town | An outing to the cafe | The Deep Den | Its map |
 |---|---|---|---|
-| <img src="docs/screens/phone/den.png" width="180"> | <img src="docs/screens/phone/denmap.png" width="180"> | <img src="docs/screens/phone/denfight.png" width="180"> | <img src="docs/screens/phone/denspoils.png" width="180"> |
+| <img src="docs/screens/phone/town.png" width="180"> | <img src="docs/screens/phone/town1.png" width="180"> | <img src="docs/screens/phone/den.png" width="180"> | <img src="docs/screens/phone/denmap.png" width="180"> |
+
+| A Den fight | The spoils |
+|---|---|
+| <img src="docs/screens/phone/denfight.png" width="180"> | <img src="docs/screens/phone/denspoils.png" width="180"> |
 
 | Gym ladders | A battle | The Pokédex | Standby clock while charging |
 |---|---|---|---|
@@ -85,7 +89,7 @@ All screenshots come straight from the game at phone size
 
 Five tabs along the bottom: your trainer card, your party, the creature,
 exploring and the Pokédex. Medals sit beside the trainer card, and the gyms
-beside exploring, behind a second button at the top of those screens; a
+and the town beside exploring, behind buttons at the top of those screens; a
 sideways swipe still walks through all seven. Swipe up on the creature for its
 card, whose tabs (stats, moves, growth, style) also change with a sideways
 swipe. Drag down on the home screen for the menu, where HELP explains the
@@ -124,6 +128,12 @@ Everything in the board game is here. On top of it, only in the app:
   clock with your creature asleep under it.
 
 **Going out**
+- **The town.** The TOWN button on the Explore tab opens a little town with a
+  Mart, a cafe, a park and a Pokemon Center. Tap one and your creature walks
+  there for a bit of joy and bond. It has favourites from its type and its
+  nature, and it is not keen on a place whose type beats its own. It cannot go
+  asleep, worn out or away on an expedition, and the fun it gets from outings
+  stops at a daily limit.
 - **Expeditions.** Send it to the coast, a volcano and other places for 15, 30
   or 60 minutes, and it comes back with items. Walking while it's out brings
   back more.

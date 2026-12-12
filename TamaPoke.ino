@@ -55,6 +55,7 @@
 #include "fork_i18n.h"   // the fork's strings
 #include "fork_acc_art.h"   // the accessories' pixel art (fork.h section 14)
 #include "fork_ritual.h"   // the type ritual (section 19)
+#include "fork_town.h"     // ANDROID FORK: the Town (android/TOWN_PLAN.md)
 // ANDROID FORK: the phone's box (fork_boxui.h, included at the end of the
 // sketch). Every hook asks forkBoxOn() first, false on the board.
 bool forkBoxOn();
@@ -351,6 +352,7 @@ bool menuOpen = false;
 // ANDROID FORK: the help (fork.h section 18), opened from the phone's menu and
 // once when a new save picks its starter. Never set on the board.
 bool helpOpen = false;
+bool townOpen = false;   // ANDROID FORK: the Town (fork_townui.h); never on the board
 uint8_t helpPage = 0;
 // The menu's HELP tile: an index after CLOSE, so upstream's rows keep theirs.
 #define MENU_HELP MENU_ROWS
@@ -525,6 +527,7 @@ enum : uint8_t {
   SCR_EXPLORE, SCR_LAN, SCR_PICK, SCR_BATTLE, SCR_WIN, SCR_LEARN, SCR_TRAIN, SCR_MENU,
   SCR_BAGSCR, SCR_GAME, SCR_JUKEBOX, SCR_MAIN, SCR_TRANSFER, SCR_MEDALS, SCR_EVOPICK,
   SCR_HELP,   // ANDROID FORK: the help (fork.h section 18); never on the board
+  SCR_TOWN,   // ANDROID FORK: the Town (fork_townui.h); never on the board
   SCR_COUNT
 };
 extern const char *const SCREEN_NAME[SCR_COUNT];   // const is internal linkage in C++
@@ -663,6 +666,7 @@ bool uiScreenTall(uint8_t scr) {
     // The minigames spread the board's layout down the canvas, see gameY().
     case SCR_GAME: return true;
     case SCR_HELP: return true;     // ANDROID FORK: a page of the canvas's height
+    case SCR_TOWN: return true;     // ANDROID FORK: the Town, phone only
     default: return false;
   }
 }
@@ -1018,6 +1022,12 @@ static bool ritCloseHit(int x, int y);   // ...its close button
 void ritualLoop(uint32_t now);            // ...and its clock
 void onTap(int16_t x, int16_t y);   // ANDROID FORK: the scrub hands a CTA tap on (section 17)
 void renderForkHelp();         // ANDROID FORK: the help (section 18)
+// ANDROID FORK: the Town (fork_townui.h), included at the end of the sketch.
+void renderTown();
+void townTap(int16_t x, int16_t y);
+void townBack();
+void townOpenMap();
+bool townOnMap();
 void openForkHelp();
 void closeForkHelp();
 void startBath();
@@ -1123,7 +1133,7 @@ const char *const SCREEN_NAME[SCR_COUNT] = {
   "party", "keyboard", "card", "player", "clock", "gym", "gympick",
   "explore", "lan", "pick", "battle", "win", "learn", "train", "menu",
   "bag", "minigame", "jukebox", "main", "transfer", "medals", "evopick",
-  "help"
+  "help", "town"
 };
 
 // Badge art for a region, or nullptr when that region has none yet.
@@ -2801,6 +2811,7 @@ void setup() {
   forkBoxMetaBegin(); // fork_boxui.h: the boxes' names and wallpapers; phone-only
   advBegin();         // fork_adv.h: a run in progress resumes; likewise phone-only
   denRunBegin();      // fork_denrun.h: a Den run in progress resumes; likewise phone-only
+  townBegin();        // fork_town.h: the Town's record; likewise phone-only
   // AFTER pet.begin(), because it compares against the pet checkpoint's loaded
   // generation, and BEFORE syncClock() below, so offline progression is applied
   // to whichever creature the swap actually settled on.
@@ -3592,6 +3603,14 @@ void handleSerial() {
     }
     denRunPrint();
     Serial.println("DONE");
+  } else if (forkFeatures() && line.startsWith("TOWN")) {
+    // ANDROID FORK: the Town (fork_town.h). `TOWN` prints the record and how
+    // the live pet feels about each place; `TOWN GO <0-3>` takes it on an outing.
+    if (line.startsWith("TOWN GO ")) {
+      TownOuting o;
+      if (!townGo(pet, (uint8_t)line.substring(8).toInt(), &o)) Serial.println("CANNOT GO");
+    }
+    townPrint(pet);
   } else if (forkFeatures() && line.startsWith("DEN RUN")) {
     denRunSerial(line.c_str(), advToday());
   } else if (forkFeatures() && line.startsWith("DEN")) {
@@ -3989,6 +4008,7 @@ void onSwipeV(int dir) {
     return;
   }
 
+  if (townOpen) { if (back) townBack(); return; }   // ANDROID FORK: a place, then the map, then the pet
   if (exploreOpen) { if (back) uiTileGo(TILE_PET); return; }
 
   // The two multi-region tiles are two levels deep: chooser, then ladder/grid.
@@ -4776,6 +4796,7 @@ void onTap(int16_t x, int16_t y) {
   // ANDROID FORK: the box, picking an offer, sits over the trade room and the
   // gym screen it was reached from; both are asked before the party below.
   if (forkBoxPicking()) { partyTap(x, y); return; }
+  if (townOpen) { townTap(x, y); return; }   // ANDROID FORK: the Town
   if (exploreOpen) {
     if (forkExploreTap(x, y)) return;   // ANDROID FORK: its EXPEDITION tab; false on the board
     int8_t regionStep = exploreRegionHit(x, y);
@@ -7042,6 +7063,7 @@ uint8_t uiCurrentScreen() {
   if (battleOpen) return SCR_BATTLE;
   if (pickOpen) return SCR_PICK;
   if (lanOpen) return SCR_LAN;
+  if (townOpen) return SCR_TOWN;   // ANDROID FORK: the Town, a stop of the Explore tab
   if (exploreOpen) return SCR_EXPLORE;
   if (gymOpen) return gymPick ? SCR_GYMPICK : SCR_GYM;
   if (pet.hasLearnOffer()) return SCR_LEARN;
@@ -7088,6 +7110,7 @@ static const TileDef TILE[TILE_COUNT] = {
 
 int uiTileIndex() {
   uint8_t s = uiCurrentScreen();
+  if (s == SCR_TOWN) s = SCR_EXPLORE;   // ANDROID FORK: the Town lives on Explore's stop
   for (int i = 0; i < TILE_COUNT; i++)
     if (TILE[i].scr == s || TILE[i].alt == s) return i;
   return -1;   // not on the axis: a modal, a minigame, a fight
@@ -7117,6 +7140,7 @@ void uiTileGo(int i) {
   if (i < 0) i = 0;
   if (i >= TILE_COUNT) i = TILE_COUNT - 1;
   exploreOpen = gymOpen = partyOpen = galleryOpen = playerOpen = medalsOpen = false;
+  townOpen = false;   // ANDROID FORK: the Town
   boxOpen = false;
   boxJumpOpen = false;
   boxDetail = partyDetail = 0;
@@ -7512,7 +7536,7 @@ int uiTabBarTop() { return gPanelH - gInsetBot - UI_TAB_H; }
 static bool uiTabsFive() { return forkFeatures(); }
 // The tab a screen belongs to, named by its first stop's screen.
 static uint8_t tabHome(uint8_t scr) {
-  return scr == SCR_MEDALS ? SCR_PLAYER : (scr == SCR_GYM || scr == SCR_GYMPICK) ? SCR_EXPLORE : scr;
+  return scr == SCR_MEDALS ? SCR_PLAYER : (scr == SCR_GYM || scr == SCR_GYMPICK || scr == SCR_TOWN) ? SCR_EXPLORE : scr;
 }
 static int tabCells() {
   if (!uiTabsFive()) return TILE_COUNT;
@@ -7811,11 +7835,20 @@ bool uiTabBarTap(int16_t x, int16_t y) {
   return true;   // the bar's own pixels never fall through to the screen under it
 }
 
-// ---- ANDROID FORK: a merged tab's two pills (redesign step 4) ----
-// Trainer is the trainer card and MEDALS; Explore is WILD (explore, expedition,
-// adventure) and GYMS. The pills sit at the top of the screen, the creature
-// card's chunky tabs again. Not on a gym ladder: that is a level deeper and
-// has its back arrow there; the bar's Explore tab and the swipe still leave it.
+// ---- ANDROID FORK: a merged tab's pills (redesign step 4) ----
+// Trainer is the trainer card and MEDALS; Explore is the TOWN (android/
+// TOWN_PLAN.md), WILD (explore, expedition, adventure) and GYMS. The pills sit
+// at the top of the screen, the creature card's chunky tabs again. Not on a gym
+// ladder or inside a place in town: those are a level deeper and have their
+// back arrow there; the bar's Explore tab and the swipe still leave them.
+//
+// THE TOWN IS A PILL, NOT A STOP. TILE[] and the swipe axis are untouched: a
+// sideways swipe still walks upstream's seven stops, and the TOWN pill is the
+// only way in. It counts as Explore's stop for the tab bar and the swipe.
+//
+// A pill's label is size 2 in every language, never the size-1 fallback: three
+// pills share the width, and a quietly shrunk label is exactly how they would
+// get crowded without anyone noticing. townscreen_test fails on one that would.
 #define SUBTAB_X0 12
 #define SUBTAB_GAP 8
 #define SUBTAB_H 56
@@ -7824,30 +7857,64 @@ bool uiSubTabsFor(uint8_t scr) {
   // Not during an adventure run: the fight needs the rows, and the run is not
   // a place to switch from (the bar still leaves it, as before).
   if (scr == SCR_EXPLORE && forkAdvMode && gAdv.phase != ADV_IDLE) return false;
+  if (scr == SCR_TOWN) return townOnMap();   // inside a place: its back arrow instead
   return scr == SCR_PLAYER || scr == SCR_MEDALS || scr == SCR_EXPLORE || scr == SCR_GYMPICK;
 }
+// How many pills a screen's tab has: the Explore tab's three, the trainer's two.
+static int subTabCount(uint8_t scr) { return tabHome(scr) == SCR_EXPLORE ? 3 : 2; }
 static int subTabTop() { return gInsetTop + 8; }
 // The first row free below them: the screen's own layout starts here.
 int uiSubTabsBot() { return subTabTop() + SUBTAB_H + UI_CHUNK_SHADOW + 10; }
+// Pill k of the current screen's tab.
+static int subTabW(int n) { return (466 - 2 * SUBTAB_X0 - (n - 1) * SUBTAB_GAP) / n; }
+// A label's size in a pill `w` wide: 2, or 1 when it would not fit (which
+// uiSubTabsFitAll() exists to keep from ever happening).
+static int subTabTextSize(const char *lbl, int w) { return (int)strlen(lbl) * 12 <= w - 12 ? 2 : 1; }
 void uiSubTabRect(int k, int *x, int *y, int *w, int *h) {
-  *w = (466 - 2 * SUBTAB_X0 - SUBTAB_GAP) / 2;
+  const int n = subTabCount(uiCurrentScreen());
+  *w = subTabW(n);
   *x = SUBTAB_X0 + k * (*w + SUBTAB_GAP);
   *y = subTabTop();
   *h = SUBTAB_H;
 }
-// The tab's two stops by screen, and which one a screen is.
+// The tab's stops by screen, and which one a screen is.
 static uint8_t subTabStop(uint8_t scr, int k) {
   if (tabHome(scr) == SCR_PLAYER) return k ? SCR_MEDALS : SCR_PLAYER;
-  return k ? SCR_GYM : SCR_EXPLORE;
+  return k == 0 ? SCR_TOWN : k == 1 ? SCR_EXPLORE : SCR_GYM;
 }
-static int subTabOf(uint8_t scr) { return (scr == SCR_PLAYER || scr == SCR_EXPLORE) ? 0 : 1; }
+static int subTabOf(uint8_t scr) {
+  if (scr == SCR_GYMPICK) scr = SCR_GYM;
+  for (int k = 0; k < subTabCount(scr); k++)
+    if (subTabStop(scr, k) == scr) return k;
+  return 0;
+}
 static const char *subTabLabel(uint8_t stop) {
   switch (stop) {
     case SCR_PLAYER:  return T(S_TAB_PLAYER);
     case SCR_MEDALS:  return FT(FS_SUB_MEDALS);
+    case SCR_TOWN:    return FT(FS_TOWN);
     case SCR_EXPLORE: return FT(FS_SUB_WILD);
     default:          return T(S_GYMS);
   }
+}
+// For tests: the pill that opens `stop` on the current screen's tab, or -1;
+// and whether every label of every tab fits at size 2 in a pill of its width.
+int uiSubTabIndexOf(uint8_t stop) {
+  const uint8_t scr = uiCurrentScreen();
+  for (int k = 0; k < subTabCount(scr); k++)
+    if (subTabStop(scr, k) == stop) return k;
+  return -1;
+}
+// For tests: every pill of both tabs keeps its size-2 label in the current
+// language; a miss names the label in `bad`.
+bool uiSubTabsFitAll(const char **bad) {
+  const uint8_t homes[2] = { SCR_PLAYER, SCR_EXPLORE };
+  for (uint8_t scr : homes)
+    for (int k = 0; k < subTabCount(scr); k++) {
+      const char *lbl = subTabLabel(subTabStop(scr, k));
+      if (subTabTextSize(lbl, subTabW(subTabCount(scr))) != 2) { if (bad) *bad = lbl; return false; }
+    }
+  return true;
 }
 static int tileOfScr(uint8_t scr) {
   for (int i = 0; i < TILE_COUNT; i++)
@@ -7859,13 +7926,13 @@ void uiDrawSubTabs() {
   const uint8_t scr = uiCurrentScreen();
   if (!uiSubTabsFor(scr) || !uiTabBarOn()) return;
   const int cur = subTabOf(scr);
-  for (int k = 0; k < 2; k++) {
+  for (int k = 0; k < subTabCount(scr); k++) {
     int x, y, w, h;
     uiSubTabRect(k, &x, &y, &w, &h);
     const bool on = k == cur;
     uiChunkyBox(x, y, w, h, 16, on ? UI_PHONE_NAVY : UI_WHITE, on);
     const char *lbl = subTabLabel(subTabStop(scr, k));
-    const int s = (int)strlen(lbl) * 12 <= w - 12 ? 2 : 1;
+    const int s = subTabTextSize(lbl, w);
     gfx->setTextSize(s);
     gfx->setTextColor(on ? UI_WHITE : UI_INK);
     const int oy = on ? UI_CHUNK_SHADOW - 1 : 0;
@@ -7881,11 +7948,16 @@ bool uiSubTabTap(int16_t x, int16_t y) {
   if (!uiSubTabsFor(scr) || !uiTabBarOn() || choiceKind) return false;
   if (y < subTabTop() - 6 || y >= subTabTop() + SUBTAB_H + UI_CHUNK_SHADOW + 4) return false;
   if (pet.ceremony || confirmUntil || partyPick) { sfxPlay(SFX_DENY); uiHaptic(HAPTIC_DENY); return true; }
-  int x1, y1, w1, h1;
-  uiSubTabRect(1, &x1, &y1, &w1, &h1);
-  const int k = x >= x1 - SUBTAB_GAP / 2 ? 1 : 0;   // the gap splits, no dead pixel
+  int k = 0;   // the gaps split between their neighbours: no dead pixel
+  for (int i = 1; i < subTabCount(scr); i++) {
+    int xi, yi, wi, hi;
+    uiSubTabRect(i, &xi, &yi, &wi, &hi);
+    if (x >= xi - SUBTAB_GAP / 2) k = i;
+  }
   if (k != subTabOf(scr)) {
-    uiTileGo(tileOfScr(subTabStop(scr, k)));
+    const uint8_t stop = subTabStop(scr, k);
+    if (stop == SCR_TOWN) { townOpenMap(); sfxPlay(SFX_TAP); }
+    else uiTileGo(tileOfScr(stop));
     uiHaptic(HAPTIC_TICK);
   }
   return true;
@@ -12004,6 +12076,10 @@ void renderScreen() {
   }
   if (lanOpen) {
     renderLan();
+    return;
+  }
+  if (townOpen) {   // ANDROID FORK: the Town
+    renderTown();
     return;
   }
   if (exploreOpen) {
@@ -26866,3 +26942,4 @@ void forkDrawWeather(uint8_t biome, uint32_t now, bool night) {
 
 // ANDROID FORK: the phone's box and the trade picker (see the file's header).
 #include "fork_boxui.h"
+#include "fork_townui.h"   // ANDROID FORK: the Town's screens (android/TOWN_PLAN.md)

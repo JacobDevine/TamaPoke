@@ -52,6 +52,8 @@ const SaveField SAVE_FIELDS[] = {
   {"denA", SK_BYTES}, {"denB", SK_BYTES},
   // ...and its meta record: explorer rank, Heat, the journal (fork_denmeta.h).
   {"dmtA", SK_BYTES}, {"dmtB", SK_BYTES},
+  // ...and the Town (fork_town.h): visits and the day's outing caps.
+  {"twnA", SK_BYTES}, {"twnB", SK_BYTES},
 };
 const uint16_t SAVE_FIELD_COUNT = sizeof(SAVE_FIELDS) / sizeof(SAVE_FIELDS[0]);
 static constexpr size_t MAX_VAL = COLLECTION_MAX_BYTES;

@@ -50,6 +50,7 @@ void uiTabCellRect(int i, int *x, int *y, int *w, int *h);
 bool uiSubTabsFor(uint8_t scr);
 int uiSubTabsBot();
 void uiSubTabRect(int k, int *x, int *y, int *w, int *h);
+int uiSubTabIndexOf(uint8_t stop);
 void uiExploreTabRect(int i, int *x, int *y, int *w, int *h);
 bool uiScrollBandRect(int *top, int *bot);
 void onSwipe(int dir);
@@ -113,6 +114,8 @@ static void up() { g_touchDown = false; emuFireInterrupt(); step(3); }
 static void tap(int x, int y) { down(x, y); up(); }
 static void fakeBackup() {}
 static const char *scr() { return SCREEN_NAME[uiCurrentScreen()]; }
+// A screen's id by its name: the SCR_ enum is the sketch's own.
+static uint8_t scrId(const char *n) { uint8_t i = 0; while (strcmp(SCREEN_NAME[i], n)) i++; return i; }
 static void go(const char *tile) { uiTileGo(uiTileNamed(tile)); step(4); }
 static void tapPill(int k) {
   int x, y, w, h;
@@ -251,11 +254,15 @@ int main() {
     int x, y, w, h;
     uiExploreTabRect(0, &x, &y, &w, &h);
     CHECK(y >= uiSubTabsBot(), "explore's own EXPLORE/EXPEDITION/ADVENTURE row sits under them (%d >= %d)", y, uiSubTabsBot());
-    tapPill(1);
+    // Explore's pills are TOWN | WILD | GYMS: aimed by what they open, not
+    // by a position a fourth pill would move.
+    const int gyms = uiSubTabIndexOf(scrId("gym")), wild = uiSubTabIndexOf(scrId("explore"));
+    CHECK(gyms == 2 && wild == 1, "explore's pills: WILD second, GYMS third (%d %d)", wild, gyms);
+    tapPill(gyms);
     CHECK(gymOpen && gymPick && !strcmp(scr(), "gympick"), "GYMS opens the gym chooser (%s)", scr());
     int t, b;
     if (uiScrollBandRect(&t, &b)) CHECK(t >= uiSubTabsBot(), "the region rows start under the pills (%d)", t);
-    tapPill(0);
+    tapPill(wild);
     CHECK(exploreOpen && !strcmp(scr(), "explore"), "WILD goes back to explore (%s)", scr());
     // a ladder is a level deeper: no pills, its back arrow; the bar's Explore
     // cell leaves it for explore

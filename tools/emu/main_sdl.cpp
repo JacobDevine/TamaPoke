@@ -648,6 +648,12 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
     usleep((screen[4] == '_' ? atoi(screen + 5) : 0) * 1000);
   }
   else if (!strcmp(screen, "explore")) exploreOpen = true;
+  // ANDROID FORK (android/TOWN_PLAN.md), with --fork: the town map, and the
+  // pet inside the cafe after an outing there.
+  else if (!strcmp(screen, "town")) { extern void townOpenMap(); townOpenMap(); }
+  else if (!strncmp(screen, "town", 4) && screen[4] >= '0' && screen[4] <= '3') {
+    extern void townShowPlace(uint8_t); townShowPlace((uint8_t)(screen[4] - '0'));
+  }
   // ANDROID FORK (fork.h section 8), meaningful only with --fork: the
   // expedition tab on the volcano, and the pet screen with the creature out.
   else if (!strcmp(screen, "expedition")) { exploreOpen = true; forkExpMode = true; forkExpSite = FORK_EXP_VOLCANO; }

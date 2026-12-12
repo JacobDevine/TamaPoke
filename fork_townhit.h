@@ -1,0 +1,9 @@
+#pragma once
+#include <stdint.h>
+// ANDROID FORK: what a tap on the Town can land on (fork_townui.h). A test
+// aims with uiTownHit(id, arg, ...), which reads the same table the frame drew.
+enum : uint8_t {
+  TWH_PLACE = 1,   // a building on the map; arg = TOWN_MART..TOWN_CENTER
+  TWH_BACK,        // the back arrow inside a place
+  TWH_LEAVE,       // LEAVE inside a place
+};
