@@ -26,7 +26,9 @@
 //  3. A FULL LIST DROPS THE FRIEND YOU HAVE DONE LEAST WITH: someone never
 //     played with before anyone who has been, and of those the one last seen
 //     longest ago. A friend with hearts is never dropped for a stranger while
-//     a stranger is on the list.
+//     a stranger is on the list. Nobody seen TODAY is dropped: on a full list
+//     of today's company a newcomer is turned away instead (friendMeet() -1),
+//     or two of them in one raid would replace each other on every frame.
 //  4. THE VISITOR IS A PURE FUNCTION of the list and the day (friendVisitor()).
 //     Which friend is chosen by rendezvous hashing on their trainer id, so it
 //     does not depend on the order of the list or move when a friend is added

@@ -151,6 +151,38 @@ int main() {
     friendsClear();
   }
 
+  // --- a full list in a raid: two newcomers, met every frame ------------------------------
+  {
+    friendsClear();
+    for (uint32_t i = 0; i < FRIENDS_MAX; i++) {
+      friendMeet(card(1000 + i, "F", KANTO), ME, DAY + i);
+      friendPlay((uint8_t)friendFind(1000 + i), DAY + i);
+    }
+    const uint32_t today = DAY + 300;
+    // the first frame takes them both in, over the two oldest friends
+    friendMeet(card(3000, "RAIDA", KANTO), ME, today);
+    friendMeet(card(3001, "RAIDB", KANTO), ME, today);
+    ck(friendFind(3000) >= 0 && friendFind(3001) >= 0, "both raid players join a full list");
+    ck(friendFind(1000) < 0 && friendFind(1001) < 0 && friendFind(1002) >= 0,
+       "each over a friend not seen today, the oldest first");
+    const NvsStore before = nvs();
+    for (int frame = 0; frame < 20; frame++) {
+      friendMeet(card(3000, "RAIDA", KANTO), ME, today);
+      friendMeet(card(3001, "RAIDB", KANTO), ME, today);
+    }
+    ck(nvs() == before && friendFind(3000) >= 0 && friendFind(3001) >= 0,
+       "later frames neither change the list nor write it");
+    // with all of the list seen today, a newcomer is turned away
+    for (uint32_t i = 0; i < FRIENDS_MAX; i++) {
+      const Friend *f = friendAt((uint8_t)i);
+      friendMeet(f->card, ME, today);
+    }
+    ck(friendMeet(card(3002, "LATE", KANTO), ME, today) < 0 && friendFind(3002) < 0 &&
+       friendsCount() == FRIENDS_MAX, "a list of today's company turns a newcomer away");
+    ck(friendMeet(card(3002, "LATE", KANTO), ME, today + 1) >= 0, "and takes them the next day");
+    friendsClear();
+  }
+
   // --- hearts and play --------------------------------------------------------------------
   {
     ck(friendHearts(0) == 0 && friendHearts(1) == 1 && friendHearts(2) == 1 && friendHearts(3) == 2 &&

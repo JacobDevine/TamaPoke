@@ -55,11 +55,16 @@ uint8_t friendsOrder(uint8_t out[FRIENDS_MAX]) {
   return gFriendsN;
 }
 
-// Rule 3: the entry a newcomer replaces on a full list.
-static uint8_t friendVictim() {
-  uint8_t best = 0;
-  for (uint8_t i = 1; i < gFriendsN; i++) {
-    const Friend &a = gFriends[i], &b = gFriends[best];
+// Rule 3: the entry a newcomer replaces on a full list, or -1 when every
+// entry was seen today. Those are the people in the room right now: letting
+// two newcomers evict each other rewrote the list on every frame of a raid.
+static int16_t friendVictim(uint32_t day) {
+  int16_t best = -1;
+  for (uint8_t i = 0; i < gFriendsN; i++) {
+    const Friend &a = gFriends[i];
+    if (a.seenDay == day) continue;
+    if (best < 0) { best = i; continue; }
+    const Friend &b = gFriends[best];
     const bool aNever = a.points == 0, bNever = b.points == 0;
     if (aNever != bNever) { if (aNever) best = i; continue; }
     const uint32_t ta = a.seenDay > a.playDay ? a.seenDay : a.playDay;
@@ -84,7 +89,7 @@ int16_t friendMeet(const TrainerCard &in, uint32_t me, uint32_t day) {
   bool changed = false;
   if (i < 0) {
     if (gFriendsN < FRIENDS_MAX) i = gFriendsN++;
-    else i = friendVictim();
+    else if ((i = friendVictim(day)) < 0) return -1;   // all met today: no room
     gFriends[i] = Friend();
     gFriends[i].card = c;
     gFriends[i].metDay = gFriends[i].seenDay = day;
