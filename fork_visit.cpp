@@ -400,5 +400,8 @@ void forkVisitPoll(uint32_t now) {
     gVisitAsked = false;
     gVisit.call(0);
   }
+  // A friend called in before the dialog answered: the answer is moot now
+  // (netJoin() refuses it), so it must not start a call later either.
+  if (gVisit.state != VISIT_LOOKING) gVisitAsked = false;
   gVisit.tick(now);
 }

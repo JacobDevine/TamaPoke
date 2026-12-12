@@ -193,6 +193,14 @@ int main() {
     }
     ck(V.state == VISIT_ON && Gv.state == VISIT_ON && V.peerPlayer == 222, "the friend's call is answered over UDP: both in the park");
     ck(netLocked() && netTargeted(), "...and the socket is locked onto the friend");
+    // the address dialog answering now, after the friend called in, re-aims nothing
+    ck(!netJoin("127.0.0.1:47499"), "a late address is refused once a friend is in");
+    Gv.throwBall(300, 3, 60, VISIT_FETCH_OTHER);
+    vt += 50; Gv.tick(vt); settle(); netVisitPoll();
+    {
+      VisitThrow t0;
+      ck(V.takeThrow(&t0) && t0.x == 300 && V.state == VISIT_ON, "and the friend's packets still arrive");
+    }
     const uint32_t f0 = netStats().foreign;
     for (int i = 0; i < 5; i++) { vt += 500; Sv.sendNow = true; Sv.tick(vt); settle(); netVisitPoll(); }
     ck(netStats().foreign > f0 && V.peerPlayer == 222, "the stranger is somebody else's visit once one is on");
@@ -211,6 +219,7 @@ int main() {
     netRole(true, "V-0000006f", NET_VISIT);
     ck(squatted && netVisitBegin(&V) && netVisitPort() != 47492 && netVisitPort() != 0,
        "with the port taken, a visit listens on another, and says which");
+    V.look(111, 1);   // a new visit, looking (the old one ended with netEnd)
     ck(netJoin("127.0.0.1:47491") && netTargeted(), "a visit may call an address, though it listens");
     netEnd();
     netRole(true, "H", NET_LINK);

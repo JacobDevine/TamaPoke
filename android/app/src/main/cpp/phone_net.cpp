@@ -281,6 +281,10 @@ static bool parseAddr(const char *addr, sockaddr_in *out) {
 
 bool netJoin(const char *addr) {
   if (gHost && gKind != NET_VISIT) return false;
+  // A visit picks its peer only while still looking. The address dialog
+  // answers whenever the player presses OK, and a friend may have called in
+  // meanwhile: re-aiming then would send their park to a stranger.
+  if (gKind == NET_VISIT && gVisitIn && gVisitIn->state != VISIT_LOOKING) return false;
   sockaddr_in a;
   if (!parseAddr(addr, &a)) return false;
   gPeer = a;
