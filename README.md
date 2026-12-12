@@ -151,6 +151,13 @@ Everything in the board game is here. On top of it, only in the app:
   a place's row and your creature gets that place's hat (a visor, a chef hat,
   a sun hat or a nurse cap) to wear. Fill the whole card for a medal. The card
   is yours, not your creature's, so it keeps going whoever you're raising.
+- **Friends.** Everyone you meet in the link room or a Den raid goes on your
+  friend list in town (the heart on the town map), with their trainer card
+  and the creature they were raising. On some days one of their creatures
+  comes to visit your park. Tap it to play, once a day, and your friendship
+  with that trainer grows, shown as hearts. Your creature remembers the ones
+  it has played with. Meeting someone again updates their card. Nothing is
+  sent in the background: a friend is how they were when you last met.
 - **Expeditions.** Send it to the coast, a volcano and other places for 15, 30
   or 60 minutes, and it comes back with items. Walking while it's out brings
   back more.

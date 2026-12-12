@@ -62,7 +62,8 @@ void cardDefaultLook(TrainerCard &c, uint8_t body) {
 #define CW_MOTTO 50      // CARD_MOTTO_LEN
 #define CW_DEX 75        // u16
 #define CW_BADGES 77
-#define CW_KNOWN 78      // the bytes this build reads; 78..79 reserved
+#define CW_LEAD 78       // u16: the live pet's dex, bit 15 its shiny flag
+#define CW_KNOWN 78      // the bytes a card must have; CW_LEAD is read when present
 static_assert(CW_MOTTO + CARD_MOTTO_LEN == CW_DEX, "the motto ends where the counts start");
 static_assert(CW_KNOWN <= CARD_WIRE_LEN, "a card fits its wire length");
 static_assert(TRAINER_PARTS == 6, "the colours take bytes 17..22");
@@ -91,6 +92,8 @@ void cardSanitize(TrainerCard &c) {
     if (!c.fav[i]) c.favShiny &= (uint8_t)~(1u << i);
   }
   c.favShiny &= (1u << CARD_FAVS) - 1;
+  if (c.lead < 1 || c.lead > DEX_COUNT) c.lead = 0;
+  if (!c.lead) c.leadShiny = false;
   // Stickers: known ones, each on its own spot. A clash moves the later one to
   // the first free spot rather than dropping it.
   uint8_t used = 0;
@@ -127,6 +130,7 @@ void cardEncode(const TrainerCard &c, uint8_t *b) {
   b[CW_MOTTO + CARD_MOTTO_LEN - 1] = 0;
   ckptWr16(b + CW_DEX, c.dexCount);
   b[CW_BADGES] = c.badges;
+  ckptWr16(b + CW_LEAD, (uint16_t)((c.lead > 0 ? c.lead : 0) | (c.leadShiny ? 0x8000u : 0)));
 }
 
 bool cardDecode(const uint8_t *b, size_t n, TrainerCard &c) {
@@ -150,6 +154,11 @@ bool cardDecode(const uint8_t *b, size_t n, TrainerCard &c) {
   c.dexCount = ckptRd16(b + CW_DEX);
   if (c.dexCount > DEX_COUNT) c.dexCount = DEX_COUNT;
   c.badges = b[CW_BADGES];
+  if (n >= CW_LEAD + 2) {
+    const uint16_t l = ckptRd16(b + CW_LEAD);
+    c.lead = (int16_t)(l & 0x7FFF);
+    c.leadShiny = (l & 0x8000u) != 0;
+  }
   cardSanitize(c);
   return true;
 }
@@ -280,6 +289,8 @@ bool forkCardSave() {
   c.dexCount = 0;
   c.badges = 0;
   c.frame = 0;
+  c.lead = 0;
+  c.leadShiny = false;
   cardEncode(c, buf + CKPT_HDR);
   const uint32_t next = gMineGen + 1;
   const uint16_t n = ckptSeal(buf, CKPT_HDR + CARD_WIRE_LEN, CARD_MINE_MAGIC, CARD_MINE_VERSION, next);
@@ -320,6 +331,8 @@ TrainerCard forkCardMine(const Pet &p) {
   c.dexCount = g.dex;
   c.badges = g.badges > 255 ? 255 : (uint8_t)g.badges;
   c.frame = forkFrameShown(p.registeredCount());
+  c.lead = p.isEgg() ? 0 : p.speciesId;
+  c.leadShiny = c.lead && p.shiny;
   // a star only for a species actually registered shiny
   for (uint8_t i = 0; i < CARD_FAVS; i++)
     if (!c.fav[i] || !p.isShinyRegistered(c.fav[i])) c.favShiny &= (uint8_t)~(1u << i);

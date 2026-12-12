@@ -281,6 +281,9 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "ESPERANDO SU TARJETA...",
     "COMBATE LINK  %u V %u",
     "TOCA UN NOMBRE PARA VER SU TARJETA",
+    // the Town's friends (fork_friends.h)
+    "AMIGOS", "Los entrenadores que conozcas", "en el link o en el Den salen aqui",
+    "Vino %s de visita!", "%s volvio!", "Que bien con %s!", "Ya jugamos hoy", "Su mascota visita tu parque",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -556,6 +559,9 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "WAITING FOR THEIR CARD...",
     "LINK BATTLE  %u V %u",
     "TAP A NAME IN THE FIGHT TO SEE A CARD",
+    // the Town's friends (fork_friends.h)
+    "FRIENDS", "Trainers you meet in the link", "room or a Den raid show up here",
+    "%s came to visit!", "%s is here again!", "Fun with %s!", "We already played today", "Their pet visits your park",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -834,6 +840,9 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "ATTENTE DE SA CARTE...",
     "COMBAT LINK  %u V %u",
     "TOUCHE UN NOM POUR VOIR SA CARTE",
+    // the Town's friends (fork_friends.h)
+    "AMIS", "Les dresseurs croises en link", "ou en raid du Den sont ici",
+    "%s vient jouer!", "%s est revenu!", "Super avec %s!", "Deja joue aujourd'hui", "Son compagnon visite ton parc",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -1111,6 +1120,9 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "WARTE AUF SEINEN PASS...",
     "LINK-KAMPF  %u V %u",
     "TIPPE EINEN NAMEN FUER DEN PASS",
+    // the Town's friends (fork_friends.h)
+    "FREUNDE", "Trainer aus dem Link-Raum oder", "einem Den-Raid erscheinen hier",
+    "%s ist zu Besuch!", "%s ist wieder da!", "Spass mit %s!", "Heute schon gespielt", "Der Begleiter besucht den Park",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -1386,6 +1398,9 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "IN ATTESA DELLA TESSERA...",
     "LOTTA LINK  %u V %u",
     "TOCCA UN NOME PER LA TESSERA",
+    // the Town's friends (fork_friends.h)
+    "AMICI", "Gli allenatori del link o", "dei raid nel Den sono qui",
+    "%s e venuto a trovarci!", "%s e tornato!", "Che bello con %s!", "Gia giocato oggi", "Il suo compagno visita il parco",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -1660,6 +1675,9 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "A ESPERA DO CARTAO...",
     "BATALHA LINK  %u V %u",
     "TOCA NUM NOME PARA VER O CARTAO",
+    // the Town's friends (fork_friends.h)
+    "AMIGOS", "Treinadores da sala link ou", "de raides do Den ficam aqui",
+    "%s veio visitar!", "%s voltou!", "Que legal com %s!", "Ja brincamos hoje", "O parceiro visita o teu parque",
   },
   { // NL
     "MEER BAND NODIG",
@@ -1937,6 +1955,9 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "WACHT OP HUN KAART...",
     "LINK-GEVECHT  %u V %u",
     "TIK OP EEN NAAM VOOR DE KAART",
+    // the Town's friends (fork_friends.h)
+    "VRIENDEN", "Trainers uit de linkkamer of", "een Den-raid staan hier",
+    "%s komt op bezoek!", "%s is er weer!", "Lol met %s!", "Vandaag al gespeeld", "Hun maatje bezoekt je park",
   },
 };
 

@@ -507,6 +507,12 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   FS_TC_WAIT_CARD,
   FS_VS_TITLE_FMT,
   FS_VS_HINT,
+  // ANDROID FORK: the Town's friends (fork_friends.h). FRIENDS is size 3 on a
+  // place's plate; the two EMPTY lines size 2 across the list (at most 34);
+  // the visitor's lines are the pet's bubble, "%s" a species (at most 34 with
+  // an 11-letter name in); FOOT is the card sheet's line under a friend's card.
+  FS_FRIENDS, FS_FRIENDS_EMPTY1, FS_FRIENDS_EMPTY2,
+  FS_FRIEND_VISIT_FMT, FS_FRIEND_AGAIN_FMT, FS_FRIEND_FUN_FMT, FS_FRIEND_DONE, FS_FRIEND_FOOT,
   FS_COUNT
 };
 

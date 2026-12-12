@@ -110,7 +110,7 @@ bounded 60 -- node "$ROOT/tools/check_packs.mjs"
 
 # arrays, not a string: the sprite dir has to reach the compiler still quoted,
 # and passing these through eval silently strips them
-CORE=("$ROOT/gbsynth.cpp" "$ROOT/pet.cpp" "$ROOT/i18n.cpp" "$ROOT/party.cpp" "$ROOT/battle.cpp" "$ROOT/link.cpp" "$ROOT/save.cpp" "$ROOT/inventory.cpp" "$ROOT/wild.cpp" "$ROOT/fork.cpp" "$ROOT/fork_i18n.cpp" "$ROOT/fork_adv.cpp" "$ROOT/fork_den.cpp" "$ROOT/fork_denrun.cpp" "$ROOT/fork_denloot.cpp" "$ROOT/fork_denevent.cpp" "$ROOT/fork_denmeta.cpp" "$ROOT/fork_town.cpp" "$ROOT/fork_raidnet.cpp" "$ROOT/fork_pvp.cpp" "$ROOT/fork_ritual.cpp" "$ROOT/fork_card.cpp" "$ROOT/steps.cpp")
+CORE=("$ROOT/gbsynth.cpp" "$ROOT/pet.cpp" "$ROOT/i18n.cpp" "$ROOT/party.cpp" "$ROOT/battle.cpp" "$ROOT/link.cpp" "$ROOT/save.cpp" "$ROOT/inventory.cpp" "$ROOT/wild.cpp" "$ROOT/fork.cpp" "$ROOT/fork_i18n.cpp" "$ROOT/fork_adv.cpp" "$ROOT/fork_den.cpp" "$ROOT/fork_denrun.cpp" "$ROOT/fork_denloot.cpp" "$ROOT/fork_denevent.cpp" "$ROOT/fork_denmeta.cpp" "$ROOT/fork_town.cpp" "$ROOT/fork_raidnet.cpp" "$ROOT/fork_pvp.cpp" "$ROOT/fork_ritual.cpp" "$ROOT/fork_card.cpp" "$ROOT/fork_friends.cpp" "$ROOT/steps.cpp")
 # _FORTIFY_SOURCE: the phone's release build aborts on a write sized past its
 # buffer (android-11 crashed on every Den spoils screen that way); glibc's
 # checks do the same here, so a test dies where a phone would.

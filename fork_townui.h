@@ -25,6 +25,7 @@
 #define TW_WALK_MS   1100   // the walk from the road to the door
 #define TW_HITS_MAX  24   // the stamp card registers the most: 16 stamps and 4 hats
 #define TW_NONE      0xFF   // townPlace: on the map
+#define TW_FRIENDS   0xFE   // townPlace: the friend list (fork_friends.h), a level under the map
 
 static uint8_t townPlace = TW_NONE;   // the place the pet is in, or the map
 static uint8_t townWalkTo = TW_NONE;  // walking towards this place
@@ -237,6 +238,12 @@ static void twWindow(int x, int y, int w, int h) {
   twThick(x + w / 2, y, x + w / 2, y + h, 2, TW_INK);
 }
 // A shadow on the grass under a building.
+// A small heart, centred on (cx, cy), about 2r across.
+static void twHeart(int cx, int cy, int r, uint16_t c) {
+  gfx->fillCircle(cx - r / 2, cy - r / 4, r / 2 + 1, c);
+  gfx->fillCircle(cx + r / 2, cy - r / 4, r / 2 + 1, c);
+  gfx->fillTriangle(cx - r - 1, cy - r / 8, cx + r + 1, cy - r / 8, cx, cy + r, c);
+}
 static void twShadow(int cx, int y, int rx, int ry) {
   gfx->fillRoundRect(twx(cx - rx), twy(y - ry), tws(2 * rx), tws(2 * ry), tws(ry), TW_GRASS_DK);
 }
@@ -577,6 +584,16 @@ static void renderTownMap() {
   gfx->setTextColor(UI_INK);
   btlTextAt(sx + 32, L.headY + 20, 2, st);
   twHit(sx - 6, L.headY + 4, sw + 12, 46, TWH_STAMPS);
+  // the friend count, beside the stamps: the friend list (phase 8)
+  char fr[8];
+  snprintf(fr, sizeof(fr), "%u", (unsigned)friendsCount());
+  const int fw = uiTextW(2, fr) + 46, fx = sx - 10 - fw;
+  gfx->fillRoundRect(fx, L.headY + 12, fw, 30, 15, C565(255, 222, 234));
+  twHeart(fx + 16, L.headY + 26, 9, TW_PINK_DK);
+  gfx->setTextColor(UI_INK);
+  btlTextAt(fx + 32, L.headY + 20, 2, fr);
+  twHit(fx - 6, L.headY + 4, fw + 12, 46, TWH_FRIENDS);
+  if (28 + uiTextW(3, FT(FS_TOWN)) + 10 > fx) twOver(FT(FS_TOWN));
 
   // the buildings, back row first, each tappable over its whole box
   for (uint8_t p = 0; p < TOWN_PLACES; p++) {
@@ -1019,12 +1036,6 @@ static uint16_t flavorColor(uint8_t f) {
   return f < FLAVOR_COUNT ? C[f] : UI_INK_SOFT;
 }
 
-// A small heart, centred on (cx, cy), about 2r across.
-static void twHeart(int cx, int cy, int r, uint16_t c) {
-  gfx->fillCircle(cx - r / 2, cy - r / 4, r / 2 + 1, c);
-  gfx->fillCircle(cx + r / 2, cy - r / 4, r / 2 + 1, c);
-  gfx->fillTriangle(cx - r - 1, cy - r / 8, cx + r + 1, cy - r / 8, cx, cy + r, c);
-}
 // A treat: a little cake in the flavour's colour, with a cherry.
 static void twCake(int cx, int cy, int r, uint16_t c) {
   gfx->fillRoundRect(cx - r - 2, cy - r / 2 - 2, 2 * r + 4, r + r / 2 + 4, r / 2, TW_INK);
@@ -1175,6 +1186,10 @@ static int16_t parkWho[TOWN_WANDER_MAX];
 static uint8_t parkWhoN = 0;
 static uint32_t parkWhoKey = 0xFFFFFFFFu;
 static uint8_t parkCond = TOWN_PARK_DAY;
+// A friend's pet on a visit (fork_friends.h, phase 8): who, and the last tap on it.
+static int16_t parkFriend = -1;          // friendAt() index, or -1
+static uint64_t parkFriendAt = 0;        // when it was last tapped; 0 = not this visit
+static bool parkFriendFun = false;       // that tap raised the friendship
 
 // For tests.
 bool uiParkBusy() { return parkBusy; }
@@ -1188,6 +1203,9 @@ static void parkReset() {
   parkGreet = -1;
   parkLast = TownPlay();
   parkWhoKey = 0xFFFFFFFFu;
+  parkFriend = -1;
+  parkFriendAt = 0;
+  parkFriendFun = false;
 }
 
 // Who is out, asked again only when what decides it has changed.
@@ -1200,6 +1218,9 @@ static void parkRefreshWho() {
   parkWhoN = townWanderersNow(pet, parkWho);
   townParkSee(pet);
   if (parkGreet >= parkWhoN) parkGreet = -1;
+  const int16_t was = parkFriend;
+  parkFriend = friendVisitor(townDayOf(pet));
+  if (parkFriend != was) parkFriendAt = 0;
 }
 
 // The scene's box and the places in it, the same for the frame and the finger.
@@ -1221,7 +1242,8 @@ void uiParkScene(int *x, int *y, int *w, int *h) {
   *x = G.x; *y = G.y; *w = G.w; *h = G.h;
 }
 static int parkWanderX(const ParkGeom &G, uint8_t i, uint32_t now) {
-  const int base = G.x + G.w * (56 + 16 * i) / 100;
+  // with a friend's pet at 44%, the wanderers keep to the right of it
+  const int base = G.x + G.w * (parkFriend >= 0 ? 62 + 13 * i : 56 + 16 * i) / 100;
   return base + (int)(22 * sin(now / 1700.0 + i * 2.1));
 }
 static int parkWanderFeet(const ParkGeom &G, uint8_t i) { return G.floorY + 8 - 14 * (i % 2); }
@@ -1321,6 +1343,22 @@ static void parkGreetTap(uint8_t i) {
   uiHaptic(HAPTIC_TICK);
 }
 
+// For tests: the visitor this frame, and what the last tap on it did.
+int16_t uiParkFriend() { return parkFriend; }
+bool uiParkFriendFun() { return parkFriendFun; }
+
+// Playing with a friend's pet: the friendship rises once a day (friendPlay()).
+static void parkFriendTap() {
+  if (parkFriend < 0) return;
+  parkFriendFun = friendPlay((uint8_t)parkFriend, townDayOf(pet));
+  parkFriendAt = millis();
+  if (!parkFriendAt) parkFriendAt = 1;
+  sfxPlay(parkFriendFun ? SFX_MEDAL : SFX_TAP);
+  uiHaptic(HAPTIC_TICK);
+}
+static int parkFriendX(const ParkGeom &G) { return G.x + G.w * 44 / 100; }
+static int parkFriendFeet(const ParkGeom &G) { return G.floorY + 20; }
+
 static bool parkSharesType(int16_t a, int16_t b) {
   const DexEntry &x = DEX_TBL[a], &y = DEX_TBL[b];
   return x.type1 == y.type1 || (y.type2 != T_NONE && x.type1 == y.type2) ||
@@ -1401,6 +1439,32 @@ static void parkDraw(const ParkGeom &G) {
     }
     twHit(wx - UI_TAP_FINGER / 2, feet - UI_TAP_FINGER + 10, UI_TAP_FINGER, UI_TAP_FINGER, TWH_WANDER, i);
   }
+  // a friend's pet on a visit, with its trainer's name over it
+  if (const Friend *fr = parkFriend >= 0 ? friendAt((uint8_t)parkFriend) : nullptr) {
+    const int fx = parkFriendX(G);
+    int feet = parkFriendFeet(G);
+    const bool hop = parkFriendAt && (uint32_t)(now - parkFriendAt) < TW_REACT_MS;
+    if (hop) feet -= (int)(18 * fabs(sin((now - parkFriendAt) / 160.0)));
+    bool shiny = false;
+    const int16_t d = friendPet(*fr, &shiny);
+    gfx->fillRoundRect(fx - 24, parkFriendFeet(G) - 5, 48, 10, 5, TW_GRASS_DK);
+    int top = feet - 60;
+    if (const uint8_t *th = thumbs.get(d)) {
+      const int S = 3;
+      const int y0 = feet - (forkThumbFeet(th) - th[1] / 2) * S;
+      drawForkThumbFacing(th, fx, y0, S, false);
+      top = y0 - th[1] * S / 2;
+    } else {
+      gfx->fillCircle(fx, feet - 22, 20, TW_INK);
+      gfx->fillCircle(fx, feet - 22, 17, TW_PEACH);
+    }
+    const char *nm = fr->card.name[0] ? fr->card.name : T(S_TRAINER);
+    const int nw = uiTextW(2, nm) + 24;
+    twChip(fx - nw / 2, top - 36, C565(255, 222, 234), TW_PINK_DK, nm);
+    if (hop && parkFriendFun) twHeart(fx + nw / 2 + 6, top - 30, 10, TW_PINK);
+    twHit(fx - UI_TAP_FINGER / 2, feet - UI_TAP_FINGER + 10, UI_TAP_FINGER, UI_TAP_FINGER, TWH_VISITOR);
+    (void)shiny;
+  }
   // the pet and the ball
   int px = G.homeX, bx = G.homeX + 44, by = G.ballY;
   bool carried = false, left = false;
@@ -1409,7 +1473,8 @@ static void parkDraw(const ParkGeom &G) {
     parkRun(G, now, &px, &bx, &by, &carried, &left);
     act = left ? PMD_WALKL : PMD_WALKR;
   } else if ((parkPlayed && parkLast.joy && (uint32_t)(now - parkAt) < TW_REACT_MS) ||
-             (parkGreet >= 0 && (uint32_t)(now - parkGreetAt) < TW_REACT_MS)) {
+             (parkGreet >= 0 && (uint32_t)(now - parkGreetAt) < TW_REACT_MS) ||
+             (parkFriendAt && (uint32_t)(now - parkFriendAt) < TW_REACT_MS)) {
     act = PMD_HOP;
   }
   if (!pet.isEgg()) twPet(px, G.floorY + 34, G.petH, act);
@@ -1427,6 +1492,13 @@ static void parkDraw(const ParkGeom &G) {
 // The pet's line in the park: the latest of a fetch, a refusal or a greeting,
 // else what it thought of coming.
 static const char *parkSay(char *buf, size_t n) {
+  // a friend's pet: the latest tap on it wins over everything before it
+  const Friend *fr = parkFriend >= 0 ? friendAt((uint8_t)parkFriend) : nullptr;
+  if (fr && parkFriendAt && parkFriendAt >= parkAt && parkFriendAt >= parkGreetAt) {
+    if (!parkFriendFun) return FT(FS_FRIEND_DONE);
+    snprintf(buf, n, FT(FS_FRIEND_FUN_FMT), DEX_TBL[friendPet(*fr)].name);
+    return buf;
+  }
   const bool greet = parkGreet >= 0 && parkGreet < parkWhoN && ((!parkPlayed && !parkTired) || parkGreetAt > parkAt);
   if (greet) {
     const int16_t d = parkWho[parkGreet];
@@ -1438,6 +1510,12 @@ static const char *parkSay(char *buf, size_t n) {
   if (parkPlayed) {
     if (parkLast.sick) return FT(FS_TOWN_SAY_SICK);
     return parkLast.capped ? FT(FS_TOWN_SAY_DONE) : FT(FS_PARK_SAY_AGAIN);
+  }
+  // nothing done yet: a visiting friend's pet is news. It remembers one it has
+  // played with before.
+  if (fr) {
+    snprintf(buf, n, FT(fr->points ? FS_FRIEND_AGAIN_FMT : FS_FRIEND_VISIT_FMT), DEX_TBL[friendPet(*fr)].name);
+    return buf;
   }
   return nullptr;
 }
@@ -1589,6 +1667,111 @@ static void renderTownPlace() {
   gfx->flush();
 }
 
+// --- the friend list (fork_friends.h, phase 8) -------------------------------------------------
+//
+// Everyone met in the link room or a Den raid, most recently met first: their
+// card in a row, their pet under the name, the friendship as hearts. A row
+// opens the whole card. Paged on the rim, as every list on the phone is.
+
+static uint8_t friendsPage = 0;
+
+struct FriendsLayout { int listY, rowH, rowGap, perPage; };
+static FriendsLayout friendsLayout() {
+  const PlaceLayout P = placeLayout();
+  FriendsLayout L;
+  L.listY = P.sceneY;
+  L.rowGap = 12;
+  L.rowH = MINI_CARD_H;
+  const int room = uiTabBarTop() - 20 - L.listY;
+  L.perPage = (room + L.rowGap) / (L.rowH + UI_CHUNK_SHADOW + L.rowGap);
+  if (L.perPage < 1) L.perPage = 1;
+  return L;
+}
+static uint8_t friendsPages() {
+  const int per = friendsLayout().perPage;
+  const int n = friendsCount();
+  return (uint8_t)(n ? (n + per - 1) / per : 1);
+}
+// uiRimTarget()'s answer for the Town: the list's page while it shows, else none.
+uint8_t *townFriendsRim(uint8_t *pages) {
+  if (!townOpen || townPlace != TW_FRIENDS) return nullptr;
+  *pages = friendsPages();
+  if (friendsPage >= *pages) friendsPage = *pages - 1;
+  return &friendsPage;
+}
+// For tests.
+bool uiTownFriends() { return townOpen && townPlace == TW_FRIENDS; }
+uint8_t uiFriendsPage() { return friendsPage; }
+uint8_t uiFriendsPerPage() { return (uint8_t)friendsLayout().perPage; }
+
+static void friendOpenCard(uint8_t i) {
+  const Friend *f = friendAt(i);
+  if (!f) return;
+  sfxPlay(SFX_TAP);
+  openCardSheet(f->card, FT(FS_FRIENDS), FT(FS_FRIEND_FOOT));
+}
+
+static void renderFriends() {
+  const PlaceLayout P = placeLayout();
+  const FriendsLayout L = friendsLayout();
+  twHitN = 0;
+  twOverflow = nullptr;
+  gfx->fillScreen(UI_BG_DAY);
+  // the back arrow and the plate, as a place has them
+  const int bs = P.headH;
+  uiChunkyBox(12, P.headY, bs, bs, 16, UI_WHITE, false);
+  for (int o = -2; o <= 2; o++) {
+    gfx->drawLine(12 + bs / 2 + 6, P.headY + bs / 2 - 14 + o, 12 + bs / 2 - 8, P.headY + bs / 2 + o, UI_INK);
+    gfx->drawLine(12 + bs / 2 - 8, P.headY + bs / 2 + o, 12 + bs / 2 + 6, P.headY + bs / 2 + 14 + o, UI_INK);
+  }
+  twHit(0, P.headY - 8, 12 + bs + 8, bs + 16, TWH_BACK);
+  const int px = 12 + bs + 10, pw = 454 - px;
+  uiChunkyBox(px, P.headY, pw, P.headH, 16, TW_PINK, false);
+  gfx->setTextColor(UI_WHITE);
+  btlTextAt(px + 18, P.headY + (P.headH - 3 - 24) / 2, 3, FT(FS_FRIENDS));
+  char cnt[12];
+  snprintf(cnt, sizeof(cnt), "%u/%u", (unsigned)friendsCount(), (unsigned)FRIENDS_MAX);
+  const int cw = uiTextW(2, cnt) + 24;
+  twChip(px + pw - 16 - cw, P.headY + (P.headH - 3 - 30) / 2, UI_WHITE, TW_PINK_DK, cnt);
+  if (px + 18 + uiTextW(3, FT(FS_FRIENDS)) + 12 > px + pw - 16 - cw) twOver(FT(FS_FRIENDS));
+
+  if (!friendsCount()) {
+    // nobody yet: where friends come from
+    const int y = L.listY + 60;
+    twHeart(CX, y, 30, C565(255, 222, 234));
+    gfx->setTextColor(UI_INK_SOFT);
+    for (uint8_t k = 0; k < 2; k++) {
+      const char *t = FT(k ? FS_FRIENDS_EMPTY2 : FS_FRIENDS_EMPTY1);
+      const int w = uiTextW(2, t);
+      btlTextAt(CX - w / 2, y + 60 + 30 * k, 2, t);
+      if (w > 430) twOver(t);
+    }
+  } else {
+    uint8_t order[FRIENDS_MAX];
+    const uint8_t n = friendsOrder(order);
+    uint8_t pages = 1;
+    townFriendsRim(&pages);
+    const int first = friendsPage * L.perPage;
+    for (int k = 0; k < L.perPage && first + k < n; k++) {
+      const uint8_t i = order[first + k];
+      const Friend &f = *friendAt(i);
+      const int y = L.listY + k * (L.rowH + UI_CHUNK_SHADOW + L.rowGap);
+      const int16_t d = friendPet(f);
+      drawMiniCard(f.card, 12, y, 442, d ? DEX_TBL[d].name : "");
+      // the friendship: five hearts at the row's right, filled as earned
+      const uint8_t h = friendHearts(f.points);
+      for (uint8_t j = 0; j < FRIEND_HEARTS; j++) {
+        const int hx = 12 + 442 - 24 - (FRIEND_HEARTS - 1 - j) * 22, hy = y + MINI_CARD_H - 22;
+        twHeart(hx, hy, 9, UI_INK);
+        twHeart(hx, hy, 7, j < h ? TW_PINK : UI_WHITE);
+      }
+      twHit(12, y, 442, L.rowH + UI_CHUNK_SHADOW, TWH_FRIEND, i);
+    }
+  }
+  uiChrome();
+  gfx->flush();
+}
+
 void renderTown() {
   // The walk ends in the place it was going to.
   if (townWalkTo != TW_NONE && (uint32_t)(millis() - townWalkFrom) >= TW_WALK_MS) {
@@ -1596,7 +1779,8 @@ void renderTown() {
     townWalkTo = TW_NONE;
   }
   if (townPlace == TOWN_PARK) parkTick();
-  if (townPlace != TW_NONE) renderTownPlace();
+  if (townPlace == TW_FRIENDS) renderFriends();
+  else if (townPlace != TW_NONE) renderTownPlace();
   else renderTownMap();
 }
 
@@ -1612,7 +1796,8 @@ void townTap(int16_t x, int16_t y) {
   }
   const TwHit *h = twHitAt(x, y);
   // In the park, a tap on the grass that is nothing else throws the ball there.
-  if (townPlace == TOWN_PARK && (!h || h->id == TWH_WANDER) && townParkFingerAt(x, y)) {
+  if (townPlace == TOWN_PARK && (!h || h->id == TWH_WANDER || h->id == TWH_VISITOR) && townParkFingerAt(x, y)) {
+    if (h && h->id == TWH_VISITOR) { if (!parkBusy) parkFriendTap(); return; }
     if (h && !parkBusy) { parkGreetTap(h->arg); return; }
     if (!h) { parkThrow(x, y, 80); return; }
     return;
@@ -1622,6 +1807,16 @@ void townTap(int16_t x, int16_t y) {
     case TWH_STAMPS:
       if (townPlace != TW_NONE) return;
       stampsShow();
+      return;
+    case TWH_FRIENDS:
+      if (townPlace != TW_NONE) return;
+      townPlace = TW_FRIENDS;
+      friendsPage = 0;
+      sfxPlay(SFX_TAP);
+      return;
+    case TWH_FRIEND:
+      if (townPlace != TW_FRIENDS) return;
+      friendOpenCard(h->arg);
       return;
     case TWH_TRAIN:
       if (townPlace != TOWN_PARK) return;

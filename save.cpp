@@ -56,6 +56,8 @@ const SaveField SAVE_FIELDS[] = {
   {"twnA", SK_BYTES}, {"twnB", SK_BYTES},
   // ...and the trainer card and its book of original trainers (fork_card.h).
   {"tcdA", SK_BYTES}, {"tcdB", SK_BYTES}, {"tcbA", SK_BYTES}, {"tcbB", SK_BYTES},
+  // ...and the friends you have met (fork_friends.h).
+  {"frnA", SK_BYTES}, {"frnB", SK_BYTES},
 };
 const uint16_t SAVE_FIELD_COUNT = sizeof(SAVE_FIELDS) / sizeof(SAVE_FIELDS[0]);
 static constexpr size_t MAX_VAL = COLLECTION_MAX_BYTES;

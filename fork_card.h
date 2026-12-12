@@ -85,6 +85,10 @@ struct TrainerCard {
   char motto[CARD_MOTTO_LEN] = "";
   uint16_t dexCount = 0;           // registered species (snapshot)
   uint8_t badges = 0;              // badges, every region, easy ladder (snapshot)
+  // The trainer's live pet when the card was made (snapshot): a friend's pet
+  // visits the park as this (fork_friends.h). 0 = an egg, or an older card.
+  int16_t lead = 0;
+  bool leadShiny = false;
 
   bool valid() const { return tid != 0; }
 };

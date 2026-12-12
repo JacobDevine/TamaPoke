@@ -56,6 +56,7 @@
 #include "fork_acc_art.h"   // the accessories' pixel art (fork.h section 14)
 #include "fork_ritual.h"   // the type ritual (section 19)
 #include "fork_town.h"     // ANDROID FORK: the Town (android/TOWN_PLAN.md)
+#include "fork_friends.h"  // ANDROID FORK: the Town's friends (phase 8)
 #include "fork_card.h"     // ANDROID FORK: trainer cards
 // ANDROID FORK: fork_cardui.h, included at the end of the sketch, defines these.
 extern bool studioOpen, tcardOpen;
@@ -1057,6 +1058,7 @@ void townOpenMap();
 void renderStamps();             // ANDROID FORK: the stamp card (fork_stampui.h)
 void stampsTap(int16_t x, int16_t y);
 void stampsShow();
+uint8_t *townFriendsRim(uint8_t *pages);   // ANDROID FORK: fork_townui.h, the friend list
 bool townOnMap();
 bool townParkFingerAt(int16_t x, int16_t y);   // ...the park's ball takes the finger
 void townParkRelease(int16_t x0, int16_t y0, int16_t x1, int16_t y1);
@@ -2847,6 +2849,7 @@ void setup() {
   advBegin();         // fork_adv.h: a run in progress resumes; likewise phone-only
   denRunBegin();      // fork_denrun.h: a Den run in progress resumes; likewise phone-only
   townBegin();        // fork_town.h: the Town's record; likewise phone-only
+  friendsBegin();     // fork_friends.h: the friends you have met; phone-only too
   // AFTER pet.begin(), because it compares against the pet checkpoint's loaded
   // generation, and BEFORE syncClock() below, so offline progression is applied
   // to whichever creature the swap actually settled on.
@@ -2963,6 +2966,14 @@ void loop() {
     if (gRaid.state != RNET_OFF) gRaid.setCard(forkCardMine(pet));
     forkRaidPoll(now, (e ? e : pet.lastSeenEpoch) / 86400,
                  pet.trainerName[0] ? pet.trainerName : "TRAINER");
+    // ANDROID FORK: the Town's friends. Anyone whose card the link room or a
+    // raid holds is met today; friendMeet() saves only when that changes.
+    const uint32_t day = (e ? e : pet.lastSeenEpoch) / 86400;
+    const uint32_t me = forkRaidPlayer();
+    if (gPvp.state == PVP_LOBBY && gPvp.peer.card.valid()) friendMeet(gPvp.peer.card, me, day);
+    if (gRaid.state != RNET_OFF)
+      for (const TrainerCard &c : gRaid.cards)
+        if (c.valid()) friendMeet(c, me, day);
   }
 
   // avisa con un sonido cuando el bicho pasa a estar listo para evolucionar
@@ -3642,6 +3653,9 @@ void handleSerial() {
     }
     denRunPrint();
     Serial.println("DONE");
+  } else if (forkFeatures() && line == "FRIENDS") {
+    // ANDROID FORK: the Town's friends (fork_friends.h): the list, hearts and all.
+    friendsPrint();
   } else if (forkFeatures() && line.startsWith("TOWN")) {
     // ANDROID FORK: the Town (fork_town.h). `TOWN` prints the record and how
     // the live pet feels about each place; `TOWN GO <0-3>` takes it on an outing,
@@ -7356,6 +7370,7 @@ static uint8_t *uiRimTarget(uint8_t *pages) {
     // same table, so the second page advertises itself with no new control.
     case SCR_CLOCK:   p = &clockPage;   n = CLOCK_PAGES; break;
     case SCR_HELP:    p = &helpPage;    n = FORK_HELP_PAGES; break;   // ANDROID FORK
+    case SCR_TOWN:    p = townFriendsRim(&n); break;                  // ANDROID FORK: the friend list
     case SCR_JUKEBOX: p = &jukePage;    n = JUKE_PAGES;  break;
     case SCR_MOVEPICK: {
       uint8_t all[MOVE_COUNT];

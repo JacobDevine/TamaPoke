@@ -15,4 +15,7 @@ enum : uint8_t {
   TWH_STAMPS,      // the stamp count on the map's plate: opens the stamp card
   TWH_STAMP,       // a stamp on the stamp card; arg = 0..TOWN_STAMPS-1
   TWH_STAMPHAT,    // a row's hat on the stamp card; arg = TOWN_MART..TOWN_CENTER
+  TWH_FRIENDS,     // the friend count on the map's plate: opens the friend list
+  TWH_FRIEND,      // a friend's row on the list; arg = its index in the list (friendAt())
+  TWH_VISITOR,     // a friend's pet visiting the park
 };

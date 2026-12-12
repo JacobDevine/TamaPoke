@@ -16,6 +16,7 @@
 #include "fork_town.h"     // the cafe shots
 #include "fork_townhit.h"
 #include "fork_card.h"     // the trainer-card shots
+#include "fork_friends.h"  // the friend shots
 void uiDenOpen(uint8_t what);
 extern bool denLobbyRaid;
 void uiDenShowTurn(const DenTurn &t);
@@ -720,6 +721,47 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
       int x, y, w, h;
       renderTown();
       if (uiTownHit(TWH_CURE, 0, &x, &y, &w, &h)) townTap(x + w / 2, y + h / 2);
+    }
+  }
+  // Friends (phase 8): the list with five met, the empty list, and a friend's
+  // pet visiting the park, the moment after playing with it. The visitor is
+  // chosen by the date, so the shot steps the clock to the next day one comes.
+  else if (!strcmp(screen, "friends") || !strcmp(screen, "friendsempty") || !strcmp(screen, "parkfriend")) {
+    extern void townOpenMap(); extern void townShowPlace(uint8_t); extern void townTap(int16_t, int16_t);
+    extern bool uiTownHit(uint8_t, uint8_t, int *, int *, int *, int *);
+    extern void renderTown();
+    friendsClear();
+    if (strcmp(screen, "friendsempty")) {
+      static const char *NM[] = { "MAYA", "KOFI", "RIN", "SOREN", "PIA" };
+      static const int16_t LEAD[] = { 25, 133, 4, 258, 393 };
+      static const uint8_t PLAYS[] = { 9, 0, 31, 2, 15 };
+      const uint32_t day0 = pet.lastSeenEpoch / 86400;
+      for (uint8_t i = 0; i < 5; i++) {
+        TrainerCard c;
+        cardDefaultLook(c, (uint8_t)(i * 3 % TRAINER_BODIES));
+        c.tid = 0x1000u + i * 7919u;
+        snprintf(c.name, sizeof(c.name), "%s", NM[i]);
+        c.banner = (uint8_t)(i * 5 % CARD_COLORS);
+        c.base = (uint8_t)((i * 7 + 3) % CARD_COLORS);
+        c.title = (uint8_t)(i % CARD_TITLES);
+        c.lead = LEAD[i];
+        const uint32_t met = day0 - 40 + i * 6;
+        const int16_t k = friendMeet(c, 1, met);
+        for (uint8_t p = 0; p < PLAYS[i] && k >= 0; p++) friendPlay((uint8_t)k, met + p);
+        friendMeet(c, 1, day0 - 10 + i);
+      }
+    }
+    if (!strcmp(screen, "parkfriend")) {
+      for (int k = 0; k < 30 && friendVisitor(pet.lastSeenEpoch / 86400) < 0; k++) pet.lastSeenEpoch += 86400;
+      townShowPlace(TOWN_PARK);
+      renderTown();
+      int x, y, w, h;
+      if (uiTownHit(TWH_VISITOR, 0, &x, &y, &w, &h)) townTap(x + w / 2, y + h / 2);
+    } else {
+      townOpenMap();
+      renderTown();
+      int x, y, w, h;
+      if (uiTownHit(TWH_FRIENDS, 0, &x, &y, &w, &h)) townTap(x + w / 2, y + h / 2);
     }
   }
   else if (!strncmp(screen, "town", 4) && screen[4] >= '0' && screen[4] <= '3') {
