@@ -137,7 +137,7 @@ int main() {
        "the Center block round-trips, beside the older blocks");
     // A phase-4 record ends after the park: it loads, with no cure taken.
     memcpy(cut, buf, n);
-    const uint16_t n4 = ckptSeal(cut, n - CKPT_CRC - TOWN_CENTER_BLOCK, TOWN_MAGIC, 3, 5);
+    const uint16_t n4 = ckptSeal(cut, n - CKPT_CRC - TOWN_STAMP_BLOCK - TOWN_CENTER_BLOCK, TOWN_MAGIC, 3, 5);
     ck(n4 && townDecode(cut, n4, back) && back.cureDay == 0 && back.cures == 0 && back.fetches == 44,
        "a record from before the Center loads, with today's free cure unused");
   }

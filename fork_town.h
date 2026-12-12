@@ -199,7 +199,7 @@ uint8_t townWanderers(uint8_t region, uint32_t day, uint8_t hour, uint8_t cond, 
 uint8_t townWanderersNow(const Pet &p, int16_t out[TOWN_WANDER_MAX]);
 // Put the wanderers out now on the MET list; returns how many were new, and
 // saves if any were.
-uint8_t townParkSee(const Pet &p);
+uint8_t townParkSee(Pet &p);
 bool townMet(int16_t dex);
 uint16_t townMetCount();
 
@@ -250,6 +250,64 @@ struct TownCure {
 // nothing, if townCanCure() refuses.
 bool townCure(Pet &p, TownCure *out);
 
+// THE STAMP CARD (phase 6). Four rows of four, one row per place. The first
+// visit stamps each place, and three milestones of that place stamp the rest.
+//
+//  - A STAMP IS DERIVED, NEVER STORED: townStampOf() reads the record's own
+//    counters, so a save made before the card already holds every stamp it
+//    has earned, and the card and the record cannot disagree. Only two things
+//    are stored: which stamps were already announced, and which rewards were
+//    already given, so neither happens twice.
+//  - A FULL ROW GIVES ITS PLACE'S HAT (an accessory, fork.h section 14), and a
+//    full card gives one medal: +1 to the player's medal count, once ever.
+//  - THE CARD IS THE PLAYER'S, like the badges and the Pokedex: the town
+//    record is its own and no ending touches it.
+//
+// Fork-only. Stamps are counted, given and saved only with forkFeatures().
+enum : uint8_t {
+  TOWN_STK_VISITS = 0,   // visits to the row's place
+  TOWN_STK_BUYS,         // things bought in the Mart
+  TOWN_STK_DEALS,        // the day's deal bought in the Mart
+  TOWN_STK_TREATS,       // treats eaten
+  TOWN_STK_FLAVORS,      // flavours ever tasted
+  TOWN_STK_FETCHES,      // fetches in the park
+  TOWN_STK_MET,          // species met in the park
+  TOWN_STK_CURES,        // cures at the Center
+};
+#define TOWN_STAMP_ROW 4
+#define TOWN_STAMPS    (TOWN_PLACES * TOWN_STAMP_ROW)   // stamp i is in row i / 4: TOWN_* place order
+#define TOWN_STAMP_ALL ((uint16_t)((1u << TOWN_STAMPS) - 1))
+#define TOWN_PAID_MEDAL 0x10   // TownState::stampPaid: bits 0..3 the rows' hats, this the medal
+struct TownState;
+struct TownStampDef { uint8_t kind; uint16_t need; };
+extern const TownStampDef TOWN_STAMP_DEF[TOWN_STAMPS];
+// How far a record is towards stamp i: what it has (capped at the need) and
+// the need. False for a stamp that does not exist. Pure.
+bool townStampProgress(const TownState &s, uint8_t i, uint32_t *have, uint32_t *need);
+// Is stamp i earned in s? Pure.
+bool townStampOf(const TownState &s, uint8_t i);
+// Every stamp earned in s, bit i = stamp i. Pure.
+uint16_t townStampMask(const TownState &s);
+// ...and gTown's, and how many.
+uint16_t townStamps();
+uint8_t townStampCount();
+// Row `place` is full in mask m.
+inline bool townStampRowFull(uint16_t m, uint8_t place) {
+  const uint16_t row = (uint16_t)(((1u << TOWN_STAMP_ROW) - 1) << (place * TOWN_STAMP_ROW));
+  return place < TOWN_PLACES && (m & row) == row;
+}
+// The hat a full row gives (an accessory, FORK_ACC_*). Pure.
+uint8_t townStampHat(uint8_t place);
+// What the stamp asks for, in the current language: "10 VISITS".
+const char *townStampText(uint8_t i, char *buf, size_t n);
+// Announces stamps newly earned (a banner, once) and pays what is owed: the
+// hat of every full row, and the medal for a full card, each once ever.
+// Saves when anything changed. The town's actions call it; so does the 30 s
+// clock, which is what pays a save that earned its stamps before the card.
+void townStampPoll(Pet &p);
+// The Mart's shop counts a purchase made there (and whether it was the deal).
+void townMartBought(Pet &p, bool deal);
+
 // The player's town record. The day's counters reset when the day changes.
 struct TownState {
   uint32_t day = 0;                     // Pet::today() the counters below are for
@@ -270,6 +328,11 @@ struct TownState {
   // phase 5, the Center
   uint32_t cureDay = 0;                 // townDayOf() + 1 of the last free cure; 0 = never
   uint32_t cures = 0;                   // cures ever, free or paid
+  // phase 6, the stamp card
+  uint32_t martBuys = 0;                // things bought in the Mart
+  uint32_t dealBuys = 0;                // ...of them, the day's deal
+  uint16_t stampSeen = 0;               // stamps already announced, bit i = stamp i
+  uint8_t stampPaid = 0;                // rewards given: bit p row p's hat, TOWN_PAID_MEDAL the medal
 };
 extern TownState gTown;
 // How many species a record has met in the park (townMetCount() is gTown's).
@@ -291,14 +354,15 @@ bool townGo(Pet &p, uint8_t place, TownOuting *out);
 
 // The record: its own keys on the "tamapoke" namespace, loaded at boot.
 #define TOWN_MAGIC   0x57545054u   // "TPTW", little-endian
-#define TOWN_VERSION 4
+#define TOWN_VERSION 5
 // The largest record this build writes, worked out from its parts (see the
 // layout in fork_town.cpp), with room for what a later phase appends.
 #define TOWN_CAFE_BLOCK 12                        // phase 3's block, after the outings
 #define TOWN_PARK_BLOCK (8 + TOWN_MET_BYTES)      // phase 4's, after the cafe's
 #define TOWN_CENTER_BLOCK 8                       // phase 5's, after the park's
+#define TOWN_STAMP_BLOCK 12                       // phase 6's, after the Center's
 #define TOWN_CAP     (CKPT_HDR + 8 + 2 * TOWN_PLACES + 4 + TOWN_CAFE_BLOCK + TOWN_PARK_BLOCK + \
-                      TOWN_CENTER_BLOCK + CKPT_CRC + 64)
+                      TOWN_CENTER_BLOCK + TOWN_STAMP_BLOCK + CKPT_CRC + 64)
 void townBegin();
 bool townSave();
 uint16_t townEncode(const TownState &s, uint8_t *buf, size_t cap, uint32_t generation);

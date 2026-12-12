@@ -12,4 +12,7 @@ enum : uint8_t {
   TWH_TRAIN,       // the park's TRAIN button: upstream's training menu, over the park
   TWH_WANDER,      // a wanderer in the park; arg = its slot, 0..TOWN_WANDER_MAX-1
   TWH_CURE,        // the Center's CURE button, shown while the pet is sick
+  TWH_STAMPS,      // the stamp count on the map's plate: opens the stamp card
+  TWH_STAMP,       // a stamp on the stamp card; arg = 0..TOWN_STAMPS-1
+  TWH_STAMPHAT,    // a row's hat on the stamp card; arg = TOWN_MART..TOWN_CENTER
 };

@@ -23,7 +23,7 @@
 #include "fork_townhit.h"
 
 #define TW_WALK_MS   1100   // the walk from the road to the door
-#define TW_HITS_MAX  16
+#define TW_HITS_MAX  24   // the stamp card registers the most: 16 stamps and 4 hats
 #define TW_NONE      0xFF   // townPlace: on the map
 
 static uint8_t townPlace = TW_NONE;   // the place the pet is in, or the map
@@ -567,6 +567,16 @@ static void renderTownMap() {
   gfx->drawCircle(454 - 14 - cw + 16, L.headY + 27, 8, TW_INK);
   gfx->setTextColor(UI_INK);
   btlTextAt(454 - 14 - cw + 32, L.headY + 20, 2, coins);
+  // the stamp count, beside the purse: the stamp card (phase 6)
+  char st[12];
+  snprintf(st, sizeof(st), "%u/%u", (unsigned)townStampCount(), (unsigned)TOWN_STAMPS);
+  const int sw = uiTextW(2, st) + 46, sx = 454 - 14 - cw - 10 - sw;
+  gfx->fillRoundRect(sx, L.headY + 12, sw, 30, 15, TW_PEACH);
+  gfx->fillCircle(sx + 16, L.headY + 27, 9, TW_RED);
+  gfx->drawCircle(sx + 16, L.headY + 27, 6, UI_WHITE);
+  gfx->setTextColor(UI_INK);
+  btlTextAt(sx + 32, L.headY + 20, 2, st);
+  twHit(sx - 6, L.headY + 4, sw + 12, 46, TWH_STAMPS);
 
   // the buildings, back row first, each tappable over its whole box
   for (uint8_t p = 0; p < TOWN_PLACES; p++) {
@@ -1609,6 +1619,10 @@ void townTap(int16_t x, int16_t y) {
   }
   if (!h) return;
   switch (h->id) {
+    case TWH_STAMPS:
+      if (townPlace != TW_NONE) return;
+      stampsShow();
+      return;
     case TWH_TRAIN:
       if (townPlace != TOWN_PARK) return;
       parkTrain();

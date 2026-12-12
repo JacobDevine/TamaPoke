@@ -308,6 +308,43 @@ static const char *const ACC_CHARM_FAIRY[] = {
 };
 
 // By FORK_ACC_* number; [0] is NONE.
+// The town's hats (fork_town.h): a full row of a place's stamps.
+static const char *const ACC_VISOR[] = {
+  "..KKKKKKKKK...",
+  ".KHHHHHHHHHK..",
+  ".KEEEEEEEEEKK.",
+  ".KKKKKKKKKKEEK",
+  "..........KKKK",
+};
+static const char *const ACC_CHEF[] = {
+  "...KKK.KKK...",
+  "..KWWWKWWWK..",
+  ".KWWWWWWWWWK.",
+  ".KWWWWWWWWGK.",
+  "..KWWWWWWGK..",
+  "..KKKKKKKKK..",
+  "..KWWWWWWGK..",
+  "..KWWWWWWGK..",
+  "..KKKKKKKKK..",
+};
+static const char *const ACC_SUNHAT[] = {
+  ".....KKKKKK.....",
+  "....KYYYYYOK....",
+  "....KYYYYYOK....",
+  "....KRRRRRDK....",
+  "KKKKYYYYYYYOKKKK",
+  "KYYYYYYYYYYYYYOK",
+  "KKKKKKKKKKKKKKKK",
+};
+static const char *const ACC_NURSE[] = {
+  "....KKKKKK....",
+  "..KKWWWWWWKK..",
+  ".KWWWWPWWWWWK.",
+  ".KWWWPPPWWWWK.",
+  ".KWWWWPWWWWGK.",
+  "KKKKKKKKKKKKKK",
+};
+
 static const ForkAccArt FORK_ACC_ART[] = {
   { 0, 0, FORK_ACC_SIT_HAT, 0, nullptr },
   { 11, 7, FORK_ACC_SIT_SIDE, 4, ACC_BOW },
@@ -336,4 +373,8 @@ static const ForkAccArt FORK_ACC_ART[] = {
   { 16, 5, FORK_ACC_SIT_BROW, 4, ACC_CHARM_DARK },
   { 11, 11, FORK_ACC_SIT_SIDE, 5, ACC_CHARM_STEEL },
   { 13, 9, FORK_ACC_SIT_HAT, 2, ACC_CHARM_FAIRY },
+  { 14, 5, FORK_ACC_SIT_HAT, 2, ACC_VISOR },
+  { 13, 9, FORK_ACC_SIT_HAT, 2, ACC_CHEF },
+  { 16, 7, FORK_ACC_SIT_HAT, 2, ACC_SUNHAT },
+  { 14, 6, FORK_ACC_SIT_HAT, 2, ACC_NURSE },
 };
