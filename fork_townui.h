@@ -184,6 +184,7 @@ bool townOnMap() { return townOpen && townPlace == TW_NONE; }
 #define TW_PEACH    C565(255, 233, 214)
 #define TW_SLATE    C565(107, 122, 153)
 
+static inline int twMin(int a, int b) { return a < b ? a : b; }
 static int twX0, twY0, twK;   // the building being drawn: origin and scale (percent)
 static inline int twx(int v) { return twX0 + v * twK / 100; }
 static inline int twy(int v) { return twY0 + v * twK / 100; }
@@ -252,7 +253,7 @@ static void twAwning(int x0, int x1, int y, int h, uint16_t a, uint16_t b, int n
     const uint16_t c = (i % 2) ? b : a;
     const int cx = x0 + i * w + w / 2;
     gfx->fillCircle(twx(cx), twy(y + h), tws(w / 2) - 1, c);
-    twFill(x0 + i * w, y, w + 1, h, c);
+    twFill(x0 + i * w, y, i == n - 1 ? x1 - (x0 + i * w) : w + 1, h, c);   // the last reaches x1
   }
   twThick(x0, y, x1, y, 3, TW_INK);
   twThick(x0, y, x0, y + h, 3, TW_INK);
@@ -262,6 +263,12 @@ static void twAwning(int x0, int x1, int y, int h, uint16_t a, uint16_t b, int n
 static void twWindow(int x, int y, int w, int h) {
   twRect(x, y, w, h, TW_GLASS, 3);
   twThick(x + w / 2, y, x + w / 2, y + h, 2, TW_INK);
+}
+// A small heart, centred on (cx, cy), about 2r across.
+static void twHeart(int cx, int cy, int r, uint16_t c) {
+  gfx->fillCircle(cx - r / 2, cy - r / 4, r / 2 + 1, c);
+  gfx->fillCircle(cx + r / 2, cy - r / 4, r / 2 + 1, c);
+  gfx->fillTriangle(cx - r - 1, cy - r / 8, cx + r + 1, cy - r / 8, cx, cy + r, c);
 }
 // A ball at (cx, cy), r its inside radius: outlined, `top` coloured above the
 // middle and white below, then a band of `band` rows and the button. The top
@@ -291,12 +298,6 @@ static void twBallAt(int cx, int cy, int r, uint16_t top, int band, int button) 
   if (button > 2) gfx->fillCircle(cx, cy, button - 2, UI_WHITE);
 }
 // A shadow on the grass under a building.
-// A small heart, centred on (cx, cy), about 2r across.
-static void twHeart(int cx, int cy, int r, uint16_t c) {
-  gfx->fillCircle(cx - r / 2, cy - r / 4, r / 2 + 1, c);
-  gfx->fillCircle(cx + r / 2, cy - r / 4, r / 2 + 1, c);
-  gfx->fillTriangle(cx - r - 1, cy - r / 8, cx + r + 1, cy - r / 8, cx, cy + r, c);
-}
 static void twShadow(int cx, int y, int rx, int ry) {
   gfx->fillRoundRect(twx(cx - rx), twy(y - ry), tws(2 * rx), tws(2 * ry), tws(ry), TW_GRASS_DK);
 }
@@ -308,8 +309,8 @@ static void twMart() {
   twRect(14, 62, 142, 110, TW_CREAM);
   twRect(14, 154, 142, 18, TW_BRICK);
   twQuad(4, 66, 24, 24, 146, 24, 166, 66, TW_BLUE);
-  twThick(17, 38, 153, 38, 3, TW_BLUE_DK);
-  twThick(11, 52, 159, 52, 3, TW_BLUE_DK);
+  twThick(21, 38, 149, 38, 3, TW_BLUE_DK);   // inside the slopes (x = 17 and 11 there)
+  twThick(14, 52, 156, 52, 3, TW_BLUE_DK);
   twSign(85, 8, 26, UI_WHITE, TW_BLUE, FT(FS_TOWN_MART));
   twAwning(14, 156, 66, 12, TW_BLUE, UI_WHITE, 10);
   // the shop windows, with stock on their shelves
@@ -324,8 +325,8 @@ static void twMart() {
   }
   twRect(66, 98, 38, 56, TW_GLASS_DK);
   twThick(85, 98, 85, 154, 3, TW_INK);
-  twRect(146, 150, 14, 14, TW_WOOD_LT, 2);
-  twDisc(153, 144, 9, TW_GREEN);
+  twRect(158, 152, 11, 12, TW_WOOD_LT, 2);   // the plant stands beside the wall
+  twDisc(163, 146, 7, TW_GREEN);
 }
 
 static void twCafe() {
@@ -333,8 +334,7 @@ static void twCafe() {
   twRect(118, 20, 16, 34, C565(181, 103, 74));   // the chimney
   twRect(22, 70, 126, 102, TW_PEACH);
   twTri(8, 76, 85, 16, 162, 76, TW_PINK);
-  twThick(40, 50, 130, 50, 3, TW_PINK_DK);
-  twThick(24, 64, 146, 64, 3, TW_PINK_DK);
+  twThick(27, 64, 143, 64, 3, TW_PINK_DK);   // inside the slopes (x = 24 there)
   twSign(85, 34, 22, UI_WHITE, TW_PINK_DK, FT(FS_TOWN_CAFE));
   twAwning(22, 148, 76, 12, TW_PINK, UI_WHITE, 9);
   // the window, a cake and a pie in it, a box of flowers under it
@@ -377,33 +377,25 @@ static void twPark() {
   twDisc(141, 63, 20, TW_GREEN_LT);
   twDisc(136, 58, 3, TW_YELLOW, false);
   twDisc(148, 70, 3, TW_YELLOW, false);
-  // the arch: two stone pillars and a curved beam with a vine on it
+  // the arch: two stone pillars, a wooden beam laid across their caps with a
+  // vine along it, and the sign hung above the beam on two posts
   for (int s = 0; s < 2; s++) {
     const int px = s ? 98 : 58;
     twRect(px, 62, 14, 66, TW_STONE, 2);
     twThick(px, 80, px + 14, 80, 2, C565(163, 155, 139));
     twThick(px, 98, px + 14, 98, 2, C565(163, 155, 139));
-    twRect(px - 3, 56, 20, 8, C565(226, 220, 207), 2);
+    twRect(px - 3, 55, 20, 8, C565(226, 220, 207), 2);
   }
-  for (int i = 0; i <= 24; i++) {   // the beam along a curve
-    const int t = i * 100 / 24;
-    const int bx = (65 * (100 - t) * (100 - t) + 2 * 85 * t * (100 - t) + 105 * t * t) / 10000;
-    const int by = (57 * (100 - t) * (100 - t) + 2 * 14 * t * (100 - t) + 57 * t * t) / 10000;
-    gfx->fillCircle(twx(bx), twy(by), tws(6), TW_INK);
-  }
-  for (int i = 0; i <= 24; i++) {
-    const int t = i * 100 / 24;
-    const int bx = (65 * (100 - t) * (100 - t) + 2 * 85 * t * (100 - t) + 105 * t * t) / 10000;
-    const int by = (57 * (100 - t) * (100 - t) + 2 * 14 * t * (100 - t) + 57 * t * t) / 10000;
-    gfx->fillCircle(twx(bx), twy(by), tws(4), C565(181, 132, 79));
-  }
-  const int leaf[6][2] = { {60, 50}, {66, 40}, {74, 33}, {96, 33}, {104, 40}, {110, 50} };
-  for (int i = 0; i < 6; i++) twDisc(leaf[i][0], leaf[i][1], 4, TW_GREEN_LT);
-  twDisc(63, 45, 3, TW_PINK, false);
-  twDisc(70, 36, 3, UI_WHITE, false);
-  twDisc(100, 36, 3, TW_PINK, false);
-  twDisc(107, 45, 3, UI_WHITE, false);
-  twSign(85, 18, 22, TW_GREEN, UI_WHITE, FT(FS_TOWN_PARK));
+  twThick(70, 34, 70, 46, 3, TW_INK);
+  twThick(100, 34, 100, 46, 3, TW_INK);
+  twRect(50, 45, 70, 10, C565(181, 132, 79), 3);
+  const int leaf[5][2] = { {52, 46}, {62, 43}, {85, 42}, {108, 43}, {118, 46} };
+  for (int i = 0; i < 5; i++) twDisc(leaf[i][0], leaf[i][1], 4, TW_GREEN_LT);
+  twDisc(57, 48, 3, TW_PINK, false);
+  twDisc(74, 46, 3, UI_WHITE, false);
+  twDisc(96, 46, 3, TW_PINK, false);
+  twDisc(113, 48, 3, UI_WHITE, false);
+  twSign(85, 14, 22, TW_GREEN, UI_WHITE, FT(FS_TOWN_PARK));
   // the pond, the bench, a creature passing by
   gfx->fillRoundRect(twx(106) - twLine(), twy(148) - twLine(), tws(60) + 2 * twLine(), tws(20) + 2 * twLine(), tws(10) + twLine(), TW_INK);
   gfx->fillRoundRect(twx(106), twy(148), tws(60), tws(20), tws(10), TW_WATER);
@@ -419,12 +411,18 @@ static void twPark() {
 static void twCenter() {
   twShadow(85, 173, 82, 7);
   twRect(10, 72, 150, 100, UI_WHITE);
-  // the domed roof: a wide rounded cap
-  gfx->fillRoundRect(twx(2) - twLine(), twy(28) - twLine(), tws(166) + 2 * twLine(), tws(56) + twLine(), tws(28) + twLine() / 2, TW_INK);
-  gfx->fillRoundRect(twx(2), twy(28), tws(166), tws(52), tws(26), TW_RED);
-  twFill(2, 66, 166, 12, TW_RED);
-  twThick(2, 78, 168, 78, 3, TW_INK);
-  twThick(14, 60, 156, 60, 3, TW_RED_DK);
+  // the domed roof: rounded on top, square at the eaves, outlined all round
+  {
+    // The rounded box runs the roof's whole height, so its corner radius is
+    // never clamped to half a short box (that pinched the eaves), and the
+    // square eaves start where the top corners' curve ends.
+    const int L = twLine(), X = twx(2), W = tws(166), T = twy(28), R = tws(22), M = T + R, B = twy(78);
+    gfx->fillRoundRect(X - L, T - L, W + 2 * L, B - T + 2 * L, R + L, TW_INK);
+    gfx->fillRect(X - L, M, W + 2 * L, B - M + L, TW_INK);
+    gfx->fillRoundRect(X, T, W, B - T, R, TW_RED);
+    gfx->fillRect(X, M, W, B - M, TW_RED);
+  }
+  twThick(14, 66, 156, 66, 3, TW_RED_DK);
   // the emblem: a white disc with a cross
   twDisc(85, 42, 17, UI_WHITE);
   twFill(81, 31, 8, 22, TW_RED);
@@ -432,10 +430,10 @@ static void twCenter() {
   twSign(85, 84, 20, TW_RED, UI_WHITE, FT(FS_TOWN_CENTER));
   twWindow(18, 112, 34, 30);
   twWindow(118, 112, 34, 30);
-  twRect(62, 110, 46, 62, TW_GLASS_DK);
-  twThick(85, 110, 85, 172, 3, TW_INK);
   twRect(10, 158, 52, 14, TW_RED);
   twRect(108, 158, 52, 14, TW_RED);
+  twRect(62, 110, 46, 62, TW_GLASS_DK);   // the door over the skirt, not under it
+  twThick(85, 110, 85, 172, 3, TW_INK);
 }
 
 // Draw `place` with its 170 x 180 box at (x, y), scaled k percent.
@@ -737,12 +735,13 @@ static int placeFloorY(int y, int h) { return y + h * 68 / 100; }
 static void insideMart(int x, int y, int w, int h) {
   const int fl = placeFloorY(y, h);
   gfx->fillRect(x, y, w, fl - y, C565(234, 242, 251));
-  for (int i = 0; x + i * 28 < x + w; i++) gfx->fillRect(x + i * 28, y, 14, 24, i % 2 ? UI_WHITE : TW_BLUE);
+  for (int i = 0; x + i * 28 < x + w; i++) gfx->fillRect(x + i * 28, y, twMin(14, w - i * 28), 24, i % 2 ? UI_WHITE : TW_BLUE);
   gfx->fillRect(x, y + 24, w, 3, TW_INK);
-  // the floor tiles
+  // the floor tiles, the last row and column cut at the scene's edge
   gfx->fillRect(x, fl, w, y + h - fl, C565(243, 247, 251));
   for (int r = 0; fl + r * 18 < y + h; r++)
-    for (int c = (r % 2); x + c * 30 < x + w; c += 2) gfx->fillRect(x + c * 30, fl + r * 18, 30, 18, C565(220, 230, 242));
+    for (int c = (r % 2); x + c * 30 < x + w; c += 2)
+      gfx->fillRect(x + c * 30, fl + r * 18, twMin(30, w - c * 30), twMin(18, y + h - fl - r * 18), C565(220, 230, 242));
   gfx->fillRect(x, fl, w, 3, TW_INK);
   // the shelf wall with stock: balls, tonics, berries
   const int sx = x + 14, sy = y + 40, sw = w * 56 / 100, sh = fl - sy - 14;
@@ -791,16 +790,17 @@ static void insideMart(int x, int y, int w, int h) {
 
 static void insideCafe(int x, int y, int w, int h) {
   const int fl = placeFloorY(y, h);
-  for (int i = 0; x + i * 24 < x + w; i++) gfx->fillRect(x + i * 24, y, 24, fl - y, i % 2 ? C565(255, 231, 210) : C565(255, 241, 224));
+  for (int i = 0; x + i * 24 < x + w; i++) gfx->fillRect(x + i * 24, y, twMin(24, w - i * 24), fl - y, i % 2 ? C565(255, 231, 210) : C565(255, 241, 224));
   gfx->fillRect(x, fl - 64, w, 64, C565(247, 211, 224));
   gfx->fillRect(x, fl - 64, w, 3, TW_INK);
   // the plank floor
   gfx->fillRect(x, fl, w, y + h - fl, TW_WOOD_LT);
   for (int r = 1; fl + r * 22 < y + h; r++) gfx->drawFastHLine(x, fl + r * 22, w, C565(168, 111, 60));
   gfx->fillRect(x, fl, w, 3, TW_INK);
-  // bunting
-  for (int i = 0; x + 4 + i * 26 < x + w - 10; i++) {
-    const int bx = x + 4 + i * 26;
+  // bunting: only whole pennants, the row centred so none hangs off an edge
+  const int nb = (w - 8 + 4) / 26, b0 = x + (w - (nb * 26 - 4)) / 2;
+  for (int i = 0; i < nb; i++) {
+    const int bx = b0 + i * 26;
     gfx->fillTriangle(bx, y, bx + 22, y, bx + 11, y + 18, TW_INK);
     gfx->fillTriangle(bx + 3, y, bx + 19, y, bx + 11, y + 14, i % 2 ? UI_WHITE : TW_PINK);
   }
@@ -904,10 +904,8 @@ static void insideCenter(int x, int y, int w, int h) {
   gfx->fillRoundRect(x + w - 67, fl - 37, 38, 37, 5, TW_WOOD_LT);
   gfx->fillCircle(x + w - 48, fl - 62, 26, TW_INK);
   gfx->fillCircle(x + w - 48, fl - 62, 23, TW_GREEN_LT);
-  // the counter across the back
-  const int cy = fl - 58;
-  gfx->fillRect(x + w / 2 - 110, cy, 220, 12, TW_INK);
-  gfx->fillRect(x + w / 2 - 108, cy + 2, 216, 8, UI_WHITE);
+  // the counter across the back, between the machine and the plant
+  const int cy = fl - 58, cl = mx + 103 + 16, cr = x + w - 70 - 16;
   // the nurse behind it, her head NURSE_DX right of the middle (nurseSay() aims there)
   const int nx = x + w / 2 + CENTER_NURSE_DX, ny = cy - 30;
   gfx->fillRoundRect(nx - 30, cy - 14, 60, 18, 9, TW_INK);
@@ -927,9 +925,12 @@ static void insideCenter(int x, int y, int w, int h) {
   gfx->fillCircle(nx + 7, ny + 2, 3, TW_INK);
   gfx->drawLine(nx - 4, ny + 10, nx, ny + 12, TW_INK);
   gfx->drawLine(nx, ny + 12, nx + 4, ny + 10, TW_INK);
-  // the counter's front again, over her
-  gfx->fillRect(x + w / 2 - 110, cy, 220, 12, TW_INK);
-  gfx->fillRect(x + w / 2 - 108, cy + 2, 216, 8, UI_WHITE);
+  // the counter in front of her: an outlined body under a top that
+  // overhangs it a little, both outlined
+  gfx->fillRect(cl + 4, cy + 10, cr - cl - 8, fl - cy - 10, TW_INK);
+  gfx->fillRect(cl + 7, cy + 12, cr - cl - 14, fl - cy - 12, C565(250, 214, 222));
+  gfx->fillRoundRect(cl, cy, cr - cl, 14, 4, TW_INK);
+  gfx->fillRoundRect(cl + 3, cy + 3, cr - cl - 6, 8, 3, UI_WHITE);
 }
 
 // --- the Mart (phase 2) ----------------------------------------------------------------------
