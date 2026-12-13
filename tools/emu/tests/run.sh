@@ -107,6 +107,9 @@ echo "=== check_savefile (web/savefile.js)"
 bounded 60 -- node "$ROOT/tools/check_savefile.mjs"
 echo "=== check_packs (web/packs.js)"
 bounded 60 -- node "$ROOT/tools/check_packs.mjs"
+# The phone's step-reading rules (Java, so outside the C++ harness too).
+echo "=== check_steps_java (android StepMath.java)"
+bounded 60 -- bash "$ROOT/tools/check_steps_java.sh"
 
 # arrays, not a string: the sprite dir has to reach the compiler still quoted,
 # and passing these through eval silently strips them

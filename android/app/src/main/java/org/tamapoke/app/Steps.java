@@ -35,8 +35,9 @@ import java.util.TreeMap;
 // 1. A REBOOT RESETS THE COUNTER TO ZERO. Settings.Global.BOOT_COUNT tells a
 //    reboot apart from a count that merely went up, and after one the reading
 //    itself is the steps since that reboot. The steps between our last reading
-//    and the reboot are lost; a reading lower than the last one is also taken
-//    as a reboot, in case the count is not available.
+//    and the reboot are lost. A reading LOWER than the last one is NOT a
+//    reboot by itself: taking it as one credited a phone's whole 12-day count
+//    as a day's walk. StepMath has the rules.
 // 2. THE COUNTER HAS NO TIMESTAMPS. Steps are put in the day they were READ, so
 //    a day the app was never opened would land on the next one. The midnight
 //    alarm (Alarm, below) takes a reading at 23:59 with no app open, so each
@@ -92,18 +93,27 @@ final class Steps {
     // One reading of the counter. Called from the live listener, the midnight
     // alarm and the boot receiver, on the main thread, and synchronized with
     // drain(), which the game's thread calls.
-    static synchronized void record(Context ctx, long counter) {
+    //
+    // What a reading is worth is StepMath's call (read it before changing this):
+    // a reading that is out of order or too large to have been walked must never
+    // be credited as the whole counter, which is what used to happen.
+    static synchronized void record(Context ctx, long counter, long tsNs) {
         SharedPreferences p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         long last = p.getLong("last", -1);
         int boot = bootCount(ctx);
         int lastBoot = p.getInt("boot", -1);
-        SharedPreferences.Editor ed = p.edit().putLong("last", counter).putInt("boot", boot);
-        if (last < 0) {   // the baseline: see the class comment
-            ed.apply();
+        long lastTs = p.getLong("ts", 0);
+        long delta = StepMath.credit(last, lastBoot, lastTs, counter, boot, tsNs);
+        if (delta == StepMath.IGNORE) {
+            Log.w(TAG, "steps: ignored a reading of " + counter + " (last " + last + ", boot "
+                + lastBoot + "->" + boot + ", ts " + lastTs + "->" + tsNs + ")");
             return;
         }
-        boolean rebooted = (boot >= 0 && lastBoot >= 0 && boot != lastBoot) || counter < last;
-        long delta = rebooted ? counter : counter - last;
+        if (last >= 0 && delta == 0 && counter - last > StepMath.SLACK)
+            Log.w(TAG, "steps: a reading of " + counter + " (last " + last + ") was too many to"
+                + " have walked; taken as the new baseline, credited 0");
+        SharedPreferences.Editor ed = p.edit().putLong("last", counter).putInt("boot", boot)
+            .putLong("ts", tsNs);
         if (delta > 0) {
             TreeMap<Long, Long> days = parse(p.getString("days", ""));
             long day = localDay(System.currentTimeMillis());
@@ -174,7 +184,7 @@ final class Steps {
             if (sm != null) sm.unregisterListener(this);
         }
 
-        @Override public void onSensorChanged(SensorEvent e) { record(ctx, (long) e.values[0]); }
+        @Override public void onSensorChanged(SensorEvent e) { record(ctx, (long) e.values[0], e.timestamp); }
         @Override public void onAccuracyChanged(Sensor s, int a) {}
     }
 
@@ -243,7 +253,7 @@ final class Steps {
 
         @Override public void onSensorChanged(SensorEvent e) {
             if (finished) return;
-            record(ctx, (long) e.values[0]);
+            record(ctx, (long) e.values[0], e.timestamp);
             finish();
         }
 
