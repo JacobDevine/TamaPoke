@@ -223,10 +223,7 @@ static bool bestLearner(const DenRun &r, uint8_t mv, uint8_t &who, uint8_t &slot
   int gain = 0;
   for (uint8_t i = 0; i < DEN_TEAM; i++) {
     const DenMember &t = r.team[i];
-    if (!t.present()) continue;
-    bool knows = false;
-    for (uint8_t m : t.c.moves) knows |= m == mv;
-    if (knows) continue;
+    if (!denCanTeach(r, i, mv)) continue;   // knows it, or cannot learn it
     const uint8_t s = weakestSlot(t);
     const uint8_t old = t.c.moves[s];
     const int oldPw = !old ? 0 : MOVE_TBL[old].cat == MC_STATUS ? 30 : MOVE_TBL[old].power;
@@ -238,8 +235,25 @@ static bool bestLearner(const DenRun &r, uint8_t mv, uint8_t &who, uint8_t &slot
   return gain > 0;
 }
 
+// A level up's move waiting: take it over the weakest move when it is an
+// upgrade (bestLearner()'s sum, for that one member), or let it go. Both bots
+// answer it, as a player has to before anything else.
+static bool learnStep() {
+  const DenLearn *q = denLearnNext();
+  if (!q) return false;
+  const DenMember &t = gDen.team[q->who];
+  const MoveEntry &e = MOVE_TBL[q->mv];
+  const uint8_t s = weakestSlot(t);
+  const uint8_t old = t.c.moves[s];
+  const int oldPw = !old ? 0 : MOVE_TBL[old].cat == MC_STATUS ? 30 : MOVE_TBL[old].power;
+  const bool stab = DEX_TBL[t.m.dex].type1 == e.type || DEX_TBL[t.m.dex].type2 == e.type;
+  const int newPw = e.cat == MC_STATUS ? 35 : e.power * (stab ? 3 : 2) / 2;
+  return denLearnAnswer(newPw > oldPw * 3 / 2 ? s : DEN_LEARN_SKIP);
+}
+
 static bool stepGreedy(DenTurn &t, bool blind) {
   DenRun &r = gDen;
+  if (r.phase != DR_FIGHT && learnStep()) return true;
   switch (r.phase) {
     case DR_PARTNER: return denPickPartner(0);
     case DR_MAP:
@@ -305,6 +319,7 @@ static bool eventReader(const DenRun &r) {
 
 static bool stepReader(DenTurn &t) {
   DenRun &r = gDen;
+  if (r.phase != DR_FIGHT && learnStep()) return true;
   switch (r.phase) {
     case DR_PARTNER: return denPickPartner(0);
     case DR_MAP: {

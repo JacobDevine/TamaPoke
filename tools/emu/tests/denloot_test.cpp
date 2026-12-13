@@ -171,6 +171,13 @@ static bool walkTo(uint8_t phase, uint8_t kind = DN_NONE, int limit = 400) {
   return r.phase == phase;
 }
 
+// Every member forgets all but its first move, so its own learnset has moves
+// left to draft: a creature that knows everything it can learn is offered none.
+static void forgetMoves() {
+  for (DenMember &t : gDen.team)
+    if (t.present()) memset(t.c.moves + 1, 0, MOVE_SLOTS - 1);
+}
+
 static void reload() {
   gDen = DenRun();
   denRunBegin();
@@ -392,11 +399,13 @@ int main() {
     ck(r.dust == 0 && denCharmCount(r) == 0, "a run starts with no dust and no charms");
     ck(walkTo(DR_FIGHT), "a first fight");
     const int16_t foe = r.foe.dex;
+    forgetMoves();
     winNow();
     ck(r.phase == DR_SPOILS, "a won fight opens the draft");
     ck(r.dust == denDustFor(r, DEN_DUST_FIGHT), "...and pays its dust");
     ck(r.card[0].kind == DC_RECRUIT && r.card[0].id == foe, "card 1 is the foe, as a recruit");
     ck(r.card[1].kind == DC_MOVE && r.card[1].id, "card 2 is a move");
+    ck(denCanTeach(r, 0, (uint8_t)r.card[1].id), "...one the partner can learn: its learnset, at its level");
     ck(r.card[2].kind == DC_CHARM && r.card[2].id, "card 3 is a charm");
     const DenCard c1 = r.card[1], c2 = r.card[2];
     reload();
@@ -421,6 +430,17 @@ int main() {
     uint8_t known = r.team[0].c.moves[0];
     ck(!denTake(1, 0, MOVE_SLOTS), "a move slot past the four is refused");
     ck(!denTake(1, 3, 0), "...as is a team member that is not there");
+    {
+      // a move outside the partner's learnset is refused, whatever the card says
+      uint8_t alien = 0;
+      for (uint8_t m = 1; m < MOVE_COUNT && !alien; m++)
+        if (m != MV_STRUGGLE && !denCanLearn(r.team[0], m)) alien = m;
+      const DenCard keep = r.card[1];
+      r.card[1].id = alien;
+      ck(alien && !denTake(1, 0, MOVE_SLOTS - 1) && r.team[0].c.moves[MOVE_SLOTS - 1] != alien,
+         "a move the creature cannot learn is refused");
+      r.card[1] = keep;
+    }
     ck(denTake(1, 0, MOVE_SLOTS - 1) && r.team[0].c.moves[MOVE_SLOTS - 1] == teach && r.team[0].c.moves[0] == known,
        "taking the move puts it in the slot chosen, the rest untouched");
     ck(r.phase == DR_MAP && r.card[0].kind == DC_NONE && r.rerolls == 0, "...and the draft is over");
@@ -466,6 +486,7 @@ int main() {
     DenRun &r = gDen;
     walkTo(DR_FIGHT);
     for (uint8_t i = 0; i < DEN_CHARMS_MAX; i++) r.charms[i] = (uint8_t)(i + 1);
+    forgetMoves();
     winNow();
     ck(r.phase == DR_SPOILS && r.card[2].kind == DC_MOVE && r.card[2].id != r.card[1].id,
        "with the bag full, the charm card is another move");
@@ -513,10 +534,123 @@ int main() {
     ck(found, "an alpha was reached");
   }
 
+  // --- what a creature may learn, and the level-up move prompt --------------
+  {
+    // the rule itself: a level-up move behind its level, a TM behind 40, and an
+    // earlier form's move still open to the later one
+    DenMember t;
+    t.m.dex = 5;   // CHARMELEON
+    bool tmGated = false, lineMove = false, alienNever = true;
+    for (uint8_t lvl : { 22, 39, 40, 60 }) {
+      t.c.level = lvl;
+      for (uint8_t m = 1; m < MOVE_COUNT; m++) {
+        bool inLine = false;
+        int16_t line[1 + PRE_EVO_MAX] = { 5 };
+        const uint8_t forms = 1 + preEvolutions(5, line + 1, PRE_EVO_MAX);
+        for (uint8_t f = 0; f < forms; f++)
+          for (uint8_t i = 0; i < learnCount(line[f]); i++)
+            if (learnMove(line[f], i) == m && moveUnlockLevel(line[f], i) <= lvl) inLine = true;
+        if (denCanLearn(t, m) != (inLine && m != MV_STRUGGLE)) alienNever = false;
+      }
+    }
+    // a TM (stored at level 0) stays shut below 40 and opens at 40
+    for (uint8_t i = 0; i < learnCount(5); i++)
+      if (!learnLevel(5, i)) {
+        const uint8_t m = learnMove(5, i);
+        t.c.level = 39;
+        const bool shut = !denCanLearn(t, m);
+        t.c.level = 40;
+        tmGated = shut && denCanLearn(t, m);
+        break;
+      }
+    // a move only an earlier form learns (any species with one) is the later form's too
+    for (int16_t d = 1; d <= DEX_COUNT && !lineMove; d++) {
+      const int16_t to = DEX_TBL[d].evolvesTo;
+      if (to < 1 || to > DEX_COUNT) continue;
+      for (uint8_t i = 0; i < learnCount(d); i++) {
+        const uint8_t m = learnMove(d, i);
+        bool own = false;
+        for (uint8_t j = 0; j < learnCount(to); j++) own |= learnMove(to, j) == m;
+        if (!m || m >= MOVE_COUNT || m == MV_STRUGGLE || own) continue;
+        DenMember later;
+        later.m.dex = to;
+        later.c.level = 100;
+        lineMove = denCanLearn(later, m);
+        break;
+      }
+    }
+    ck(alienNever, "a creature may learn exactly its line's moves at its level, nothing else");
+    ck(tmGated, "a TM is shut below level 40 and open from it");
+    ck(lineMove, "an earlier form's own move is open to the later form");
+  }
+  {
+    denStart(DAY + 5, 5151);
+    DenRun &r = gDen;
+    ck(walkTo(DR_MART, DN_MART), "a MART, for a RARE CANDY");
+    DenMember &t = r.team[0];
+    // a level-up move a candy's levels will cross
+    uint8_t target = 0, at = 0;
+    for (uint8_t i = 0; i < learnCount(t.m.dex) && !target; i++) {
+      const uint8_t l = learnLevel(t.m.dex, i), m = learnMove(t.m.dex, i);
+      if (l < 2 || l + DEN_CANDY_LVLS > MAX_LEVEL || !m || m >= MOVE_COUNT || m == MV_STRUGGLE) continue;
+      bool alone = true;   // the only move the candy's levels unlock, so the checks below are about it
+      for (uint8_t j = 0; j < learnCount(t.m.dex); j++) {
+        const uint8_t lj = moveUnlockLevel(t.m.dex, j);
+        if (learnMove(t.m.dex, j) != m && lj >= l && lj < l + DEN_CANDY_LVLS) alone = false;
+      }
+      if (alone) { target = m; at = l; }
+    }
+    ck(target != 0, "(premise: the partner has a level-up move to reach)");
+    auto setUp = [&]() {
+      t.c.level = (uint8_t)(at - 1);
+      uint8_t k = 0;
+      for (uint8_t m = 1; m < MOVE_COUNT && k < MOVE_SLOTS; m++)
+        if (m != target && m != MV_STRUGGLE) t.c.moves[k++] = m;
+      r.learnN = 0;
+      r.ware[3].sold = false;
+      r.dust = 1000;
+    };
+    setUp();
+    uint8_t four[MOVE_SLOTS];
+    memcpy(four, t.c.moves, MOVE_SLOTS);
+    ck(denBuy(3, 0) && !memcmp(four, t.c.moves, MOVE_SLOTS), "a level up with four moves known overwrites none");
+    const DenLearn *q = denLearnNext();
+    ck(q && q->who == 0 && q->mv == target, "...the new move waits for an answer");
+    reload();
+    q = denLearnNext();
+    ck(q && q->mv == target, "...and is still waiting after a killed app");
+    DenRun &r2 = gDen;
+    ck(denLearnAnswer(1) && r2.team[0].c.moves[1] == target && r2.team[0].c.moves[0] == four[0] &&
+       r2.team[0].c.moves[2] == four[2] && r2.team[0].c.moves[3] == four[3],
+       "answering with a slot puts it there, the rest untouched");
+    ck(!denLearnNext() || denLearnNext()->mv != target, "...and it is answered");
+    ck(!denLearnAnswer(MOVE_SLOTS), "a slot past the four is refused");
+    setUp();
+    memcpy(four, t.c.moves, MOVE_SLOTS);
+    denBuy(3, 0);
+    ck(denLearnNext() && denLearnAnswer(DEN_LEARN_SKIP) && !memcmp(four, t.c.moves, MOVE_SLOTS) && !r.learnN,
+       "DON'T LEARN lets it go, the four untouched");
+    setUp();
+    t.c.moves[3] = 0;
+    denBuy(3, 0);
+    ck(t.c.moves[3] == target && !denLearnNext(), "with an empty slot it is learnt at once, nothing asked");
+    // one waiting for a member who has since been replaced is not asked
+    setUp();
+    denBuy(3, 0);
+    ck(denLearnNext() != nullptr, "(premise: one waits)");
+    t.m.dex = t.m.dex == 1 ? 4 : 1;
+    t.c.dex = t.m.dex;
+    ck(!denLearnNext() && !r.learnN, "a move waiting for a member who was replaced is dropped");
+    denForfeit();
+    denFinish();
+  }
+
   // --- Kecleon's Mart ---------------------------------------------------------
   {
     denStart(DAY + 3, 4242);
     DenRun &r = gDen;
+    walkTo(DR_MAP);
+    forgetMoves();   // so the disc has a move somebody can learn
     ck(walkTo(DR_MART, DN_MART), "a MART on the way");
     ck(r.ware[0].kind == DW_CHARM && r.ware[1].kind == DW_HERB && r.ware[2].kind == DW_DISC &&
        r.ware[3].kind == DW_CANDY && r.ware[4].kind == DW_POTION && r.ware[5].kind == DW_CHARM && r.ware[5].hidden,
@@ -592,6 +726,7 @@ int main() {
     for (uint8_t i = 0; i < n; i++)
       for (uint8_t m : t.c.moves) fresh &= m != opts[i];
     ck(fresh, "the TUTOR offers learnset moves it does not know");
+    ck(n && denTutorOptions(t, nullptr, 0) >= n, "...and the count the screen asks for (no buffer) finds them too");
     ck(!denCamp(DEN_CAMP_TUTOR, 0, n, 1), "an option past the list is refused");
     ck(denCamp(DEN_CAMP_TUTOR, 0, 0, 1) && t.c.moves[1] == opts[0] && r.phase == DR_MAP, "TUTOR teaches it, and is the camp's one action");
     ck(walkTo(DR_CAMP, DN_CAMP), "the next camp");

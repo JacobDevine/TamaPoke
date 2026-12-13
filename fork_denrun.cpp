@@ -387,6 +387,78 @@ static void putInEmpty(Combatant &c, uint8_t mv) {
     if (!m) { m = mv; return; }
 }
 
+uint8_t denLearnable(int16_t dex, uint8_t lvl, uint8_t *out, uint8_t max) {
+  if (dex < 1 || dex > DEX_COUNT) return 0;
+  int16_t line[1 + PRE_EVO_MAX];
+  line[0] = dex;
+  const uint8_t forms = 1 + preEvolutions(dex, line + 1, PRE_EVO_MAX);
+  uint8_t w = 0;
+  for (uint8_t f = 0; f < forms; f++)
+    for (uint8_t i = 0; i < learnCount(line[f]); i++) {
+      if (moveUnlockLevel(line[f], i) > lvl) continue;
+      const uint8_t mv = learnMove(line[f], i);
+      if (!mv || mv >= MOVE_COUNT || mv == MV_STRUGGLE) continue;
+      bool dup = false;
+      for (uint8_t j = 0; j < w && !dup; j++) dup = out && out[j] == mv;
+      if (dup) continue;
+      if (out && w >= max) return w;
+      if (out) out[w] = mv;
+      w++;
+    }
+  return w;
+}
+
+bool denCanLearn(const DenMember &t, uint8_t mv) {
+  if (!t.present() || !mv || mv >= MOVE_COUNT) return false;
+  uint8_t all[MOVE_COUNT];
+  const uint8_t n = denLearnable(t.m.dex, t.c.level, all, sizeof(all));
+  for (uint8_t i = 0; i < n; i++)
+    if (all[i] == mv) return true;
+  return false;
+}
+
+bool denCanTeach(const DenRun &r, uint8_t who, uint8_t mv) {
+  return who < DEN_TEAM && r.team[who].present() && !known(r.team[who].c, mv) && denCanLearn(r.team[who], mv);
+}
+
+// A level up's move for a member with no empty slot: it waits for the player.
+static void queueLearn(DenRun &r, uint8_t who, uint8_t mv) {
+  for (uint8_t i = 0; i < r.learnN; i++)
+    if (r.learn[i].who == who && r.learn[i].mv == mv) return;
+  if (r.learnN >= DEN_LEARN_MAX) return;   // the TUTOR still has it
+  DenLearn &q = r.learn[r.learnN++];
+  q.who = who;
+  q.dex = r.team[who].m.dex;
+  q.mv = mv;
+}
+
+static bool learnLive(const DenRun &r, const DenLearn &q) {
+  return q.who < DEN_TEAM && r.team[q.who].present() && r.team[q.who].m.dex == q.dex &&
+         denCanTeach(r, q.who, q.mv);
+}
+
+static void popLearn(DenRun &r) {
+  if (!r.learnN) return;
+  for (uint8_t i = 0; i + 1 < r.learnN; i++) r.learn[i] = r.learn[i + 1];
+  r.learn[--r.learnN] = DenLearn();
+}
+
+const DenLearn *denLearnNext() {
+  DenRun &r = gDen;
+  while (r.learnN && !learnLive(r, r.learn[0])) popLearn(r);
+  return r.learnN ? &r.learn[0] : nullptr;
+}
+
+bool denLearnAnswer(uint8_t slot) {
+  DenRun &r = gDen;
+  const DenLearn *q = denLearnNext();
+  if (!q || (slot >= MOVE_SLOTS && slot != DEN_LEARN_SKIP)) return false;
+  if (slot != DEN_LEARN_SKIP) r.team[q->who].c.moves[slot] = q->mv;
+  popLearn(r);
+  denRunSave();
+  return true;
+}
+
 static void setMember(DenMember &t, const AdvMon &m, uint8_t lvl) {
   t.m = m;
   t.m.form = 0;
@@ -394,9 +466,11 @@ static void setMember(DenMember &t, const AdvMon &m, uint8_t lvl) {
 }
 
 // Rebuilds the stats at a new level or species, keeping the moves it has and
-// filling empty slots only; HP rises by what the maximum rose, and a creature
-// that is down stays down.
-static void rebuild(DenMember &t, int16_t dex, uint8_t lvl, bool heal) {
+// filling empty slots only; a level-up move with no slot free joins the LEARN
+// queue (the main game's level-up rule: real level-up moves, never TMs). HP
+// rises by what the maximum rose, and a creature that is down stays down.
+static void rebuild(DenRun &r, uint8_t who, int16_t dex, uint8_t lvl, bool heal) {
+  DenMember &t = r.team[who];
   const Combatant old = t.c;
   AdvMon m = t.m;
   m.dex = dex;
@@ -408,7 +482,11 @@ static void rebuild(DenMember &t, int16_t dex, uint8_t lvl, bool heal) {
     for (uint8_t mv : fresh.moves) putInEmpty(c, mv);
   for (uint8_t i = 0; i < learnCount(dex); i++) {
     const uint8_t ul = moveUnlockLevel(dex, i);
-    if (ul > old.level && ul <= lvl) putInEmpty(c, learnMove(dex, i));
+    if (ul <= old.level || ul > lvl) continue;
+    const uint8_t mv = learnMove(dex, i);
+    putInEmpty(c, mv);
+    if (learnLevel(dex, i) > 0 && mv && mv < MOVE_COUNT && mv != MV_STRUGGLE && !known(c, mv))
+      queueLearn(r, who, mv);
   }
   if (heal) c.hp = c.maxHp;
   else if (!old.hp) c.hp = 0;
@@ -425,11 +503,12 @@ static void rebuild(DenMember &t, int16_t dex, uint8_t lvl, bool heal) {
 // can join below the floors, and without it they fall hopelessly behind
 // (den_sim).
 static void levelUp(DenRun &r, uint8_t n, bool catchUp) {
-  for (DenMember &t : r.team) {
+  for (uint8_t i = 0; i < DEN_TEAM; i++) {
+    const DenMember &t = r.team[i];
     if (!t.present()) continue;
     const uint16_t lvl = t.c.level + n + (catchUp && t.c.level < r.foeLevel ? DEN_CATCH_UP : 0);
     if (lvl == t.c.level) continue;
-    rebuild(t, t.m.dex, (uint8_t)(lvl > MAX_LEVEL ? MAX_LEVEL : lvl), false);
+    rebuild(r, i, t.m.dex, (uint8_t)(lvl > MAX_LEVEL ? MAX_LEVEL : lvl), false);
   }
 }
 
@@ -453,9 +532,11 @@ static void reviveDown(DenRun &r) {
 
 // --- the draft and the mart's shelf ---
 
-static bool anyoneLacks(const DenRun &r, uint8_t mv) {
-  for (const DenMember &t : r.team)
-    if (t.present() && !known(t.c, mv)) return true;
+// Somebody on the team could take `mv`: the draft never offers a move nobody
+// can learn.
+static bool anyoneCanTake(const DenRun &r, uint8_t mv) {
+  for (uint8_t i = 0; i < DEN_TEAM; i++)
+    if (denCanTeach(r, i, mv)) return true;
   return false;
 }
 
@@ -476,11 +557,13 @@ static bool teamUsesType(const DenRun &r, uint8_t type) {
 // A move worth drafting: deeper layers and rare drafts reach harder hitters.
 // Pools, by the roll: a move of the team's own types (most often), any type
 // (coverage), or a self-boost or a heal (a setup move, which STALE makes
-// worth a turn). Never one everyone already knows, never STRUGGLE.
-enum : uint8_t { POOL_STAB, POOL_ANY, POOL_SETUP };
+// worth a turn). Only a move somebody can learn and does not know, never
+// STRUGGLE; if no pool has one in its power window, any such attack (POOL_LEARN).
+enum : uint8_t { POOL_STAB, POOL_ANY, POOL_SETUP, POOL_LEARN };
 static bool movePool(const DenRun &r, uint8_t mv, uint8_t pool, bool rare, uint8_t avoid) {
-  if (!mv || mv >= MOVE_COUNT || mv == MV_STRUGGLE || mv == avoid || !anyoneLacks(r, mv)) return false;
+  if (!mv || mv >= MOVE_COUNT || mv == MV_STRUGGLE || mv == avoid || !anyoneCanTake(r, mv)) return false;
   const MoveEntry &e = MOVE_TBL[mv];
+  if (pool == POOL_LEARN) return e.cat != MC_STATUS && e.power;
   if (pool == POOL_SETUP)
     return e.cat == MC_STATUS && ((e.effect == EF_STAGE && e.target == TG_SELF && e.stages > 0) ||
                                   e.effect == EF_HEAL);
@@ -494,7 +577,7 @@ static bool movePool(const DenRun &r, uint8_t mv, uint8_t pool, bool rare, uint8
 
 static uint8_t rollMove(const DenRun &r, DenRng &g, bool rare, uint8_t avoid) {
   const uint32_t roll = g.below(6);
-  uint8_t order[3] = { POOL_STAB, POOL_ANY, POOL_SETUP };
+  uint8_t order[4] = { POOL_STAB, POOL_ANY, POOL_SETUP, POOL_LEARN };
   if (roll == 4) { order[0] = POOL_ANY; order[1] = POOL_STAB; }
   if (roll == 5) { order[0] = POOL_SETUP; order[2] = POOL_STAB; }
   for (uint8_t pool : order) {
@@ -543,7 +626,8 @@ static uint8_t nodeKind(const DenRun &r) {
 static uint32_t placeOf(const DenRun &r) { return (uint32_t)r.floor * DEN_COLS + r.col; }
 
 // The draft: the foe as a recruit, a move, and a charm (a second move when
-// the charms are full). Alphas, Kecleon and bosses draft from the rare shelf.
+// the charms are full, a second charm when nobody can learn a move it lacks).
+// Alphas, Kecleon and bosses draft from the rare shelf.
 static void rollCards(DenRun &r) {
   DenRng g(r.seed, SALT_SPOILS, r.layer, placeOf(r), r.rerolls);
   const bool rare = r.floor >= DEN_FLOORS || nodeKind(r) == DN_ALPHA || nodeKind(r) == DN_MART ||
@@ -558,6 +642,11 @@ static void rollCards(DenRun &r) {
   else {
     const uint8_t mv2 = rollMove(r, g, rare, mv);
     if (mv2) { r.card[2].kind = DC_MOVE; r.card[2].id = mv2; }
+  }
+  // nobody can learn a move it lacks (early on, most often): a second charm
+  if (!mv && ch && denCharmCount(r) + 1 < DEN_CHARMS_MAX) {
+    const uint8_t ch2 = rollCharm(r, g, rare, ch);
+    if (ch2) { r.card[1].kind = DC_CHARM; r.card[1].id = ch2; }
   }
 }
 
@@ -895,10 +984,9 @@ bool denRunAct(uint8_t kind, uint8_t arg, DenTurn &out) {
   return true;
 }
 
-// A move into team member `who`'s slot `slot`, if it has room to learn it.
+// A move into team member `who`'s slot `slot`, if it can learn it.
 static bool canTeach(const DenRun &r, uint8_t who, uint8_t slot, uint8_t mv) {
-  return who < DEN_TEAM && r.team[who].present() && slot < MOVE_SLOTS && mv && mv < MOVE_COUNT &&
-         !known(r.team[who].c, mv);
+  return slot < MOVE_SLOTS && denCanTeach(r, who, mv);
 }
 
 // Out of the draft: on to the map, or after a boss, to the next layer.
@@ -978,17 +1066,13 @@ bool denReroll() {
 
 uint8_t denTutorOptions(const DenMember &t, uint8_t *out, uint8_t max) {
   if (!t.present()) return 0;
+  uint8_t all[MOVE_COUNT];
+  const uint8_t n = denLearnable(t.m.dex, t.c.level, all, sizeof(all));
   uint8_t k = 0;
-  for (uint8_t i = 0; i < learnCount(t.m.dex); i++) {
-    const uint8_t mv = learnMove(t.m.dex, i);
-    if (!mv || mv >= MOVE_COUNT || mv == MV_STRUGGLE || moveUnlockLevel(t.m.dex, i) > t.c.level ||
-        known(t.c, mv))
-      continue;
-    bool seen = false;
-    for (uint8_t j = 0; j < k && j < max; j++) seen |= out && out[j] == mv;
-    if (seen) continue;
-    if (k >= max) break;
-    if (out) out[k] = mv;
+  for (uint8_t i = 0; i < n; i++) {
+    if (known(t.c, all[i])) continue;
+    if (out && k >= max) break;   // with no `out`, it counts them all (the screen asks that way)
+    if (out) out[k] = all[i];
     k++;
   }
   return k;
@@ -1019,7 +1103,9 @@ bool denCamp(uint8_t kind, uint8_t who, uint8_t opt, uint8_t slot) {
     int16_t to[DEN_EVO_MAX];
     const uint8_t n = denEvoOptions(r.team[who].m.dex, to, DEN_EVO_MAX);
     if (opt >= n || opt >= DEN_EVO_MAX) return false;
-    rebuild(r.team[who], to[opt], r.team[who].c.level, true);   // evolving heals it
+    rebuild(r, who, to[opt], r.team[who].c.level, true);   // evolving heals it
+    for (uint8_t i = 0; i < r.learnN; i++)   // what it waited to learn, it still may
+      if (r.learn[i].who == who) r.learn[i].dex = to[opt];
   } else {
     return false;
   }
@@ -1054,7 +1140,7 @@ static void applyWare(DenRun &r, DenWare &w, uint8_t who, uint8_t slot) {
     case DW_CANDY: {
       DenMember &t = r.team[who];
       const uint16_t lvl = t.c.level + DEN_CANDY_LVLS;
-      rebuild(t, t.m.dex, (uint8_t)(lvl > MAX_LEVEL ? MAX_LEVEL : lvl), false);
+      rebuild(r, who, t.m.dex, (uint8_t)(lvl > MAX_LEVEL ? MAX_LEVEL : lvl), false);
       break;
     }
     case DW_POTION: {
@@ -1314,6 +1400,7 @@ struct DenLayout {
   size_t event, eventEnd;
   size_t bossB, bossEnd;
   size_t meta, metaEnd;
+  size_t learn, learnEnd;
 };
 
 static DenLayout denLayout(size_t mon, size_t cmb) {
@@ -1342,12 +1429,14 @@ static DenLayout denLayout(size_t mon, size_t cmb) {
   L.bossEnd = L.bossB + DEN_BOSS_B;
   L.meta = L.bossEnd;
   L.metaEnd = L.meta + DEN_META_B;
+  L.learn = L.metaEnd;
+  L.learnEnd = L.learn + DEN_LEARN_B;
   return L;
 }
 
 uint16_t denEncode(const DenRun &r, uint8_t *buf, size_t cap, uint32_t generation) {
   const DenLayout L = denLayout(ADV_MON_BYTES, ADV_CMB_BYTES);
-  const size_t bodyEnd = CKPT_HDR + L.metaEnd;
+  const size_t bodyEnd = CKPT_HDR + L.learnEnd;
   if (cap < bodyEnd + CKPT_CRC) return 0;
   memset(buf, 0, bodyEnd + CKPT_CRC);
   uint8_t *b = buf + CKPT_HDR;
@@ -1420,6 +1509,13 @@ uint16_t denEncode(const DenRun &r, uint8_t *buf, size_t cap, uint32_t generatio
   ckptWr32(x + 8, r.runNo);
   ckptWr16(x + 12, r.bestHit);
   ckptWr16(x + 14, r.bestHitDex);
+  uint8_t *l = b + L.learn;
+  l[0] = r.learnN;
+  for (int i = 0; i < DEN_LEARN_MAX; i++) {
+    uint8_t *e = l + 1 + i * 4;
+    e[0] = r.learn[i].who; e[1] = r.learn[i].mv;
+    ckptWr16(e + 2, (uint16_t)r.learn[i].dex);
+  }
   return ckptSeal(buf, bodyEnd, DEN_MAGIC, DEN_VERSION, generation);
 }
 
@@ -1453,7 +1549,8 @@ bool denDecode(const uint8_t *buf, uint16_t n, DenRun &out) {
   if (L.lootEnd > body) return false;
   // An older record ends where one of its blocks ends, a newer one past
   // ours: anything else was cut off mid-block.
-  if (body != L.lootEnd && body != L.eventEnd && body != L.bossEnd && body < L.metaEnd) return false;
+  if (body != L.lootEnd && body != L.eventEnd && body != L.bossEnd && body != L.metaEnd && body < L.learnEnd)
+    return false;
   const uint8_t *o = b + L.loot;
   if (o[0] != DEN_CHARMS_MAX || o[1] != DEN_CARDS || o[2] != DEN_WARES || o[3] != DEN_TEAM) return false;
   DenRun r;
@@ -1569,6 +1666,18 @@ bool denDecode(const uint8_t *buf, uint16_t n, DenRun &out) {
           r.bestHitDex <= DEX_COUNT;
     ok &= r.hearts <= denHeartsMax(r);
   }
+  if (L.learnEnd <= body) {
+    const uint8_t *l = b + L.learn;
+    r.learnN = l[0];
+    ok &= r.learnN <= DEN_LEARN_MAX;
+    for (int i = 0; i < DEN_LEARN_MAX && ok; i++) {
+      const uint8_t *e = l + 1 + i * 4;
+      DenLearn &q = r.learn[i];
+      q.who = e[0]; q.mv = e[1]; q.dex = (int16_t)ckptRd16(e + 2);
+      if (i < r.learnN) ok &= q.who < DEN_TEAM && q.mv && q.mv < MOVE_COUNT && q.dex >= 1 && q.dex <= DEX_COUNT;
+      else ok &= !q.who && !q.mv && !q.dex;
+    }
+  }
   // A charge shown needs the charge behind it.
   for (const RaidIntent &in : k.intent)
     if ((in.kind == INTENT_WINDUP || in.kind == INTENT_MAX) && in.mv) ok &= k.boss;
@@ -1667,6 +1776,9 @@ void denRunPrint() {
   }
   for (uint8_t i = 0; i < DEN_TEAM; i++)
     if (r.team[i].present()) printMember(i, r.team[i]);
+  if (const DenLearn *q = denLearnNext())
+    Serial.printf(" %s wants to learn %s: LEARN <slot> or LEARN SKIP\n", DEX_TBL[r.team[q->who].m.dex].name,
+                  MOVE_TBL[q->mv].name);
   Serial.printf(" dust %u", r.dust);
   if (r.trait) Serial.printf("  trait %s", DEN_TRAITS[r.trait - 1].name);
   if (denCharmCount(r)) {
@@ -1830,12 +1942,16 @@ bool denRunSerial(const char *line, uint32_t day) {
     } else if (!strncmp(s, "DIG", 3)) {
       ok = denCamp(DEN_CAMP_DIG);
     } else ok = false;
+  } else if (!strncmp(a, "LEARN", 5)) {
+    const char *s = a + 5;
+    while (*s == ' ') s++;
+    ok = denLearnAnswer(!strncmp(s, "SKIP", 4) ? DEN_LEARN_SKIP : (uint8_t)(atoi(s) - 1));
   } else if (!strncmp(a, "QUIT", 4)) {
     ok = denForfeit();
   } else if (*a) {
     Serial.println("DEN RUN START [seed] | PARTNER <n> | GO <col> | MOVE <n> | GUARD | SWAP <n> |");
     Serial.println("        TAKE <card> [who] [slot] | SKIP | REROLL | BUY|STEAL <ware> [who] [slot] | LEAVE |");
-    Serial.println("        PICK <option> [charm] |");
+    Serial.println("        PICK <option> [charm] | LEARN <slot>|SKIP |");
     Serial.println("        CAMP REST|DIG | CAMP EVOLVE <who> [opt] | CAMP TUTOR <who> <opt> <slot> | QUIT | KEEP <n>|NONE");
     Serial.println("DONE");
     return true;

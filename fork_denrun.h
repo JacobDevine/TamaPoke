@@ -47,8 +47,14 @@
 // DEN_BOSS_LEVELUP more, and winning any fight one more to a creature below
 // the foe's level (DEN_CATCH_UP). Foes follow the FLOOR
 // (denFoeLevel()), never the team, so falling behind is felt. A level up keeps
-// the moves; a move newly unlocked fills an EMPTY slot only (the replace prompt
-// is a camp's TUTOR, and the draft adds moves from outside the learnset).
+// the moves; a move newly unlocked at a level fills an EMPTY slot, and with
+// four already known it waits in the LEARN queue (denLearnNext()) for the
+// player to replace one or let it go, as the main game's level-up prompt does.
+//
+// MOVES. A creature only ever learns what denCanLearn() allows: its learnset
+// and its earlier forms', each behind its unlock level (TMs at 40) -- the main
+// game's move picker's rule. The draft's move cards, Kecleon's discs and a
+// camp's TUTOR all ask it, and the draft only rolls a move someone can learn.
 //
 // HEARTS. A fight costs ONE heart when the first of yours is knocked out in
 // it (recoil included), and no more however many follow. A
@@ -126,6 +132,8 @@
 #define DEN_REROLL_DUST  15    // a draft's first reroll; each one after +DEN_REROLL_STEP
 #define DEN_REROLL_STEP  10
 #define DEN_TUTOR_MAX    16
+#define DEN_LEARN_MAX    8     // level-up moves waiting for an answer
+#define DEN_LEARN_SKIP   0xFF  // denLearnAnswer(): let the move go
 
 // Node kinds. APPEND-ONLY: a saved map stores them raw.
 enum : uint8_t { DN_NONE, DN_FIGHT, DN_CAMP, DN_ALPHA, DN_MART, DN_EVENT, DN_KINDS };
@@ -152,6 +160,15 @@ struct DenMember {
   AdvMon m;           // species, IVs, shiny; form unused for now
   Combatant c;        // level, moves and HP; no stages or ailments between fights
   bool present() const { return m.dex != 0; }
+};
+
+// A move a level up unlocked for a member with four moves already: it waits
+// for the player. `dex` is who it was for, so a recruit that took the slot
+// since is not asked about its predecessor's move.
+struct DenLearn {
+  uint8_t who = 0;
+  int16_t dex = 0;
+  uint8_t mv = 0;
 };
 
 struct DenRun {
@@ -195,6 +212,8 @@ struct DenRun {
   uint8_t freeRerolls = 0;          // left this run (an explorer rank's)
   uint16_t bestHit = 0, bestHitDex = 0;
   uint8_t bestHitMv = 0;
+  DenLearn learn[DEN_LEARN_MAX];    // the LEARN queue, oldest first
+  uint8_t learnN = 0;
 };
 
 // What taking an event's option did, for a screen to narrate.
@@ -321,8 +340,22 @@ uint8_t denRecruitLevel(const DenRun &r);
 // of denEvoOptions(); DEN_CAMP_TUTOR `who` option `opt` of denTutorOptions()
 // into move slot `slot`; or DEN_CAMP_DIG.
 bool denCamp(uint8_t kind, uint8_t who = 0, uint8_t opt = 0, uint8_t slot = 0);
-// The moves a camp's TUTOR offers `t`: its own learnset up to its level,
-// less what it knows. Up to `max` into `out` (may be null); returns how many.
+// Every move `dex` can know at `lvl`: its learnset and its earlier forms',
+// each behind moveUnlockLevel(). The sketch's learnableFor() is the same rule
+// (denscreen_test holds them equal). Up to `max` into `out`; returns how many.
+uint8_t denLearnable(int16_t dex, uint8_t lvl, uint8_t *out, uint8_t max);
+// Whether team creature `t` may learn `mv` now (known or not).
+bool denCanLearn(const DenMember &t, uint8_t mv);
+// Whether member `who` could take move `mv` (from a card, a disc or a tutor):
+// present, able to learn it, and not knowing it already.
+bool denCanTeach(const DenRun &r, uint8_t who, uint8_t mv);
+// The LEARN queue's head, dropping any that no longer apply (the member was
+// replaced, learnt it meanwhile); null when nothing waits.
+const DenLearn *denLearnNext();
+// Answers the head: replace move slot `slot`, or DEN_LEARN_SKIP to let it go.
+bool denLearnAnswer(uint8_t slot);
+// The moves a camp's TUTOR offers `t`: denLearnable() at its level, less
+// what it knows. With `out` null it only counts them, whatever `max`. Up to `max` into `out` (may be null); returns how many.
 uint8_t denTutorOptions(const DenMember &t, uint8_t *out, uint8_t max);
 // MART: buy ware `i` (`who` / `slot` as denTake() for a move disc; `who` for
 // a candy or a potion). False if it is sold, unaffordable or of no use.
@@ -369,7 +402,7 @@ bool denRunSave();
 uint16_t denEncode(const DenRun &r, uint8_t *buf, size_t cap, uint32_t generation);
 bool denDecode(const uint8_t *buf, uint16_t n, DenRun &out);
 #define DEN_MAGIC    0x4E445054u   // "TPDN"
-#define DEN_VERSION  5
+#define DEN_VERSION  6
 #define DEN_BLOB_CAP 2048
 // Phase 6's block (the fight's weather and its boss: weather boss maxMv
 // phaseWx charge pad) is the record's LAST, after phase 5's event block. A
@@ -379,6 +412,9 @@ bool denDecode(const uint8_t *buf, uint16_t n, DenRun &out);
 // u32 runNo | u16 bestHit bestHitDex) follows phase 6's. A record without it
 // reads as a Heat 0 run with every unlock, one the meta record never counts.
 #define DEN_META_B   16
+// The LEARN queue's block (count | per entry: who mv u16 dex) follows phase
+// 7's. A record without it has nothing waiting.
+#define DEN_LEARN_B  (1 + DEN_LEARN_MAX * 4)
 
 // The serial console's DEN RUN commands (phase 3's way in, before a screen):
 //   DEN RUN START [seed] [HEAT n] | DEN RUN DAILY | DEN META
@@ -389,6 +425,7 @@ bool denDecode(const uint8_t *buf, uint16_t n, DenRun &out);
 //   DEN RUN CAMP TUTOR <who> <option> <slot> | DEN RUN CAMP DIG
 //   DEN RUN BUY <ware 1-6> [who] [slot] | DEN RUN STEAL <ware> [who] [slot] | DEN RUN LEAVE
 //   DEN RUN PICK <option 1-4> [charm 1-8]
+//   DEN RUN LEARN <slot 1-4> | DEN RUN LEARN SKIP   (a level-up move waiting)
 //   DEN RUN QUIT | DEN RUN            (DEN RUN KEEP is the sketch's: it banks)
 // `day` is today, for the free run. True if `line` was one (it then also
 // printed DONE).

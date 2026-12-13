@@ -291,6 +291,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "PUEBLO ESTA EN EXPLORAR", "TOCA UN SITIO PARA IR ALLI", "TIENDA, CAFE, PARQUE, CENTRO", "SELLOS: FILA LLENA = SOMBRERO", "CORAZON: AMIGOS Y VISITAS",
     "BUSCAR ACTUALIZACION",
     "TITULO AUN NO GANADO", "Tu tarjeta mostrara %s", "CAMBIAR", "MANTENER",
+    // the Den's move picker
+    "NO PUEDE",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -576,6 +578,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "TOWN IS ON THE EXPLORE TAB", "TAP A PLACE TO TAKE IT THERE", "MART, CAFE, PARK, CENTER", "STAMPS: A FULL ROW, A HAT", "HEART: FRIENDS AND VISITS",
     "CHECK FOR UPDATES",
     "TITLE NOT EARNED YET", "Your card shows %s until then", "CHANGE IT", "KEEP IT",
+    // the Den's move picker
+    "CAN'T LEARN",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -864,6 +868,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "VILLE EST DANS EXPLORER", "TOUCHE UN LIEU POUR Y ALLER", "BOUTIQUE, CAFE, PARC, CENTRE", "TAMPONS: UNE LIGNE = 1 CHAPEAU", "COEUR: AMIS ET VISITES",
     "CHERCHER UNE MISE A JOUR",
     "TITRE PAS ENCORE GAGNE", "Ta carte affiche %s d'ici la", "CHANGER", "GARDER",
+    // the Den's move picker
+    "NE PEUT PAS",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -1151,6 +1157,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "STADT IST UNTER ERKUNDEN", "ORT TIPPEN: DORTHIN GEHEN", "LADEN, CAFE, PARK, CENTER", "STEMPEL: VOLLE REIHE = HUT", "HERZ: FREUNDE UND BESUCHE",
     "NACH UPDATES SUCHEN",
     "TITEL NOCH NICHT VERDIENT", "Dein Pass zeigt bis dahin %s", "AENDERN", "BEHALTEN",
+    // the Den's move picker
+    "KANN ES NICHT",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -1436,6 +1444,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "CITTA E IN ESPLORA", "TOCCA UN LUOGO PER ANDARCI", "NEGOZIO, CAFFE, PARCO, CENTRO", "TIMBRI: RIGA PIENA = CAPPELLO", "CUORE: AMICI E VISITE",
     "CERCA AGGIORNAMENTI",
     "TITOLO NON ANCORA OTTENUTO", "La tessera mostra %s per ora", "CAMBIA", "TIENI",
+    // the Den's move picker
+    "NON PUO",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -1720,6 +1730,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "CIDADE ESTA EM EXPLORAR", "TOCA NUM SITIO PARA IR LA", "LOJA, CAFE, PARQUE, CENTRO", "CARIMBOS: LINHA CHEIA=CHAPEU", "CORACAO: AMIGOS E VISITAS",
     "PROCURAR ATUALIZACOES",
     "TITULO AINDA NAO GANHO", "O cartao mostra %s ate la", "MUDAR", "MANTER",
+    // the Den's move picker
+    "NAO PODE",
   },
   { // NL
     "MEER BAND NODIG",
@@ -2007,6 +2019,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "STAD STAAT ONDER VERKENNEN", "TIK EEN PLEK OM ERHEEN TE GAAN", "WINKEL, CAFE, PARK, CENTRUM", "STEMPELS: VOLLE RIJ = HOED", "HART: VRIENDEN EN BEZOEK",
     "ZOEK NAAR UPDATES",
     "TITEL NOG NIET VERDIEND", "Je kaart toont %s tot dan", "WIJZIG", "HOUDEN",
+    // the Den's move picker
+    "KAN HET NIET",
   },
 };
 

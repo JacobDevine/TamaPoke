@@ -533,6 +533,8 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   FS_TC_LOCKED_SHOWS_FMT,
   FS_TC_CHANGE_TITLE,
   FS_TC_KEEP_TITLE,
+  // ANDROID FORK: the Den's move picker: a member who cannot learn the move (size 2, like KNOWS IT)
+  FS_DN_CANT_LEARN,
   FS_COUNT
 };
 
