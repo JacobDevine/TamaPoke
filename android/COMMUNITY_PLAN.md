@@ -1,7 +1,8 @@
 # Ideas from other forks: what to bring in, and how
 
-**Status (2026-12-13): proposal, not started.** Nothing here is built. The
-owner picks which phases go ahead and answers section 9's questions first.
+**Status (2026-12-13): approved, not started.** The owner answered section
+9 the same day and took every recommendation; the answers are recorded there.
+Nothing is built yet.
 
 This comes from a survey of the whole fork network on 2026-12-13: 193 forks
 of the original `socquique/TamaPoke`. Each fork's commits were compared
@@ -290,6 +291,17 @@ For later. Each would be built from scratch, and some need a decision first:
   shinies or perfect IVs.
 
 ## 9. Questions for the owner
+
+**Answered 2026-12-13. The owner took every recommendation:**
+
+1. Build Phase B in full: rematches AND the Tower.
+2. Held items live in a separate keyed record; `PartyMon` does not grow.
+3. Leaders and Tower trainers hold items too.
+4. No flick bonus: the flick only replaces the THROW button.
+5. Order A, E, D, C, B, as in section 10.
+
+The questions as they were asked:
+
 
 1. **The Tower and the Den.** Build Phase B as described, only the
    rematches (smaller), or skip it because the Den covers endless play?
