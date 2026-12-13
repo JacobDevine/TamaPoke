@@ -539,6 +539,11 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // EVOLUTION page say so (size 3 when it fits the card, else 2; at most 28
   // characters), and a Den recruit card tags it beside RECRUIT (size 2, at most 16).
   FS_EVO_NO_ART, FS_DN_NO_EVO,
+  // Flick to throw (community plan, phase E): the phone's settings switch, the
+  // full width of the row upstream's STEPS switch has on the board (size 2, at
+  // most 20); and the battle prompt while the wild BAG has a ball ready, "%s"
+  // the ball's name (size 2 in the prompt strip; at most 21 before the name).
+  FS_FLICK_ON, FS_FLICK_OFF, FS_FLICK_HINT_FMT,
   FS_COUNT
 };
 
