@@ -81,6 +81,75 @@ enum : uint8_t { TOWN_CLERK_SICK = 0, TOWN_CLERK_HUNGRY, TOWN_CLERK_DIRTY, TOWN_
                  TOWN_CLERK_SAD, TOWN_CLERK_FINE };
 uint8_t townClerkLine(const Pet &p);
 
+// THE BERRY CAFE (phase 3). Five treats, one per flavour, bought and eaten
+// there. Every creature has a TASTE: a liked and a disliked flavour, or no
+// preference at all, laid out as the games' 5 x 5 grid of natures (the row is
+// the liked flavour, the column the disliked one, the diagonal neutral).
+//
+// THE TASTE IS DERIVED, NEVER STORED, from the same 21 hatch bits as the
+// nature (fork.h section 3), through a different mixer so the two are
+// independent: a GLUTTON is no likelier to love SWEET. This fork's five
+// natures are about care, not taste, so they could not carry the games' 25
+// (settled with the owner, 2026-12-12). Like the nature, changing
+// tasteFromIVs() changes the taste of every creature already raised.
+//
+// What IS stored is which flavours the live creature has eaten, stamped with
+// its forkCreatureKey(): the card shows its favourite once it has eaten it, as
+// upstream's berryKnown shows the berry. A new creature starts knowing nothing.
+//
+// Upstream's three berries and lovesBerry() are a separate, older taste and
+// are left untouched.
+enum : uint8_t { FLAVOR_SPICY = 0, FLAVOR_DRY, FLAVOR_SWEET, FLAVOR_BITTER, FLAVOR_SOUR, FLAVOR_COUNT,
+                 FLAVOR_NONE = 0xFF };
+#define TASTE_COUNT (FLAVOR_COUNT * FLAVOR_COUNT)
+
+// Fork balance, in one place. android/README.md quotes these.
+#define TOWN_TREAT_PRICE      15   // coins a treat
+#define TOWN_TREAT_FOOD       15   // any treat fills this much hunger
+#define TOWN_TREAT_JOY_LIKE   20
+#define TOWN_TREAT_JOY_MEH    10
+#define TOWN_TREAT_JOY_YUCK   4
+#define TOWN_TREAT_BOND_LIKE  2
+#define TOWN_TREAT_BOND_MEH   1
+#define TOWN_TREATS_DAY       3    // treats a day that give joy and bond; later ones only feed
+
+// The taste, 0..TASTE_COUNT-1, from the hatch bits. Pure.
+uint8_t tasteFromIVs(uint8_t ivAtk, uint8_t ivDef, uint8_t ivSpe, uint8_t ivHp, bool shiny);
+// The taste's liked and disliked flavour; FLAVOR_NONE for a neutral taste.
+uint8_t tasteLikes(uint8_t taste);
+uint8_t tasteDislikes(uint8_t taste);
+// The flavour's name in the current language; "" for FLAVOR_NONE.
+const char *flavorName(uint8_t flavor);
+// How the live pet feels about `flavor`: TOWN_LIKE, TOWN_MEH or TOWN_DISLIKE
+// (the outing's three answers). TOWN_MEH for an egg or a bad flavour.
+uint8_t townTasteOf(const Pet &p, uint8_t flavor);
+// The flavours the live pet has eaten, a mask of 1 << FLAVOR_*; 0 for any
+// other creature than the one that ate them.
+uint8_t townTasteTried(const Pet &p);
+// What the card may say: the favourite flavour once it has been eaten,
+// FLAVOR_COUNT for a neutral taste once all five have been, else FLAVOR_NONE.
+uint8_t townTasteKnown(const Pet &p);
+
+// Can the live pet have a treat now? TOWN_OK, or why not: townCanGo()'s
+// reasons, or TOWN_NOCOINS. It is AT the cafe already, so being tired is no
+// reason; asleep, an egg or a ceremony still are.
+enum : uint8_t { TOWN_NOCOINS = 0x40 };
+uint8_t townCanTreat(const Pet &p);
+
+// What a treat did, for the screen to show.
+struct TownTreat {
+  uint8_t flavor = FLAVOR_NONE;
+  uint8_t like = TOWN_MEH;
+  uint8_t joy = 0, bond = 0, food = 0;   // what it actually gave, after the caps
+  bool sick = false;                     // eaten while sick: half the joy
+  bool capped = false;                   // past the day's TOWN_TREATS_DAY
+  bool found = false;                    // the favourite became known just now
+};
+// Buy and eat a treat of `flavor`: pays TOWN_TREAT_PRICE, fills hunger, and
+// gives joy and bond by taste up to the day's cap. False, changing nothing,
+// if townCanTreat() refuses or the flavour does not exist.
+bool townTreat(Pet &p, uint8_t flavor, TownTreat *out);
+
 // The player's town record. The day's counters reset when the day changes.
 struct TownState {
   uint32_t day = 0;                     // Pet::today() the counters below are for
@@ -88,6 +157,12 @@ struct TownState {
   uint8_t bondToday = 0;                // bond outings gave that day
   uint16_t visits[TOWN_PLACES] = {};    // outings ever, per place (the stamp card reads these)
   uint32_t outings = 0;                 // outings ever
+  // phase 3, the cafe
+  uint32_t tasteKey = 0;                // forkCreatureKey() of the creature tasteTried belongs to
+  uint8_t tasteTried = 0;               // flavours it has eaten, 1 << FLAVOR_*
+  uint8_t treatsToday = 0;              // treats eaten on `day` (counts past the cap)
+  uint8_t flavorsEver = 0;              // flavours any creature has eaten (the stamp card)
+  uint32_t treats = 0;                  // treats ever
 };
 extern TownState gTown;
 
@@ -107,7 +182,7 @@ bool townGo(Pet &p, uint8_t place, TownOuting *out);
 
 // The record: its own keys on the "tamapoke" namespace, loaded at boot.
 #define TOWN_MAGIC   0x57545054u   // "TPTW", little-endian
-#define TOWN_VERSION 1
+#define TOWN_VERSION 2
 #define TOWN_CAP     96
 void townBegin();
 bool townSave();

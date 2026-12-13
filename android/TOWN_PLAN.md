@@ -2,7 +2,8 @@
 
 **Status (2026-12-12): phase 0 (the mockup) approved; phase 1 merged
 (PR #86); phase 2, the Mart, built** on `feat/town-mart` (see "What phase 2
-settled" below). Phase 1 is the TOWN pill (TOWN | WILD | GYMS), the map with all
+settled" below); **phase 3, the berry cafe, built** on `feat/town-cafe`,
+stacked on the Mart (see "What phase 3 settled"). Phase 1 is the TOWN pill (TOWN | WILD | GYMS), the map with all
 four buildings, the instant outing with its walk, likes and dislikes, the
 daily caps and the `twnA`/`twnB` record. The places inside are scenery only
 so far: each place's own action comes in its phase (2 to 5).
@@ -43,6 +44,30 @@ What phase 2 settled while it was built:
   text it could not fit (bubble lines, the deal card, the two buttons), and
   `townscreen_test` renders every shopkeeper line with an 11-letter name and
   every deal row in all seven languages.
+
+What phase 3 settled while it was built:
+
+- **The taste is not the nature.** This fork's five natures are about care,
+  not the games' 25, so each creature has a hidden TASTE beside its nature
+  (owner's choice, 2026-12-12): the games' 5 x 5 grid, 20 with a liked and a
+  disliked flavour and 5 with none, derived from the same hatch bits through
+  a different hash. `cafe_test` checks the grid against the games' nature
+  table and that the favourite does not follow the nature.
+- **Treats are eaten at the cafe only** (owner's choice, 2026-12-12). They
+  are not bag items and the Mart does not sell them; carrying them can come
+  with gifts in phase 9.
+- **ORDER opens a menu over the scene**, five finger-sized rows. Each row
+  shows what the creature has shown about that flavour: a heart, a cross, a
+  tick, or ? for untried. Eating closes the menu so the reaction (a hop, a
+  wince or eating) and the bubble can be seen.
+- **The fourth treat of a day still feeds.** The cap stops joy and bond, not
+  the food, as the outings' cap stops the gains and not the outing.
+- **Not tired-gated.** A pet too tired to go out is already at the cafe, so
+  `townCanTreat()` asks the outing's question minus the energy, plus coins.
+- **What was tried is the town record's**, stamped with the creature's key;
+  the record grew a cafe block after `outings` and a phase-2 record reads it
+  as empty. A player-wide `flavorsEver` and `treats` count are kept for the
+  stamp card.
 
 ### Settled with the owner (2026-12-12)
 

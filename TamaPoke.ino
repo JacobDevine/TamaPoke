@@ -3606,10 +3606,14 @@ void handleSerial() {
     Serial.println("DONE");
   } else if (forkFeatures() && line.startsWith("TOWN")) {
     // ANDROID FORK: the Town (fork_town.h). `TOWN` prints the record and how
-    // the live pet feels about each place; `TOWN GO <0-3>` takes it on an outing.
+    // the live pet feels about each place; `TOWN GO <0-3>` takes it on an outing,
+    // and `TOWN TREAT <0-4>` buys it a cafe treat (spicy, dry, sweet, bitter, sour).
     if (line.startsWith("TOWN GO ")) {
       TownOuting o;
       if (!townGo(pet, (uint8_t)line.substring(8).toInt(), &o)) Serial.println("CANNOT GO");
+    } else if (line.startsWith("TOWN TREAT ")) {
+      TownTreat t;
+      if (!townTreat(pet, (uint8_t)line.substring(11).toInt(), &t)) Serial.println("NO TREAT");
     }
     townPrint(pet);
   } else if (forkFeatures() && line.startsWith("DEN RUN")) {
@@ -19539,8 +19543,23 @@ static void drawCardHead() {
                       : pet.lovesBerry(0) ? T(S_BERRY_RED)
                       : pet.lovesBerry(1) ? T(S_BERRY_BLUE)
                                           : T(S_BERRY_GREEN);
+  // ANDROID FORK (the Town's cafe, phase 3): the favourite flavour beside the
+  // berry, in its colour, once the creature has eaten it there. Nothing until
+  // then, as the berry says ??? until it is found.
+  const uint8_t taste = townTasteKnown(pet);
+  char tasteTxt[32] = "";
+  if (taste < FLAVOR_COUNT) snprintf(tasteTxt, sizeof(tasteTxt), FT(FS_TASTE_LOVES_FMT), flavorName(taste));
+  else if (taste == FLAVOR_COUNT) snprintf(tasteTxt, sizeof(tasteTxt), "%s", FT(FS_TASTE_ANY));
+  const int bw2 = uiTextW(2, berry) + (tasteTxt[0] ? sp + uiTextW(2, tasteTxt) : 0);
+  const int bs = !tasteTxt[0] || bw2 <= maxW + 50 ? 2 : 1;
   gfx->setTextColor(UI_INK_SOFT);
-  btlTextAt(lx, y, 2, berry);
+  btlTextAt(lx, y, bs, berry);
+  if (tasteTxt[0]) {
+    static const uint16_t FLAV_INK[FLAVOR_COUNT] = { C565(212, 72, 52), C565(61, 113, 204), C565(220, 76, 134),
+                                                     C565(58, 134, 70), C565(196, 150, 20) };
+    gfx->setTextColor(taste < FLAVOR_COUNT ? FLAV_INK[taste] : UI_INK);
+    btlTextAt(lx + uiTextW(bs, berry) + sp, y, bs, tasteTxt);
+  }
 
   // the tabs: the open one dark, the others white
   const uint8_t cur = uiCardTab();

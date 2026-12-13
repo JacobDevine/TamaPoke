@@ -8,6 +8,11 @@
 // is paid by tapping its row, back returns to the Mart, the bag's own SHOP
 // still charges the list price, and its text fits in all seven languages.
 //
+// The cafe (phase 3): ORDER opens the menu, its five rows are finger-sized,
+// a row with no coins to pay for it changes nothing, a paid row feeds the pet
+// and closes the menu, Back closes the menu before the cafe, and the menu and
+// every reaction fit in all seven languages.
+//
 // Every tap is aimed through uiTownHit(), which reads the table the last frame
 // drew, so a building that moves takes its tap with it.
 #include "Arduino.h"
@@ -61,6 +66,9 @@ bool uiTownHit(uint8_t id, uint8_t arg, int *x, int *y, int *w, int *h);
 uint8_t uiTownPlace();
 bool uiTownWalking();
 const TownOuting &uiTownLast();
+bool uiCafeMenu();
+bool townOnMap();
+const TownTreat &uiCafeLast();
 
 static const int H = 1010;
 static int fails = 0;
@@ -297,6 +305,115 @@ int main() {
     CHECK(forkData.st.coins == 200u - forkShopPrice(r2), "the menu's shop charges the list price for it (paid %u)",
           (unsigned)(200 - forkData.st.coins));
     bagOpen = false; bagShop = 0;
+    step(2);
+  }
+
+
+  // ===================== the cafe =====================
+  {
+    // A creature with a favourite flavour: walk the attack IV until it has one.
+    while (tasteLikes(tasteFromIVs(pet.ivAtk, pet.ivDef, pet.ivSpe, pet.ivHp, pet.shiny)) == FLAVOR_NONE)
+      pet.ivAtk = (pet.ivAtk + 1) & 31;
+    const uint8_t taste = tasteFromIVs(pet.ivAtk, pet.ivDef, pet.ivSpe, pet.ivHp, pet.shiny);
+    const uint8_t like = tasteLikes(taste), hate = tasteDislikes(taste);
+    gTown.tasteKey = 0; gTown.tasteTried = 0; gTown.treatsToday = 0;
+    go("explore");
+    tapPill(0);
+    rested();
+    step(2);
+    tapHit(TWH_PLACE, TOWN_CAFE);
+    step(80);
+    CHECK(uiTownPlace() == TOWN_CAFE && !uiCafeMenu(), "in the cafe, the menu closed");
+    int x, y, w, h, lx, ly, lw, lh;
+    CHECK(uiTownHit(TWH_ORDER, 0, &x, &y, &w, &h) && w >= 94 && h >= 94, "the cafe has a finger-sized ORDER button");
+    CHECK(uiTownHit(TWH_LEAVE, 0, &lx, &ly, &lw, &lh) && lw >= 94 && lh >= 94 && (lx >= x + w || lx + lw <= x),
+          "LEAVE is beside ORDER");
+    CHECK(!uiTownHit(TWH_TREAT, 0, &x, &y, &w, &h), "no treat rows while the menu is closed");
+    tapHit(TWH_ORDER);
+    step(2);
+    CHECK(uiCafeMenu(), "ORDER opens the menu");
+    bool rows = true, apart = true;
+    int prevBot = -1;
+    for (uint8_t f = 0; f < FLAVOR_COUNT; f++) {
+      if (!uiTownHit(TWH_TREAT, f, &x, &y, &w, &h)) { rows = false; continue; }
+      rows &= w >= 94 && h >= 94;
+      apart &= y >= prevBot && y + h <= ly;
+      prevBot = y + h;
+    }
+    CHECK(rows, "all five treats are rows at least a finger (94 px) each way");
+    CHECK(apart, "the rows do not overlap each other or the buttons under them");
+    CHECK(!uiTownOverflow(), "the menu's text fits (%s)", uiTownOverflow() ? uiTownOverflow() : "");
+
+    // No coins: the tap changes nothing, and the menu says why.
+    forkData.st.coins = TOWN_TREAT_PRICE - 1;
+    const uint8_t food0 = pet.fullness;
+    tapHit(TWH_TREAT, like);
+    step(2);
+    CHECK(uiCafeMenu() && forkData.st.coins == TOWN_TREAT_PRICE - 1u && pet.fullness == food0 &&
+              uiCafeLast().flavor == FLAVOR_NONE && townTasteTried(pet) == 0,
+          "a treat it cannot pay for changes nothing and the menu stays open");
+
+    // With coins: the favourite, by a tap on its row.
+    forkData.st.coins = 100;
+    pet.fullness = 20;
+    tapHit(TWH_TREAT, like);
+    step(2);
+    CHECK(!uiCafeMenu() && forkData.st.coins == 100u - TOWN_TREAT_PRICE, "a paid treat closes the menu (paid %u)",
+          (unsigned)(100 - forkData.st.coins));
+    CHECK(uiCafeLast().flavor == like && uiCafeLast().like == TOWN_LIKE && uiCafeLast().found && pet.fullness > 20,
+          "it ate its favourite, found it out, and is fuller");
+    CHECK(townTasteKnown(pet) == like, "the favourite is known now");
+    CHECK(!uiTownOverflow(), "the reaction fits (%s)", uiTownOverflow() ? uiTownOverflow() : "");
+
+    // Back closes the menu first, then the cafe.
+    tapHit(TWH_ORDER);
+    step(2);
+    uiBackKey();
+    step(2);
+    CHECK(!uiCafeMenu() && uiTownPlace() == TOWN_CAFE, "Back closes the menu and stays in the cafe");
+    uiBackKey();
+    step(2);
+    CHECK(townOnMap(), "Back again is the map");
+
+    // Every language: the menu, the hint saying no coins, and each reaction
+    // (loved and found, fine, disliked, past the cap) and the found chip.
+    bool fit = true;
+    rested();
+    step(2);
+    tapHit(TWH_PLACE, TOWN_CAFE);
+    step(80);
+    CHECK(uiTownPlace() == TOWN_CAFE, "back in the cafe for the language checks");
+    for (int l = 0; l < LANG_COUNT; l++) {
+      setLang((Lang)l);
+      rested();
+      const uint8_t meh = (uint8_t)((like + 1) % FLAVOR_COUNT == hate ? (like + 2) % FLAVOR_COUNT : (like + 1) % FLAVOR_COUNT);
+      const uint8_t pick[4] = { like, meh, hate, like };
+      for (int k = 0; k < 5; k++) {
+        tapHit(TWH_ORDER);
+        step(4);
+        if (!uiCafeMenu()) { fit = false; printf("  language %d, step %d: the menu did not open (place %u, screen %s)\n", l, k, uiTownPlace(), scr()); }
+        if (uiTownOverflow()) { fit = false; printf("  language %d, menu: \"%s\" does not fit\n", l, uiTownOverflow()); }
+        if (k == 4) {   // the no-coins hint
+          forkData.st.coins = 0;
+          tapHit(TWH_TREAT, like);
+          step(4);
+          if (uiTownOverflow()) { fit = false; printf("  language %d, no coins: \"%s\" does not fit\n", l, uiTownOverflow()); }
+          tapHit(TWH_ORDER);
+          step(2);
+          break;
+        }
+        forkData.st.coins = 100;
+        gTown.tasteTried = 0;   // so the favourite is found again, and its chip drawn
+        gTown.treatsToday = k == 3 ? TOWN_TREATS_DAY : 0;
+        tapHit(TWH_TREAT, pick[k]);
+        step(4);
+        if (uiCafeLast().flavor != pick[k] || (k == 3) != uiCafeLast().capped) { fit = false; printf("  language %d: treat %d did not happen\n", l, k); }
+        if (uiTownOverflow()) { fit = false; printf("  language %d, reaction %d: \"%s\" does not fit\n", l, k, uiTownOverflow()); }
+      }
+    }
+    setLang(LANG_EN);
+    CHECK(fit, "the menu, the no-coins hint and every reaction fit in all seven languages");
+    uiBackKey();
     step(2);
   }
 

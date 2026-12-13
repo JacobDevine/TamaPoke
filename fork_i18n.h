@@ -419,6 +419,14 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // and the shopkeeper's bubble, one per townClerkLine(), "%s" the pet's name.
   // Two lines of the bubble hold 46 characters with an 11-letter name in.
   FS_TOWN_DEAL, FS_TOWN_CLERK_SICK, FS_TOWN_CLERK_HUNGRY, FS_TOWN_CLERK_DIRTY, FS_TOWN_CLERK_SLEEPY, FS_TOWN_CLERK_SAD, FS_TOWN_CLERK_FINE,
+  // The cafe (phase 3). ORDER is size 3 on a half-width button (at most 15
+  // characters); the menu's title is size 3 and its hint size 2 over the
+  // menu's width; the five flavours, in FLAVOR_* order, are size 3 on a row
+  // (at most 12). The pet's bubble is one of four lines (at most 46). The card
+  // says LOVES %s (a flavour) or the neutral line beside the berry.
+  FS_CAFE_ORDER, FS_CAFE_MENU, FS_CAFE_HINT, FS_FLAV_SPICY, FS_FLAV_DRY, FS_FLAV_SWEET, FS_FLAV_BITTER, FS_FLAV_SOUR,
+  FS_CAFE_SAY_LOVE, FS_CAFE_SAY_MEH, FS_CAFE_SAY_YUCK, FS_CAFE_SAY_FULL, FS_CAFE_FOOD_FMT, FS_CAFE_NOCOINS,
+  FS_TASTE_LOVES_FMT, FS_TASTE_ANY,
   FS_COUNT
 };
 

@@ -492,6 +492,21 @@ exactly as upstream. What the rules add is which form, and for some, whether.
   The shopkeeper says one line about the pet: sick, hungry, dirty, sleepy or
   sad, in that order, at the pet's own bubble threshold (`FORK_SAY_LOW`, 25),
   or a compliment.
+- **The town's cafe** (android/TOWN_PLAN.md, phase 3, `fork_town.h`) sells five
+  treats, one per flavour (spicy, dry, sweet, bitter, sour), at
+  `TOWN_TREAT_PRICE` (15 coins), eaten there. Every creature has a hidden
+  TASTE, laid out as the games' 25 natures: 20 like one flavour and dislike
+  another, 5 have no preference. It comes from the same hatch bits as the
+  nature through a different hash, so it is never stored and does not follow
+  the nature. Any treat fills 15 hunger; the liked one gives 20 joy and 2 bond,
+  a neutral one 10 and 1, the disliked one 4 and none. Sick halves the joy.
+  Only the first `TOWN_TREATS_DAY` (3) treats a day give joy and bond; later
+  ones only feed. The menu marks what the creature has shown about each
+  flavour (a heart, a cross, a tick, or ? for untried), and the first time it
+  eats its favourite the card says LOVES <flavour> beside the berry (a neutral
+  creature: once all five are tried). What it has tried is kept in the town
+  record stamped with the creature's key, so the next creature starts from
+  nothing. Upstream's three berries are a separate, older taste and unchanged.
 - **Tips that say where items come from**, each shown once and kept in the
   record: in a wild fight the prompt strip reads "Tap BAG to throw a ball!"
   until the first throw; throwing the last ball queues an OUT OF BALLS banner;

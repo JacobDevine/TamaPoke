@@ -13,6 +13,8 @@
 #include "fork_adv.h"
 #include "fork_denrun.h"
 #include "fork_ritual.h"   // the "ritual" shot picks its type
+#include "fork_town.h"     // the cafe shots
+#include "fork_townhit.h"
 void uiDenOpen(uint8_t what);
 extern bool denLobbyRaid;
 void uiDenShowTurn(const DenTurn &t);
@@ -654,6 +656,26 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   else if (!strcmp(screen, "martshop")) {
     extern void townShowPlace(uint8_t); extern void townOpenShop();
     townShowPlace(0); townOpenShop();
+  }
+  // The cafe (phase 3): its menu open with coins to spend, the moment after
+  // eating its favourite treat (found just then, so the chip shows), and the
+  // creature's card once it is known.
+  else if (!strcmp(screen, "cafemenu") || !strcmp(screen, "cafetreat") || !strcmp(screen, "cafecard")) {
+    extern void townShowPlace(uint8_t); extern void townTap(int16_t, int16_t);
+    extern bool uiTownHit(uint8_t, uint8_t, int *, int *, int *, int *);
+    extern void renderTown();
+    forkData.st.coins = 120;
+    townShowPlace(TOWN_CAFE);
+    int x, y, w, h;
+    renderTown();
+    if (uiTownHit(TWH_ORDER, 0, &x, &y, &w, &h)) townTap(x + w / 2, y + h / 2);
+    if (strcmp(screen, "cafemenu")) {
+      const uint8_t t = tasteFromIVs(pet.ivAtk, pet.ivDef, pet.ivSpe, pet.ivHp, pet.shiny);
+      const uint8_t f = tasteLikes(t) < FLAVOR_COUNT ? tasteLikes(t) : FLAVOR_SWEET;
+      renderTown();
+      if (uiTownHit(TWH_TREAT, f, &x, &y, &w, &h)) townTap(x + w / 2, y + h / 2);
+    }
+    if (!strcmp(screen, "cafecard")) { extern bool townOpen; townOpen = false; cardOpen = true; cardPage = 0; }
   }
   else if (!strncmp(screen, "town", 4) && screen[4] >= '0' && screen[4] <= '3') {
     extern void townShowPlace(uint8_t); townShowPlace((uint8_t)(screen[4] - '0'));

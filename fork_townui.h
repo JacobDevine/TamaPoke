@@ -30,6 +30,13 @@ static uint8_t townPlace = TW_NONE;   // the place the pet is in, or the map
 static uint8_t townWalkTo = TW_NONE;  // walking towards this place
 static uint64_t townWalkFrom = 0;
 static TownOuting townLast;           // what the last outing did, shown inside
+// The cafe (phase 3): the menu over the scene, and the last treat eaten on
+// this visit (flavor FLAVOR_NONE until one is). A new outing clears both.
+static bool cafeMenu = false;
+static TownTreat cafeLast;
+static uint64_t cafeAt = 0;           // when cafeLast was eaten: the reaction plays for a moment
+static bool cafeBroke = false;        // the last tap on the menu could not pay
+#define TW_REACT_MS 2400
 // The first text the last frame inside a place could not fit (a bubble's
 // second line, a label wider than its button), or null. Set while drawing,
 // so townscreen_test checks what was really drawn in every language.
@@ -70,6 +77,8 @@ bool uiTownHit(uint8_t id, uint8_t arg, int *x, int *y, int *w, int *h) {
 const char *uiTownOverflow() { return twOverflow; }
 // For tests: which place the pet is in (TW_NONE on the map), and whether it walks.
 uint8_t uiTownPlace() { return townPlace; }
+bool uiCafeMenu() { return cafeMenu; }
+const TownTreat &uiCafeLast() { return cafeLast; }
 bool uiTownWalking() { return townWalkTo != TW_NONE; }
 const TownOuting &uiTownLast() { return townLast; }
 
@@ -92,10 +101,14 @@ void townShowPlace(uint8_t place) {
   if (!townGo(pet, place, &o)) { o = TownOuting(); o.place = place; o.like = townLikeOf(pet, place); }
   townLast = o;
   townPlace = place;
+  cafeMenu = false;
+  cafeLast = TownTreat();
+  cafeBroke = false;
 }
 // Down / Back: out of a place to the map, and from the map to the pet, as WILD does.
 void townBack() {
   if (townWalkTo != TW_NONE) { townWalkTo = TW_NONE; return; }   // the walk is cut short: stay on the map
+  if (cafeMenu) { cafeMenu = false; sfxPlay(SFX_TAP); return; }   // the menu first, then the cafe
   if (townPlace != TW_NONE) { townPlace = TW_NONE; sfxPlay(SFX_TAP); return; }
   uiTileGo(TILE_PET);
 }
@@ -370,6 +383,7 @@ static void twBuilding(uint8_t place, int x, int y, int k) {
 
 // The pet: its PMD sprite when it has one (the home screen's), else its icon.
 static void twPet(int cx, int groundY, int fitH, uint8_t act, bool sil = false) {
+  if (pmd.loaded && !pmd.has(act)) act = PMD_IDLE;
   if (pmd.loaded && pmd.has(act)) {
     // Sized by what it paints, as the home screen sizes it (pmdLineScale()),
     // so a creature with a padded canvas is not drawn small.
@@ -865,6 +879,150 @@ static void martDealCard(int x, int y, int w, int h) {
   twHit(x, y, w, h + UI_CHUNK_SHADOW, TWH_SHOP, 1);
 }
 
+
+// --- the cafe (phase 3) ----------------------------------------------------------------------
+//
+// ORDER opens the menu over the scene: five rows, one per flavour, each a
+// finger-sized target that buys and eats that treat (townTreat()). The rows
+// mark what the creature has shown about its taste -- a heart for the
+// favourite, a cross for the one it pulled a face at, a tick for the rest it
+// has eaten, a ? for what it has not tried -- so the menu is where the taste
+// is found out. Eating closes the menu so the reaction can be seen.
+
+// The flavours' colours: the games' berry colours, as on the chalkboard.
+static uint16_t flavorColor(uint8_t f) {
+  static const uint16_t C[FLAVOR_COUNT] = { C565(232, 96, 76), C565(91, 143, 224), TW_PINK,
+                                            C565(78, 154, 90), TW_YELLOW };
+  return f < FLAVOR_COUNT ? C[f] : UI_INK_SOFT;
+}
+
+// A small heart, centred on (cx, cy), about 2r across.
+static void twHeart(int cx, int cy, int r, uint16_t c) {
+  gfx->fillCircle(cx - r / 2, cy - r / 4, r / 2 + 1, c);
+  gfx->fillCircle(cx + r / 2, cy - r / 4, r / 2 + 1, c);
+  gfx->fillTriangle(cx - r - 1, cy - r / 8, cx + r + 1, cy - r / 8, cx, cy + r, c);
+}
+// A treat: a little cake in the flavour's colour, with a cherry.
+static void twCake(int cx, int cy, int r, uint16_t c) {
+  gfx->fillRoundRect(cx - r - 2, cy - r / 2 - 2, 2 * r + 4, r + r / 2 + 4, r / 2, TW_INK);
+  gfx->fillRoundRect(cx - r, cy - r / 2, 2 * r, r + r / 2, r / 2 - 1, TW_CREAM);
+  gfx->fillRoundRect(cx - r, cy - r / 2, 2 * r, r / 2 + 2, r / 3, c);
+  gfx->fillCircle(cx, cy - r / 2 - r / 4, r / 4 + 2, TW_INK);
+  gfx->fillCircle(cx, cy - r / 2 - r / 4, r / 4, TW_RED);
+}
+
+// The menu's rows: where they go, so the frame and tests agree.
+struct CafeMenuLayout { int x, y, w, h, rowY0, rowH, rowGap; };
+static CafeMenuLayout cafeMenuLayout(const PlaceLayout &P) {
+  CafeMenuLayout M;
+  M.x = 12; M.w = 442;
+  M.y = P.sceneY;
+  M.h = P.leaveY - 16 - M.y - UI_CHUNK_SHADOW;
+  M.rowGap = 10;
+  M.rowY0 = M.y + 92;
+  const int room = M.y + M.h - 16 - M.rowY0;
+  M.rowH = (room - (FLAVOR_COUNT - 1) * M.rowGap) / FLAVOR_COUNT;
+  if (M.rowH > UI_TAP_FINGER + 10) M.rowH = UI_TAP_FINGER + 10;
+  return M;
+}
+
+static void renderCafeMenu(const PlaceLayout &P) {
+  const CafeMenuLayout M = cafeMenuLayout(P);
+  uiChunkyBox(M.x, M.y, M.w, M.h, 18, C565(47, 59, 53), false);   // the chalkboard
+  gfx->setTextColor(UI_WHITE);
+  btlTextAt(M.x + 22, M.y + 18, 3, FT(FS_CAFE_MENU));
+  // the purse, at the right of the title
+  char coins[16];
+  snprintf(coins, sizeof(coins), "%lu", (unsigned long)forkData.st.coins);
+  const int cw = uiTextW(2, coins) + 46, cx = M.x + M.w - 20 - cw;
+  gfx->fillRoundRect(cx, M.y + 16, cw, 30, 15, TW_BUTTER);
+  gfx->fillCircle(cx + 16, M.y + 31, 8, TW_YELLOW);
+  gfx->drawCircle(cx + 16, M.y + 31, 8, TW_INK);
+  gfx->setTextColor(UI_INK);
+  btlTextAt(cx + 32, M.y + 24, 2, coins);
+  if (M.x + 22 + uiTextW(3, FT(FS_CAFE_MENU)) + 12 > cx) twOver(FT(FS_CAFE_MENU));
+  // the hint, or why the last tap could not pay
+  const char *hint = cafeBroke ? FT(FS_CAFE_NOCOINS) : FT(FS_CAFE_HINT);
+  gfx->setTextColor(cafeBroke ? C565(255, 150, 130) : C565(190, 206, 198));
+  btlTextAt(M.x + 22, M.y + 58, 2, hint);
+  if (uiTextW(2, hint) > M.w - 44) twOver(hint);
+
+  const bool afford = forkData.st.coins >= TOWN_TREAT_PRICE;
+  const uint8_t tried = townTasteTried(pet);
+  for (uint8_t f = 0; f < FLAVOR_COUNT; f++) {
+    const int ry = M.rowY0 + f * (M.rowH + M.rowGap), rx = M.x + 16, rw = M.w - 32;
+    uiChunkyBox(rx, ry, rw, M.rowH - UI_CHUNK_SHADOW, 14, afford ? UI_WHITE : C565(222, 222, 216), false);
+    const int mid = ry + (M.rowH - UI_CHUNK_SHADOW) / 2;
+    twCake(rx + 36, mid + 4, 18, flavorColor(f));
+    const char *nm = flavorName(f);
+    gfx->setTextColor(afford ? UI_INK : UI_INK_SOFT);
+    btlTextAt(rx + 72, mid - 12, 3, nm);
+    // the price, at the right
+    char pr[8];
+    snprintf(pr, sizeof(pr), "%u", (unsigned)TOWN_TREAT_PRICE);
+    const int pw = (int)strlen(pr) * 12, px = rx + rw - 18 - pw;
+    gfx->fillCircle(px - 16, mid, 9, TW_YELLOW);
+    gfx->drawCircle(px - 16, mid, 9, TW_INK);
+    gfx->setTextColor(afford ? UI_INK : UI_BAR_BAD);
+    btlTextAt(px, mid - 8, 2, pr);
+    // what it has shown about this flavour, left of the price
+    const int mx = px - 56;
+    if (!((tried >> f) & 1)) {
+      gfx->setTextColor(UI_INK_SOFT);
+      btlTextAt(mx - 9, mid - 12, 3, "?");
+    } else {
+      const uint8_t like = townTasteOf(pet, f);
+      if (like == TOWN_LIKE) twHeart(mx, mid, 12, TW_PINK);
+      else if (like == TOWN_DISLIKE) {
+        for (int o = -2; o <= 2; o++) {
+          gfx->drawLine(mx - 9 + o, mid - 9, mx + 9 + o, mid + 9, TW_SLATE);
+          gfx->drawLine(mx + 9 + o, mid - 9, mx - 9 + o, mid + 9, TW_SLATE);
+        }
+      } else {
+        for (int o = -2; o <= 2; o++) {
+          gfx->drawLine(mx - 10, mid + o, mx - 3, mid + 7 + o, UI_BAR_OK);
+          gfx->drawLine(mx - 3, mid + 7 + o, mx + 10, mid - 8 + o, UI_BAR_OK);
+        }
+      }
+    }
+    if (rx + 72 + uiTextW(3, nm) + 12 > mx - 14) twOver(nm);
+    twHit(rx, ry, rw, M.rowH, TWH_TREAT, f);
+  }
+}
+
+// The pet's line after a treat.
+static const char *cafeSay(const TownTreat &t) {
+  if (t.sick) return FT(FS_TOWN_SAY_SICK);
+  if (t.capped) return FT(FS_CAFE_SAY_FULL);
+  switch (t.like) {
+    case TOWN_LIKE:    return FT(FS_CAFE_SAY_LOVE);
+    case TOWN_DISLIKE: return FT(FS_CAFE_SAY_YUCK);
+    default:           return FT(FS_CAFE_SAY_MEH);
+  }
+}
+// How it moves for a moment after a treat: a hop, a wince, or eating.
+static uint8_t cafeAct() {
+  if (cafeLast.flavor == FLAVOR_NONE || (uint32_t)(millis() - cafeAt) >= TW_REACT_MS) return PMD_IDLE;
+  return cafeLast.like == TOWN_LIKE ? PMD_HOP : cafeLast.like == TOWN_DISLIKE ? PMD_HURT : PMD_EAT;
+}
+
+// ORDER, or a row of the menu.
+static void cafeTapTreat(uint8_t flavor) {
+  TownTreat t;
+  if (!townTreat(pet, flavor, &t)) {
+    cafeBroke = townCanTreat(pet) == TOWN_NOCOINS;
+    sfxPlay(SFX_DENY);
+    uiHaptic(HAPTIC_DENY);
+    return;
+  }
+  cafeLast = t;
+  cafeAt = millis();
+  cafeBroke = false;
+  cafeMenu = false;
+  sfxPlay(SFX_TAP);
+  uiHaptic(HAPTIC_TICK);
+}
+
 static const char *twSay(const TownOuting &o) {
   if (o.sick && o.place != TOWN_CENTER) return FT(FS_TOWN_SAY_SICK);
   if (o.capped) return FT(FS_TOWN_SAY_DONE);
@@ -909,9 +1067,21 @@ static void renderTownPlace() {
   const int floorY = placeFloorY(iy, ih);
   const int petX = ix + iw * 26 / 100;
   const int petH = ih * 24 / 100;
-  if (!pet.isEgg()) twPet(petX, floorY + 34, petH, PMD_IDLE);
+  const bool ate = p == TOWN_CAFE && cafeLast.flavor != FLAVOR_NONE;
+  if (!pet.isEgg()) twPet(petX, floorY + 34, petH, ate ? cafeAct() : PMD_IDLE);
   const int sayY = floorY + 34 - petH - 76;
-  twBubble(petX + 40, sayY, 230, twSay(townLast));
+  twBubble(petX + 40, sayY, 230, ate ? cafeSay(cafeLast) : twSay(townLast));
+  if (ate) twCake(petX + 64, floorY + 18, 14, flavorColor(cafeLast.flavor));
+  // the favourite found just now, on the floor in its flavour's colour
+  if (ate && cafeLast.found) {
+    const uint8_t k = townTasteKnown(pet);
+    char f[40];
+    if (k < FLAVOR_COUNT) snprintf(f, sizeof(f), FT(FS_TASTE_LOVES_FMT), flavorName(k));
+    else snprintf(f, sizeof(f), "%s", FT(FS_TASTE_ANY));
+    const int fw = uiTextW(2, f) + 24;
+    twChip(ix + (iw - fw) / 2, floorY + 70, k < FLAVOR_COUNT ? flavorColor(k) : TW_SLATE, UI_WHITE, f);
+    if (fw > iw - 16) twOver(f);
+  }
   if (p == TOWN_MART) {
     martClerkSay(ix, iw, sayY - 34);
     martDealCard(ix + 14, floorY + 52, iw - 28, iy + ih - 14 - (floorY + 52));
@@ -921,16 +1091,26 @@ static void renderTownPlace() {
   int cx = 24;
   const int cy = P.leaveY - 50;
   char b[32];
-  if (townLast.joy) { snprintf(b, sizeof(b), FT(FS_TOWN_JOY_FMT), townLast.joy); cx += twChip(cx, cy, C565(224, 86, 154), UI_WHITE, b) + 12; }
-  if (townLast.bond) { snprintf(b, sizeof(b), FT(FS_TOWN_BOND_FMT), townLast.bond); cx += twChip(cx, cy, UI_PHONE_NAVY, UI_WHITE, b) + 12; }
-  if (!townLast.joy && !townLast.bond) {
+  // after a treat, what the treat did; the favourite found shows as a chip of its own
+  const uint8_t gJoy = ate ? cafeLast.joy : townLast.joy, gBond = ate ? cafeLast.bond : townLast.bond;
+  if (ate && cafeLast.food) { snprintf(b, sizeof(b), FT(FS_CAFE_FOOD_FMT), cafeLast.food); cx += twChip(cx, cy, UI_BAR_WARN, UI_WHITE, b) + 12; }
+  if (gJoy) { snprintf(b, sizeof(b), FT(FS_TOWN_JOY_FMT), gJoy); cx += twChip(cx, cy, C565(224, 86, 154), UI_WHITE, b) + 12; }
+  if (gBond) { snprintf(b, sizeof(b), FT(FS_TOWN_BOND_FMT), gBond); cx += twChip(cx, cy, UI_PHONE_NAVY, UI_WHITE, b) + 12; }
+  if (!ate && !townLast.joy && !townLast.bond) {
     gfx->setTextSize(2);
     gfx->setTextColor(UI_INK_SOFT);
     btlTextAt(24, cy + 8, 2, FT(FS_TOWN_CAPPED));
   }
 
-  // LEAVE, the whole width -- or at the Mart, the right half, with SHOP beside it
-  const bool shop = p == TOWN_MART;
+  // the cafe's menu, over the scene and the chips
+  if (p == TOWN_CAFE && cafeMenu) {
+    gfx->fillRect(0, P.sceneY - 4, 466, P.leaveY - P.sceneY, UI_BG_DAY);   // the scene's corners too
+    renderCafeMenu(P);
+  }
+
+  // LEAVE, the whole width -- or at the Mart and the cafe, the right half,
+  // with SHOP or ORDER beside it
+  const bool shop = p == TOWN_MART || p == TOWN_CAFE;
   const int lx = shop ? 12 + 221 + 8 : 12, lw = shop ? 442 - 221 - 8 : 442;
   uiChunkyBox(lx, P.leaveY, lw, P.leaveH, 18, UI_BAR_OK, false);
   gfx->setTextColor(UI_WHITE);
@@ -941,13 +1121,14 @@ static void renderTownPlace() {
   if (uiTextW(3, lv) > lw - 32) twOver(lv);
   twHit(lx, P.leaveY, lw, P.leaveH + UI_CHUNK_SHADOW, TWH_LEAVE);
   if (shop) {
-    uiChunkyBox(12, P.leaveY, 221, P.leaveH, 18, TW_BLUE, false);
-    const char *sh = FT(FS_SHOP);
+    const bool cafe = p == TOWN_CAFE;
+    uiChunkyBox(12, P.leaveY, 221, P.leaveH, 18, cafe ? TW_PINK : TW_BLUE, cafe && cafeMenu);
+    const char *sh = cafe ? FT(FS_CAFE_ORDER) : FT(FS_SHOP);
     gfx->setTextColor(UI_WHITE);
     gfx->setCursor(12 + 221 / 2 - (int)strlen(sh) * 9, P.leaveY + (P.leaveH - 3 - 24) / 2);
     gfx->print(sh);
     if (uiTextW(3, sh) > 221 - 32) twOver(sh);
-    twHit(12, P.leaveY, 221, P.leaveH + UI_CHUNK_SHADOW, TWH_SHOP);
+    twHit(12, P.leaveY, 221, P.leaveH + UI_CHUNK_SHADOW, cafe ? TWH_ORDER : TWH_SHOP);
   }
   uiChrome();
   gfx->flush();
@@ -980,6 +1161,9 @@ void townTap(int16_t x, int16_t y) {
       TownOuting o;
       if (!townGo(pet, h->arg, &o)) { sfxPlay(SFX_DENY); uiHaptic(HAPTIC_DENY); return; }
       townLast = o;
+      cafeMenu = false;
+      cafeLast = TownTreat();
+      cafeBroke = false;
       townWalkTo = h->arg;
       townWalkFrom = millis();
       sfxPlay(SFX_TAP);
@@ -991,8 +1175,23 @@ void townTap(int16_t x, int16_t y) {
       sfxPlay(SFX_TAP);
       townOpenShop();
       return;
+    case TWH_ORDER:
+      if (townPlace != TOWN_CAFE) return;
+      cafeMenu = !cafeMenu;
+      cafeBroke = false;
+      sfxPlay(SFX_TAP);
+      return;
+    case TWH_TREAT:
+      if (townPlace != TOWN_CAFE || !cafeMenu) return;
+      cafeTapTreat(h->arg);
+      return;
     case TWH_BACK:
+      if (cafeMenu) { cafeMenu = false; sfxPlay(SFX_TAP); return; }
+      townPlace = TW_NONE;
+      sfxPlay(SFX_TAP);
+      return;
     case TWH_LEAVE:
+      cafeMenu = false;
       townPlace = TW_NONE;
       sfxPlay(SFX_TAP);
       return;
