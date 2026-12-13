@@ -174,6 +174,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Darle una medicina?", "%u en la bolsa", "DAR MEDICINA", "No queda medicina", "La tienda la vende", "AHORA NO",
     // the Town (fork_town.h)
     "PUEBLO", "Toca un lugar para ir", "TIENDA", "CAFE", "PARQUE", "CENTRO", "LE GUSTA", "NO LE GUSTA", "Aun es un huevo", "Dormido", "De expedicion", "Muy cansado", "Ahora no", "Me encanta!", "Que bonito.", "Nos vamos?", "No me siento bien...", "Que divertido!", "ALEGRIA +%u", "VINCULO +%u", "SALIR", "Ya jugo bastante hoy",
+    // the Den's move picker
+    "NO PUEDE",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -342,6 +344,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Give it medicine?", "%u in the bag", "GIVE MEDICINE", "No medicine left", "The shop sells it", "NOT NOW",
     // the Town (fork_town.h)
     "TOWN", "Tap a place to go there", "MART", "CAFE", "PARK", "CENTER", "LIKES", "NOT A FAN", "Still an egg", "Asleep", "Away exploring", "Too tired", "Not now", "I love it here!", "This is nice.", "Can we go home?", "Not feeling great...", "That was fun!", "JOY +%u", "BOND +%u", "LEAVE", "Enough fun for today",
+    // the Den's move picker
+    "CAN'T LEARN",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -513,6 +517,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Lui donner un remede?", "%u dans le sac", "DONNER REMEDE", "Plus de remede", "La boutique en vend", "PLUS TARD",
     // the Town (fork_town.h)
     "VILLE", "Touche un lieu pour y aller", "BOUTIQUE", "CAFE", "PARC", "CENTRE", "AIME", "PAS FAN", "Encore un oeuf", "Endormi", "En expedition", "Trop fatigue", "Pas maintenant", "J'adore ici!", "C'est sympa.", "On rentre?", "Pas en forme...", "Trop bien!", "JOIE +%u", "LIEN +%u", "PARTIR", "Assez joue aujourd'hui",
+    // the Den's move picker
+    "NE PEUT PAS",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -683,6 +689,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Medizin geben?", "%u in der Tasche", "MEDIZIN GEBEN", "Keine Medizin mehr", "Der Laden hat welche", "SPAETER",
     // the Town (fork_town.h)
     "STADT", "Tippe einen Ort an", "LADEN", "CAFE", "PARK", "CENTER", "MAG ES", "KEIN FAN", "Noch ein Ei", "Schlaeft", "Auf Expedition", "Zu muede", "Nicht jetzt", "Ich liebe es hier!", "Ganz nett.", "Gehen wir heim?", "Mir geht's nicht gut...", "Das war toll!", "FREUDE +%u", "BINDUNG +%u", "GEHEN", "Genug Spass fuer heute",
+    // the Den's move picker
+    "KANN ES NICHT",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -851,6 +859,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Dargli una medicina?", "%u nella borsa", "DAI MEDICINA", "Niente medicine", "Il negozio le vende", "NON ORA",
     // the Town (fork_town.h)
     "CITTA", "Tocca un posto per andarci", "NEGOZIO", "CAFFE", "PARCO", "CENTRO", "GLI PIACE", "NON GRADISCE", "Ancora un uovo", "Dorme", "In spedizione", "Troppo stanco", "Non ora", "Adoro questo posto!", "Carino.", "Torniamo a casa?", "Non sto bene...", "Che bello!", "GIOIA +%u", "LEGAME +%u", "ESCI", "Basta per oggi",
+    // the Den's move picker
+    "NON PUO",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -1018,6 +1028,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Dar um remedio?", "%u na bolsa", "DAR REMEDIO", "Acabaram os remedios", "A loja vende", "AGORA NAO",
     // the Town (fork_town.h)
     "CIDADE", "Toque num lugar para ir", "LOJA", "CAFE", "PARQUE", "CENTRO", "GOSTA", "NAO GOSTA", "Ainda e um ovo", "Dormindo", "Em expedicao", "Muito cansado", "Agora nao", "Adoro aqui!", "Que legal.", "Vamos para casa?", "Nao estou bem...", "Que divertido!", "ALEGRIA +%u", "LACO +%u", "SAIR", "Chega por hoje",
+    // the Den's move picker
+    "NAO PODE",
   },
   { // NL
     "MEER BAND NODIG",
@@ -1188,6 +1200,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Medicijn geven?", "%u in de tas", "GEEF MEDICIJN", "Geen medicijn meer", "De winkel verkoopt het", "NIET NU",
     // the Town (fork_town.h)
     "STAD", "Tik een plek om erheen te gaan", "WINKEL", "CAFE", "PARK", "CENTRUM", "VINDT LEUK", "GEEN FAN", "Nog een ei", "Slaapt", "Op expeditie", "Te moe", "Nu niet", "Ik vind het hier top!", "Wel leuk.", "Gaan we naar huis?", "Ik voel me niet goed...", "Dat was leuk!", "PLEZIER +%u", "BAND +%u", "WEG", "Genoeg plezier vandaag",
+    // the Den's move picker
+    "KAN HET NIET",
   },
 };
 

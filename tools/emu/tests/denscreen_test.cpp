@@ -46,6 +46,7 @@ uint8_t uiDenCharmShown();
 bool uiDenPlaying();
 bool uiDenOn();
 uint8_t uiDenPicker();
+uint8_t learnableFor(int16_t dex, uint8_t lvl, uint8_t *out, uint8_t max);   // the sketch's move picker
 void rtcSetEpoch(uint32_t e);
 extern Pet pet;
 extern Party party;
@@ -138,6 +139,28 @@ int main() {
   forkTestSetSickness(false);
   advBegin();
   forkData.st.coins = 500;
+
+  // The Den's learn rule IS the main game's move picker's, for every species at
+  // every level a run reaches: a second copy of the rule that drifted is how a
+  // Den creature came to learn moves it never could at home.
+  {
+    int differ = 0;
+    for (int16_t d = 1; d <= DEX_COUNT; d++)
+      for (uint8_t lvl : { 1, 12, 20, 39, 40, 55, 70, 100 }) {
+        uint8_t a[MOVE_COUNT], b[MOVE_COUNT];
+        const uint8_t na = denLearnable(d, lvl, a, sizeof(a)), nb = learnableFor(d, lvl, b, sizeof(b));
+        uint8_t nb2 = 0;   // the picker lists STRUGGLE where a learnset has it; the Den never teaches it
+        for (uint8_t i = 0; i < nb; i++) if (b[i] != MV_STRUGGLE) b[nb2++] = b[i];
+        bool same = na == nb2;
+        for (uint8_t i = 0; i < na && same; i++) {
+          bool in = false;
+          for (uint8_t j = 0; j < nb2; j++) in |= a[i] == b[j];
+          same = in;
+        }
+        if (!same && differ++ < 3) printf("      dex %d at level %u: %u vs %u\n", d, lvl, na, nb2);
+      }
+    ck(differ == 0, "the Den's learnable moves are the move picker's, every species, every level");
+  }
   openTab();
 
   // --- the lobby ---
@@ -167,9 +190,40 @@ int main() {
   // --- the run, page by page, to its end ---
   bool seen[DR_EVENT + 1] = {};
   bool sawReplace = false, sawPicker = false, sawBoss = false, sawStats = false, sawSwap = false;
+  int learnTook = 0, learnSkipped = 0;
   int steps = 0;
   const uint16_t banked = party.count() + party.boxCount();
   while (gDen.phase != DR_OVER && steps++ < 300) {
+    // a level up's new move, with four known: the prompt comes before the page
+    if (const DenLearn *q = denLearnNext()) {
+      render();
+      int x, y, w, h;
+      if (!uiDenHit(DNH_LEARN_SKIP, 0, &x, &y, &w, &h, nullptr)) {
+        ck(false, "a waiting level-up move is drawn as the prompt");
+        steps = 999;
+        break;
+      }
+      const uint8_t who = q->who, mv = q->mv;
+      if (!learnTook) {
+        page("the level-up move prompt");
+        const DenMember &t = gDen.team[who];
+        const uint8_t keep[3] = { t.c.moves[0], t.c.moves[1], t.c.moves[3] };
+        ck(lit(DNH_MOVE, MOVE_SLOTS) < 0 && lit(DNH_NODE, DEN_COLS) < 0, "the prompt hides the page under it");
+        ck(tap(DNH_LEARN_SLOT, 2) && t.c.moves[2] == mv && t.c.moves[0] == keep[0] && t.c.moves[1] == keep[1] &&
+           t.c.moves[3] == keep[2], "tapping a move replaces that one with the new move, the rest untouched");
+        learnTook++;
+      } else {
+        const uint8_t before = gDen.learnN;
+        uint8_t was[MOVE_SLOTS];
+        memcpy(was, gDen.team[who].c.moves, MOVE_SLOTS);
+        tap(DNH_LEARN_SKIP);
+        if (!learnSkipped)
+          ck(gDen.learnN < before && !memcmp(was, gDen.team[who].c.moves, MOVE_SLOTS),
+             "DON'T LEARN lets it go, the four untouched");
+        learnSkipped++;
+      }
+      continue;
+    }
     const uint8_t ph = gDen.phase;
     if (ph <= DR_EVENT && !seen[ph]) {
       seen[ph] = true;
@@ -340,6 +394,7 @@ int main() {
   ck(sawStats && sawSwap, "the STATS sheet and the SWAP list were on screen");
   ck(sawReplace, "WHO GOES IN was on screen (one of yours fainted)");
   ck(sawPicker, "a picker was on screen (a NEW MOVE for one of the team)");
+  ck(learnTook && learnSkipped, "a level up offered a new move to a full moveset, and both answers were tapped");
   page("the run cleared, KEEP ONE");
   {
     bool on = true;

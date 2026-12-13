@@ -1295,6 +1295,21 @@ static void dnFightTap(const DnHit &h) {
 
 struct DnRow { char a[40]; char b[48]; int16_t dex; uint8_t mv; bool on; };
 #define DN_ROWS_MAX 16
+// Who may take move `mv`: a member that knows it or cannot learn it is
+// listed dim, saying which.
+template <class F>
+static void dnTeachRows(uint8_t mv, F &member, DnRow *rows, uint8_t &n) {
+  const DenRun &r = gDen;
+  for (uint8_t i = 0; i < DEN_TEAM; i++) {
+    if (!r.team[i].present()) continue;
+    bool knows = false;
+    for (uint8_t s = 0; s < MOVE_SLOTS; s++) knows |= r.team[i].c.moves[s] == mv;
+    member(i, denCanTeach(r, i, mv));
+    if (knows) snprintf(rows[n - 1].b, sizeof(rows[n - 1].b), "%s", FT(FS_DN_KNOWS));
+    else if (!denCanLearn(r.team[i], mv)) snprintf(rows[n - 1].b, sizeof(rows[n - 1].b), "%s", FT(FS_DN_CANT_LEARN));
+  }
+}
+
 // The rows of the current step, and its title.
 static uint8_t dnPickRows(DnRow *rows, const char **title) {
   const DenRun &r = gDen;
@@ -1321,14 +1336,7 @@ static uint8_t dnPickRows(DnRow *rows, const char **title) {
   switch (dnPk) {
     case DNP_CARD_MOVE_WHO: {
       *title = FT(FS_DN_FOR_WHO);
-      const uint8_t mv = (uint8_t)r.card[dnPkA].id;
-      for (uint8_t i = 0; i < DEN_TEAM; i++) {
-        if (!r.team[i].present()) continue;
-        bool knows = false;
-        for (uint8_t s = 0; s < MOVE_SLOTS; s++) knows |= r.team[i].c.moves[s] == mv;
-        member(i, !knows);
-        if (knows) snprintf(rows[n - 1].b, sizeof(rows[n - 1].b), "%s", FT(FS_DN_KNOWS));
-      }
+      dnTeachRows((uint8_t)r.card[dnPkA].id, member, rows, n);
       break;
     }
     case DNP_CARD_MOVE_SLOT: *title = FT(FS_DN_SLOT); slots(dnPkB, 0); break;
@@ -1338,8 +1346,10 @@ static uint8_t dnPickRows(DnRow *rows, const char **title) {
       break;
     case DNP_WARE_WHO:
       *title = FT(FS_DN_FOR_WHOM);
-      for (uint8_t i = 0; i < DEN_TEAM; i++)
-        if (r.team[i].present()) member(i, denWareUsable(r, dnPkA, i, 0) || r.ware[dnPkA].kind == DW_DISC);
+      if (r.ware[dnPkA].kind == DW_DISC) dnTeachRows((uint8_t)r.ware[dnPkA].id, member, rows, n);
+      else
+        for (uint8_t i = 0; i < DEN_TEAM; i++)
+          if (r.team[i].present()) member(i, denWareUsable(r, dnPkA, i, 0));
       break;
     case DNP_WARE_SLOT:
       *title = FT(FS_DN_SLOT);
@@ -1957,6 +1967,45 @@ static void dnOverTap(const DnHit &h) {
   }
 }
 
+// --- a level up's new move, with four known: replace one or let it go ---------------
+
+// The prompt shows over any page of a run once nothing is playing and no picker
+// is open: the level up happened on the way here.
+static const DenLearn *dnLearnShown() {
+  if (dnPlay.on || dnPk != DNP_NONE || gDen.phase == DR_IDLE || gDen.phase == DR_PARTNER) return nullptr;
+  return denLearnNext();
+}
+
+static void renderDenLearn(const DenLearn &q) {
+  const AdvLayout L = advLayout();
+  const DenMember &t = gDen.team[q.who];
+  const int top = dnRunBar() + 8, bot = L.bot;
+  dnCard(L.x, top, L.w, bot - top);
+  char head[48];
+  snprintf(head, sizeof(head), T(S_LEARN_Q), dnMonName(t.c));
+  dnTxtC(CX, top + 16, dnFit(3, head, L.w - 32), head, L.w - 32, UI_INK);
+  const int pad = 16, x = L.x + pad, w = L.w - 2 * pad;
+  int y = top + 52;
+  const int offerH = 96;
+  phoneMoveCell(x, y, w, offerH - UI_CHUNK_SHADOW, q.mv, FT(FS_DN_NEWMOVE), C565(255, 216, 77));
+  y += offerH + 10;
+  const int skipH = 64, rowsBot = bot - skipH - 20;
+  // a move cell needs ~84 px for its name over its type pill
+  int rowH = (rowsBot - y) / MOVE_SLOTS;
+  if (rowH > 104) rowH = 104;
+  for (uint8_t s = 0; s < MOVE_SLOTS; s++) {
+    const int ry = y + s * rowH;
+    phoneMoveCell(x, ry, w, rowH - 8 - UI_CHUNK_SHADOW, t.c.moves[s], nullptr, UI_WHITE);
+    dnHit(x, ry, w, rowH - 8, DNH_LEARN_SLOT, s, true);
+  }
+  dnButton(L.x + 60, bot - skipH - 10, L.w - 120, skipH, UI_TRACK, T(S_LEARN_SKIP), nullptr, true, DNH_LEARN_SKIP);
+}
+
+static void dnLearnTap(const DnHit &h) {
+  if (h.id == DNH_LEARN_SLOT) sfxPlay(denLearnAnswer(h.arg) ? SFX_TAP : SFX_DENY);
+  else if (h.id == DNH_LEARN_SKIP) sfxPlay(denLearnAnswer(DEN_LEARN_SKIP) ? SFX_TAP : SFX_DENY);
+}
+
 // --- the tab: which page, and taps -----------------------------------------------------
 
 // The Den is on screen: a run is on, or the lobby is (the raid's own pages
@@ -1971,7 +2020,9 @@ static void renderDen() {
   dnHitN = 0;
   if (!dnPlay.on && gDen.phase != DR_FIGHT) { dnPmdFree(); dnStatsOpen = false; dnSwapOpen = false; }
   if (gDen.phase != DR_MART) dnStealOn = false;
+  const DenLearn *learn = dnLearnShown();
   if (dnPk != DNP_NONE && !dnPlay.on) { dnRunBar(); dnPicker(); }   // a picker hides the page under it
+  else if (learn) renderDenLearn(*learn);                           // so does a level up's new move
   else if (dnPlay.on) renderDenFight();
   else switch (gDen.phase) {
     case DR_PARTNER: renderDenPartner(); break;
@@ -2004,6 +2055,9 @@ static bool denTap(int16_t x, int16_t y) {
     if (h->id == DNH_CANCEL) { dnPickClose(); sfxPlay(SFX_TAP); }
     else if (h->id == DNH_ROW) dnPickTap(h->arg);
     return true;
+  }
+  if (dnLearnShown()) {
+    if (h->id != DNH_GIVEUP) { dnLearnTap(*h); return true; }
   }
   if (h->id == DNH_GIVEUP) {
     if (deadlinePending(dnSureUntil) && dnSureFor == DNH_GIVEUP) {

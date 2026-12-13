@@ -560,7 +560,7 @@ int main() {
     ck(n && denDecode(buf, n, out) && out.heat == gDen.heat && out.rank == gDen.rank && out.runNo == gDen.runNo &&
        out.alphas == 2 && out.bestHit == gDen.bestHit && out.daily == gDen.daily && out.freeRerolls == gDen.freeRerolls,
        "Heat, rank, the run's number and its journal survive the record");
-    uint8_t *x = buf + n - CKPT_CRC - DEN_META_B;
+    uint8_t *x = buf + n - CKPT_CRC - (DEN_META_B + DEN_LEARN_B);
     const uint8_t heat = x[0];
     x[0] = DEN_HEAT_MAX + 1;
     ckptSeal(buf, n - CKPT_CRC, DEN_MAGIC, DEN_VERSION, 1);
@@ -580,8 +580,8 @@ int main() {
     gDen.heat = 0;
     gDen.hearts = 2;
     n = denEncode(gDen, buf, sizeof(buf), 1);
-    ckptSeal(buf, n - CKPT_CRC - DEN_META_B, DEN_MAGIC, 4, 1);
-    ck(denDecode(buf, n - DEN_META_B, out) && out.heat == 0 && out.rank == DEN_RANK_ALL && out.runNo == 0 &&
+    ckptSeal(buf, n - CKPT_CRC - (DEN_META_B + DEN_LEARN_B), DEN_MAGIC, 4, 1);
+    ck(denDecode(buf, n - (DEN_META_B + DEN_LEARN_B), out) && out.heat == 0 && out.rank == DEN_RANK_ALL && out.runNo == 0 &&
        !out.daily && out.phase == DR_MAP, "a record from before Heat reads as Heat 0 with every unlock, uncounted");
     endRun();
 

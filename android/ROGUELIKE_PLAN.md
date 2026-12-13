@@ -168,9 +168,13 @@ its place, and Back offers SUSPEND (the run is saved anyway, section 9).
   walked (settled in phase 5), two for a boss, reaching ~42 by the last boss.
   Foe level follows the FLOOR, not your team, from a curve table, so falling
   behind is felt and a strong build is rewarded.
-- **Moves:** level-ups follow the normal learnset (`relearnFromLevel()`), and
-  the DRAFT adds moves outside it (a move disc, the tutor). Four slots; a new
-  move asks which to replace, as the level-up prompt already does.
+- **Moves:** level-ups follow the normal learnset (`relearnFromLevel()`). A
+  level-up move fills an empty slot, and with four known it asks which to
+  replace (or to let it go), as the main game's level-up prompt does. The draft,
+  a move disc and the tutor only ever teach what the creature can learn: its
+  line's learnset at its level, TMs from 40 (`denCanLearn()`, the move
+  picker's rule). Owner's call 2026-12-13: moves from outside the learnset were
+  dropped.
 - **Evolution:** at a CAMP, when the creature's normal evolution level is
   reached (or an evolution item from the mart/an event). Evolving heals it
   fully. Uses `evo_rules.h`, so branches (Eevee) offer a choice, filtered by
@@ -591,7 +595,9 @@ board shots byte-identical and an S24 check.
      `DEN_CHARMS_MAX` = 8 is full). REROLL changes cards 2 and 3 for 15 dust,
      +10 each time in one draft; SKIP pays 20. Alphas, Kecleon and bosses
      draft from the rare shelf. A drafted move goes into any team member's
-     slot it chooses, from outside the learnset too. Cards are seeded by the
+     slot it chooses, if that member can learn it (amended 2026-12-13: never
+     from outside the learnset; a draft with no learnable move offers a
+     second charm instead). Cards are seeded by the
      place and the reroll count, so quitting cannot reroll them.
    - **Moves on offer** come from three pools: the team's own types (most
      often), any type (coverage), and self-boosts or heals (setup, which
