@@ -529,6 +529,10 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // Settings' CHECK FOR UPDATES button on the phone, the width of RESET GAME:
   // size 3 when it fits (at most 21 characters), size 2 otherwise (at most 31).
   FS_UPDATE_CHECK,
+  FS_TC_LOCKED_TITLE,
+  FS_TC_LOCKED_SHOWS_FMT,
+  FS_TC_CHANGE_TITLE,
+  FS_TC_KEEP_TITLE,
   FS_COUNT
 };
 

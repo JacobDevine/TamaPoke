@@ -62,6 +62,7 @@
 extern bool studioOpen, tcardOpen;
 void openCardStudio();
 void closeCardStudio();
+void leaveCardStudio();
 void renderCardStudio();
 void cardStudioTap(int px, int py);
 void openCardSheet(const TrainerCard &c, const char *caption, const char *foot);
@@ -4128,7 +4129,7 @@ void onSwipeV(int dir) {
     sfxPlay(SFX_TAP);
     return;
   }
-  if (studioOpen) { if (back) closeCardStudio(); return; }   // ANDROID FORK: back to the card
+  if (studioOpen) { if (back) leaveCardStudio(); return; }   // ANDROID FORK: back to the card (asks about a locked title)
   if (playerOpen) { if (back) uiTileGo(TILE_PET); return; }
   if (medalsOpen) { if (back) uiTileGo(TILE_PET); return; }
   if (stampsOpen) { if (back) uiTileGo(TILE_PET); return; }   // ANDROID FORK: the stamp card
