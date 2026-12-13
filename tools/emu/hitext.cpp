@@ -1,8 +1,8 @@
 // ANDROID FORK (android/REDESIGN_PLAN.md, part 9c): UI text at the grid's own
 // size, for a phone that draws at its screen's resolution.
 //
-// uifont_hi.h is uifont.h's five Fredoka sizes baked UIFH_SCALE (3) times
-// larger, plus UIFH_MICRO for the 5x7 size-1 font. The grid's factor is not a
+// uifont_hi.h is uifont.h's six Fredoka tiers baked UIFH_SCALE (3) times
+// larger. The grid's factor is not a
 // whole number (1440 / 466 is 3.09, 1080 / 466 is 2.32), so each glyph is
 // resampled to it once, area-weighted, and kept. Layout never changes: the pen
 // still advances by uifont.h's own widths, in canvas pixels, and only where
@@ -19,11 +19,9 @@
 extern Arduino_Canvas *gfx;
 extern int16_t gPanelH;
 
-#define HI_FONTS 6
-#define HI_MICRO 5   // the size-1 stand-in; TamaPoke.ino passes this index
+#define HI_FONTS UIT_COUNT   // indexed by UiTextTier, as TamaPoke.ino passes it
 
-static const UiFontHi *const HI[HI_FONTS] = { &UIFH_TINY, &UIFH_SMALL, &UIFH_MID, &UIFH_BIG, &UIFH_HUGE, &UIFH_MICRO };
-static const UiFont *const LO[5] = { &UIF_TINY, &UIF_SMALL, &UIF_MID, &UIF_BIG, &UIF_HUGE };
+static const UiFontHi *const HI[HI_FONTS] = { &UIFH_MICRO, &UIFH_TINY, &UIFH_SMALL, &UIFH_MID, &UIFH_BIG, &UIFH_HUGE };
 
 namespace {
 struct HiGlyph {
@@ -106,30 +104,13 @@ void blitGlyph(const HiGlyph &G, int gx, int gy, uint16_t col) {
 
 // Draws `s` with its pen starting at canvas x on canvas baseline baseY (the
 // origin already applied), advancing by uifont.h's widths -- exactly where
-// UiCanvas::write() would put each glyph. For HI_MICRO, (x, baseY) is the
-// size-1 text's top-left corner instead, and the run is centred in the 6 px
-// cells the 5x7 font would have used.
+// UiCanvas::drawGlyphRun() would put each glyph.
 bool hiTextDraw(int font, const uint8_t *s, size_t len, int x, int baseY, uint16_t col) {
   if (!gfx || !gfx->scaled() || font < 0 || font >= HI_FONTS) return false;
   for (size_t k = 0; k < len; k++)
     if (s[k] < 32 || s[k] >= 127) return false;
   const float S = gfx->S();
-  if (font == HI_MICRO) {
-    // the baked advances, in canvas pixels; squeezed if they overrun the cells
-    const float r = 1.0f / UIFH_SCALE, monoW = 6.0f * len;
-    float total = 0.0f;
-    for (size_t k = 0; k < len; k++) total += HI[font]->g[s[k] - 32].adv * r;
-    const float k_ = total > monoW - 1.0f ? (monoW - 1.0f) / total : 1.0f;
-    float pen = x + (monoW - 1.0f - total * k_) / 2.0f;
-    const int gy = (int)lroundf((baseY + 7) * S);   // the 5x7 font's baseline
-    for (size_t k = 0; k < len; k++) {
-      const HiGlyph &G = glyphFor(font, s[k]);
-      if (G.w) blitGlyph(G, (int)lroundf(pen * S), gy, col);
-      pen += HI[font]->g[s[k] - 32].adv * r * k_;
-    }
-    return true;
-  }
-  const UiFont &lo = *LO[font];
+  const UiFont &lo = uiFontForTier((uint8_t)font);
   const int gy = (int)lroundf(baseY * S);
   int pen = x;
   for (size_t k = 0; k < len; k++) {

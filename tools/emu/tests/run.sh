@@ -146,15 +146,12 @@ real_clock() {
 # SensorLib that reproduce failed I2C register reads (tools/emu/pmu/)
 needs_pmu() { case "$1" in pmu_test) return 0;; *) return 1;; esac; }
 
-cpu_count=2
-if command -v sysctl >/dev/null; then
-  cpu_count="$(sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
-elif command -v getconf >/dev/null; then
-  cpu_count="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
-fi
+cpu_count="$(sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
 case "$cpu_count" in ''|*[!0-9]*) cpu_count=2;; esac
 test_jobs="${TAMA_TEST_JOBS:-$cpu_count}"
 case "$test_jobs" in ''|*[!0-9]*|0) echo "TAMA_TEST_JOBS must be a positive integer" >&2; exit 1;; esac
+
+mut_pid=""   # the mutations, started beside the suites below
 
 # Bash 3 on macOS has no `wait -n`, so throttle on running jobs, not counting the firmware build.
 throttle() {

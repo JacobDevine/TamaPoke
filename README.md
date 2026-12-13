@@ -2,7 +2,7 @@
 
 [![Download the app](https://img.shields.io/github/v/release/JacobDevine/TamaPoke?label=download&logo=android&logoColor=white&color=3DDC84)](https://github.com/JacobDevine/TamaPoke/releases/latest)
 ![Android](https://img.shields.io/badge/Android-7.0%2B-3DDC84?logo=android&logoColor=white)
-![Firmware](https://img.shields.io/badge/game-v5.1.0-8A2BE2)
+![Firmware](https://img.shields.io/badge/game-v5.1.2-8A2BE2)
 ![Code](https://img.shields.io/badge/code-MIT-blue)
 ![Languages](https://img.shields.io/badge/languages-7-FFCB05)
 

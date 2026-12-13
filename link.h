@@ -44,7 +44,7 @@
 // fixed interval, one squad packet was destroyed on all ten attempts.
 #define LINK_JITTER_MS 200
 #define LINK_PAIR_TIMEOUT_MS 20000    // waiting for a peer that may not exist
-#define LINK_BATTLE_TIMEOUT_MS 12000  // mid-fight, where one is known to be there
+#define LINK_BATTLE_TIMEOUT_MS 12000  // mid-fight; LM_PING keeps a peer that is only thinking fresh. ANDROID FORK: upstream 5.1.2 made this 60 s; the raid drops a silent seat at 12 s
 
 // An action is a move slot, or a switch with the high bit set. One message
 // rather than two, so turn matching and resend have a single path -- which is

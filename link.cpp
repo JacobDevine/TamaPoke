@@ -365,6 +365,8 @@ void Link::onPacket(const uint8_t *buf, uint8_t len) {
       if (!theirsN || !mineN) return;
       rearm();
       return;
+    case LM_PING:
+      return;                          // sawRx already stamped proof of life
     default:
       return;                          // unknown type: ignore, do not desync
   }

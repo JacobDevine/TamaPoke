@@ -13,6 +13,7 @@
 #include "i18n.h"
 #include "ckpt.h"
 #include "sdmon.h"
+#include "uifont.h"   // UIT_SMALL
 #include <string.h>
 #include <vector>
 
@@ -341,7 +342,7 @@ int main() {
         helpPage = p;
         gUiTextRoomMinFont = 127;
         render();
-        if (gUiTextRoomMinFont != 1) {
+        if (gUiTextRoomMinFont != UIT_SMALL) {
           printf("  lang %u page %u: a line in face %d\n", l, p, gUiTextRoomMinFont);
           small++;
         }
