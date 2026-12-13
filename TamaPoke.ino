@@ -375,6 +375,14 @@ bool menuOpen = false;
 // once when a new save picks its starter. Never set on the board.
 bool helpOpen = false;
 bool townOpen = false;   // ANDROID FORK: the Town (fork_townui.h); never on the board
+// ANDROID FORK: a park game is playing (fork_parkgameui.h, community plan
+// phase D); never on the board. A minigame like the four, so every "is a game
+// open" test asks it beside them.
+bool parkGameOpen = false;
+void parkGameStart(uint8_t game);
+void parkGameLeave();
+void renderParkGame();
+bool parkGamePress(int16_t x, int16_t y);
 bool stampsOpen = false; // ANDROID FORK: the Town's stamp card (fork_stampui.h); never on the board
 uint8_t helpPage = 0;
 // The menu's HELP tile: an index after CLOSE, so upstream's rows keep theirs.
@@ -2016,6 +2024,12 @@ static inline bool btlCellHit(int i, int16_t x, int16_t y) {
 #define TRAIN_ROW_SPE 1
 #define TRAIN_ROW_DEF 2
 #define TRAIN_ROW_MEMO 3
+// ANDROID FORK: over the park the sheet also lists the park's own two games
+// (community plan, phase D): rows TRAIN_ROWS and TRAIN_ROWS + 1. townOpen is
+// never set on the board, so there it is always the four.
+#define TRAIN_ROW_FISH TRAIN_ROWS
+#define TRAIN_ROW_RHYTHM (TRAIN_ROWS + 1)
+static int trainRowCount() { return townOpen ? TRAIN_ROWS + 2 : TRAIN_ROWS; }
 
 // Settings page 2's rows. See the essay above renderClockOptions().
 #define SET_ROWS 5
@@ -2082,11 +2096,11 @@ static TrainLayout trainLayout() {
   // Finger-sized rows unless the sheet would climb over the header band; a
   // short canvas shrinks them instead, never below the board's own.
   const int room = bot - (gInsetTop + 94 + 24) - head - foot + TL_ROW_GAP;
-  L.rowH = room / TRAIN_ROWS - TL_ROW_GAP;
+  L.rowH = room / trainRowCount() - TL_ROW_GAP;
   if (L.rowH > UI_TAP_FINGER) L.rowH = UI_TAP_FINGER;
   if (L.rowH < TRAIN_ROW_H) L.rowH = TRAIN_ROW_H;
   L.pitch = L.rowH + TL_ROW_GAP;
-  L.h = head + TRAIN_ROWS * L.pitch - TL_ROW_GAP + foot;
+  L.h = head + trainRowCount() * L.pitch - TL_ROW_GAP + foot;
   L.y = bot - L.h;
   L.titleY = L.y + 18;
   L.row0 = L.y + head;
@@ -2095,7 +2109,7 @@ static TrainLayout trainLayout() {
   L.labelDy = L.rowH * 3 / 16;
   L.barH = L.rowH / 5;
   L.barDy = L.rowH - L.labelDy - L.barH;
-  L.hintY = L.row0 + TRAIN_ROWS * L.pitch - TL_ROW_GAP + 16;
+  L.hintY = L.row0 + trainRowCount() * L.pitch - TL_ROW_GAP + 16;
   return L;
 }
 void uiTrainRowRect(int i, int *x, int *y, int *w, int *h) {
@@ -2900,7 +2914,7 @@ void setup() {
 // link and apply training, so those keep the old, slower behaviour.
 bool transferMode() {
   return sdTransferAt && millis() - sdTransferAt < SD_TRANSFER_IDLE_MS &&
-         !battleOpen && !lan.live() && !gameOpen && !sackOpen && !spdOpen && !memoOpen;
+         !battleOpen && !lan.live() && !gameOpen && !sackOpen && !spdOpen && !memoOpen && !parkGameOpen;
 }
 
 // carga/descarga el sprite de SD cuando cambia la especie
@@ -3180,7 +3194,7 @@ void loop() {
   pc.idleMs = idleSince(now, lastInteract);
   pc.screenOff = screenOff;
   pc.sleeping = pet.sleeping;
-  pc.gameOpen = gameOpen || sackOpen || spdOpen || memoOpen || battleOpen;
+  pc.gameOpen = gameOpen || sackOpen || spdOpen || memoOpen || parkGameOpen || battleOpen;
   pc.usb = usbPresent();
   pc.charging = batCharging();
   pc.batPct = batPercent();
@@ -3191,7 +3205,7 @@ void loop() {
   // ANDROID FORK: on a phone the 85 ms is not needed -- there is no DMA to race,
   // flush() only marks the frame -- and 12 fps reads as stutter, so a game draws
   // every 16 ms. Its physics do not speed up with it: see GAME_TICK_MS.
-  if ((gameOpen || sackOpen || spdOpen || memoOpen) && uiTallFor(SCR_GAME)) period = 16;
+  if ((gameOpen || sackOpen || spdOpen || memoOpen || parkGameOpen) && uiTallFor(SCR_GAME)) period = 16;
   // The one pause, and transferMode() already excludes the fights and minigames above.
   if (transferMode()) period = 1000;
   // A list moving under a finger, or coasting after one, needs every frame the
@@ -4083,6 +4097,7 @@ void onSwipeV(int dir) {
   if (sackOpen) { leaveSack(); return; }
   if (spdOpen)  { leaveSpeed(); return; }
   if (memoOpen) { leaveMemo(); return; }
+  if (parkGameOpen) { parkGameLeave(); return; }   // ANDROID FORK
   if (jukeOpen) { if (back) jukeOpen = false; return; }
   if (kbOpen || pet.ceremony) return;
   if (clockOpen) {
@@ -4871,6 +4886,7 @@ void onSwipe(int dir) {
   if (gameOpen) { leaveGame(); return; }   // swipe out, keeping what you earned
   if (spdOpen) { leaveSpeed(); return; }
   if (memoOpen) { leaveMemo(); return; }
+  if (parkGameOpen) { parkGameLeave(); return; }   // ANDROID FORK
   if (jukeOpen) { jukeSwipe(dir); return; }
   if (kbOpen) return;
   if (clockOpen) {
@@ -5143,10 +5159,14 @@ void onTap(int16_t x, int16_t y) {
     bool inPanel = (x >= TL.x && x <= TL.x + TL.w &&
                     y >= TL.y && y <= TL.y + TL.h);
     if (!inPanel) { trainOpen = false; return; }   // tap outside = back to the pet
-    for (int i = 0; i < TRAIN_ROWS; i++) {
+    for (int i = 0; i < trainRowCount(); i++) {
       int ry = TL.row0 + i * TL.pitch;
       if (x < TL.rowX || x > TL.rowX + TL.rowW) continue;
       if (y < ry || y > ry + TL.rowH) continue;
+      if (i >= TRAIN_ROWS) {   // ANDROID FORK: the park's games (fork_parkgameui.h)
+        parkGameStart(i == TRAIN_ROW_FISH ? TOWN_GAME_FISH : TOWN_GAME_RHYTHM);
+        return;
+      }
       sfxPlay(SFX_TAP);
       trainOpen = false;
       if (i == TRAIN_ROW_ATK) startSack();
@@ -5314,7 +5334,7 @@ void onTap(int16_t x, int16_t y) {
   // On a phone a game's hits were taken at touch-down (handleTouch()), and a tap
   // that reaches here missed. It does nothing: it must not fall through to the
   // pet screen's buttons below, nor quit, as the board's ball game's top did.
-  if (uiTallFor(SCR_GAME) && (gameOpen || sackOpen || spdOpen || memoOpen)) return;
+  if (uiTallFor(SCR_GAME) && (gameOpen || sackOpen || spdOpen || memoOpen || parkGameOpen)) return;
   if (spdOpen) {
     spdTap(x, y);
     return;
@@ -7232,14 +7252,14 @@ uint8_t uiCurrentScreen() {
   if (lanOpen) return SCR_LAN;
   if (townOpen) {   // ANDROID FORK: the Town, a stop of the Explore tab
     // ...under the training the park opens over it (fork_townui.h)
-    if (gameOpen || sackOpen || spdOpen || memoOpen) return SCR_GAME;
+    if (gameOpen || sackOpen || spdOpen || memoOpen || parkGameOpen) return SCR_GAME;
     if (trainOpen) return SCR_TRAIN;
     return SCR_TOWN;
   }
   if (exploreOpen) return SCR_EXPLORE;
   if (gymOpen) return gymPick ? SCR_GYMPICK : SCR_GYM;
   if (pet.hasLearnOffer()) return SCR_LEARN;
-  if (gameOpen || sackOpen || spdOpen || memoOpen) return SCR_GAME;
+  if (gameOpen || sackOpen || spdOpen || memoOpen || parkGameOpen) return SCR_GAME;
   if (trainOpen) return SCR_TRAIN;
   if (jukeOpen) return SCR_JUKEBOX;
   if (menuOpen) return SCR_MENU;
@@ -7553,7 +7573,7 @@ void uiBackKey() {
 }
 
 bool uiGameSwipeHeld() {
-  return uiTallFor(SCR_GAME) && (gameOpen || sackOpen || spdOpen || memoOpen) && !gBackIntent;
+  return uiTallFor(SCR_GAME) && (gameOpen || sackOpen || spdOpen || memoOpen || parkGameOpen) && !gBackIntent;
 }
 
 // Show view v of the current paged screen, silently: the scroller's setter.
@@ -12284,6 +12304,10 @@ void renderScreen() {
     renderMemo();
     return;
   }
+  if (parkGameOpen) {   // ANDROID FORK: the park's games
+    renderParkGame();
+    return;
+  }
   if (trainOpen) {
     renderTrain();
     return;
@@ -12555,6 +12579,7 @@ bool gamePress(int16_t x, int16_t y) {
   if (sackOpen) return sackTapAt(x, y);
   if (spdOpen) return spdTap(x, y);
   if (memoOpen) return memoTap(x, y);
+  if (parkGameOpen) return parkGamePress(x, y);   // ANDROID FORK
   if (gameOpen) return !gameOverUntil && gameHit(x, y);
   return false;
 }
@@ -13025,7 +13050,7 @@ int uiBrightDefault() { return BRIGHT_DEFAULT; }
 // so it holds them to the finger floor and the round bezel without keeping its own
 // copy of either -- a test that restates a layout proves the transcription and
 // then drifts from it.
-int uiTrainRows() { return TRAIN_ROWS; }
+int uiTrainRows() { return trainRowCount(); }
 int uiTrainRowH() { return trainLayout().rowH; }
 int uiTrainRowTop(int i) { const TrainLayout L = trainLayout(); return L.row0 + i * L.pitch; }
 int uiTrainPanelTop() { return trainLayout().y; }
@@ -21717,18 +21742,27 @@ void renderTrain() {
   gfx->setCursor(CX - (int)strlen(T(S_TRAIN)) * 3 * L.titleSize, L.titleY);
   gfx->print(T(S_TRAIN));
 
-  const char *lbl[TRAIN_ROWS] = { T(S_TR_ATK), T(S_TR_SPE), T(S_TR_DEF), T(S_MEMO) };
+  const char *lbl[TRAIN_ROWS + 2] = { T(S_TR_ATK), T(S_TR_SPE), T(S_TR_DEF), T(S_MEMO), FT(FS_PG_FISH), FT(FS_PG_RHYTHM) };
   uint8_t cur[TRAIN_ROWS] = { pet.trAtk, pet.trSpe, pet.trDef, 0 };
   uint8_t cap[TRAIN_ROWS] = { pet.trMaxAtk(), pet.trMaxSpe(), pet.trMaxDef(), 0 };
   const int ts = L.textSize + 1;   // the row label: 2 on the board, 3 on the phone
 
-  for (int i = 0; i < TRAIN_ROWS; i++) {
+  for (int i = 0; i < trainRowCount(); i++) {
     int y = L.row0 + i * L.pitch;
     uiBoxDraw(L.rowX, y, L.rowW, L.rowH, 12, UI_BG_DAY);
     gfx->setTextColor(UI_INK);
     gfx->setTextSize(ts);
     gfx->setCursor(L.rowX + 14, y + L.labelDy);
     gfx->print(lbl[i]);
+    if (i >= TRAIN_ROWS) {   // ANDROID FORK: a park game, and its record
+      char r[22];
+      snprintf(r, sizeof(r), T(S_REC_FMT), townGameBest(i == TRAIN_ROW_FISH ? TOWN_GAME_FISH : TOWN_GAME_RHYTHM));
+      gfx->setTextColor(UI_INK_SOFT);
+      gfx->setTextSize(L.textSize);
+      gfx->setCursor(L.rowX + 14, y + L.barDy);
+      gfx->print(r);
+      continue;
+    }
 
     // The MEMORY row has no bar, because it trains no stat -- it pays in joy and
     // bond. Drawing a progress bar for it would promise a ceiling to fill, and
@@ -27424,6 +27458,7 @@ void forkDrawWeather(uint8_t biome, uint32_t now, bool night) {
 // ANDROID FORK: the phone's box and the trade picker (see the file's header).
 #include "fork_boxui.h"
 #include "fork_townui.h"   // ANDROID FORK: the Town's screens (android/TOWN_PLAN.md)
+#include "fork_parkgameui.h"  // ANDROID FORK: the park's games (community plan, phase D)
 #include "fork_stampui.h"  // ANDROID FORK: the Town's stamp card (phase 6)
 
 // ANDROID FORK: trainer cards -- the studio and the card sheet (fork_cardui.h).

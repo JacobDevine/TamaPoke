@@ -35,6 +35,12 @@ void audioPlayTrack(uint8_t track);
 uint8_t audioTrackCount();
 uint8_t audioCurrentTrack();
 const char *audioTrackName(uint8_t track);
+// ANDROID FORK: a tune's first channel as two strided fields, for the park's
+// rhythm game (fork_rhythm.h): note i's frequency register (0 = rest) is at
+// (const uint8_t *)freq + i * stride, its length in ms likewise from ms. After
+// the last note it restarts at `loop`, as the player does. False past the table.
+bool audioTrackMelody(uint8_t track, const uint16_t **freq, const uint16_t **ms,
+                      uint16_t *n, uint16_t *loop, uint16_t *stride);
 
 // 0..10. Stored, and applied as the square wave's amplitude; 0 is silence
 // without disabling the system, which is what a mute expects to do.

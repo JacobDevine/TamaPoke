@@ -370,6 +370,18 @@ uint8_t audioCurrentTrack() {
 const char *audioTrackName(uint8_t track) {
   return (track < MUSIC_TRACKS) ? MUSIC_TBL[track].name : "";
 }
+// ANDROID FORK: see audio.h. The emulator's copy is in tools/emu/host_impl.cpp.
+bool audioTrackMelody(uint8_t track, const uint16_t **freq, const uint16_t **ms,
+                      uint16_t *n, uint16_t *loop, uint16_t *stride) {
+  if (track >= MUSIC_TRACKS) return false;
+  const MusicTrack &t = MUSIC_TBL[track];
+  *freq = &t.ch1[0].freq;
+  *ms = &t.ch1[0].ms;
+  *n = t.n1;
+  *loop = t.loop1 < t.n1 ? t.loop1 : 0;
+  *stride = (uint16_t)sizeof(MusicNote);
+  return true;
+}
 
 void audioSetVolume(uint8_t v) {
   gVol = v > 10 ? 10 : v;

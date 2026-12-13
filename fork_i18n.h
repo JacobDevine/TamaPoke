@@ -539,6 +539,13 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // EVOLUTION page say so (size 3 when it fits the card, else 2; at most 28
   // characters), and a Den recruit card tags it beside RECRUIT (size 2, at most 16).
   FS_EVO_NO_ART, FS_DN_NO_EVO,
+  // The park games (community plan, phase D). FISH/RHYTHM are rows of the
+  // training sheet (size 3, at most 12) and the games' titles; the rest are
+  // lines over a game (size 3 when they fit, else 2; at most 30). FOUND_FMT's
+  // %s is an item's name (at most 12).
+  FS_PG_FISH, FS_PG_RHYTHM, FS_PG_CAST, FS_PG_WAIT, FS_PG_BITE, FS_PG_EARLY, FS_PG_AWAY,
+  FS_PG_SMALL, FS_PG_MEDIUM, FS_PG_RARE, FS_PG_CASTS_FMT, FS_PG_PERFECT, FS_PG_GOOD, FS_PG_MISS,
+  FS_PG_COMBO_FMT, FS_PG_FOUND_FMT, FS_PG_RHY_HINT,
   FS_COUNT
 };
 

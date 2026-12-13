@@ -295,6 +295,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "NO PUEDE",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Sin evolucion en este juego", "NO EVOLUCIONA",
+    // the park games (fork_fishing.h, fork_rhythm.h)
+    "PESCA", "RITMO", "TOCA PARA LANZAR", "ESPERA UNA PICADA", "YA!", "MUY PRONTO", "SE ESCAPO", "PEZ PEQUENO", "BUEN PEZ", "UNO GRANDE!", "LANCE %u/%u", "PERFECTO", "BIEN", "FALLO", "COMBO %u", "ENCONTRADO: %s", "TOCA CUANDO LLEGUE LA NOTA",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -584,6 +586,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "CAN'T LEARN",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "No evolution in this game", "NO EVOLUTION",
+    // the park games (fork_fishing.h, fork_rhythm.h)
+    "FISHING", "RHYTHM", "TAP TO CAST", "WAIT FOR A BITE", "NOW!", "TOO SOON", "IT GOT AWAY", "SMALL FISH", "GOOD FISH", "BIG ONE!", "CAST %u/%u", "PERFECT", "GOOD", "MISS", "COMBO %u", "FOUND %s", "TAP AS EACH NOTE LANDS",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -876,6 +880,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "NE PEUT PAS",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Pas d'evolution ici", "N'EVOLUE PAS",
+    // the park games (fork_fishing.h, fork_rhythm.h)
+    "PECHE", "RYTHME", "TOUCHE POUR LANCER", "ATTENDS UNE TOUCHE", "VAS-Y!", "TROP TOT", "IL S'EST ENFUI", "PETIT POISSON", "BEAU POISSON", "UN GROS!", "LANCER %u/%u", "PARFAIT", "BIEN", "RATE", "COMBO %u", "TROUVE: %s", "TOUCHE QUAND LA NOTE ARRIVE",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -1167,6 +1173,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "KANN ES NICHT",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Keine Entwicklung hier", "KEINE ENTWICKL.",
+    // the park games (fork_fishing.h, fork_rhythm.h)
+    "ANGELN", "RHYTHMUS", "TIPPE ZUM AUSWERFEN", "WARTE AUF EINEN BISS", "JETZT!", "ZU FRUEH", "ENTWISCHT", "KLEINER FISCH", "GUTER FISCH", "EIN GROSSER!", "WURF %u/%u", "PERFEKT", "GUT", "DANEBEN", "COMBO %u", "GEFUNDEN: %s", "TIPPE, WENN DIE NOTE LANDET",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -1456,6 +1464,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "NON PUO",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Nessuna evoluzione qui", "NON SI EVOLVE",
+    // the park games (fork_fishing.h, fork_rhythm.h)
+    "PESCA", "RITMO", "TOCCA PER LANCIARE", "ASPETTA CHE ABBOCCHI", "ORA!", "TROPPO PRESTO", "E SCAPPATO", "PESCE PICCOLO", "BEL PESCE", "UNO GROSSO!", "LANCIO %u/%u", "PERFETTO", "BENE", "MANCATO", "COMBO %u", "TROVATO: %s", "TOCCA QUANDO ARRIVA LA NOTA",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -1744,6 +1754,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "NAO PODE",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Sem evolucao neste jogo", "NAO EVOLUI",
+    // the park games (fork_fishing.h, fork_rhythm.h)
+    "PESCA", "RITMO", "TOQUE PARA LANCAR", "ESPERE UMA FISGADA", "AGORA!", "CEDO DEMAIS", "ESCAPOU", "PEIXE PEQUENO", "BOM PEIXE", "UM GRANDE!", "LANCE %u/%u", "PERFEITO", "BOM", "ERROU", "COMBO %u", "ACHOU: %s", "TOQUE QUANDO A NOTA CHEGAR",
   },
   { // NL
     "MEER BAND NODIG",
@@ -2035,6 +2047,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "KAN HET NIET",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Geen evolutie in dit spel", "EVOLUEERT NIET",
+    // the park games (fork_fishing.h, fork_rhythm.h)
+    "VISSEN", "RITME", "TIK OM UIT TE WERPEN", "WACHT OP EEN BEET", "NU!", "TE VROEG", "ONTSNAPT", "KLEINE VIS", "MOOIE VIS", "EEN GROTE!", "WORP %u/%u", "PERFECT", "GOED", "MIS", "COMBO %u", "GEVONDEN: %s", "TIK ALS DE NOTE LANDT",
   },
 };
 

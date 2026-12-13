@@ -12,6 +12,16 @@ the party and box, the peer-to-peer link, the save backup, the Game Boy synth
 and the expansion to 386 species — sits on top of that foundation and would not
 exist without it.
 
+## Code from other forks (Android app)
+
+- **Fishing and Rhythm in the park** (`fork_fishing.h`, `fork_rhythm.h`): the
+  rules of both games and their test cases are ported from `fishing.h`,
+  `rhythm.h` and `tests/minigame_tests.cpp` in
+  [johanvanhelden/TamaPoke](https://github.com/johanvanhelden/TamaPoke), MIT
+  licensed (© 2026 Quique Tortosa and that fork's contributors). Level tiers
+  and notes taken from the jukebox's tunes were added here; the screens are
+  this fork's own.
+
 
 TamaPoke is a **non-commercial, personal-use** project. It does not sell or
 commercially redistribute any copyrighted material. Pokémon and all related
