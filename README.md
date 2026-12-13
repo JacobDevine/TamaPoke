@@ -144,6 +144,13 @@ Everything in the board game is here. On top of it, only in the app:
   lowest need, its care mistakes and how close it is to evolving. If it's
   sick she cures it without using your medicine. The first cure each day is
   free, and after that it costs 30 coins, the same as a medicine.
+- **The stamp card.** The STAMPS button on your trainer tab shows sixteen
+  stamps, four for each place in town: the first visit, then things like ten
+  treats, every flavour tasted, ten species met in the park or a cure at the
+  Center. Tap a stamp to see what it asks for and how far along you are. Fill
+  a place's row and your creature gets that place's hat (a visor, a chef hat,
+  a sun hat or a nurse cap) to wear. Fill the whole card for a medal. The card
+  is yours, not your creature's, so it keeps going whoever you're raising.
 - **Expeditions.** Send it to the coast, a volcano and other places for 15, 30
   or 60 minutes, and it comes back with items. Walking while it's out brings
   back more.

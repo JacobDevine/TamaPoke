@@ -436,6 +436,12 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // the Pokemon Center (town phase 5)
   FS_CENTER_CURE, FS_CENTER_FREE, FS_CENTER_CHECKUP, FS_CENTER_LOW_FMT, FS_CENTER_NEED_FOOD, FS_CENTER_NEED_JOY, FS_CENTER_NEED_ENERGY, FS_CENTER_NEED_CLEAN,
   FS_NURSE_SICK_FREE, FS_NURSE_SICK_PAY, FS_NURSE_CURED, FS_NURSE_HUNGRY, FS_NURSE_DIRTY, FS_NURSE_SLEEPY, FS_NURSE_SAD, FS_NURSE_FINE, FS_NURSE_NOCOINS,
+  // The stamp card (town phase 6). STAMPS is the PLAYER tab's third pill (10
+  // characters). The title is size 3; the hint, the tap line and a stamp's
+  // line are size 2 across the canvas (at most 36). A banner holds 23 over
+  // 27: NEW STAMP over what it asks for. The four hats and how to get them
+  // are the wardrobe's (fork.h section 14), as its other names and hints.
+  FS_SUB_STAMPS, FS_STAMPS_TITLE, FS_STAMPS_HINT, FS_STAMPS_TAP, FS_STAMP_NEW, FS_STAMPS_NEW_FMT, FS_STAMP_FULL, FS_STAMP_MEDAL, FS_STAMP_VISIT, FS_STAMP_VISITS_FMT, FS_STAMP_BUY, FS_STAMP_DEAL, FS_STAMP_TREAT, FS_STAMP_TREATS_FMT, FS_STAMP_FLAVORS, FS_STAMP_FETCHES_FMT, FS_STAMP_MET_FMT, FS_STAMP_CURE, FS_STAMP_CURES_FMT, FS_ACC_VISOR, FS_ACC_CHEF, FS_ACC_SUNHAT, FS_ACC_NURSE, FS_ACCHINT_VISOR, FS_ACCHINT_CHEF, FS_ACCHINT_SUNHAT, FS_ACCHINT_NURSE,
   FS_COUNT
 };
 

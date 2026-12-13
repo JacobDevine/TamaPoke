@@ -353,6 +353,7 @@ bool menuOpen = false;
 // once when a new save picks its starter. Never set on the board.
 bool helpOpen = false;
 bool townOpen = false;   // ANDROID FORK: the Town (fork_townui.h); never on the board
+bool stampsOpen = false; // ANDROID FORK: the Town's stamp card (fork_stampui.h); never on the board
 uint8_t helpPage = 0;
 // The menu's HELP tile: an index after CLOSE, so upstream's rows keep theirs.
 #define MENU_HELP MENU_ROWS
@@ -528,6 +529,7 @@ enum : uint8_t {
   SCR_BAGSCR, SCR_GAME, SCR_JUKEBOX, SCR_MAIN, SCR_TRANSFER, SCR_MEDALS, SCR_EVOPICK,
   SCR_HELP,   // ANDROID FORK: the help (fork.h section 18); never on the board
   SCR_TOWN,   // ANDROID FORK: the Town (fork_townui.h); never on the board
+  SCR_STAMPS, // ANDROID FORK: the stamp card (fork_stampui.h); never on the board
   SCR_COUNT
 };
 extern const char *const SCREEN_NAME[SCR_COUNT];   // const is internal linkage in C++
@@ -667,6 +669,7 @@ bool uiScreenTall(uint8_t scr) {
     case SCR_GAME: return true;
     case SCR_HELP: return true;     // ANDROID FORK: a page of the canvas's height
     case SCR_TOWN: return true;     // ANDROID FORK: the Town, phone only
+    case SCR_STAMPS: return true;   // ANDROID FORK: the stamp card, phone only
     default: return false;
   }
 }
@@ -1027,6 +1030,9 @@ void renderTown();
 void townTap(int16_t x, int16_t y);
 void townBack();
 void townOpenMap();
+void renderStamps();             // ANDROID FORK: the stamp card (fork_stampui.h)
+void stampsTap(int16_t x, int16_t y);
+void stampsShow();
 bool townOnMap();
 bool townParkFingerAt(int16_t x, int16_t y);   // ...the park's ball takes the finger
 void townParkRelease(int16_t x0, int16_t y0, int16_t x1, int16_t y1);
@@ -1135,7 +1141,7 @@ const char *const SCREEN_NAME[SCR_COUNT] = {
   "party", "keyboard", "card", "player", "clock", "gym", "gympick",
   "explore", "lan", "pick", "battle", "win", "learn", "train", "menu",
   "bag", "minigame", "jukebox", "main", "transfer", "medals", "evopick",
-  "help", "town"
+  "help", "town", "stamps"
 };
 
 // Badge art for a region, or nullptr when that region has none yet.
@@ -3090,6 +3096,7 @@ void loop() {
     forkHolidayPoll(pet, pet.lastSeenEpoch);      // a holiday's gift (section 11)
     forkAccPoll(pet);                             // an accessory already earned (section 14)
     forkFramePoll(pet);                           // a card frame newly open (section 16)
+    townStampPoll(pet);                           // a town stamp, or its reward, still owed
     forkWeatherPoll(pet, pet.lastSeenEpoch);      // the weather's hourly nudge (section 12)
   }
 
@@ -4076,6 +4083,7 @@ void onSwipeV(int dir) {
   }
   if (playerOpen) { if (back) uiTileGo(TILE_PET); return; }
   if (medalsOpen) { if (back) uiTileGo(TILE_PET); return; }
+  if (stampsOpen) { if (back) uiTileGo(TILE_PET); return; }   // ANDROID FORK: the stamp card
   if (partyOpen) {
     if (partyDetail) { if (back) partyDetail = 0; return; }
     if (back) {
@@ -4906,6 +4914,7 @@ void onTap(int16_t x, int16_t y) {
     if (y > 380) playerOpen = false;
     return;
   }
+  if (stampsOpen) { stampsTap(x, y); return; }   // ANDROID FORK: the stamp card
   if (medalsOpen) {   // nothing on it is live: a tap backs out, as on the card
     // Full height: which stacked page was hit, in that page's own coordinates
     // (the card's rule, so the one tap rule below serves both shapes).
@@ -7091,6 +7100,7 @@ uint8_t uiCurrentScreen() {
   if (cardOpen) return SCR_CARD;
   if (playerOpen) return SCR_PLAYER;
   if (medalsOpen) return SCR_MEDALS;
+  if (stampsOpen) return SCR_STAMPS;   // ANDROID FORK: the stamp card, the PLAYER tab's third pill
   if (clockOpen) return SCR_CLOCK;
   if (btlWinUntil) return SCR_WIN;
   if (battleOpen) return SCR_BATTLE;
@@ -7149,6 +7159,7 @@ static const TileDef TILE[TILE_COUNT] = {
 int uiTileIndex() {
   uint8_t s = uiCurrentScreen();
   if (s == SCR_TOWN) s = SCR_EXPLORE;   // ANDROID FORK: the Town lives on Explore's stop
+  if (s == SCR_STAMPS) s = SCR_MEDALS;  // ANDROID FORK: ...and the stamp card on the medals'
   for (int i = 0; i < TILE_COUNT; i++)
     if (TILE[i].scr == s || TILE[i].alt == s) return i;
   return -1;   // not on the axis: a modal, a minigame, a fight
@@ -7179,6 +7190,7 @@ void uiTileGo(int i) {
   if (i >= TILE_COUNT) i = TILE_COUNT - 1;
   exploreOpen = gymOpen = partyOpen = galleryOpen = playerOpen = medalsOpen = false;
   townOpen = false;   // ANDROID FORK: the Town
+  stampsOpen = false; // ANDROID FORK: the stamp card
   boxOpen = false;
   boxJumpOpen = false;
   boxDetail = partyDetail = 0;
@@ -7574,7 +7586,7 @@ int uiTabBarTop() { return gPanelH - gInsetBot - UI_TAB_H; }
 static bool uiTabsFive() { return forkFeatures(); }
 // The tab a screen belongs to, named by its first stop's screen.
 static uint8_t tabHome(uint8_t scr) {
-  return scr == SCR_MEDALS ? SCR_PLAYER : (scr == SCR_GYM || scr == SCR_GYMPICK || scr == SCR_TOWN) ? SCR_EXPLORE : scr;
+  return (scr == SCR_MEDALS || scr == SCR_STAMPS) ? SCR_PLAYER : (scr == SCR_GYM || scr == SCR_GYMPICK || scr == SCR_TOWN) ? SCR_EXPLORE : scr;
 }
 static int tabCells() {
   if (!uiTabsFive()) return TILE_COUNT;
@@ -7896,10 +7908,11 @@ bool uiSubTabsFor(uint8_t scr) {
   // a place to switch from (the bar still leaves it, as before).
   if (scr == SCR_EXPLORE && forkAdvMode && gAdv.phase != ADV_IDLE) return false;
   if (scr == SCR_TOWN) return townOnMap();   // inside a place: its back arrow instead
-  return scr == SCR_PLAYER || scr == SCR_MEDALS || scr == SCR_EXPLORE || scr == SCR_GYMPICK;
+  return scr == SCR_PLAYER || scr == SCR_MEDALS || scr == SCR_STAMPS || scr == SCR_EXPLORE || scr == SCR_GYMPICK;
 }
-// How many pills a screen's tab has: the Explore tab's three, the trainer's two.
-static int subTabCount(uint8_t scr) { return tabHome(scr) == SCR_EXPLORE ? 3 : 2; }
+// How many pills a screen's tab has: three on both, TOWN | WILD | GYMS and
+// PLAYER | MEDALS | STAMPS.
+static int subTabCount(uint8_t scr) { (void)scr; return 3; }
 static int subTabTop() { return gInsetTop + 8; }
 // The first row free below them: the screen's own layout starts here.
 int uiSubTabsBot() { return subTabTop() + SUBTAB_H + UI_CHUNK_SHADOW + 10; }
@@ -7917,7 +7930,7 @@ void uiSubTabRect(int k, int *x, int *y, int *w, int *h) {
 }
 // The tab's stops by screen, and which one a screen is.
 static uint8_t subTabStop(uint8_t scr, int k) {
-  if (tabHome(scr) == SCR_PLAYER) return k ? SCR_MEDALS : SCR_PLAYER;
+  if (tabHome(scr) == SCR_PLAYER) return k == 0 ? SCR_PLAYER : k == 1 ? SCR_MEDALS : SCR_STAMPS;
   return k == 0 ? SCR_TOWN : k == 1 ? SCR_EXPLORE : SCR_GYM;
 }
 static int subTabOf(uint8_t scr) {
@@ -7930,6 +7943,7 @@ static const char *subTabLabel(uint8_t stop) {
   switch (stop) {
     case SCR_PLAYER:  return T(S_TAB_PLAYER);
     case SCR_MEDALS:  return FT(FS_SUB_MEDALS);
+    case SCR_STAMPS:  return FT(FS_SUB_STAMPS);
     case SCR_TOWN:    return FT(FS_TOWN);
     case SCR_EXPLORE: return FT(FS_SUB_WILD);
     default:          return T(S_GYMS);
@@ -7995,6 +8009,7 @@ bool uiSubTabTap(int16_t x, int16_t y) {
   if (k != subTabOf(scr)) {
     const uint8_t stop = subTabStop(scr, k);
     if (stop == SCR_TOWN) { townOpenMap(); sfxPlay(SFX_TAP); }
+    else if (stop == SCR_STAMPS) { stampsShow(); sfxPlay(SFX_TAP); }
     else uiTileGo(tileOfScr(stop));
     uiHaptic(HAPTIC_TICK);
   }
@@ -12135,6 +12150,10 @@ void renderScreen() {
   }
   if (medalsOpen) {
     renderMedals();
+    return;
+  }
+  if (stampsOpen) {   // ANDROID FORK: the stamp card
+    renderStamps();
     return;
   }
   if (pet.hasLearnOffer()) {
@@ -19241,7 +19260,7 @@ void drawForkAcc(uint8_t a) {
   drawForkAccMap(a, x, y, s, false, 0);
 }
 
-// The wardrobe: two rows of four tiles, inside the circle.
+// The wardrobe: rows of four tiles, the first eight and then the town's hats.
 #define WARD_COLS 4
 #define WARD_TW 94
 #define WARD_TH 94
@@ -19249,7 +19268,7 @@ void drawForkAcc(uint8_t a) {
 #define WARD_TOP 120
 static uint8_t gWardSel = FORK_ACC_NONE;   // the tile last tapped, for its line
 static void wardrobeTile(uint8_t a, int *x, int *y) {
-  const int i = a - 1, col = i % WARD_COLS, row = i / WARD_COLS;
+  const int i = forkAccWardrobeSlot(a), col = i % WARD_COLS, row = i / WARD_COLS;
   const int total = WARD_COLS * WARD_TW + (WARD_COLS - 1) * WARD_GAP;
   *x = CX - total / 2 + col * (WARD_TW + WARD_GAP);
   *y = WARD_TOP + row * (WARD_TH + WARD_GAP);
@@ -19257,7 +19276,8 @@ static void wardrobeTile(uint8_t a, int *x, int *y) {
 // The accessory whose tile holds (x, y), in the page's coordinates, or NONE.
 // Tests aim with uiWardrobeCenter() rather than restating the layout.
 uint8_t uiWardrobeAt(int x, int y) {
-  for (uint8_t a = 1; a < FORK_ACC_CHARM_FIRST; a++) {   // the charms have their own page
+  for (uint8_t a = 1; a < FORK_ACC_COUNT; a++) {
+    if (!forkAccInWardrobe(a)) continue;   // the charms have their own page
     int tx, ty;
     wardrobeTile(a, &tx, &ty);
     if (x >= tx && x < tx + WARD_TW && y >= ty && y < ty + WARD_TH) return a;
@@ -19280,7 +19300,8 @@ static void renderCardWardrobe() {
   gfx->setCursor(CX - (int)strlen(title) * 9, 52);
   gfx->print(title);
   const uint8_t worn = forkAccWorn(pet);
-  for (uint8_t a = 1; a < FORK_ACC_CHARM_FIRST; a++) {   // the charms have their own page
+  for (uint8_t a = 1; a < FORK_ACC_COUNT; a++) {
+    if (!forkAccInWardrobe(a)) continue;   // the charms have their own page
     int x, y;
     wardrobeTile(a, &x, &y);
     const bool own = forkAccOwned(a);
@@ -19294,13 +19315,14 @@ static void renderCardWardrobe() {
   }
   // The line: how to get the chosen tile, what is worn, or what to do.
   char line[40];
-  const bool locked = gWardSel && gWardSel < FORK_ACC_CHARM_FIRST && !forkAccOwned(gWardSel);
+  const bool locked = forkAccInWardrobe(gWardSel) && !forkAccOwned(gWardSel);
   if (locked) snprintf(line, sizeof(line), "%s", forkAccHint(gWardSel));
   else if (worn) snprintf(line, sizeof(line), FT(FS_ACC_WEARING_FMT), forkAccName(worn));
   else snprintf(line, sizeof(line), "%s", FT(FS_ACC_TAP));
   gfx->setTextColor(locked ? UI_INK_SOFT : UI_INK);
   gfx->setTextSize(2);
-  gfx->setCursor(CX - (int)strlen(line) * 6, WARD_TOP + 2 * WARD_TH + WARD_GAP + 24);
+  const int rows = (FORK_WARDROBE_N + WARD_COLS - 1) / WARD_COLS;
+  gfx->setCursor(CX - (int)strlen(line) * 6, WARD_TOP + rows * WARD_TH + (rows - 1) * WARD_GAP + 24);
   gfx->print(line);
 }
 
@@ -19328,7 +19350,7 @@ static void charmTile(uint8_t a, int *x, int *y) {
   *y = CHARM_TOP + row * (CHARM_TW + CHARM_GAP);
 }
 uint8_t uiCharmAt(int x, int y) {
-  for (uint8_t a = FORK_ACC_CHARM_FIRST; a < FORK_ACC_COUNT; a++) {
+  for (uint8_t a = FORK_ACC_CHARM_FIRST; a < FORK_ACC_CHARM_END; a++) {
     int tx, ty;
     charmTile(a, &tx, &ty);
     if (x >= tx && x < tx + CHARM_TW && y >= ty && y < ty + CHARM_TW) return a;
@@ -19349,7 +19371,7 @@ static void renderCardCharms() {
   gfx->setCursor(CX - (int)strlen(title) * 9, 52);
   gfx->print(title);
   const uint8_t worn = forkAccWorn(pet);
-  for (uint8_t a = FORK_ACC_CHARM_FIRST; a < FORK_ACC_COUNT; a++) {
+  for (uint8_t a = FORK_ACC_CHARM_FIRST; a < FORK_ACC_CHARM_END; a++) {
     int x, y;
     charmTile(a, &x, &y);
     const bool own = forkAccOwned(a);
@@ -19371,7 +19393,7 @@ static void renderCardCharms() {
   gfx->setCursor(CX - (int)strlen(line) * 6, 324);
   gfx->print(line);
   // the chosen tile's name or how to get it; else whether today's is done
-  const bool sel = gWardSel >= FORK_ACC_CHARM_FIRST && gWardSel < FORK_ACC_COUNT;
+  const bool sel = gWardSel >= FORK_ACC_CHARM_FIRST && gWardSel < FORK_ACC_CHARM_END;
   const bool locked = sel && !forkAccOwned(gWardSel);
   if (locked) snprintf(line, sizeof(line), "%s", forkAccHint(gWardSel));
   else if (sel) snprintf(line, sizeof(line), "%s", forkAccName(gWardSel));
@@ -21057,9 +21079,11 @@ static void drawShopRow(uint8_t row, int rx, int y, int rw, int rh, bool tall) {
 }
 
 static void shopTap(uint8_t row) {
+  const bool deal = forkShopOnDeal(row, shopMartDay());   // asked before buying: the price it paid
   const uint8_t r = forkShopBuy(row, shopMartDay());
   if (r == FORK_BUY_OK) {
     sfxPlay(SFX_TAP);
+    if (bagShop == 3) townMartBought(pet, deal);   // ANDROID FORK: the Mart's stamps
     // what was bought and how many are carried now: "POKE BALL x6"
     const ItemKey k = (ItemKey)forkShopItem(row);
     char b[32];
@@ -27020,3 +27044,4 @@ void forkDrawWeather(uint8_t biome, uint32_t now, bool night) {
 // ANDROID FORK: the phone's box and the trade picker (see the file's header).
 #include "fork_boxui.h"
 #include "fork_townui.h"   // ANDROID FORK: the Town's screens (android/TOWN_PLAN.md)
+#include "fork_stampui.h"  // ANDROID FORK: the Town's stamp card (phase 6)

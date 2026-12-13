@@ -118,6 +118,7 @@ bool townGo(Pet &p, uint8_t place, TownOuting *out) {
   gTown.outings++;
   p.saveNow();
   townSave();
+  townStampPoll(p);
   if (out) *out = o;
   Serial.printf("town: went to %u, like %u, joy +%u bond +%u%s%s\n", place, o.like, o.joy, o.bond,
                 o.sick ? " (sick)" : "", o.capped ? " (capped)" : "");
@@ -226,6 +227,7 @@ bool townTreat(Pet &p, uint8_t flavor, TownTreat *out) {
   gTown.treats++;
   p.saveNow();
   townSave();
+  townStampPoll(p);
   if (out) *out = t;
   Serial.printf("town: treat %u, like %u, food +%u joy +%u bond +%u%s%s%s\n", flavor, t.like, t.food,
                 t.joy, t.bond, t.sick ? " (sick)" : "", t.capped ? " (capped)" : "", t.found ? " (found)" : "");
@@ -337,14 +339,14 @@ uint16_t townMetCountOf(const TownState &s) {
   return n;
 }
 uint16_t townMetCount() { return townMetCountOf(gTown); }
-uint8_t townParkSee(const Pet &p) {
+uint8_t townParkSee(Pet &p) {
   if (!forkFeatures()) return 0;
   int16_t w[TOWN_WANDER_MAX];
   const uint8_t n = townWanderersNow(p, w);
   uint8_t fresh = 0;
   for (uint8_t i = 0; i < n; i++)
     if (!townMet(w[i])) { gTown.met[w[i] >> 3] |= 1u << (w[i] & 7); fresh++; }
-  if (fresh) townSave();
+  if (fresh) { townSave(); townStampPoll(p); }
   return fresh;
 }
 
@@ -377,6 +379,7 @@ bool townPlay(Pet &p, TownPlay *out) {
     p.saveNow();
     townSave();
   }
+  townStampPoll(p);   // the tenth fetch stamps, capped or not
   if (out) *out = t;
   Serial.printf("town: fetch, joy +%u%s%s\n", t.joy, t.sick ? " (sick)" : "", t.capped ? " (capped)" : "");
   return true;
@@ -420,9 +423,151 @@ bool townCure(Pet &p, TownCure *out) {
   if (c.free) gTown.cureDay = townDay(p) + 1;
   gTown.cures++;
   townSave();
+  townStampPoll(p);
   if (out) *out = c;
   Serial.printf("town: cured at the Center, %s\n", c.free ? "free" : "paid");
   return true;
+}
+
+// --- the stamp card ------------------------------------------------------------
+//
+// Row by row in TOWN_* order: the first visit, then three of the place's own
+// milestones. Each asks a counter the record already keeps.
+const TownStampDef TOWN_STAMP_DEF[TOWN_STAMPS] = {
+  { TOWN_STK_VISITS, 1 }, { TOWN_STK_VISITS, 10 }, { TOWN_STK_BUYS, 1 },    { TOWN_STK_DEALS, 1 },        // Mart
+  { TOWN_STK_VISITS, 1 }, { TOWN_STK_TREATS, 1 },  { TOWN_STK_TREATS, 10 }, { TOWN_STK_FLAVORS, FLAVOR_COUNT },  // cafe
+  { TOWN_STK_VISITS, 1 }, { TOWN_STK_FETCHES, 10 }, { TOWN_STK_MET, 10 },   { TOWN_STK_MET, 25 },         // park
+  { TOWN_STK_VISITS, 1 }, { TOWN_STK_VISITS, 10 }, { TOWN_STK_CURES, 1 },   { TOWN_STK_CURES, 3 },        // Center
+};
+
+static uint32_t stampCounter(const TownState &s, uint8_t i) {
+  const uint8_t place = i / TOWN_STAMP_ROW;
+  switch (TOWN_STAMP_DEF[i].kind) {
+    case TOWN_STK_VISITS:  return s.visits[place];
+    case TOWN_STK_BUYS:    return s.martBuys;
+    case TOWN_STK_DEALS:   return s.dealBuys;
+    case TOWN_STK_TREATS:  return s.treats;
+    case TOWN_STK_FLAVORS: return (uint32_t)__builtin_popcount(s.flavorsEver);
+    case TOWN_STK_FETCHES: return s.fetches;
+    case TOWN_STK_MET:     return townMetCountOf(s);
+    case TOWN_STK_CURES:   return s.cures;
+    default:               return 0;
+  }
+}
+
+bool townStampProgress(const TownState &s, uint8_t i, uint32_t *have, uint32_t *need) {
+  if (i >= TOWN_STAMPS) return false;
+  const uint32_t n = TOWN_STAMP_DEF[i].need, h = stampCounter(s, i);
+  if (have) *have = h < n ? h : n;
+  if (need) *need = n;
+  return true;
+}
+
+bool townStampOf(const TownState &s, uint8_t i) {
+  return i < TOWN_STAMPS && stampCounter(s, i) >= TOWN_STAMP_DEF[i].need;
+}
+
+uint16_t townStampMask(const TownState &s) {
+  uint16_t m = 0;
+  for (uint8_t i = 0; i < TOWN_STAMPS; i++)
+    if (townStampOf(s, i)) m |= (uint16_t)(1u << i);
+  return m;
+}
+uint16_t townStamps() { return townStampMask(gTown); }
+uint8_t townStampCount() { return (uint8_t)__builtin_popcount(townStamps()); }
+
+uint8_t townStampHat(uint8_t place) {
+  switch (place) {
+    case TOWN_MART:   return FORK_ACC_VISOR;
+    case TOWN_CAFE:   return FORK_ACC_CHEF;
+    case TOWN_PARK:   return FORK_ACC_SUNHAT;
+    case TOWN_CENTER: return FORK_ACC_NURSE;
+    default:          return FORK_ACC_NONE;
+  }
+}
+
+const char *townStampText(uint8_t i, char *buf, size_t n) {
+  if (!buf || !n) return "";
+  buf[0] = 0;
+  if (i >= TOWN_STAMPS) return buf;
+  const unsigned need = TOWN_STAMP_DEF[i].need;
+  switch (TOWN_STAMP_DEF[i].kind) {
+    case TOWN_STK_VISITS:
+      if (need == 1) snprintf(buf, n, "%s", FT(FS_STAMP_VISIT));
+      else snprintf(buf, n, FT(FS_STAMP_VISITS_FMT), need);
+      break;
+    case TOWN_STK_BUYS:    snprintf(buf, n, "%s", FT(FS_STAMP_BUY)); break;
+    case TOWN_STK_DEALS:   snprintf(buf, n, "%s", FT(FS_STAMP_DEAL)); break;
+    case TOWN_STK_TREATS:
+      if (need == 1) snprintf(buf, n, "%s", FT(FS_STAMP_TREAT));
+      else snprintf(buf, n, FT(FS_STAMP_TREATS_FMT), need);
+      break;
+    case TOWN_STK_FLAVORS: snprintf(buf, n, "%s", FT(FS_STAMP_FLAVORS)); break;
+    case TOWN_STK_FETCHES: snprintf(buf, n, FT(FS_STAMP_FETCHES_FMT), need); break;
+    case TOWN_STK_MET:     snprintf(buf, n, FT(FS_STAMP_MET_FMT), need); break;
+    case TOWN_STK_CURES:
+      if (need == 1) snprintf(buf, n, "%s", FT(FS_STAMP_CURE));
+      else snprintf(buf, n, FT(FS_STAMP_CURES_FMT), need);
+      break;
+  }
+  return buf;
+}
+
+void townStampPoll(Pet &p) {
+  if (!forkFeatures()) return;
+  const uint16_t m = townStamps();
+  bool dirty = false;
+  // New stamps: one banner, naming the stamp when there is one (a save from
+  // before the card can have earned several at once).
+  // When the card is completed now, the medal's banner says so, and the queue
+  // holds four: the count would be the one dropped behind three hats.
+  const bool medalNow = m == TOWN_STAMP_ALL && !(gTown.stampPaid & TOWN_PAID_MEDAL);
+  const uint16_t fresh = m & (uint16_t)~gTown.stampSeen;
+  if (fresh && medalNow) {
+    gTown.stampSeen |= fresh;
+    dirty = true;
+  } else if (fresh) {
+    const int n = __builtin_popcount(fresh);
+    char l2[32];
+    if (n == 1) {
+      const uint8_t i = (uint8_t)__builtin_ctz(fresh);
+      char what[28];
+      snprintf(l2, sizeof(l2), "%s", townStampText(i, what, sizeof(what)));
+      forkBannerPush(FT(FS_STAMP_NEW), l2);
+    } else {
+      snprintf(l2, sizeof(l2), FT(FS_STAMPS_NEW_FMT), (unsigned)n);
+      forkBannerPush(FT(FS_STAMP_NEW), l2);
+    }
+    gTown.stampSeen |= fresh;
+    dirty = true;
+  }
+  // A full row: its place's hat, once. forkAccGive() says so itself.
+  for (uint8_t place = 0; place < TOWN_PLACES; place++) {
+    if (!townStampRowFull(m, place) || (gTown.stampPaid & (1u << place))) continue;
+    forkAccGive(townStampHat(place));   // false if already owned: still paid
+    gTown.stampPaid |= (uint8_t)(1u << place);
+    dirty = true;
+  }
+  // The whole card: one medal, once ever.
+  if (medalNow) {
+    gTown.stampPaid |= TOWN_PAID_MEDAL;
+    if (p.totalMedals < 0xFFFF) p.totalMedals++;
+    p.saveNow();
+    forkBannerPush(FT(FS_STAMP_FULL), FT(FS_STAMP_MEDAL));
+    dirty = true;
+  }
+  if (dirty) {
+    townSave();
+    Serial.printf("town: stamps 0x%04x, paid 0x%02x\n", m, gTown.stampPaid);
+  }
+}
+
+void townMartBought(Pet &p, bool deal) {
+  if (!forkFeatures()) return;
+  gTown.martBuys++;
+  if (deal) gTown.dealBuys++;
+  townSave();
+  townStampPoll(p);
 }
 
 // --- the record ------------------------------------------------------------------
@@ -438,6 +583,8 @@ bool townCure(Pet &p, TownCure *out) {
 //   +8  u8 met[metBytes]   bit d = dex d
 //   phase 5, after the met bitmap (call it +c):
 //   +c  u32 cureDay (townDayOf() + 1 of the last free cure, 0 never)   +4 u32 cures
+//   phase 6, after the Center (call it +s):
+//   +s  u32 martBuys   +4 u32 dealBuys   +8 u16 stampSeen   +10 u8 stampPaid   +11 u8 pad
 // The met bitmap carries its own length, like the visits: a build with a
 // bigger dex reads this one's prefix, and this one ignores a bigger tail.
 // The visit array carries its own length, so a later build with more places
@@ -447,6 +594,7 @@ bool townCure(Pet &p, TownCure *out) {
 #define TWN_CAFE  TOWN_CAFE_BLOCK
 #define TWN_PARK  8
 #define TWN_CENTER TOWN_CENTER_BLOCK
+#define TWN_STAMP TOWN_STAMP_BLOCK
 static_assert(TOWN_MET_BYTES - 1 == (DEX_COUNT >> 3), "the met bitmap holds bit DEX_COUNT in its last byte");
 static_assert(TOWN_PARK_BLOCK == TWN_PARK + TOWN_MET_BYTES, "the park block is its fixed part and the bitmap");
 
@@ -454,7 +602,8 @@ uint16_t townEncode(const TownState &s, uint8_t *buf, size_t cap, uint32_t gener
   const size_t cafe = CKPT_HDR + TWN_FIXED + 2 * TOWN_PLACES + 4;
   const size_t park = cafe + TWN_CAFE;
   const size_t center = park + TWN_PARK + TOWN_MET_BYTES;
-  const size_t bodyEnd = center + TWN_CENTER;
+  const size_t stamp = center + TWN_CENTER;
+  const size_t bodyEnd = stamp + TWN_STAMP;
   if (cap < bodyEnd + CKPT_CRC) return 0;
   memset(buf, 0, bodyEnd + CKPT_CRC);
   uint8_t *b = buf + CKPT_HDR;
@@ -478,6 +627,11 @@ uint16_t townEncode(const TownState &s, uint8_t *buf, size_t cap, uint32_t gener
   uint8_t *e = buf + center;
   ckptWr32(e + 0, s.cureDay);
   ckptWr32(e + 4, s.cures);
+  uint8_t *m = buf + stamp;
+  ckptWr32(m + 0, s.martBuys);
+  ckptWr32(m + 4, s.dealBuys);
+  ckptWr16(m + 8, s.stampSeen);
+  m[10] = s.stampPaid;
   return ckptSeal(buf, bodyEnd, TOWN_MAGIC, TOWN_VERSION, generation);
 }
 
@@ -519,6 +673,14 @@ bool townDecode(const uint8_t *buf, uint16_t n, TownState &out) {
         const uint8_t *e = b + center;
         s.cureDay = ckptRd32(e + 0);
         s.cures = ckptRd32(e + 4);
+        const size_t stamp = center + TWN_CENTER;
+        if (stamp + TWN_STAMP <= body) {   // absent before phase 6: nothing announced or paid yet
+          const uint8_t *m = b + stamp;
+          s.martBuys = ckptRd32(m + 0);
+          s.dealBuys = ckptRd32(m + 4);
+          s.stampSeen = ckptRd16(m + 8) & TOWN_STAMP_ALL;
+          s.stampPaid = m[10] & (((1u << TOWN_PLACES) - 1) | TOWN_PAID_MEDAL);
+        }
       }
     }
   }

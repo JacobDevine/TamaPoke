@@ -4,7 +4,9 @@
 (PR #86); phase 2, the Mart, built** on `feat/town-mart` (see "What phase 2
 settled" below); **phase 3, the berry cafe, built** on `feat/town-cafe`,
 stacked on the Mart (see "What phase 3 settled"); **phase 4, the park,
-built** on `feat/town-park`, stacked on the cafe (see "What phase 4 settled"). Phase 1 is the TOWN pill (TOWN | WILD | GYMS), the map with all
+built** on `feat/town-park`, stacked on the cafe (see "What phase 4 settled"). **Phase 5, the Center, built** on `feat/town-center`; **phase 6, the stamp
+card, built** on `feat/town-stamps`, stacked on the Center (see "What phase
+6 settled"). Phase 1 is the TOWN pill (TOWN | WILD | GYMS), the map with all
 four buildings, the instant outing with its walk, likes and dislikes, the
 daily caps and the `twnA`/`twnB` record. The places inside are scenery only
 so far: each place's own action comes in its phase (2 to 5).
@@ -302,6 +304,34 @@ floors and the offline catch-up. It is listed under "later".
 ---
 
 ## 5. The stamp card (phase 6)
+
+What phase 6 settled while it was built:
+
+- **A stamp is derived, never stored.** `townStampOf()` reads counters the
+  record already kept (visits, treats, flavours, fetches, MET, cures); only
+  two new counters were needed, purchases at the Mart and deals bought. A
+  save from before the card holds every stamp its counters earned, and its
+  first poll announces them in one banner.
+- **The sixteen:** each row is the first visit and three of the place's own
+  milestones (Mart: 10 visits, a purchase there, the deal; cafe: a treat,
+  10 treats, all 5 flavours; park: 10 fetches, 10 and 25 species met; Center:
+  10 visits, a cure, 3 cures). "Every type of wanderer met" from the list
+  above became species counts, because which types can wander depends on the
+  installed packs and the local weather, and a stamp nobody can reach is a
+  broken card.
+- **Rows give hats, not card frames.** The card frames on this branch are the
+  Pokedex count's (derived from it), and the trainer-card frames are on
+  PR #85, not yet merged. So each row gives its place's hat (visor, chef hat,
+  sun hat, nurse cap), shown in the wardrobe's new third row.
+- **The full card's medal** adds one to the player's medal total, once ever
+  (upstream's medals are per creature, a bitmask this fork does not extend).
+- **Rewards are paid once, not "while not owned"**: `stampPaid` records it,
+  so a hat lost to a restore is not handed out again by the card.
+- **Completing the card skips the "N NEW STAMPS" banner**: the queue holds
+  four, and three hats plus the medal would push the count out anyway.
+- **The town's tap table grew to 24**: the card registers 20 targets, and
+  the old 16 dropped the Center's row without a word. `townscreen_test`
+  caught it; a `static_assert` keeps it from coming back.
 
 - Every place has a stamp. The first visit stamps it, and so do milestones
   (ten treats, every flavour tried, every type of wanderer met).

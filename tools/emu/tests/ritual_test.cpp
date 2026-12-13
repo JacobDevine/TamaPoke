@@ -283,7 +283,7 @@ int main() {
   }
 
   // ===================== the charms: one per type =====================
-  CHECK(FORK_ACC_COUNT == FORK_ACC_CHARM_FIRST + TYPE_COUNT && FORK_ACC_CHARM_FIRST == FORK_ACC_SANTA + 1,
+  CHECK(FORK_ACC_CHARM_END == FORK_ACC_CHARM_FIRST + TYPE_COUNT && FORK_ACC_CHARM_FIRST == FORK_ACC_SANTA + 1,
         "18 charms, appended after the SANTA HAT so no accessory's bit moves");
   {
     bool ok = true;
@@ -297,7 +297,7 @@ int main() {
     int problems = 0;
     for (uint8_t l = 0; l < LANG_COUNT; l++) {
       setLang((Lang)l);
-      for (uint8_t a2 = FORK_ACC_CHARM_FIRST; a2 < FORK_ACC_COUNT; a2++)
+      for (uint8_t a2 = FORK_ACC_CHARM_FIRST; a2 < FORK_ACC_CHARM_END; a2++)
         if (!asciiFits(forkAccName(a2), 16) || !asciiFits(forkAccHint(a2), 24)) { printf("  lang %u charm %u: '%s'\n", l, a2, forkAccName(a2)); problems++; }
     }
     setLang(LANG_EN);

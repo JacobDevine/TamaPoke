@@ -20,6 +20,11 @@
 // training menu over the park and a game from it comes back to the park, and
 // every line fits in all seven languages.
 //
+// The stamp card (phase 6): STAMPS is the PLAYER tab's third pill, the map's
+// stamp count opens it too, a stamp tapped names what it asks for and how far
+// along it is, a row's hat says how to get it, Back leaves for the pet, and
+// its text fits in all seven languages.
+//
 // Every tap is aimed through uiTownHit(), which reads the table the last frame
 // drew, so a building that moves takes its tap with it.
 #include "Arduino.h"
@@ -88,6 +93,8 @@ int uiTrainRowTop(int i);
 int uiTrainRowH();
 int uiTouchOy();
 const char *uiNurseLine();
+uint8_t uiStampSel();
+extern bool stampsOpen, medalsOpen, playerOpen;
 
 static const int H = 1010;
 static int fails = 0;
@@ -641,6 +648,56 @@ int main() {
     CHECK(fit, "every nurse line, the check-up and CURE fit in all seven languages");
     uiBackKey();
     step(2);
+  }
+
+  // ===================== the stamp card =====================
+  {
+    const uint8_t S_STAMPS = scrId("stamps"), S_MEDALS = scrId("medals"), S_PLAYER = scrId("player");
+    go("player");
+    CHECK(uiSubTabIndexOf(S_PLAYER) == 0 && uiSubTabIndexOf(S_MEDALS) == 1 && uiSubTabIndexOf(S_STAMPS) == 2,
+          "the PLAYER tab's pills are PLAYER | MEDALS | STAMPS");
+    tapPill(uiSubTabIndexOf(S_STAMPS));
+    step(2);
+    CHECK(stampsOpen && !medalsOpen && !playerOpen && !strcmp(scr(), "stamps"), "STAMPS opens the card (%s)", scr());
+    CHECK(uiTileIndex() == uiTileNamed("medals") && uiSubTabsFor(uiCurrentScreen()),
+          "it counts as the medals' stop and keeps the pills");
+    tapPill(uiSubTabIndexOf(S_MEDALS));
+    CHECK(medalsOpen && !stampsOpen, "MEDALS leaves it (%s)", scr());
+    tapPill(uiSubTabIndexOf(S_STAMPS));
+    step(2);
+    // a stamp: its line names it with its progress
+    const uint32_t v0 = gTown.visits[TOWN_CENTER];
+    gTown.visits[TOWN_CENTER] = 4;
+    step(2);
+    CHECK(tapHit(TWH_STAMP, TOWN_CENTER * TOWN_STAMP_ROW + 1) && uiStampSel() == TOWN_CENTER * TOWN_STAMP_ROW + 1,
+          "a stamp takes its tap (%u, %s)", uiStampSel(), scr());
+    step(2);
+    CHECK(!uiTownOverflow(), "its line fits (%s)", uiTownOverflow() ? uiTownOverflow() : "");
+    CHECK(tapHit(TWH_STAMPHAT, TOWN_PARK) && uiStampSel() == TOWN_STAMPS + TOWN_PARK, "a row's hat takes its tap");
+    gTown.visits[TOWN_CENTER] = v0;
+    // the map's count opens it as well
+    go("explore");
+    tapPill(0);
+    step(2);
+    CHECK(townOnMap() && tapHit(TWH_STAMPS), "the map has a stamp count to tap");
+    step(2);
+    CHECK(stampsOpen && !townOpen && !strcmp(scr(), "stamps"), "it opens the stamp card (%s)", scr());
+    // every line, in every language
+    bool fit = true;
+    for (int l = 0; l < LANG_COUNT; l++) {
+      setLang((Lang)l);
+      for (int k = 0; k < TOWN_STAMPS + TOWN_PLACES + 1; k++) {
+        if (k < TOWN_STAMPS) tapHit(TWH_STAMP, k);
+        else if (k < TOWN_STAMPS + TOWN_PLACES) tapHit(TWH_STAMPHAT, k - TOWN_STAMPS);
+        step(2);
+        if (uiTownOverflow()) { fit = false; printf("  language %d, line %d: \"%s\" does not fit\n", l, k, uiTownOverflow()); }
+      }
+    }
+    setLang(LANG_EN);
+    CHECK(fit, "every stamp's line, every hat's and the hint fit in all seven languages");
+    uiBackKey();
+    step(2);
+    CHECK(!stampsOpen && !strcmp(scr(), "main"), "Back leaves it for the pet (%s)", scr());
   }
 
   // ===================== three pills, never crowded =====================

@@ -295,7 +295,7 @@ int main() {
        "the cafe block round-trips");
     // A phase-2 record ends at the outings: it still loads, with an empty cafe.
     memcpy(back0, buf, n);
-    const uint16_t n1 = ckptSeal(back0, n - CKPT_CRC - TOWN_PARK_BLOCK - TOWN_CAFE_BLOCK, TOWN_MAGIC, 1, 3);
+    const uint16_t n1 = ckptSeal(back0, n - CKPT_CRC - TOWN_STAMP_BLOCK - TOWN_CENTER_BLOCK - TOWN_PARK_BLOCK - TOWN_CAFE_BLOCK, TOWN_MAGIC, 1, 3);
     ck(n1 && townDecode(back0, n1, back) && back.outings == 9 && back.visits[TOWN_CAFE] == 4 &&
            back.tasteKey == 0 && back.tasteTried == 0 && back.treats == 0,
        "a record from before the cafe loads, with the cafe empty");
