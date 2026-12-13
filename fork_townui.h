@@ -320,13 +320,16 @@ static void twCenter() {
   twRect(10, 72, 150, 100, UI_WHITE);
   // the domed roof: rounded on top, square at the eaves, outlined all round
   {
-    const int L = twLine(), X = twx(2), W = tws(166), T = twy(28), M = twy(52), B = twy(78);
-    gfx->fillRoundRect(X - L, T - L, W + 2 * L, M - T + 2 * L, tws(26) + L, TW_INK);
+    // The rounded box runs the roof's whole height, so its corner radius is
+    // never clamped to half a short box (that pinched the eaves), and the
+    // square eaves start where the top corners' curve ends.
+    const int L = twLine(), X = twx(2), W = tws(166), T = twy(28), R = tws(22), M = T + R, B = twy(78);
+    gfx->fillRoundRect(X - L, T - L, W + 2 * L, B - T + 2 * L, R + L, TW_INK);
     gfx->fillRect(X - L, M, W + 2 * L, B - M + L, TW_INK);
-    gfx->fillRoundRect(X, T, W, M - T + 2 * L, tws(26), TW_RED);
+    gfx->fillRoundRect(X, T, W, B - T, R, TW_RED);
     gfx->fillRect(X, M, W, B - M, TW_RED);
   }
-  twThick(14, 60, 156, 60, 3, TW_RED_DK);
+  twThick(14, 66, 156, 66, 3, TW_RED_DK);
   // the emblem: a white disc with a cross
   twDisc(85, 42, 17, UI_WHITE);
   twFill(81, 31, 8, 22, TW_RED);
