@@ -366,6 +366,13 @@ no accounts. So friendship has to work two ways:
 
 The snapshot is what you saw when you met. Nothing is sent in the background.
 
+**Built (2026-12-13, branch `feat/town-friends`).** Two changes from the
+text above: the list is its own record (`frnA`/`frnB`), not part of the town
+record, so an outing does not rewrite 2 KB of friends; and a friend's pet is
+carried as its species (and shine) in the card's two spare bytes, without its
+nickname, so no link protocol had to change. The friend list opens from a
+heart count on the town map's plate.
+
 ### 6.2 Live visits (phase 9, same Wi-Fi)
 
 - From a friend on the list, VISIT. This uses the link room's transport (the

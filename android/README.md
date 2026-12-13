@@ -552,6 +552,23 @@ exactly as upstream. What the rules add is which form, and for some, whether.
   (`townMartBought()`, from the shop in `bagShop` 3). The town record grew a
   12-byte block (`TOWN_VERSION` 5); an older record loads with nothing
   announced or paid.
+- **The town's friends** (android/TOWN_PLAN.md, phase 8, `fork_friends.h`,
+  the list in `fork_townui.h`): every card the link room's lobby or a Den
+  raid's table holds is kept, once per trainer id, by the loop's poll
+  (`friendMeet()`), never the player's own. Meeting again refreshes the
+  snapshot; a card now carries its trainer's live pet in its two spare bytes
+  (`TrainerCard::lead`, derived in `forkCardMine()`, never stored). The list
+  holds `FRIENDS_MAX` (24); a newcomer on a full list replaces a friend never
+  played with before any with hearts, the one last seen longest ago first.
+  On `FRIEND_VISIT_PCT` (60%) of days one friend's pet visits the park, chosen
+  from the date alone by rendezvous hashing on the trainer id
+  (`friendVisitor()`), never a species without art or a missing region pack.
+  Tapping it gives one friendship point, once a day per friend
+  (`friendPlay()`); hearts at 1, 3, 7, 14 and 30 points. It changes no pet
+  stat. The list is its own record, `frnA`/`frnB` ("TPFR"), beside the card
+  book, so the town record is not rewritten for it. The heart count on the
+  town map's plate opens the list; a row opens the card sheet; the rim pages
+  it. The console's `FRIENDS` prints it.
 - **Tips that say where items come from**, each shown once and kept in the
   record: in a wild fight the prompt strip reads "Tap BAG to throw a ball!"
   until the first throw; throwing the last ball queues an OUT OF BALLS banner;

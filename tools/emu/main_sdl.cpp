@@ -15,6 +15,8 @@
 #include "fork_ritual.h"   // the "ritual" shot picks its type
 #include "fork_town.h"     // the cafe shots
 #include "fork_townhit.h"
+#include "fork_card.h"     // the trainer-card shots
+#include "fork_friends.h"  // the friend shots
 void uiDenOpen(uint8_t what);
 extern bool denLobbyRaid;
 void uiDenShowTurn(const DenTurn &t);
@@ -22,6 +24,12 @@ void uiDenShowTurn(const DenTurn &t);
 #include "phone_net.h"   // android/app/src/main/cpp: the app's own UDP transport
 #include "audio.h"
 void openJukebox();
+// ANDROID FORK: trainer cards (fork_cardui.h)
+extern bool studioOpen;
+void openCardStudio();
+void openCardSheet(const TrainerCard &c, const char *caption, const char *foot);
+void uiStudioTabRect(int i, int *x, int *y, int *w, int *h);
+void cardStudioTap(int px, int py);
 extern uint8_t jukePage;
 #include <chrono>
 #include <string>
@@ -715,6 +723,47 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
       if (uiTownHit(TWH_CURE, 0, &x, &y, &w, &h)) townTap(x + w / 2, y + h / 2);
     }
   }
+  // Friends (phase 8): the list with five met, the empty list, and a friend's
+  // pet visiting the park, the moment after playing with it. The visitor is
+  // chosen by the date, so the shot steps the clock to the next day one comes.
+  else if (!strcmp(screen, "friends") || !strcmp(screen, "friendsempty") || !strcmp(screen, "parkfriend")) {
+    extern void townOpenMap(); extern void townShowPlace(uint8_t); extern void townTap(int16_t, int16_t);
+    extern bool uiTownHit(uint8_t, uint8_t, int *, int *, int *, int *);
+    extern void renderTown();
+    friendsClear();
+    if (strcmp(screen, "friendsempty")) {
+      static const char *NM[] = { "MAYA", "KOFI", "RIN", "SOREN", "PIA" };
+      static const int16_t LEAD[] = { 25, 133, 4, 258, 393 };
+      static const uint8_t PLAYS[] = { 9, 0, 31, 2, 15 };
+      const uint32_t day0 = pet.lastSeenEpoch / 86400;
+      for (uint8_t i = 0; i < 5; i++) {
+        TrainerCard c;
+        cardDefaultLook(c, (uint8_t)(i * 3 % TRAINER_BODIES));
+        c.tid = 0x1000u + i * 7919u;
+        snprintf(c.name, sizeof(c.name), "%s", NM[i]);
+        c.banner = (uint8_t)(i * 5 % CARD_COLORS);
+        c.base = (uint8_t)((i * 7 + 3) % CARD_COLORS);
+        c.title = (uint8_t)(i % CARD_TITLES);
+        c.lead = LEAD[i];
+        const uint32_t met = day0 - 40 + i * 6;
+        const int16_t k = friendMeet(c, 1, met);
+        for (uint8_t p = 0; p < PLAYS[i] && k >= 0; p++) friendPlay((uint8_t)k, met + p);
+        friendMeet(c, 1, day0 - 10 + i);
+      }
+    }
+    if (!strcmp(screen, "parkfriend")) {
+      for (int k = 0; k < 30 && friendVisitor(pet.lastSeenEpoch / 86400) < 0; k++) pet.lastSeenEpoch += 86400;
+      townShowPlace(TOWN_PARK);
+      renderTown();
+      int x, y, w, h;
+      if (uiTownHit(TWH_VISITOR, 0, &x, &y, &w, &h)) townTap(x + w / 2, y + h / 2);
+    } else {
+      townOpenMap();
+      renderTown();
+      int x, y, w, h;
+      if (uiTownHit(TWH_FRIENDS, 0, &x, &y, &w, &h)) townTap(x + w / 2, y + h / 2);
+    }
+  }
   else if (!strncmp(screen, "town", 4) && screen[4] >= '0' && screen[4] <= '3') {
     extern void townShowPlace(uint8_t); townShowPlace((uint8_t)(screen[4] - '0'));
   }
@@ -970,6 +1019,46 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
     gShowAllAvatars = true;
   }
   else if (!strcmp(screen, "player")) { pet.renameTrainer("DYLAN"); pet.badges = 0xBF; pet.badgesHard = 0x0A; pet.streak = 5; playerOpen = true; }
+  else if (!strncmp(screen, "tc", 2)) {   // ANDROID FORK: trainer cards
+    pet.renameTrainer("DYLAN"); pet.badges = 0xBF; pet.badgesHard = 0x0A; pet.streak = 5;
+    static const int16_t reg[] = { 1, 4, 7, 25, 133, 6, 9, 3, 94, 130, 131, 143, 149, 150, 151,
+                                   152, 155, 158, 196, 197, 248, 249, 252, 255, 258, 445 };
+    for (int16_t d : reg) pet.dexReg[(d - 1) >> 3] |= (uint8_t)(1u << ((d - 1) & 7));
+    pet.dexShinyReg[(6 - 1) >> 3] |= (uint8_t)(1u << ((6 - 1) & 7));
+    TrainerCard &c = forkCardEdit();
+    cardDefaultLook(c, 0);
+    c.banner = 7; c.base = 9; c.pattern = CARD_PAT_DOTS; c.bannerStyle = CARD_BANNER_RIBBON;
+    c.title = CARD_TITLE_BADGE;
+    const int16_t fav[CARD_FAVS] = { 6, 25, 133, 94, 445, 151 };
+    for (int i = 0; i < CARD_FAVS; i++) c.fav[i] = fav[i];
+    c.favShiny = 0x3F;
+    c.sticker[0] = CARD_STK_STAR; c.spot[0] = 0;
+    c.sticker[1] = CARD_STK_BOLT; c.spot[1] = 2;
+    c.sticker[2] = CARD_STK_HEART; c.spot[2] = 5;
+    snprintf(c.motto, sizeof(c.motto), "GOTTA HATCH EM ALL");
+    forkCardSave();
+    playerOpen = true;
+    if (strcmp(screen, "tcplayer")) openCardStudio();
+    int tx, ty, tw, th;
+    if (!strcmp(screen, "tccard"))  { uiStudioTabRect(1, &tx, &ty, &tw, &th); cardStudioTap(tx + 4, ty + 4); }
+    if (!strcmp(screen, "tcfavs"))  { uiStudioTabRect(2, &tx, &ty, &tw, &th); cardStudioTap(tx + 4, ty + 4); }
+    if (!strcmp(screen, "tcextra")) { uiStudioTabRect(3, &tx, &ty, &tw, &th); cardStudioTap(tx + 4, ty + 4); }
+    if (!strcmp(screen, "tcsheet")) {
+      studioOpen = false;
+      TrainerCard o;
+      o.tid = 4242; snprintf(o.name, sizeof(o.name), "MAYA");
+      cardDefaultLook(o, 4);
+      o.banner = 4; o.base = 10; o.pattern = CARD_PAT_CHECKER; o.bannerStyle = CARD_BANNER_SPLIT;
+      o.title = CARD_TITLE_SHINY; o.frame = 3; o.dexCount = 612; o.badges = 31;
+      const int16_t of[CARD_FAVS] = { 131, 197, 282, 445, 700, 0 };
+      for (int i = 0; i < CARD_FAVS; i++) o.fav[i] = of[i];
+      o.favShiny = 0x01;
+      o.sticker[0] = CARD_STK_SPARKLE; o.spot[0] = 1;
+      o.sticker[1] = CARD_STK_CROWN; o.spot[1] = 4;
+      snprintf(o.motto, sizeof(o.motto), "SHINE ON");
+      openCardSheet(o, "ORIGINAL TRAINER", "RECEIVED 2026-12-11");
+    }
+  }
   else if (!strcmp(screen, "player2")) {
     pet.renameTrainer("DYLAN");
     pet.badgesX[0] = 0x3F; pet.badgesHardX[0] = 0x05;   // Johto

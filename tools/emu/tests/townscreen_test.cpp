@@ -34,6 +34,10 @@
 #include "pet.h"
 #include "fork.h"
 #include "fork_town.h"
+#include "fork_friends.h"
+#include "fork_pvp.h"
+#include "fork_raidnet.h"
+#include "noart.h"
 #include "fork_townhit.h"
 #include "fork_i18n.h"
 #include "dex.h"
@@ -95,6 +99,17 @@ int uiTouchOy();
 const char *uiNurseLine();
 uint8_t uiStampSel();
 extern bool stampsOpen, medalsOpen, playerOpen;
+void onRim(int dir);
+bool uiTownFriends();
+uint32_t forkRaidPlayer();
+uint32_t rtcEpoch();
+void rtcSetEpoch(uint32_t e);
+uint8_t uiFriendsPage();
+uint8_t uiFriendsPerPage();
+int16_t uiParkFriend();
+bool uiParkFriendFun();
+extern bool tcardOpen;
+const char *uiTcardName();
 
 static const int H = 1010;
 static int fails = 0;
@@ -698,6 +713,166 @@ int main() {
     uiBackKey();
     step(2);
     CHECK(!stampsOpen && !strcmp(scr(), "main"), "Back leaves it for the pet (%s)", scr());
+  }
+
+  // ===================== friends (phase 8) =====================
+  {
+    rested();
+    friendsClear();
+    go("explore");
+    tapPill(0);
+    step(2);
+    CHECK(townOnMap() && tapHit(TWH_FRIENDS), "the map has a friend count to tap");
+    step(2);
+    CHECK(uiTownFriends() && !strcmp(scr(), "town"), "it opens the friend list, a level under the map (%s)", scr());
+    bool fit = true;
+    for (int l = 0; l < LANG_COUNT; l++) {   // empty: where friends come from
+      setLang((Lang)l);
+      step(2);
+      if (uiTownOverflow()) { fit = false; printf("  language %d, empty list: \"%s\" does not fit\n", l, uiTownOverflow()); }
+    }
+    setLang(LANG_EN);
+    uiBackKey();
+    step(2);
+    CHECK(townOnMap(), "Back from it is the map");
+
+    // Met in the link room: the room's poll keeps the card. Your own is not a friend.
+    const uint32_t day = pet.lastSeenEpoch / 86400;
+    const uint32_t me = forkRaidPlayer();
+    int16_t johto = 0;
+    for (int16_t d = 152; d <= DEX_COUNT && !johto; d++) if (regionOfDex(d) == 1 && speciesHasArt(d)) johto = d;
+    for (uint32_t i = 0; i < 9; i++) {
+      TrainerCard c;
+      cardDefaultLook(c, (uint8_t)(i % TRAINER_BODIES));
+      c.tid = 7000 + i * 31;
+      snprintf(c.name, sizeof(c.name), "PAL%u", (unsigned)i);
+      c.lead = i ? 25 : johto;
+      friendMeet(c, me, day - 9 + i);
+    }
+    TrainerCard own = forkCardMine(pet);
+    friendMeet(own, me, day);
+    // ...and the loop keeps whoever the link room and a raid hold, on its own
+    {
+      TrainerCard c;
+      cardDefaultLook(c, 2);
+      c.tid = 0xC0FFEEu;
+      snprintf(c.name, sizeof(c.name), "LINKY");
+      c.lead = 25;
+      gPvp.state = PVP_LOBBY;
+      gPvp.peer.card = c;
+      step(1);
+      gPvp.state = PVP_OFF;
+      gPvp.peer.card = TrainerCard();
+      const int16_t k = friendFind(0xC0FFEEu);
+      CHECK(k >= 0 && friendAt(k)->card.lead == 25, "a trainer in the link room's lobby becomes a friend");
+      c.tid = 0xBEEFu;
+      snprintf(c.name, sizeof(c.name), "RAIDY");
+      gRaid.state = RNET_IN;
+      gRaid.cards[1] = c;
+      gRaid.cards[0] = own;
+      step(1);
+      gRaid.state = RNET_OFF;
+      gRaid.cards[0] = gRaid.cards[1] = TrainerCard();
+      CHECK(friendFind(0xBEEFu) >= 0 && friendFind(own.tid) < 0, "so does one at a raid's table, and never your own seat");
+      // keep the nine below: drop these two
+      friendsClear();
+      for (uint32_t i = 0; i < 9; i++) {
+        TrainerCard d;
+        cardDefaultLook(d, (uint8_t)(i % TRAINER_BODIES));
+        d.tid = 7000 + i * 31;
+        snprintf(d.name, sizeof(d.name), "PAL%u", (unsigned)i);
+        d.lead = i ? 25 : johto;
+        friendMeet(d, me, day - 9 + i);
+      }
+    }
+    CHECK(friendsCount() == 9, "nine met, and never your own card (%u)", (unsigned)friendsCount());
+    tapHit(TWH_FRIENDS);
+    step(2);
+    uint8_t pages = 0;
+    const uint8_t per = uiFriendsPerPage();
+    CHECK(per >= 3, "at least three friends a page (%u)", per);
+    onRim(1);
+    step(2);
+    CHECK(uiTownFriends() && uiFriendsPage() == (per < 9 ? 1 : 0), "the rim pages the list, which stays open (page %u)", uiFriendsPage());
+    onRim(-1);
+    step(2);
+    CHECK(uiFriendsPage() == 0, "and back");
+    (void)pages;
+    // the newest is first: PAL8; its row opens its card
+    uint8_t order[FRIENDS_MAX];
+    friendsOrder(order);
+    CHECK(tapHit(TWH_FRIEND, order[0]), "the first row has a tap");
+    step(2);
+    CHECK(tcardOpen && !strcmp(uiTcardName(), "PAL8") && !strcmp(scr(), "tcard"), "it opens that friend's card (%s, %s)",
+          uiTcardName(), scr());
+    uiBackKey();
+    step(2);
+    CHECK(!tcardOpen && uiTownFriends(), "Back closes the card onto the list (%s)", scr());
+    for (int l = 0; l < LANG_COUNT; l++) {   // the plate and the rows
+      setLang((Lang)l);
+      step(2);
+      if (uiTownOverflow()) { fit = false; printf("  language %d, list: \"%s\" does not fit\n", l, uiTownOverflow()); }
+    }
+    setLang(LANG_EN);
+    uiBackKey();
+    step(2);
+
+    // A friend's pet visits the park on some days: step the clock to one. The
+    // pet's own reading moves with it, so no offline catch-up runs.
+    const uint32_t e0 = rtcEpoch();
+    uint32_t e = e0;
+    for (int k = 0; k < 40 && friendVisitor(e / 86400) < 0; k++) e += 86400;
+    rtcSetEpoch(e);
+    pet.lastSeenEpoch = e;
+    const int16_t v = friendVisitor(e / 86400);
+    rested();
+    step(2);   // the map's frame, under the new day
+    tapHit(TWH_PLACE, TOWN_PARK);
+    step(80);
+    CHECK(uiTownPlace() == TOWN_PARK, "in the park");
+    CHECK(v >= 0 && uiParkFriend() == v, "the day's visitor is in the park (%d, %d)", v, uiParkFriend());
+    const uint16_t p0 = friendAt(v)->points;
+    CHECK(tapHit(TWH_VISITOR), "the visitor has a tap");
+    step(4);
+    CHECK(uiParkFriendFun() && friendAt(v)->points == p0 + 1, "playing with it raises the friendship (%u)", friendAt(v)->points);
+    tapHit(TWH_VISITOR);
+    step(4);
+    CHECK(!uiParkFriendFun() && friendAt(v)->points == p0 + 1, "but only once a day");
+    // every line the pet says about a visitor, with the longest name, fits
+    const char *longest = "";
+    for (int16_t d = 1; d <= DEX_COUNT; d++)
+      if (strlen(DEX_TBL[d].name) > strlen(longest)) longest = DEX_TBL[d].name;
+    for (int l = 0; l < LANG_COUNT; l++) {
+      setLang((Lang)l);
+      for (const FStrId id : { FS_FRIEND_VISIT_FMT, FS_FRIEND_AGAIN_FMT, FS_FRIEND_FUN_FMT }) {
+        char b[96];
+        snprintf(b, sizeof(b), FT(id), longest);
+        if (strlen(b) > 34) { fit = false; printf("  language %d: \"%s\" is longer than the bubble\n", l, b); }
+      }
+      if (strlen(FT(FS_FRIEND_DONE)) > 34) { fit = false; printf("  language %d: \"%s\"\n", l, FT(FS_FRIEND_DONE)); }
+      step(2);
+      if (uiTownOverflow()) { fit = false; printf("  language %d, park: \"%s\" does not fit\n", l, uiTownOverflow()); }
+    }
+    setLang(LANG_EN);
+    CHECK(fit, "the friend list, its empty lines and the visitor's lines fit in all seven languages");
+    // a day with no visitor has nobody there
+    tapHit(TWH_LEAVE);
+    step(2);
+    for (int k = 0; k < 40 && friendVisitor(e / 86400) >= 0; k++) e += 86400;
+    rtcSetEpoch(e);
+    pet.lastSeenEpoch = e;
+    rested();
+    step(2);
+    tapHit(TWH_PLACE, TOWN_PARK);
+    step(80);
+    int hx, hy, hw, hh;
+    CHECK(uiTownPlace() == TOWN_PARK && uiParkFriend() < 0 && !uiTownHit(TWH_VISITOR, 0, &hx, &hy, &hw, &hh),
+          "a day without a visitor has nobody to tap");
+    tapHit(TWH_LEAVE);
+    step(2);
+    rtcSetEpoch(e0);
+    pet.lastSeenEpoch = e0;
+    friendsClear();
   }
 
   // ===================== three pills, never crowded =====================
