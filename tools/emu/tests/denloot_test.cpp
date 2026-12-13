@@ -726,6 +726,7 @@ int main() {
     for (uint8_t i = 0; i < n; i++)
       for (uint8_t m : t.c.moves) fresh &= m != opts[i];
     ck(fresh, "the TUTOR offers learnset moves it does not know");
+    ck(n && denTutorOptions(t, nullptr, 0) >= n, "...and the count the screen asks for (no buffer) finds them too");
     ck(!denCamp(DEN_CAMP_TUTOR, 0, n, 1), "an option past the list is refused");
     ck(denCamp(DEN_CAMP_TUTOR, 0, 0, 1) && t.c.moves[1] == opts[0] && r.phase == DR_MAP, "TUTOR teaches it, and is the camp's one action");
     ck(walkTo(DR_CAMP, DN_CAMP), "the next camp");

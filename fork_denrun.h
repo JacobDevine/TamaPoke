@@ -355,7 +355,7 @@ const DenLearn *denLearnNext();
 // Answers the head: replace move slot `slot`, or DEN_LEARN_SKIP to let it go.
 bool denLearnAnswer(uint8_t slot);
 // The moves a camp's TUTOR offers `t`: denLearnable() at its level, less
-// what it knows. Up to `max` into `out` (may be null); returns how many.
+// what it knows. With `out` null it only counts them, whatever `max`. Up to `max` into `out` (may be null); returns how many.
 uint8_t denTutorOptions(const DenMember &t, uint8_t *out, uint8_t max);
 // MART: buy ware `i` (`who` / `slot` as denTake() for a move disc; `who` for
 // a candy or a potion). False if it is sold, unaffordable or of no use.

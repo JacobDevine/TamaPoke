@@ -401,7 +401,7 @@ uint8_t denLearnable(int16_t dex, uint8_t lvl, uint8_t *out, uint8_t max) {
       bool dup = false;
       for (uint8_t j = 0; j < w && !dup; j++) dup = out && out[j] == mv;
       if (dup) continue;
-      if (w >= max) return w;
+      if (out && w >= max) return w;
       if (out) out[w] = mv;
       w++;
     }
@@ -1071,7 +1071,7 @@ uint8_t denTutorOptions(const DenMember &t, uint8_t *out, uint8_t max) {
   uint8_t k = 0;
   for (uint8_t i = 0; i < n; i++) {
     if (known(t.c, all[i])) continue;
-    if (k >= max) break;
+    if (out && k >= max) break;   // with no `out`, it counts them all (the screen asks that way)
     if (out) out[k] = all[i];
     k++;
   }
