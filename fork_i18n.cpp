@@ -293,6 +293,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "TITULO AUN NO GANADO", "Tu tarjeta mostrara %s", "CAMBIAR", "MANTENER",
     // the Den's move picker
     "NO PUEDE",
+    // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
+    "Sin evolucion en este juego", "NO EVOLUCIONA",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -580,6 +582,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "TITLE NOT EARNED YET", "Your card shows %s until then", "CHANGE IT", "KEEP IT",
     // the Den's move picker
     "CAN'T LEARN",
+    // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
+    "No evolution in this game", "NO EVOLUTION",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -870,6 +874,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "TITRE PAS ENCORE GAGNE", "Ta carte affiche %s d'ici la", "CHANGER", "GARDER",
     // the Den's move picker
     "NE PEUT PAS",
+    // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
+    "Pas d'evolution ici", "N'EVOLUE PAS",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -1159,6 +1165,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "TITEL NOCH NICHT VERDIENT", "Dein Pass zeigt bis dahin %s", "AENDERN", "BEHALTEN",
     // the Den's move picker
     "KANN ES NICHT",
+    // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
+    "Keine Entwicklung hier", "KEINE ENTWICKL.",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -1446,6 +1454,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "TITOLO NON ANCORA OTTENUTO", "La tessera mostra %s per ora", "CAMBIA", "TIENI",
     // the Den's move picker
     "NON PUO",
+    // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
+    "Nessuna evoluzione qui", "NON SI EVOLVE",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -1732,6 +1742,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "TITULO AINDA NAO GANHO", "O cartao mostra %s ate la", "MUDAR", "MANTER",
     // the Den's move picker
     "NAO PODE",
+    // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
+    "Sem evolucao neste jogo", "NAO EVOLUI",
   },
   { // NL
     "MEER BAND NODIG",
@@ -2021,6 +2033,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "TITEL NOG NIET VERDIEND", "Je kaart toont %s tot dan", "WIJZIG", "HOUDEN",
     // the Den's move picker
     "KAN HET NIET",
+    // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
+    "Geen evolutie in dit spel", "EVOLUEERT NIET",
   },
 };
 

@@ -1628,6 +1628,12 @@ static void renderDenSpoils() {
     int kx = tx;
     kx += dnTag(kx, cy + 8, kind, UI_INK, UI_WHITE, 2) + 6;
     if (rare) dnTag(kx, cy + 8, FT(FS_DN_RARE), UI_BAR_WARN, UI_INK, 2);
+    // A recruit that will never evolve says so beside RECRUIT: size 2 where it
+    // fits the card, else size 1 (a long translation must not run off it).
+    if (c.kind == DC_RECRUIT && denEvoDeadEnd((int16_t)c.id)) {
+      const char *ne = FT(FS_DN_NO_EVO);
+      dnTag(kx, cy + 8, ne, UI_INK_SOFT, UI_WHITE, kx + uiTextW(2, ne) + 16 <= tx + tw ? 2 : 1);
+    }
     dnTxt(tx, cy + 38, dnFit(3, name, tw), name, UI_INK);
     dnWrap(tx, cy + 68, tw, 2, desc, UI_INK_SOFT, ch - 66 - 10 >= 40 ? 2 : 1, 20);
   }

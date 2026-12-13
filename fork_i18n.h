@@ -535,6 +535,10 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   FS_TC_KEEP_TITLE,
   // ANDROID FORK: the Den's move picker: a member who cannot learn the move (size 2, like KNOWS IT)
   FS_DN_CANT_LEARN,
+  // A creature whose next form has no sprite never evolves: the card and the
+  // EVOLUTION page say so (size 3 when it fits the card, else 2; at most 28
+  // characters), and a Den recruit card tags it beside RECRUIT (size 2, at most 16).
+  FS_EVO_NO_ART, FS_DN_NO_EVO,
   FS_COUNT
 };
 

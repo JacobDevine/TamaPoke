@@ -332,6 +332,33 @@ int main() {
     ck(onOpen && onDone, "on: the line is open until Hitmonchan and Hitmontop are in too");
   }
 
+  // --- a next form with no sprite: never evolves, and the card says so --------------
+  {
+    Pet m; raise(m, 755, 43, NATURE_EASYGOING, NOON);      // MORELULL -> SHIINOTIC (no art)
+    m.bond = 255;
+    ck(!m.canEvolveNow(), "Morelull at 43, fed and bonded, does not evolve (Shiinotic has no sprite)");
+    ck(m.forkEvoNowhere(), "...and is a dead end, so the card does not count down to it");
+    Pet b; raise(b, 1, 43, NATURE_EASYGOING, NOON);
+    ck(!b.forkEvoNowhere() && b.canEvolveNow(), "Bulbasaur at 43 evolves and is no dead end");
+    Pet f; raise(f, 3, 43, NATURE_EASYGOING, NOON);
+    ck(!f.forkEvoNowhere(), "a final form is not a dead end either");
+    // Every dead end really never evolves, and every species that would evolve
+    // but cannot is called one: the label and canEvolveNow() cannot disagree.
+    bool agree = true; int dead = 0;
+    for (int16_t d = 1; d <= DEX_COUNT; d++) {
+      Pet p; raise(p, d, 100, NATURE_EASYGOING, NOON);
+      p.bond = 255;
+      if (p.forkEvoNowhere()) { dead++; if (p.canEvolveNow()) agree = false; }
+      else if (DEX_TBL[d].evolvesTo && !forkEvoRuled(d) && !p.canEvolveNow()) agree = false;
+    }
+    printf("      %d dead ends\n", dead);
+    ck(agree && dead > 0, "forkEvoNowhere() is exactly the creatures canEvolveNow() never lets go");
+    forkSetFeatures(false);
+    Pet o; raise(o, 755, 43, NATURE_EASYGOING, NOON);
+    ck(!o.forkEvoNowhere(), "off: the board's card is upstream's");
+    forkSetFeatures(true);
+  }
+
   // --- the strings ------------------------------------------------------------------------
   {
     bool ok = true;
@@ -339,6 +366,7 @@ int main() {
       gLang = (Lang)l;
       for (int id = FS_EVO_WAIT_DAY; id <= FS_EVO_NIGHT; id++)
         if (!*FT((FStrId)id) || strlen(FT((FStrId)id)) * 12 > 360) ok = false;
+      if (strlen(FT(FS_EVO_NO_ART)) > 28 || strlen(FT(FS_DN_NO_EVO)) > 16 || !*FT(FS_DN_NO_EVO)) ok = false;
     }
     gLang = LANG_EN;
     ck(ok, "the new strings exist in all seven languages and fit the card at size 2");
