@@ -69,6 +69,18 @@ uint8_t townLikeOf(const Pet &p, uint8_t place);
 // Can the live pet go out? TOWN_OK, or the reason it cannot.
 uint8_t townCanGo(const Pet &p);
 
+// Pet::today()'s day for `p`, from its own clock reading (0 with no clock).
+// The Mart's deal is keyed to it (forkShopPrice(row, martDay), fork.h 22).
+uint32_t townDayOf(const Pet &p);
+
+// THE MART'S SHOPKEEPER notices your pet (phase 2). One line, chosen by the
+// first of these that is true -- sick, hungry, dirty, sleepy, sad -- and a
+// compliment when none is. "Low" is FORK_SAY_LOW, the same line the pet's
+// own bubbles use, so the shopkeeper never notices what the pet would not.
+enum : uint8_t { TOWN_CLERK_SICK = 0, TOWN_CLERK_HUNGRY, TOWN_CLERK_DIRTY, TOWN_CLERK_SLEEPY,
+                 TOWN_CLERK_SAD, TOWN_CLERK_FINE };
+uint8_t townClerkLine(const Pet &p);
+
 // The player's town record. The day's counters reset when the day changes.
 struct TownState {
   uint32_t day = 0;                     // Pet::today() the counters below are for

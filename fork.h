@@ -422,9 +422,10 @@ void forkSickTick(Pet &p, int roll = -1);
 bool forkCure(Pet &p);
 // The live pet's combatant, weakened while sick. Nothing else is touched.
 void forkSickBattle(const Pet &p, Combatant &c);
-// Coins: add (capped), and buy one medicine. Both write the record.
+// Coins: add (capped), and buy one medicine at `price` (the list price unless
+// the shop says otherwise). Both write the record.
 uint32_t forkAddCoins(uint32_t n);
-bool forkBuyMedicine();
+bool forkBuyMedicine(uint16_t price = FORK_MED_PRICE);
 // What a battle win pays. 0 with the switch off.
 uint32_t forkWinCoins(bool wild, bool hard, int8_t trainer);
 // Writes the record if anything marked it dirty.
@@ -1636,15 +1637,28 @@ bool forkMythEarnAt(uint8_t i, int16_t *dex, uint8_t *kind, uint16_t *arg);
 #define FORK_TIP_THROW   0x01      // a ball has been thrown (the wild prompt stops saying how)
 #define FORK_TIP_NOBALLS 0x02      // the out-of-balls banner has been shown
 #define FORK_TIP_COINS   0x04      // the first-coins banner has been shown
-// Row r: its ItemKey, or 0 (ITEM_NONE) for the medicine; its price; how many
-// the player holds.
+//
+// THE MART'S DAILY DEAL (android/TOWN_PLAN.md, phase 2): at the town's Mart,
+// one row a day is FORK_DEAL_PCT cheaper. Which row is DERIVED from the day,
+// never stored, and the deal exists only at the Mart: the same shop opened
+// from the bag or the menu charges the list price. `martDay` below is the day
+// the Mart is visited on (townDayOf()), or 0 for "not at the Mart" -- day 0 is
+// 1970, never a real visit. The row draws its price and the tap pays it
+// through the SAME forkShopPrice(row, martDay), so the two cannot disagree.
+#define FORK_DEAL_PCT 30
+// Row r: its ItemKey, or 0 (ITEM_NONE) for the medicine; its price (the deal's
+// at the Mart); how many the player holds.
 uint8_t forkShopItem(uint8_t row);
-uint16_t forkShopPrice(uint8_t row);
+uint16_t forkShopPrice(uint8_t row, uint32_t martDay = 0);
 uint8_t forkShopOwned(uint8_t row);
-// Buys one of row r. FORK_BUY_OK and the coins are spent, or why not and
-// nothing changes. Writes the record.
+// The Mart's deal row on `day`, and whether row r is on deal at the Mart that day.
+uint8_t forkShopDealRow(uint32_t day);
+bool forkShopOnDeal(uint8_t row, uint32_t martDay);
+// Buys one of row r, at the Mart on `martDay` or anywhere else with 0.
+// FORK_BUY_OK and the coins are spent, or why not and nothing changes. Writes
+// the record.
 enum : uint8_t { FORK_BUY_OK = 0, FORK_BUY_COINS, FORK_BUY_FULL, FORK_BUY_OFF };
-uint8_t forkShopBuy(uint8_t row);
+uint8_t forkShopBuy(uint8_t row, uint32_t martDay = 0);
 bool forkTipSeen(uint8_t bit);
 void forkTipMark(uint8_t bit);
 // Any ball at all in the bag.

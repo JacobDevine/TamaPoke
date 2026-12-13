@@ -1,6 +1,7 @@
-// The Town's rules and record (fork_town.h; android/TOWN_PLAN.md, phase 1):
+// The Town's rules and record (fork_town.h; android/TOWN_PLAN.md, phases 1-2):
 // who likes which place, who can go, what an outing gives and costs, the
-// day's caps across midnight and a two-week jump, and the twnA/twnB record.
+// day's caps across midnight and a two-week jump, the twnA/twnB record, and
+// the Mart's daily deal and shopkeeper.
 //
 // Likes are checked against creatures whose matchups are known from the
 // games (Squirtle is weak to Grass, Machop to Fairy), not by re-running the
@@ -12,6 +13,8 @@
 #include "ckpt.h"
 #include "pet.h"
 #include "types.h"
+#include "items.h"
+#include "inventory.h"
 #include <cstdio>
 #include <cstring>
 
@@ -240,6 +243,87 @@ int main() {
     pr.end();
     townBegin();
     ck(gTown.outings == before, "a torn newest record falls back to the previous one");
+  }
+
+  // --- the Mart's daily deal ------------------------------------------------
+  {
+    const uint32_t day = DAY0 / 86400;
+    // The list prices, so the deal is checked against numbers, not the rule.
+    const uint16_t LIST[FORK_SHOP_ROWS] = { 10, 30, 60, 30 }, DEAL[FORK_SHOP_ROWS] = { 7, 21, 42, 21 };
+    bool list = true, deal = true, one = true, stable = true;
+    for (uint32_t d = day; d < day + 60; d++) {
+      uint8_t on = 0;
+      for (uint8_t r = 0; r < FORK_SHOP_ROWS; r++) {
+        list &= forkShopPrice(r) == LIST[r] && forkShopPrice(r, 0) == LIST[r];
+        if (forkShopOnDeal(r, d)) { on++; deal &= forkShopPrice(r, d) == DEAL[r]; }
+        else deal &= forkShopPrice(r, d) == LIST[r];
+      }
+      one &= on == 1;
+      stable &= forkShopDealRow(d) == forkShopDealRow(d);
+    }
+    ck(list, "away from the Mart (day 0) every row is its list price");
+    ck(deal, "at the Mart the deal row is 30% off (7/21/42/21) and the rest are list");
+    ck(one && stable, "exactly one row is on deal each day, the same one all day");
+    // Derived from the date: over two months every row gets its turn, and it is
+    // not simply the next row each day.
+    bool seen[FORK_SHOP_ROWS] = {};
+    int walks = 0;
+    for (uint32_t d = day; d < day + 60; d++) {
+      seen[forkShopDealRow(d)] = true;
+      walks += forkShopDealRow(d + 1) == (forkShopDealRow(d) + 1) % FORK_SHOP_ROWS;
+    }
+    bool all = true;
+    for (uint8_t r = 0; r < FORK_SHOP_ROWS; r++) all &= seen[r];
+    ck(all, "every row is the deal on some day in two months");
+    ck(walks < 40, "the deal does not just walk down the list");
+    // Never the same deal two days running, over three years of days (block
+    // boundaries included), and each row once in every block of four.
+    bool fresh2 = true, fair = true;
+    for (uint32_t d = day; d < day + 1100; d++) fresh2 &= forkShopDealRow(d) != forkShopDealRow(d + 1);
+    for (uint32_t b = day / FORK_SHOP_ROWS; b < day / FORK_SHOP_ROWS + 270; b++) {
+      uint8_t got = 0;
+      for (uint8_t i = 0; i < FORK_SHOP_ROWS; i++) got |= 1u << forkShopDealRow(b * FORK_SHOP_ROWS + i);
+      fair &= got == (1u << FORK_SHOP_ROWS) - 1;
+    }
+    ck(fresh2, "the deal is never the same two days running");
+    ck(fair, "every row is the deal once in each block of four days");
+
+    // Buying pays the price the row shows: the deal at the Mart, list elsewhere.
+    const uint8_t r = forkShopDealRow(day);
+    const uint8_t other = (uint8_t)((r + 1) % FORK_SHOP_ROWS);
+    forkData.st.coins = 500;
+    forkData.st.medicine = 0;
+    while (bag.count(IT_POKEBALL)) bag.consume(IT_POKEBALL);
+    ck(forkShopBuy(r, day) == FORK_BUY_OK && forkData.st.coins == 500u - DEAL[r], "the deal row costs the deal price at the Mart");
+    ck(forkShopBuy(r) == FORK_BUY_OK && forkData.st.coins == 500u - DEAL[r] - LIST[r], "the same row costs list away from it");
+    const uint32_t c0 = forkData.st.coins;
+    ck(forkShopBuy(other, day) == FORK_BUY_OK && forkData.st.coins == c0 - LIST[other], "another row costs list even at the Mart");
+    // Short by one coin of the deal: refused, nothing spent.
+    forkData.st.coins = DEAL[r] - 1;
+    ck(forkShopBuy(r, day) == FORK_BUY_COINS && forkData.st.coins == DEAL[r] - 1u, "one coin short of the deal: refused, nothing spent");
+    forkData.st.coins = DEAL[r];
+    ck(forkShopBuy(r, day) == FORK_BUY_OK && forkData.st.coins == 0, "exactly the deal price is enough");
+  }
+
+  // --- the Mart's shopkeeper ------------------------------------------------
+  {
+    fresh(4, NATURE_EASYGOING);
+    p.fullness = p.hygiene = p.energy = p.joy = 80;
+    ck(townClerkLine(p) == TOWN_CLERK_FINE, "a cared-for creature gets a compliment");
+    p.joy = FORK_SAY_LOW - 1;
+    ck(townClerkLine(p) == TOWN_CLERK_SAD, "low joy: it looks down");
+    p.energy = FORK_SAY_LOW - 1;
+    ck(townClerkLine(p) == TOWN_CLERK_SLEEPY, "low energy comes before joy");
+    p.hygiene = FORK_SAY_LOW - 1;
+    ck(townClerkLine(p) == TOWN_CLERK_DIRTY, "dirty comes before sleepy");
+    p.fullness = FORK_SAY_LOW - 1;
+    ck(townClerkLine(p) == TOWN_CLERK_HUNGRY, "hungry comes before dirty");
+    forkData.st.sickKey = forkCreatureKey(p);
+    ck(townClerkLine(p) == TOWN_CLERK_SICK, "sick comes first of all");
+    forkData.st.sickKey = 0;
+    p.fullness = FORK_SAY_LOW;
+    p.hygiene = p.energy = p.joy = FORK_SAY_LOW;
+    ck(townClerkLine(p) == TOWN_CLERK_FINE, "at the line itself nothing is low (the pet's own bubbles' line)");
   }
 
   printf(bad ? "FAILED (%d)\n" : "PASSED\n", bad);

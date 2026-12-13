@@ -415,6 +415,10 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // ANDROID FORK: the Town (fork_town.h, android/TOWN_PLAN.md). The pill is size 2
   // in a third of the width (10 characters); place names sit on signs.
   FS_TOWN, FS_TOWN_HINT, FS_TOWN_MART, FS_TOWN_CAFE, FS_TOWN_PARK, FS_TOWN_CENTER, FS_TOWN_LIKES, FS_TOWN_NOTFAN, FS_TOWN_WHY_EGG, FS_TOWN_WHY_ASLEEP, FS_TOWN_WHY_AWAY, FS_TOWN_WHY_TIRED, FS_TOWN_WHY_BUSY, FS_TOWN_SAY_LIKE, FS_TOWN_SAY_MEH, FS_TOWN_SAY_DISLIKE, FS_TOWN_SAY_SICK, FS_TOWN_SAY_DONE, FS_TOWN_JOY_FMT, FS_TOWN_BOND_FMT, FS_TOWN_LEAVE, FS_TOWN_CAPPED,
+  // The Mart (phase 2): the deal card's title (size 2, at most 26 characters),
+  // and the shopkeeper's bubble, one per townClerkLine(), "%s" the pet's name.
+  // Two lines of the bubble hold 46 characters with an 11-letter name in.
+  FS_TOWN_DEAL, FS_TOWN_CLERK_SICK, FS_TOWN_CLERK_HUNGRY, FS_TOWN_CLERK_DIRTY, FS_TOWN_CLERK_SLEEPY, FS_TOWN_CLERK_SAD, FS_TOWN_CLERK_FINE,
   FS_COUNT
 };
 

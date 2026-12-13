@@ -483,6 +483,15 @@ exactly as upstream. What the rules add is which form, and for some, whether.
   cannot pay. A tap buys one; short of coins or with a full stack (99) it says
   so and spends nothing. Ball prices are Gen 1's over 20, the scale the
   medicine was already on (a FULL HEAL's 600 to 30).
+- **The town's Mart** (android/TOWN_PLAN.md, phase 2) has the same shop
+  behind its SHOP button, and back from it is the Mart. Only there, one row a
+  day is `FORK_DEAL_PCT` (30%) off: 7, 21, 42 or 21 coins. The row comes from
+  the date and is never stored; each block of four days deals every row once,
+  in a shuffled order, and never the same row two days running. A card on the
+  Mart's floor shows it, and the shop's row shows the list price struck out.
+  The shopkeeper says one line about the pet: sick, hungry, dirty, sleepy or
+  sad, in that order, at the pet's own bubble threshold (`FORK_SAY_LOW`, 25),
+  or a compliment.
 - **Tips that say where items come from**, each shown once and kept in the
   record: in a wild fight the prompt strip reads "Tap BAG to throw a ball!"
   until the first throw; throwing the last ball queues an OUT OF BALLS banner;

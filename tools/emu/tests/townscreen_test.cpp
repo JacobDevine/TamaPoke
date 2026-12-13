@@ -1,9 +1,12 @@
-// The Town's screens (fork_townui.h; android/TOWN_PLAN.md, phase 1), driven
+// The Town's screens (fork_townui.h; android/TOWN_PLAN.md, phases 1-2), driven
 // through the REAL sketch at the phone's canvas with the fork's features on:
 // the TOWN pill opens the map, a building takes the pet on an outing, the walk
 // ends inside the place, LEAVE and Back come out a level at a time, a place it
 // cannot go to says why and gives nothing, and the three pills keep their
 // size-2 labels in every language. With the switch off there is no TOWN pill.
+// The Mart (phase 2): SHOP opens the shop at the Mart's prices, today's deal
+// is paid by tapping its row, back returns to the Mart, the bag's own SHOP
+// still charges the list price, and its text fits in all seven languages.
 //
 // Every tap is aimed through uiTownHit(), which reads the table the last frame
 // drew, so a building that moves takes its tap with it.
@@ -16,6 +19,8 @@
 #include "fork_town.h"
 #include "fork_townhit.h"
 #include "i18n.h"
+#include "items.h"
+#include "inventory.h"
 #include <string.h>
 
 uint32_t g_seed = 0x70A1;
@@ -33,7 +38,10 @@ void loop();
 extern Pet pet;
 extern Arduino_Canvas *gfx;
 extern int16_t gPanelH, gInsetTop, gInsetBot, gGfxOriginY, gFrameSquareY;
-extern bool gPanelRound, exploreOpen, gymOpen, townOpen;
+extern bool gPanelRound, exploreOpen, gymOpen, townOpen, bagOpen, menuOpen;
+extern uint8_t bagShop;
+int uiBagRowCenterY(int i);
+const char *uiTownOverflow();
 extern void (*gHostSaveBackup)();
 extern void (*gHostSaveRestore)();
 uint8_t uiCurrentScreen();
@@ -194,6 +202,102 @@ int main() {
     tapHit(TWH_PLACE, TOWN_PARK);
     CHECK(gTown.outings == out0 && !uiTownWalking(), "asleep: likewise");
     pet.sleeping = false;
+  }
+
+  // ===================== the Mart =====================
+  {
+    go("explore");
+    tapPill(0);
+    rested();
+    step(2);
+    tapHit(TWH_PLACE, TOWN_MART);
+    step(80);
+    CHECK(uiTownPlace() == TOWN_MART, "in the Mart");
+    int x, y, w, h, lx, ly, lw, lh;
+    CHECK(uiTownHit(TWH_SHOP, 0, &x, &y, &w, &h) && w >= 94 && h >= 94, "the Mart has a finger-sized SHOP button");
+    CHECK(uiTownHit(TWH_LEAVE, 0, &lx, &ly, &lw, &lh) && lw >= 94 && lh >= 94 && (lx >= x + w || lx + lw <= x),
+          "LEAVE is still finger-sized, beside SHOP rather than under it");
+    CHECK(!uiTownOverflow(), "the Mart's text fits (%s)", uiTownOverflow() ? uiTownOverflow() : "");
+
+    const uint32_t day = pet.lastSeenEpoch / 86400;
+    const uint8_t r = forkShopDealRow(day);
+    const uint16_t list = forkShopPrice(r), deal = forkShopPrice(r, day);
+    CHECK(deal < list, "today's deal row is cheaper at the Mart (%u < %u)", deal, list);
+    tapHit(TWH_SHOP);
+    step(2);
+    CHECK(bagOpen && bagShop == 3 && !strcmp(scr(), "bag"), "SHOP opens the shop, in its Mart mode (%s)", scr());
+    forkData.st.coins = 200;
+    forkData.st.medicine = 0;
+    while (bag.count(IT_POKEBALL)) bag.consume(IT_POKEBALL);
+    while (bag.count(IT_GREATBALL)) bag.consume(IT_GREATBALL);
+    while (bag.count(IT_ULTRABALL)) bag.consume(IT_ULTRABALL);
+    const uint8_t own0 = forkShopOwned(r);
+    tap(233, uiBagRowCenterY(r));
+    step(2);
+    CHECK(forkShopOwned(r) == own0 + 1 && forkData.st.coins == 200u - deal,
+          "tapping the deal row buys it at the deal price (paid %u)", (unsigned)(200 - forkData.st.coins));
+    uiBackKey();
+    step(2);
+    CHECK(!bagOpen && townOpen && uiTownPlace() == TOWN_MART, "back from the shop is the Mart again (%s)", scr());
+
+    // The deal card on the floor opens the same shop.
+    CHECK(uiTownHit(TWH_SHOP, 1, &x, &y, &w, &h) && h >= 84, "today's deal is on a card on the floor");
+    tapHit(TWH_SHOP, 1);
+    step(2);
+    CHECK(bagOpen && bagShop == 3, "the deal card opens the shop too");
+    uiBackKey();
+    step(2);
+    CHECK(!bagOpen && uiTownPlace() == TOWN_MART, "and back is the Mart");
+
+    // Every line the shopkeeper can say, with the longest name a pet can
+    // have, and the deal card and buttons, fit in all seven languages.
+    strcpy(pet.nick, "WWWWWWWWWWW");
+    bool fit = true;
+    for (int l = 0; l < LANG_COUNT; l++) {
+      setLang((Lang)l);
+      for (uint8_t line = 0; line <= TOWN_CLERK_FINE; line++) {
+        rested();
+        pet.joy = 80;
+        if (line == TOWN_CLERK_SICK) forkData.st.sickKey = forkCreatureKey(pet);
+        if (line == TOWN_CLERK_HUNGRY) pet.fullness = 0;
+        if (line == TOWN_CLERK_DIRTY) pet.hygiene = 0;
+        if (line == TOWN_CLERK_SLEEPY) pet.energy = 0;
+        if (line == TOWN_CLERK_SAD) pet.joy = 0;
+        step(10);   // long enough for a frame: what is checked is what was drawn
+        if (townClerkLine(pet) != line) { fit = false; printf("  could not set up line %u\n", line); }
+        if (uiTownOverflow()) { fit = false; printf("  language %d, line %u: \"%s\" does not fit\n", l, line, uiTownOverflow()); }
+      }
+    }
+    // every deal item's name, too: walk the days until each row has been the deal
+    for (int l = 0; l < LANG_COUNT; l++) {
+      setLang((Lang)l);
+      for (uint32_t d = 0; d < FORK_SHOP_ROWS; d++) {
+        pet.lastSeenEpoch += 86400;
+        step(10);
+        if (uiTownOverflow()) { fit = false; printf("  language %d, deal row %u: \"%s\" does not fit\n", l, forkShopDealRow(pet.lastSeenEpoch / 86400), uiTownOverflow()); }
+      }
+    }
+    setLang(LANG_EN);
+    pet.nick[0] = 0;
+    rested();
+    step(2);
+    CHECK(fit, "the shopkeeper's lines, the deal card and the buttons fit in all seven languages");
+
+    // Elsewhere today's deal row costs the list price: the deal is the Mart's.
+    // (The checks above moved the date, so ask again which row it is.)
+    const uint8_t r2 = forkShopDealRow(pet.lastSeenEpoch / 86400);
+    CHECK(forkShopPrice(r2, pet.lastSeenEpoch / 86400) < forkShopPrice(r2), "row %u is today's deal", r2);
+    forkData.st.coins = 200;
+    forkData.st.medicine = 0;
+    while (bag.count(IT_GREATBALL)) bag.consume(IT_GREATBALL);
+    bagOpen = true; bagShop = 2;
+    step(2);
+    tap(233, uiBagRowCenterY(r2));
+    step(2);
+    CHECK(forkData.st.coins == 200u - forkShopPrice(r2), "the menu's shop charges the list price for it (paid %u)",
+          (unsigned)(200 - forkData.st.coins));
+    bagOpen = false; bagShop = 0;
+    step(2);
   }
 
   // ===================== three pills, never crowded =====================

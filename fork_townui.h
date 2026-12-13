@@ -1,4 +1,4 @@
-// ANDROID FORK: the Town's SCREENS (android/TOWN_PLAN.md, phase 1). Included by
+// ANDROID FORK: the Town's SCREENS (android/TOWN_PLAN.md, phases 1 and 2). Included by
 // TamaPoke.ino near its end, so it is part of the sketch: it draws with the
 // sketch's helpers (uiChunkyBox, the pet's PMD sprite) and sees its statics.
 // A separate file only so upstream's sketch and the fork's screens merge apart.
@@ -30,6 +30,16 @@ static uint8_t townPlace = TW_NONE;   // the place the pet is in, or the map
 static uint8_t townWalkTo = TW_NONE;  // walking towards this place
 static uint64_t townWalkFrom = 0;
 static TownOuting townLast;           // what the last outing did, shown inside
+// The first text the last frame inside a place could not fit (a bubble's
+// second line, a label wider than its button), or null. Set while drawing,
+// so townscreen_test checks what was really drawn in every language.
+static const char *twOverflow = nullptr;
+static char twOverflowText[64];
+static void twOver(const char *t) {   // the first one of a frame is kept, copied
+  if (twOverflow) return;
+  snprintf(twOverflowText, sizeof(twOverflowText), "%s", t);
+  twOverflow = twOverflowText;
+}
 
 // --- the tap table -----------------------------------------------------------------
 
@@ -56,6 +66,8 @@ bool uiTownHit(uint8_t id, uint8_t arg, int *x, int *y, int *w, int *h) {
     }
   return false;
 }
+// For tests: the text the last frame inside a place could not fit, or null.
+const char *uiTownOverflow() { return twOverflow; }
 // For tests: which place the pet is in (TW_NONE on the map), and whether it walks.
 uint8_t uiTownPlace() { return townPlace; }
 bool uiTownWalking() { return townWalkTo != TW_NONE; }
@@ -371,8 +383,11 @@ static void twPet(int cx, int groundY, int fitH, uint8_t act, bool sil = false) 
   if (const uint8_t *th = thumbs.get(pet.speciesId)) drawThumbCentred(th, cx, groundY - fitH / 2, fitH >= 96 ? 3 : 2);
 }
 
-// A speech bubble whose tail points down-left, at most two lines.
-static void twBubble(int x, int y, int w, const char *t) {
+// A speech bubble at most two lines, its tail pointing down from `tail`
+// pixels in from its left (-1: the left corner, pointing down-left).
+static int twBubbleLines(int w, const char *t) { return (int)strlen(t) <= (w - 20) / 12 ? 1 : 2; }
+static int twBubbleH(int w, const char *t) { return twBubbleLines(w, t) == 2 ? 58 : 36; }
+static void twBubble(int x, int y, int w, const char *t, int tail = -1) {
   const int ts = 2, per = (w - 20) / (6 * ts);
   char l1[40] = "", l2[40] = "";
   const int n = (int)strlen(t);
@@ -383,11 +398,19 @@ static void twBubble(int x, int y, int w, const char *t) {
     if (cut <= 0) cut = per;
     snprintf(l1, sizeof(l1), "%.*s", cut, t);
     snprintf(l2, sizeof(l2), "%s", t + cut + (t[cut] == ' '));
+    if ((int)strlen(t + cut + (t[cut] == ' ')) >= (int)sizeof(l2)) twOver(t);
   }
-  const int h = (l2[0] ? 2 : 1) * 8 * ts + (l2[0] ? 6 : 0) + 20;
+  if (uiTextW(ts, l1) > w - 24 || uiTextW(ts, l2) > w - 24) twOver(t);
+  const int h = (l2[0] ? 2 : 1) * 8 * ts + (l2[0] ? 6 : 0) + 20;   // twBubbleH()
   uiChunkyBox(x, y, w, h, 14, UI_WHITE, true);
-  gfx->fillTriangle(x + 14, y + h - 2, x + 34, y + h - 2, x + 10, y + h + 14, TW_INK);
-  gfx->fillTriangle(x + 18, y + h - 4, x + 30, y + h - 4, x + 14, y + h + 8, UI_WHITE);
+  if (tail >= 0) {   // straight down, at `tail`
+    const int tx = x + tail;
+    gfx->fillTriangle(tx - 11, y + h - 2, tx + 11, y + h - 2, tx, y + h + 16, TW_INK);
+    gfx->fillTriangle(tx - 7, y + h - 4, tx + 7, y + h - 4, tx, y + h + 9, UI_WHITE);
+  } else {
+    gfx->fillTriangle(x + 14, y + h - 2, x + 34, y + h - 2, x + 10, y + h + 14, TW_INK);
+    gfx->fillTriangle(x + 18, y + h - 4, x + 30, y + h - 4, x + 14, y + h + 8, UI_WHITE);
+  }
   gfx->setTextSize(ts);
   gfx->setTextColor(UI_INK);
   btlTextAt(x + 14, y + 12, ts, l1);
@@ -768,6 +791,80 @@ static void insideCenter(int x, int y, int w, int h) {
   gfx->drawFastHLine(x + w / 2 - 106, cy + 12, 212, TW_INK);
 }
 
+// --- the Mart (phase 2) ----------------------------------------------------------------------
+//
+// The shop moved in: SHOP opens the same shop screen the bag and the menu do,
+// in its Mart mode (bagShop 3), where today's deal is charged. Back from it is
+// the Mart again, because the bag screen sits over the town and closing it
+// uncovers what was there. The deal card on the floor opens it too.
+
+// The shop, from the Mart.
+void townOpenShop() {
+  bagOpen = true;
+  bagShop = 3;
+  bagPage = 0;
+}
+
+// The shopkeeper's bubble, over the counter with its tail down to the
+// shopkeeper, its bottom at `bottom` (above the pet's own bubble).
+static void martClerkSay(int x, int w, int bottom) {
+  static const FStrId LINE[] = { FS_TOWN_CLERK_SICK, FS_TOWN_CLERK_HUNGRY, FS_TOWN_CLERK_DIRTY,
+                                 FS_TOWN_CLERK_SLEEPY, FS_TOWN_CLERK_SAD, FS_TOWN_CLERK_FINE };
+  const uint8_t l = townClerkLine(pet);
+  const char *name = pet.nick[0] ? pet.nick : DEX_TBL[pet.speciesId >= 1 && pet.speciesId <= DEX_COUNT ? pet.speciesId : 0].name;
+  char b[64];
+  snprintf(b, sizeof(b), FT(LINE[l < 6 ? l : 5]), name);
+  const int bw = w * 66 / 100, bx = x + w - bw - 14;
+  // the shopkeeper's head is 92 in from the scene's right (insideMart())
+  twBubble(bx, bottom - twBubbleH(bw, b), bw, b, (x + w - 92) - bx);
+}
+
+// Today's deal, on a card on the floor: its icon, its name, the list price
+// struck out and the Mart's. Skipped when the floor is too short to hold it
+// (the shop's own row still shows the deal).
+static void martDealCard(int x, int y, int w, int h) {
+  if (h < 84) return;
+  const uint32_t day = townDayOf(pet);
+  if (!day) return;
+  const uint8_t row = forkShopDealRow(day);
+  const ItemKey k = (ItemKey)forkShopItem(row);
+  uiChunkyBox(x, y, w, h, 14, UI_WHITE, false);
+  // the red band with the title
+  gfx->fillRoundRect(x + UI_CHUNK_LINE, y + UI_CHUNK_LINE, w - 2 * UI_CHUNK_LINE, 32, 10, UI_BAR_BAD);
+  gfx->fillRect(x + UI_CHUNK_LINE, y + UI_CHUNK_LINE + 20, w - 2 * UI_CHUNK_LINE, 12, UI_BAR_BAD);
+  gfx->setTextColor(UI_WHITE);
+  btlTextAt(x + 16, y + UI_CHUNK_LINE + 8, 2, FT(FS_TOWN_DEAL));
+  char off[8];
+  snprintf(off, sizeof(off), "-%u%%", (unsigned)FORK_DEAL_PCT);
+  btlTextAt(x + w - 16 - (int)strlen(off) * 12, y + UI_CHUNK_LINE + 8, 2, off);
+  if (16 + uiTextW(2, FT(FS_TOWN_DEAL)) + 16 > w - 16 - (int)strlen(off) * 12) twOver(FT(FS_TOWN_DEAL));
+  // the item
+  const int top = y + UI_CHUNK_LINE + 32, bh = y + h - top - UI_CHUNK_LINE;
+  const int mid = top + bh / 2;
+  const int box = bh - 12 > 52 ? 52 : bh - 12;
+  int nx = x + 16;
+  if (box >= 24 && forkDrawIcon(k == ITEM_NONE ? ICON_MEDICINE : k, nx + box / 2, mid, box)) nx += box + 10;
+  const char *nm = k == ITEM_NONE ? FT(FS_MEDICINE) : itemEntry(k).name;
+  gfx->setTextColor(UI_INK);
+  btlTextAt(nx, mid - 8, 2, nm);
+  // the prices, at the right: the list price struck out, then the Mart's
+  char was[8], now[8];
+  snprintf(was, sizeof(was), "%u", (unsigned)forkShopPrice(row));
+  snprintf(now, sizeof(now), "%u", (unsigned)forkShopPrice(row, day));
+  const int nw = (int)strlen(now) * 18, ww = (int)strlen(was) * 12;
+  const int px = x + w - 18 - nw;
+  gfx->setTextColor(UI_INK);
+  btlTextAt(px, mid - 12, 3, now);
+  gfx->fillCircle(px - 18, mid - 1, 10, UI_BAR_WARN);
+  gfx->drawCircle(px - 18, mid - 1, 10, UI_INK);
+  const int wx = px - 40 - ww;
+  gfx->setTextColor(UI_INK_SOFT);
+  btlTextAt(wx, mid - 8, 2, was);
+  gfx->fillRect(wx - 2, mid - 2, ww + 2, 3, UI_BAR_BAD);
+  if (nx + uiTextW(2, nm) + 12 > wx) twOver(nm);
+  twHit(x, y, w, h + UI_CHUNK_SHADOW, TWH_SHOP, 1);
+}
+
 static const char *twSay(const TownOuting &o) {
   if (o.sick && o.place != TOWN_CENTER) return FT(FS_TOWN_SAY_SICK);
   if (o.capped) return FT(FS_TOWN_SAY_DONE);
@@ -781,6 +878,7 @@ static const char *twSay(const TownOuting &o) {
 static void renderTownPlace() {
   const PlaceLayout P = placeLayout();
   twHitN = 0;
+  twOverflow = nullptr;
   gfx->fillScreen(UI_BG_DAY);
   const uint8_t p = townPlace;
 
@@ -812,7 +910,12 @@ static void renderTownPlace() {
   const int petX = ix + iw * 26 / 100;
   const int petH = ih * 24 / 100;
   if (!pet.isEgg()) twPet(petX, floorY + 34, petH, PMD_IDLE);
-  twBubble(petX + 40, floorY + 34 - petH - 76, 230, twSay(townLast));
+  const int sayY = floorY + 34 - petH - 76;
+  twBubble(petX + 40, sayY, 230, twSay(townLast));
+  if (p == TOWN_MART) {
+    martClerkSay(ix, iw, sayY - 34);
+    martDealCard(ix + 14, floorY + 52, iw - 28, iy + ih - 14 - (floorY + 52));
+  }
 
   // what the outing gave, under the scene
   int cx = 24;
@@ -826,14 +929,26 @@ static void renderTownPlace() {
     btlTextAt(24, cy + 8, 2, FT(FS_TOWN_CAPPED));
   }
 
-  // LEAVE
-  uiChunkyBox(12, P.leaveY, 442, P.leaveH, 18, UI_BAR_OK, false);
+  // LEAVE, the whole width -- or at the Mart, the right half, with SHOP beside it
+  const bool shop = p == TOWN_MART;
+  const int lx = shop ? 12 + 221 + 8 : 12, lw = shop ? 442 - 221 - 8 : 442;
+  uiChunkyBox(lx, P.leaveY, lw, P.leaveH, 18, UI_BAR_OK, false);
   gfx->setTextColor(UI_WHITE);
   gfx->setTextSize(3);
   const char *lv = FT(FS_TOWN_LEAVE);
-  gfx->setCursor(CX - (int)strlen(lv) * 9, P.leaveY + (P.leaveH - 3 - 24) / 2);
+  gfx->setCursor(lx + lw / 2 - (int)strlen(lv) * 9, P.leaveY + (P.leaveH - 3 - 24) / 2);
   gfx->print(lv);
-  twHit(12, P.leaveY, 442, P.leaveH + UI_CHUNK_SHADOW, TWH_LEAVE);
+  if (uiTextW(3, lv) > lw - 32) twOver(lv);
+  twHit(lx, P.leaveY, lw, P.leaveH + UI_CHUNK_SHADOW, TWH_LEAVE);
+  if (shop) {
+    uiChunkyBox(12, P.leaveY, 221, P.leaveH, 18, TW_BLUE, false);
+    const char *sh = FT(FS_SHOP);
+    gfx->setTextColor(UI_WHITE);
+    gfx->setCursor(12 + 221 / 2 - (int)strlen(sh) * 9, P.leaveY + (P.leaveH - 3 - 24) / 2);
+    gfx->print(sh);
+    if (uiTextW(3, sh) > 221 - 32) twOver(sh);
+    twHit(12, P.leaveY, 221, P.leaveH + UI_CHUNK_SHADOW, TWH_SHOP);
+  }
   uiChrome();
   gfx->flush();
 }
@@ -871,6 +986,11 @@ void townTap(int16_t x, int16_t y) {
       uiHaptic(HAPTIC_TICK);
       return;
     }
+    case TWH_SHOP:
+      if (townPlace != TOWN_MART) return;
+      sfxPlay(SFX_TAP);
+      townOpenShop();
+      return;
     case TWH_BACK:
     case TWH_LEAVE:
       townPlace = TW_NONE;

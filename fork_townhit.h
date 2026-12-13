@@ -6,4 +6,5 @@ enum : uint8_t {
   TWH_PLACE = 1,   // a building on the map; arg = TOWN_MART..TOWN_CENTER
   TWH_BACK,        // the back arrow inside a place
   TWH_LEAVE,       // LEAVE inside a place
+  TWH_SHOP,        // the Mart's SHOP button (arg 0) and deal card (arg 1): the shop, at Mart prices
 };
