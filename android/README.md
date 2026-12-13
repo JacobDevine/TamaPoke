@@ -524,6 +524,17 @@ exactly as upstream. What the rules add is which form, and for some, whether.
   no catch. Every species seen joins the player's MET list, kept in the town
   record and shown on the park's sign. TRAIN opens the training menu over the
   park, and its games come back to the park.
+- **The town's Pokemon Center** (android/TOWN_PLAN.md, phase 5, `fork_town.h`)
+  cures and reads. CURE appears beside LEAVE only while the pet is sick. It
+  never uses a medicine from the bag: the first cure each day is free, and
+  later ones that day cost `TOWN_CURE_PRICE` (`FORK_MED_PRICE`, 30 coins).
+  The free one belongs to the player, not the creature, and its day is kept
+  in the town record. So a sick creature with no medicine and no coins is
+  never stuck for more than a day. `forkHeal()` clears the sickness through
+  the same code as `forkCure()`. The nurse's bubble names the first problem
+  the Mart's shopkeeper would notice (`townClerkLine()`). Her CHECK-UP card on
+  the floor shows the lowest need (`townLowestNeed()`), the care mistakes and
+  the card's own evolution line (`cardEvoStatus()`).
 - **Tips that say where items come from**, each shown once and kept in the
   record: in a wild fight the prompt strip reads "Tap BAG to throw a ball!"
   until the first throw; throwing the last ball queues an OUT OF BALLS banner;

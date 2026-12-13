@@ -688,6 +688,20 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
     if (!strcmp(screen, "parkhi")) { if (uiTownHit(TWH_WANDER, 0, &x, &y, &w, &h)) townTap(x + w / 2, y + h / 2); }
     else townParkRelease(150, 640, 330, 600);
   }
+  // The Center (phase 5): a sick pet with today's free cure on offer, and the
+  // moment after the cure.
+  else if (!strcmp(screen, "centersick") || !strcmp(screen, "centercured")) {
+    extern void townShowPlace(uint8_t); extern void townTap(int16_t, int16_t);
+    extern bool uiTownHit(uint8_t, uint8_t, int *, int *, int *, int *);
+    extern void renderTown();
+    forkData.st.sickKey = forkCreatureKey(pet);
+    townShowPlace(TOWN_CENTER);
+    if (!strcmp(screen, "centercured")) {
+      int x, y, w, h;
+      renderTown();
+      if (uiTownHit(TWH_CURE, 0, &x, &y, &w, &h)) townTap(x + w / 2, y + h / 2);
+    }
+  }
   else if (!strncmp(screen, "town", 4) && screen[4] >= '0' && screen[4] <= '3') {
     extern void townShowPlace(uint8_t); townShowPlace((uint8_t)(screen[4] - '0'));
   }

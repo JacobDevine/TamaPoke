@@ -269,14 +269,15 @@ int main() {
            (back.met[25 >> 3] >> (25 & 7) & 1) && (back.met[DEX_COUNT >> 3] >> (DEX_COUNT & 7) & 1) &&
            back.treats == 5 && back.outings == 12,
        "the park block round-trips, the last dex number included");
+    // Where the park block starts: before it and the Center's (phase 5) at the end.
+    const size_t park = n - CKPT_CRC - TOWN_CENTER_BLOCK - TOWN_PARK_BLOCK;
     // A phase-3 record ends after the cafe: it loads, with the park empty.
     memcpy(cut, buf, n);
-    const uint16_t n3 = ckptSeal(cut, n - CKPT_CRC - TOWN_PARK_BLOCK, TOWN_MAGIC, 2, 5);
+    const uint16_t n3 = ckptSeal(cut, park, TOWN_MAGIC, 2, 5);
     ck(n3 && townDecode(cut, n3, back) && back.treats == 5 && back.tasteKey == 0x80000001u &&
            back.playToday == 0 && back.fetches == 0 && townMetCountOf(back) == 0,
        "a record from before the park loads, with the park empty");
     // A smaller dex's bitmap reads into the front; a bigger one's tail is ignored.
-    const size_t park = n - CKPT_CRC - TOWN_PARK_BLOCK;
     memcpy(cut, buf, n);
     ckptWr16(cut + park + 2, 20);
     const uint16_t ns = ckptSeal(cut, park + 8 + 20, TOWN_MAGIC, 3, 5);
@@ -298,7 +299,7 @@ int main() {
     ck(!townDecode(cut, nx, back), "a day's play past the cap is refused");
     // A bitmap that claims more bytes than the record holds is refused.
     memcpy(cut, buf, n);
-    ckptWr16(cut + park + 2, TOWN_MET_BYTES + 1);
+    ckptWr16(cut + park + 2, TOWN_MET_BYTES + TOWN_CENTER_BLOCK + 1);
     const uint16_t nl = ckptSeal(cut, n - CKPT_CRC, TOWN_MAGIC, 3, 5);
     ck(!townDecode(cut, nl, back), "a MET bitmap longer than its record is refused");
   }

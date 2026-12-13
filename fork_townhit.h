@@ -11,4 +11,5 @@ enum : uint8_t {
   TWH_TREAT,       // a row of the cafe's menu; arg = FLAVOR_SPICY..FLAVOR_SOUR
   TWH_TRAIN,       // the park's TRAIN button: upstream's training menu, over the park
   TWH_WANDER,      // a wanderer in the park; arg = its slot, 0..TOWN_WANDER_MAX-1
+  TWH_CURE,        // the Center's CURE button, shown while the pet is sick
 };

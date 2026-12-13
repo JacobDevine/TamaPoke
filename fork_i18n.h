@@ -433,6 +433,9 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // tired to run, and greeting a wanderer ("%s" its species), warmly when the
   // two share a type. MET is a chip on the plate, "%u" how many species.
   FS_PARK_TRAIN, FS_PARK_HINT, FS_PARK_SAY_AGAIN, FS_PARK_SAY_TIRED, FS_PARK_SAY_HI_FMT, FS_PARK_SAY_PAL_FMT, FS_PARK_MET_FMT,
+  // the Pokemon Center (town phase 5)
+  FS_CENTER_CURE, FS_CENTER_FREE, FS_CENTER_CHECKUP, FS_CENTER_LOW_FMT, FS_CENTER_NEED_FOOD, FS_CENTER_NEED_JOY, FS_CENTER_NEED_ENERGY, FS_CENTER_NEED_CLEAN,
+  FS_NURSE_SICK_FREE, FS_NURSE_SICK_PAY, FS_NURSE_CURED, FS_NURSE_HUNGRY, FS_NURSE_DIRTY, FS_NURSE_SLEEPY, FS_NURSE_SAD, FS_NURSE_FINE, FS_NURSE_NOCOINS,
   FS_COUNT
 };
 

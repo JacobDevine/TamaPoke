@@ -382,6 +382,49 @@ bool townPlay(Pet &p, TownPlay *out) {
   return true;
 }
 
+// --- the Pokemon Center (phase 5) ---------------------------------------------------
+
+uint8_t townLowestNeed(const Pet &p, uint8_t *value) {
+  const uint8_t v[TOWN_NEEDS] = { p.fullness, p.joy, p.energy, p.hygiene };
+  uint8_t lo = 0;
+  for (uint8_t i = 1; i < TOWN_NEEDS; i++)
+    if (v[i] < v[lo]) lo = i;
+  if (value) *value = v[lo];
+  return lo;
+}
+
+bool townCureFree(const Pet &p) { return gTown.cureDay != townDay(p) + 1; }
+uint16_t townCurePrice(const Pet &p) { return townCureFree(p) ? 0 : TOWN_CURE_PRICE; }
+
+uint8_t townCanCure(const Pet &p) {
+  if (p.isEgg() || p.awaitingStarter()) return TOWN_EGG;
+  if (p.ceremony != CER_NONE) return TOWN_BUSY;
+  if (p.sleeping) return TOWN_ASLEEP;
+  if (forkAway(p)) return TOWN_AWAY;
+  if (!forkSick(p)) return TOWN_NOTSICK;
+  if (forkData.st.coins < townCurePrice(p)) return TOWN_NOCOINS;
+  return TOWN_OK;
+}
+
+bool townCure(Pet &p, TownCure *out) {
+  if (!forkFeatures() || townCanCure(p) != TOWN_OK) return false;
+  TownCure c;
+  c.free = townCureFree(p);
+  c.paid = townCurePrice(p);
+  if (!forkHeal(p)) return false;   // townCanCure() said sick: cannot happen
+  if (c.paid) {
+    forkData.st.coins -= c.paid;
+    forkData.markDirty();
+    forkFlush();
+  }
+  if (c.free) gTown.cureDay = townDay(p) + 1;
+  gTown.cures++;
+  townSave();
+  if (out) *out = c;
+  Serial.printf("town: cured at the Center, %s\n", c.free ? "free" : "paid");
+  return true;
+}
+
 // --- the record ------------------------------------------------------------------
 //
 // Body, by byte offset, APPEND ONLY:
@@ -393,6 +436,8 @@ bool townPlay(Pet &p, TownPlay *out) {
 //   phase 4, after the cafe (call it +k):
 //   +k  u8 playToday   +1 u8 pad   +2 u16 metBytes   +4 u32 fetches
 //   +8  u8 met[metBytes]   bit d = dex d
+//   phase 5, after the met bitmap (call it +c):
+//   +c  u32 cureDay (townDayOf() + 1 of the last free cure, 0 never)   +4 u32 cures
 // The met bitmap carries its own length, like the visits: a build with a
 // bigger dex reads this one's prefix, and this one ignores a bigger tail.
 // The visit array carries its own length, so a later build with more places
@@ -401,13 +446,15 @@ bool townPlay(Pet &p, TownPlay *out) {
 #define TWN_FIXED 8
 #define TWN_CAFE  TOWN_CAFE_BLOCK
 #define TWN_PARK  8
+#define TWN_CENTER TOWN_CENTER_BLOCK
 static_assert(TOWN_MET_BYTES - 1 == (DEX_COUNT >> 3), "the met bitmap holds bit DEX_COUNT in its last byte");
 static_assert(TOWN_PARK_BLOCK == TWN_PARK + TOWN_MET_BYTES, "the park block is its fixed part and the bitmap");
 
 uint16_t townEncode(const TownState &s, uint8_t *buf, size_t cap, uint32_t generation) {
   const size_t cafe = CKPT_HDR + TWN_FIXED + 2 * TOWN_PLACES + 4;
   const size_t park = cafe + TWN_CAFE;
-  const size_t bodyEnd = park + TWN_PARK + TOWN_MET_BYTES;
+  const size_t center = park + TWN_PARK + TOWN_MET_BYTES;
+  const size_t bodyEnd = center + TWN_CENTER;
   if (cap < bodyEnd + CKPT_CRC) return 0;
   memset(buf, 0, bodyEnd + CKPT_CRC);
   uint8_t *b = buf + CKPT_HDR;
@@ -428,6 +475,9 @@ uint16_t townEncode(const TownState &s, uint8_t *buf, size_t cap, uint32_t gener
   ckptWr16(k + 2, TOWN_MET_BYTES);
   ckptWr32(k + 4, s.fetches);
   memcpy(k + TWN_PARK, s.met, TOWN_MET_BYTES);
+  uint8_t *e = buf + center;
+  ckptWr32(e + 0, s.cureDay);
+  ckptWr32(e + 4, s.cures);
   return ckptSeal(buf, bodyEnd, TOWN_MAGIC, TOWN_VERSION, generation);
 }
 
@@ -464,6 +514,12 @@ bool townDecode(const uint8_t *buf, uint16_t n, TownState &out) {
       memcpy(s.met, k + TWN_PARK, metBytes < TOWN_MET_BYTES ? metBytes : TOWN_MET_BYTES);
       s.met[0] &= ~1u;   // there is no dex 0
       s.met[DEX_COUNT >> 3] &= (uint8_t)((2u << (DEX_COUNT & 7)) - 1);   // nor anything past the dex
+      const size_t center = park + TWN_PARK + metBytes;
+      if (center + TWN_CENTER <= body) {   // absent before phase 5: no cure taken yet
+        const uint8_t *e = b + center;
+        s.cureDay = ckptRd32(e + 0);
+        s.cures = ckptRd32(e + 4);
+      }
     }
   }
   out = s;
@@ -526,4 +582,10 @@ void townPrint(const Pet &p) {
                 (unsigned long)gTown.fetches, townMetCount());
   for (uint8_t i = 0; i < n; i++) Serial.printf(" %s", DEX_TBL[w[i]].name);
   Serial.println();
+  static const char *const NEED[TOWN_NEEDS] = { "food", "joy", "energy", "hygiene" };
+  uint8_t v = 0;
+  const uint8_t lo = townLowestNeed(p, &v);
+  Serial.printf("center: cures %lu  free today %s  can cure: %u  lowest %s %u  mistakes %u\n",
+                (unsigned long)gTown.cures, townCureFree(p) ? "yes" : "no", townCanCure(p),
+                NEED[lo], v, p.careMistakes);
 }
