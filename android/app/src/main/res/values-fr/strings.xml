@@ -20,4 +20,8 @@
     <string name="update_downloading">Téléchargement de la mise à jour. Android te proposera de l\'installer à la fin.</string>
     <string name="update_failed">La mise à jour n\'a pas pu être téléchargée ou installée. Rien n\'a changé.</string>
     <string name="update_needs_permission">TamaPoke a besoin de l\'autorisation d\'installer des applis pour la mise à jour. Elle sera proposée à nouveau demain.</string>
+    <string name="update_checking">Recherche de mises à jour…</string>
+    <string name="update_none">Vous avez la version la plus récente.</string>
+    <string name="update_check_failed">Impossible de chercher les mises à jour. Réessayez avec une connexion.</string>
+    <string name="update_busy">Une mise à jour est déjà en cours de recherche ou de téléchargement.</string>
 </resources>

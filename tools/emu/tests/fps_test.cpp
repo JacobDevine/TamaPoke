@@ -39,6 +39,10 @@ uint32_t uiPhonePeriod(uint32_t period, uint32_t now);
 bool uiFrameRateRect(int i, int *x, int *y, int *w, int *h);
 bool uiSaveBtnRect(int i, int *x, int *y, int *w, int *h);
 bool uiStandbyRect(int *x, int *y, int *w, int *h);
+bool uiUpdateBtnRect(int *x, int *y, int *w, int *h);
+bool uiStackBand(int *top, int *bot);
+float uiStackScrollPos();
+void uiStackScrollSet(float pos);
 void uiBehWalk(float from, float to);
 void startBattle(int16_t dex, uint8_t lvl);
 void emuAdvanceMs(uint32_t ms);
@@ -58,6 +62,9 @@ static void tap(int x, int y) {
 }
 
 static uint16_t hz = 60;
+static int updateCalls = 0;
+static void countUpdate() { updateCalls++; }
+#define SAVE_GAP_PROBE 10   // inside the 20 px gap between RESTORE and the button
 static uint16_t fakeMaxHz() { return hz; }
 static void noop() {}
 
@@ -193,6 +200,42 @@ int main() {
     step(3);
     CHECK(uiFrameRateRect(1, nullptr, nullptr, nullptr, nullptr) && !uiFrameRateRect(2, nullptr, nullptr, nullptr, nullptr),
           "a 60 Hz display: two segments, no 120");
+    clockOpen = false;
+    gHostSaveBackup = gHostSaveRestore = nullptr;
+  }
+
+  // ---- CHECK FOR UPDATES: under the backup buttons, only with the app's hook ----
+  {
+    gHostSaveBackup = gHostSaveRestore = noop;
+    clockOpen = true; clockPage = 3; resetConfirm = false;
+    step(3);
+    CHECK(!uiUpdateBtnRect(nullptr, nullptr, nullptr, nullptr), "no hook, no update button");
+    gForkHost.checkUpdate = countUpdate;
+    step(3);
+    int ux, uy, uw, uh, bx, by, bw, bh, top = 0, bot = 0;
+    const bool laid = uiUpdateBtnRect(&ux, &uy, &uw, &uh) && uiSaveBtnRect(1, &bx, &by, &bw, &bh);
+    CHECK(laid && uy > by + bh && uh >= 94 && ux + uw >= bx + bw,
+          "a finger-tall button under BACK UP and RESTORE, as wide as both (y %d)", laid ? uy : -1);
+    // scroll the column until the button is inside the band, then tap it
+    for (int i = 0; i < 40 && laid && uiStackBand(&top, &bot) && !(uy >= top && uy + uh <= bot); i++) {
+      uiStackScrollSet(uiStackScrollPos() + 40); step(2);
+      uiUpdateBtnRect(&ux, &uy, &uw, &uh);
+    }
+    CHECK(laid && uy >= top && uy + uh <= bot, "it can be scrolled into view");
+    if (laid) {
+      updateCalls = 0;
+      tap(ux + uw / 2, uy + uh / 2);
+      CHECK(updateCalls == 1 && clockOpen, "a tap asks the app to check, once");
+      tap(ux + uw / 2, uy - SAVE_GAP_PROBE);
+      CHECK(updateCalls == 1, "a tap in the gap above it does not");
+      resetConfirm = true; step(2);
+      tap(ux + uw / 2, uy + uh / 2);
+      CHECK(updateCalls == 1, "nothing answers under the reset confirm");
+      resetConfirm = false; step(2);
+    }
+    gForkHost.checkUpdate = nullptr;
+    step(3);
+    CHECK(!uiUpdateBtnRect(nullptr, nullptr, nullptr, nullptr), "and it goes with the hook");
     clockOpen = false;
     gHostSaveBackup = gHostSaveRestore = nullptr;
   }

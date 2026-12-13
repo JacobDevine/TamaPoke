@@ -289,6 +289,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "%s se fue a casa", "Actualiza ambos telefonos", "DIRECCION", "REINTENTAR", "ESTE MOVIL %s", "REGALO",
     "Un dulce para %s", "A %s le encanto!", "%s se lo comio", "%s puso mala cara!", "%s no puede comer", "Un dulce de %s!", "CON %s", "UNA VISITA USA LA CONEXION",
     "PUEBLO ESTA EN EXPLORAR", "TOCA UN SITIO PARA IR ALLI", "TIENDA, CAFE, PARQUE, CENTRO", "SELLOS: FILA LLENA = SOMBRERO", "CORAZON: AMIGOS Y VISITAS",
+    "BUSCAR ACTUALIZACION",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -572,6 +573,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "%s went home", "Update both phones to visit", "ADDRESS", "TRY AGAIN", "THIS PHONE %s", "GIFT",
     "A treat for %s", "%s loved it!", "%s ate it up", "%s made a face!", "%s can't eat now", "A treat from %s!", "WITH %s", "A VISIT IS USING THE LINK",
     "TOWN IS ON THE EXPLORE TAB", "TAP A PLACE TO TAKE IT THERE", "MART, CAFE, PARK, CENTER", "STAMPS: A FULL ROW, A HAT", "HEART: FRIENDS AND VISITS",
+    "CHECK FOR UPDATES",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -858,6 +860,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "%s est rentre", "Mets a jour les deux telephones", "ADRESSE", "REESSAYER", "CE TEL %s", "CADEAU",
     "Une douceur pour %s", "%s a adore!", "%s a tout mange", "%s fait la grimace!", "%s ne peut pas manger", "Une douceur de %s!", "AVEC %s", "UNE VISITE UTILISE LE LIEN",
     "VILLE EST DANS EXPLORER", "TOUCHE UN LIEU POUR Y ALLER", "BOUTIQUE, CAFE, PARC, CENTRE", "TAMPONS: UNE LIGNE = 1 CHAPEAU", "COEUR: AMIS ET VISITES",
+    "CHERCHER UNE MISE A JOUR",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -1143,6 +1146,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "%s ist heimgegangen", "Beide Handys aktualisieren", "ADRESSE", "NOCHMAL", "DIESES HANDY %s", "GESCHENK",
     "Ein Leckerli fuer %s", "%s fand es toll!", "%s hat es gegessen", "%s verzieht das Gesicht!", "%s kann nicht essen", "Ein Leckerli von %s!", "MIT %s", "EIN BESUCH NUTZT DIE VERBINDUNG",
     "STADT IST UNTER ERKUNDEN", "ORT TIPPEN: DORTHIN GEHEN", "LADEN, CAFE, PARK, CENTER", "STEMPEL: VOLLE REIHE = HUT", "HERZ: FREUNDE UND BESUCHE",
+    "NACH UPDATES SUCHEN",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -1426,6 +1430,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "%s e tornato a casa", "Aggiorna entrambi i telefoni", "INDIRIZZO", "RIPROVA", "QUESTO TEL %s", "REGALO",
     "Un dolcetto per %s", "%s lo adora!", "%s l'ha mangiato", "%s fa una smorfia!", "%s non puo mangiare", "Un dolcetto da %s!", "CON %s", "UNA VISITA USA IL COLLEGAMENTO",
     "CITTA E IN ESPLORA", "TOCCA UN LUOGO PER ANDARCI", "NEGOZIO, CAFFE, PARCO, CENTRO", "TIMBRI: RIGA PIENA = CAPPELLO", "CUORE: AMICI E VISITE",
+    "CERCA AGGIORNAMENTI",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -1708,6 +1713,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "%s foi para casa", "Atualiza os dois telemoveis", "ENDERECO", "TENTAR DE NOVO", "ESTE TEL %s", "PRENDA",
     "Um doce para %s", "%s adorou!", "%s comeu tudo", "%s fez uma careta!", "%s nao pode comer", "Um doce de %s!", "COM %s", "UMA VISITA USA A LIGACAO",
     "CIDADE ESTA EM EXPLORAR", "TOCA NUM SITIO PARA IR LA", "LOJA, CAFE, PARQUE, CENTRO", "CARIMBOS: LINHA CHEIA=CHAPEU", "CORACAO: AMIGOS E VISITAS",
+    "PROCURAR ATUALIZACOES",
   },
   { // NL
     "MEER BAND NODIG",
@@ -1993,6 +1999,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "%s ging naar huis", "Werk beide telefoons bij", "ADRES", "OPNIEUW", "DEZE TELEFOON %s", "CADEAU",
     "Een snoepje voor %s", "%s vond het heerlijk!", "%s at het op", "%s vond het vies!", "%s kan nu niet eten", "Een snoepje van %s!", "MET %s", "EEN BEZOEK GEBRUIKT DE VERBINDING",
     "STAD STAAT ONDER VERKENNEN", "TIK EEN PLEK OM ERHEEN TE GAAN", "WINKEL, CAFE, PARK, CENTRUM", "STEMPELS: VOLLE RIJ = HOED", "HART: VRIENDEN EN BEZOEK",
+    "ZOEK NAAR UPDATES",
   },
 };
 

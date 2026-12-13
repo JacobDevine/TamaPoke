@@ -57,6 +57,12 @@ import java.util.regex.Pattern;
 // android-N above the installed versionCode wins. Drafts and prereleases are
 // skipped. A failure is silent and waits for the next hour.
 //
+// THE MANUAL CHECK. Settings' CHECK FOR UPDATES calls checkNow(): the same GET
+// at once, past the hourly limit, and a version the player said "Not now" to
+// is offered again (that is what the button is for: a dialog dismissed by
+// mistake). Unlike the automatic check it always answers -- the offer, "you
+// have the newest", or "could not check".
+//
 // THE UPDATE. Asked first, with the size, because the APK carries every
 // region's sprites (~300 MB). "Not now" skips that version until a newer one
 // appears. The download goes to the cache, its SHA-256 is checked against the
@@ -105,21 +111,38 @@ final class Updater {
         long now = System.currentTimeMillis();
         long last = prefs().getLong("checkedAt", 0);
         if (now - last >= 0 && now - last < CHECK_EVERY_MS) return;
+        check(lang, false);
+    }
+
+    // Settings' CHECK FOR UPDATES.
+    void checkNow(final int lang) {
+        if (busy) { toast(lang, R.string.update_busy); return; }
+        toast(lang, R.string.update_checking);
+        check(lang, true);
+    }
+
+    private void check(final int lang, final boolean manual) {
         busy = true;
-        prefs().edit().putLong("checkedAt", now).apply();
+        prefs().edit().putLong("checkedAt", System.currentTimeMillis()).apply();
         final long have = installedCode(act);
         io.execute(() -> {
             Release r = null;
+            boolean failed = false;
             try {
                 r = newest(fetch(API), have);
             } catch (Exception e) {
+                failed = true;
                 Log.w(TAG, "update: check failed: " + e);
             }
             final Release found = r;
+            final boolean err = failed;
             main.post(() -> {
                 busy = false;
-                if (found == null) return;
-                if (found.code <= prefs().getLong("skipped", 0)) return;
+                if (found == null) {
+                    if (manual) toast(lang, err ? R.string.update_check_failed : R.string.update_none);
+                    return;
+                }
+                if (!manual && found.code <= prefs().getLong("skipped", 0)) return;
                 offer(found, lang);
             });
         });

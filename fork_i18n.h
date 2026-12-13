@@ -526,6 +526,9 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // The help's TOWN page, titled FS_TOWN: FORK_HELP_LINES lines (each at
   // most 30). After the rest because the table is positional.
   FS_HELP_9_0, FS_HELP_9_1, FS_HELP_9_2, FS_HELP_9_3, FS_HELP_9_4,
+  // Settings' CHECK FOR UPDATES button on the phone, the width of RESET GAME:
+  // size 3 when it fits (at most 21 characters), size 2 otherwise (at most 31).
+  FS_UPDATE_CHECK,
   FS_COUNT
 };
 

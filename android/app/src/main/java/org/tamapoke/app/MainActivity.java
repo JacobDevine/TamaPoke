@@ -120,6 +120,15 @@ public class MainActivity extends SDLActivity {
         });
     }
 
+    // From native: settings' CHECK FOR UPDATES. Always asks GitHub, and offers
+    // a version even if "Not now" was said to it.
+    public void checkForUpdateNow(final int lang) {
+        runOnUiThread(() -> {
+            if (updater == null) updater = new Updater(this);
+            updater.checkNow(lang);
+        });
+    }
+
     // Updater.Status, when Android wants the player to confirm an install. A
     // receiver may not start an activity while the app is in the background,
     // so a prompt that arrives then is kept until the app is back in front.
