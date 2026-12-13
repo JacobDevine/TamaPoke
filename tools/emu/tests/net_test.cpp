@@ -3,13 +3,16 @@
 // the guest is a plain socket with its own Link, standing in for a second phone.
 // What it pins: the host says nothing until a peer exists, waits for one past
 // the 20 s pairing timeout, locks onto the first one and drops everyone else,
-// and a whole handshake completes over the wire.
+// and a whole handshake completes over the wire. And a LIVE VISIT (the Town,
+// phase 9): no host, nothing locked until the visit lets a friend in, a
+// stranger never locked in, and a port that is taken falls back to any port.
 #include "Arduino.h"
 #include "Preferences.h"
 #include "pet.h"
 #include "battle.h"
 #include "link.h"
 #include "phone_net.h"
+#include "fork_visit.h"
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -153,6 +156,77 @@ int main() {
   char ip[32];
   printf("info  netMyAddress: %s\n", netMyAddress(ip, sizeof(ip)) ? ip : "(none)");
   close(stranger);
+
+  // --- a live visit -----------------------------------------------------------
+  {
+    const uint16_t VPORT = 47491;   // not NET_PORT: the link section above may still be draining
+    netTestPort(VPORT);
+    static VisitNet V, Gv, Sv;
+    V.known = [](void *, uint32_t tid) { return tid == 222u; };
+    netRole(true, "V-0000006f", NET_VISIT);
+    ck(netVisitBegin(&V) && netVisitPort() == VPORT, "a visit listens on its port");
+    TrainerCard c; cardDefaultLook(c, 0); c.tid = 111; V.setCard(c);
+    V.look(111, 1);
+    ck(!netLocked() && V.send != nullptr, "...locked to nobody, yet");
+    static sockaddr_in to; memset(&to, 0, sizeof(to));
+    to.sin_family = AF_INET; to.sin_addr.s_addr = htonl(INADDR_LOOPBACK); to.sin_port = htons(VPORT);
+    static int sockG, sockS;
+    sockG = openSock(); sockS = openSock();
+    auto sendVia = [](void *ctx, const uint8_t *b, uint8_t n) {
+      sendto(*(int *)ctx, b, n, 0, (sockaddr *)&to, sizeof(to));
+    };
+    auto drainV = [](int s, VisitNet &v) {
+      uint8_t buf[512];
+      for (;;) { ssize_t n = recv(s, buf, sizeof(buf), 0); if (n <= 0) break; v.onPacket(buf, (uint8_t)n); }
+    };
+    // a stranger calls first: not a friend, so not let in and not locked
+    Sv.send = sendVia; Sv.ctx = &sockS;
+    c.tid = 333; Sv.setCard(c); Sv.look(333, 3); Sv.call(111);
+    uint32_t vt = 5000;
+    for (int i = 0; i < 20; i++) { settle(); netVisitPoll(); drainV(sockS, Sv); vt += 50; V.tick(vt); Sv.tick(vt); }
+    ck(V.state == VISIT_LOOKING && !netLocked() && Sv.state == VISIT_CALLING, "a stranger's call is not answered, and locks nothing");
+    // the friend calls
+    Gv.send = sendVia; Gv.ctx = &sockG;
+    c.tid = 222; Gv.setCard(c); Gv.look(222, 2); Gv.call(111);
+    for (int i = 0; i < 40 && !(V.state == VISIT_ON && Gv.state == VISIT_ON); i++) {
+      settle(); netVisitPoll(); drainV(sockG, Gv); drainV(sockS, Sv); vt += 50; V.tick(vt); Gv.tick(vt); Sv.tick(vt);
+    }
+    ck(V.state == VISIT_ON && Gv.state == VISIT_ON && V.peerPlayer == 222, "the friend's call is answered over UDP: both in the park");
+    ck(netLocked() && netTargeted(), "...and the socket is locked onto the friend");
+    // the address dialog answering now, after the friend called in, re-aims nothing
+    ck(!netJoin("127.0.0.1:47499"), "a late address is refused once a friend is in");
+    Gv.throwBall(300, 3, 60, VISIT_FETCH_OTHER);
+    vt += 50; Gv.tick(vt); settle(); netVisitPoll();
+    {
+      VisitThrow t0;
+      ck(V.takeThrow(&t0) && t0.x == 300 && V.state == VISIT_ON, "and the friend's packets still arrive");
+    }
+    const uint32_t f0 = netStats().foreign;
+    for (int i = 0; i < 5; i++) { vt += 500; Sv.sendNow = true; Sv.tick(vt); settle(); netVisitPoll(); }
+    ck(netStats().foreign > f0 && V.peerPlayer == 222, "the stranger is somebody else's visit once one is on");
+    Gv.throwBall(400, 3, 60, VISIT_FETCH_OTHER);
+    vt += 50; Gv.tick(vt); settle(); netVisitPoll();
+    VisitThrow t;
+    ck(V.takeThrow(&t) && t.x == 400, "a throw crosses the wire");
+    netEnd();
+    ck(!netUp() && !netLocked() && V.send == nullptr, "netEnd closes the visit and unplugs it");
+    // the port taken (a second emulator on this machine): any port instead
+    int squat = socket(AF_INET, SOCK_DGRAM, 0);
+    sockaddr_in me; memset(&me, 0, sizeof(me));
+    me.sin_family = AF_INET; me.sin_addr.s_addr = htonl(INADDR_ANY); me.sin_port = htons(47492);
+    const bool squatted = bind(squat, (sockaddr *)&me, sizeof(me)) == 0;
+    netTestPort(47492);
+    netRole(true, "V-0000006f", NET_VISIT);
+    ck(squatted && netVisitBegin(&V) && netVisitPort() != 47492 && netVisitPort() != 0,
+       "with the port taken, a visit listens on another, and says which");
+    V.look(111, 1);   // a new visit, looking (the old one ended with netEnd)
+    ck(netJoin("127.0.0.1:47491") && netTargeted(), "a visit may call an address, though it listens");
+    netEnd();
+    netRole(true, "H", NET_LINK);
+    ck(!netJoin("127.0.0.1:47491"), "a link host still may not");
+    close(squat); close(sockG); close(sockS);
+    netTestPort(0);
+  }
   printf("%s\n", bad ? "net_test FAILED" : "net_test OK");
   return bad ? 1 : 0;
 }

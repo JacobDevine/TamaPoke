@@ -1050,6 +1050,7 @@ static bool ritCloseHit(int x, int y);   // ...its close button
 void ritualLoop(uint32_t now);            // ...and its clock
 void onTap(int16_t x, int16_t y);   // ANDROID FORK: the scrub hands a CTA tap on (section 17)
 void renderForkHelp();         // ANDROID FORK: the help (section 18)
+void townHelpIcon(int cx, int cy);   // ANDROID FORK: fork_townui.h, the help's TOWN page
 // ANDROID FORK: the Town (fork_townui.h), included at the end of the sketch.
 void renderTown();
 void townTap(int16_t x, int16_t y);
@@ -1081,6 +1082,7 @@ void pvpTap(int16_t x, int16_t y);
 void lanBack();
 void pvpTeamChosen();
 void pvpGamePoll();
+void townVisitPoll(uint32_t now);   // ANDROID FORK: fork_townui.h, the Town's live visits
 const char *lanButtonText();
 void drawForkAway();
 uint8_t btlBagPages();   // the battle bag, paged by the rim like every other list
@@ -2959,6 +2961,7 @@ void loop() {
   // ANDROID FORK (Phase 15): the link room, likewise on every screen.
   forkPvpPoll(lan, now);
   pvpGamePoll();
+  townVisitPoll(now);   // ANDROID FORK: the Town's live visits (phase 9), likewise
   if (forkFeatures()) {
     const uint32_t e = rtcEpoch();
     // ANDROID FORK: trainer cards. Only while connected: building the card
@@ -8532,6 +8535,7 @@ static const char *forkNetFailText() {
   switch (gForkNetFail) {
     case NETFAIL_ADVENTURE: return FT(FS_NET_ADV_OPEN);
     case NETFAIL_PVP:       return FT(FS_NET_PVP_OPEN);
+    case NETFAIL_VISIT:     return FT(FS_NET_VISIT_OPEN);   // the Town's live visit holds it
     default:                return FT(FS_NET_NO_START);
   }
 }
@@ -26712,6 +26716,11 @@ void renderForkHelp() {
   const int iconY = top + 70;
   if (pg == 0) helpGestureIcon(CX, iconY);
   else if (pg == 8) menuBallIcon(CX, iconY, 40);   // items (section 22): no tab of its own
+  else if (pg == 9 || pg - 1 >= TILE_COUNT) {         // the town: a pill, not a tile
+    gfx->fillCircle(CX, iconY, 50, UI_WHITE);
+    gfx->drawCircle(CX, iconY, 50, UI_INK);
+    townHelpIcon(CX, iconY);
+  }
   else {
     gfx->fillCircle(CX, iconY, 50, UI_WHITE);
     gfx->drawCircle(CX, iconY, 50, UI_INK);

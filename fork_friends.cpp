@@ -145,6 +145,17 @@ int16_t friendVisitor(uint32_t day) {
 
 bool friendPlayedOn(uint8_t i, uint32_t day) { return i < gFriendsN && day && gFriends[i].playDay == day; }
 
+uint8_t friendPlayLive(uint8_t i, uint32_t day) {
+  if (i >= gFriendsN || !day || gFriends[i].liveDay == day) return 0;
+  Friend &f = gFriends[i];
+  const uint8_t add = f.playDay == day ? FRIEND_LIVE_POINTS - 1 : FRIEND_LIVE_POINTS;
+  f.playDay = f.liveDay = day;
+  const uint16_t was = f.points;
+  f.points = f.points + add > FRIEND_POINTS_MAX ? FRIEND_POINTS_MAX : f.points + add;
+  friendsSave();
+  return (uint8_t)(f.points - was);
+}
+
 bool friendPlay(uint8_t i, uint32_t day) {
   if (i >= gFriendsN || !day || gFriends[i].playDay == day) return false;
   Friend &f = gFriends[i];
@@ -179,6 +190,7 @@ uint16_t friendsEncode(uint8_t *buf, size_t cap, uint32_t generation) {
     ckptWr32(e + 4, f.metDay);
     ckptWr32(e + 8, f.seenDay);
     ckptWr32(e + 12, f.playDay);
+    ckptWr32(e + 16, f.liveDay);
     e += FRIEND_TAIL;
   }
   return ckptSeal(buf, bodyEnd, FRIENDS_MAGIC, FRIENDS_VERSION, generation);
@@ -190,7 +202,10 @@ bool friendsDecode(const uint8_t *buf, uint16_t n) {
   const uint8_t *b = buf + CKPT_HDR;
   const size_t body = n - CKPT_HDR - CKPT_CRC;
   const uint8_t count = b[0], cardSize = b[1], tailSize = b[2];
-  if (cardSize < CARD_WIRE_LEN - 2 || tailSize < FRIEND_TAIL) return false;   // the prefix rule
+  // The prefix rule. A phase-8 entry's tail is FRIEND_TAIL_V1 long (no
+  // liveDay): it reads as never played live. Demanding today's FRIEND_TAIL
+  // here would drop every friend list saved before the tail grew.
+  if (cardSize < CARD_WIRE_LEN - 2 || tailSize < FRIEND_TAIL_V1) return false;
   if (FRIENDS_HDR + (size_t)count * (cardSize + tailSize) > body) return false;
   const uint8_t *e = b + FRIENDS_HDR;
   for (uint8_t i = 0; i < count; i++, e += cardSize + tailSize) {
@@ -205,6 +220,7 @@ bool friendsDecode(const uint8_t *buf, uint16_t n) {
     f.metDay = ckptRd32(t + 4);
     f.seenDay = ckptRd32(t + 8);
     f.playDay = ckptRd32(t + 12);
+    f.liveDay = tailSize >= FRIEND_TAIL ? ckptRd32(t + 16) : 0;
     gFriends[gFriendsN++] = f;
   }
   return true;

@@ -844,10 +844,9 @@ static void hostNetRole(bool host, const char *name, uint8_t kind) {
   JNIEnv *env;
   jobject act = activityRef(&env);
   if (!act) return;
-  if (jmethodID m = activityMethod(env, act, "netStart", "(ZLjava/lang/String;IZ)V")) {
+  if (jmethodID m = activityMethod(env, act, "netStart", "(ZLjava/lang/String;II)V")) {
     jstring js = env->NewStringUTF(name ? name : "");
-    env->CallVoidMethod(act, m, (jboolean)(host ? JNI_TRUE : JNI_FALSE), js, (jint)NET_PORT,
-                        (jboolean)(kind == NET_RAID ? JNI_TRUE : JNI_FALSE));
+    env->CallVoidMethod(act, m, (jboolean)(host ? JNI_TRUE : JNI_FALSE), js, (jint)NET_PORT, (jint)kind);
     if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); }
     env->DeleteLocalRef(js);
   }
@@ -1190,6 +1189,9 @@ int main(int argc, char **argv) {
   gForkHost.pvpEnd = hostNetEnd;
   gForkHost.raidPoll = netRaidPoll;
   gForkHost.raidEnd = hostNetEnd;
+  gForkHost.visitBegin = netVisitBegin;      // the Town's live visits (phase 9)
+  gForkHost.visitPoll = netVisitPoll;
+  gForkHost.visitEnd = hostNetEnd;
   gForkHost.deviceId = hostDeviceId;
   gForkHost.maxHz = hostMaxHz;               // the frame-rate setting (part 10d)
   setup();

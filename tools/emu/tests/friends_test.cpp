@@ -194,6 +194,15 @@ int main() {
     ck(friendPlayedOn((uint8_t)i, DAY), "and the day is remembered");
     ck(friendPlay((uint8_t)i, DAY + 1) && friendAt(i)->points == 2, "the next day it rises again");
     ck(!friendPlay(FRIENDS_MAX, DAY + 2) && !friendPlay((uint8_t)i, 0), "no such friend, or no clock: nothing");
+    // phase 9: playing LIVE (a visit) counts FRIEND_LIVE_POINTS for the day
+    ck(friendPlayLive((uint8_t)i, DAY + 5) == FRIEND_LIVE_POINTS && friendAt(i)->points == 2 + FRIEND_LIVE_POINTS,
+       "playing live raises it faster than a snapshot");
+    ck(!friendPlayLive((uint8_t)i, DAY + 5) && !friendPlay((uint8_t)i, DAY + 5) && friendAt(i)->points == 2 + FRIEND_LIVE_POINTS,
+       "...once a day, and the snapshot's point is spent with it");
+    const uint16_t pl = friendAt(i)->points;
+    ck(friendPlay((uint8_t)i, DAY + 6) && friendPlayLive((uint8_t)i, DAY + 6) == FRIEND_LIVE_POINTS - 1 &&
+       friendAt(i)->points == pl + FRIEND_LIVE_POINTS, "a snapshot first, then live: the day still totals the live amount");
+    ck(!friendPlayLive(FRIENDS_MAX, DAY + 7) && !friendPlayLive((uint8_t)i, 0), "no such friend, or no clock: nothing live either");
     friendsClear();
   }
 
@@ -287,6 +296,20 @@ int main() {
     // a later build's longer entries still read: the prefix rule
     uint8_t buf[FRIENDS_CAP];
     const uint16_t n = friendsEncode(buf, sizeof(buf), 9);
+    {
+      // ...and phase 8's SHORTER ones, written before liveDay joined the tail:
+      // every friend list saved by that build must still load
+      uint8_t v1[FRIENDS_CAP];
+      const uint8_t cnt1 = buf[CKPT_HDR];
+      const size_t now = CARD_WIRE_LEN + FRIEND_TAIL, was = CARD_WIRE_LEN + FRIEND_TAIL_V1;
+      memcpy(v1, buf, CKPT_HDR + FRIENDS_HDR);
+      v1[CKPT_HDR + 2] = FRIEND_TAIL_V1;
+      for (uint8_t i = 0; i < cnt1; i++)
+        memcpy(v1 + CKPT_HDR + FRIENDS_HDR + i * was, buf + CKPT_HDR + FRIENDS_HDR + i * now, was);
+      const uint16_t m1 = ckptSeal(v1, CKPT_HDR + FRIENDS_HDR + cnt1 * was, FRIENDS_MAGIC, FRIENDS_VERSION, 9);
+      ck(m1 && friendsDecode(v1, m1) && friendsCount() == 2 && friendAt(friendFind(800))->points == 2 &&
+         friendAt(friendFind(800))->liveDay == 0, "a phase-8 list (no liveDay in its tail) still loads, as never played live");
+    }
     uint8_t big[FRIENDS_CAP];
     const uint8_t cnt = buf[CKPT_HDR];
     const size_t old = CARD_WIRE_LEN + FRIEND_TAIL, wide = old + 10;

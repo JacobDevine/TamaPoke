@@ -18,4 +18,10 @@ enum : uint8_t {
   TWH_FRIENDS,     // the friend count on the map's plate: opens the friend list
   TWH_FRIEND,      // a friend's row on the list; arg = its index in the list (friendAt())
   TWH_VISITOR,     // a friend's pet visiting the park
+  // phase 9, live visits (fork_visit.h)
+  TWH_VISIT,       // VISIT on the friend list: opens the visit's lobby
+  TWH_VCALL,       // a friend found nearby, in the lobby; arg = its index in the list (friendAt())
+  TWH_VADDR,       // the lobby's ADDRESS (call by typing one) or TRY AGAIN
+  TWH_GIFT,        // the park's GIFT button during a live visit: opens (or closes) the gift menu
+  TWH_GIFTROW,     // a row of the gift menu; arg = FLAVOR_SPICY..FLAVOR_SOUR
 };

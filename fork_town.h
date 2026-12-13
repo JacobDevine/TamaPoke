@@ -150,6 +150,13 @@ struct TownTreat {
 // gives joy and bond by taste up to the day's cap. False, changing nothing,
 // if townCanTreat() refuses or the flavour does not exist.
 bool townTreat(Pet &p, uint8_t flavor, TownTreat *out);
+// A GIFT (phase 9): a friend on a live visit bought a treat of `flavor` for
+// the live pet. Eaten exactly as at the cafe -- by its own taste, under the
+// same daily cap, and the flavour is tried -- but this phone pays nothing.
+// townCanEatGift() is townCanTreat() without the coins. False, changing
+// nothing, if it refuses.
+uint8_t townCanEatGift(const Pet &p);
+bool townTreatGift(Pet &p, uint8_t flavor, TownTreat *out);
 
 // THE PARK (phase 4). Two things only happen here:
 //

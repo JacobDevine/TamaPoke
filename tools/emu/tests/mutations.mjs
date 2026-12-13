@@ -6,7 +6,14 @@ import { runCommand } from './bounded.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../../..');
-const core = ['gbsynth', 'pet', 'i18n', 'party', 'battle', 'link', 'save', 'inventory', 'wild', 'fork', 'fork_i18n', 'fork_adv', 'fork_den', 'fork_denrun', 'fork_denloot', 'fork_denevent', 'fork_denmeta', 'fork_town', 'fork_raidnet', 'fork_pvp', 'fork_ritual', 'steps', 'fork_card', 'fork_friends'];
+// The firmware's sources, read from tools/emu/build.sh as the Android build
+// reads them (android/app/src/main/cpp/CMakeLists.txt). This used to be a
+// third hand-kept list, and the first .cpp added after it was written
+// (fork_visit.cpp) broke this gate with an undefined reference while every
+// suite passed.
+const core = [...new Set([...(await readFile(join(root, 'tools/emu/build.sh'), 'utf8'))
+  .matchAll(/\$ROOT\/([A-Za-z0-9_]+)\.cpp/g)].map((m) => m[1]))];
+assert(core.includes('pet') && core.includes('fork'), 'the firmware sources are read from build.sh');
 
 function replaceOnce(source, before, after) {
   assert(source.split(before).length === 2, 'mutation anchor must occur exactly once');

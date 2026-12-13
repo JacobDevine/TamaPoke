@@ -264,11 +264,11 @@ int main() {
 
   // ---- the help has an items page
   {
-    const uint8_t pg = FORK_HELP_PAGES - 1;
+    const uint8_t pg = FORK_HELP_PAGES - 2;   // the town's page came after it
     int lines = 0;
     for (uint8_t k = 0; k < FORK_HELP_LINES; k++) lines += forkHelpLine(pg, k)[0] ? 1 : 0;
     CHECK(!strcmp(forkHelpTitle(pg), FT(FS_HELP_ITEMS)) && lines >= 4,
-          "the help's last page is ITEMS, with %d lines", lines);
+          "the help has an ITEMS page, with %d lines", lines);
   }
 
   printf("%s shop_test: %d failure(s)\n", fails ? "FAIL" : "PASS", fails);

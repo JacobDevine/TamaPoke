@@ -158,6 +158,12 @@ Everything in the board game is here. On top of it, only in the app:
   with that trainer grows, shown as hearts. Your creature remembers the ones
   it has played with. Meeting someone again updates their card. Nothing is
   sent in the background: a friend is how they were when you last met.
+- **Live visits.** On the same Wi-Fi, you and a friend both tap VISIT on the
+  friend list and meet in the park, each creature on both phones. Throw the
+  ball and either creature may run for it (they take turns), or buy a cafe
+  treat as a GIFT for theirs. It eats it by its own taste, and you pay only
+  once it has eaten it. Playing together live raises your friendship twice as
+  fast as a visiting snapshot does. Leaving the park ends the visit for both.
 - **Expeditions.** Send it to the coast, a volcano and other places for 15, 30
   or 60 minutes, and it comes back with items. Walking while it's out brings
   back more.

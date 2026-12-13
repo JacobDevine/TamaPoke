@@ -2656,14 +2656,16 @@ const char *forkHelpTitle(uint8_t page) {
     case 6: return T(S_GYMS);
     case 7: return T(S_TAB_DEX);
     case 8: return FT(FS_HELP_ITEMS);   // section 22: where items come from
+    case 9: return FT(FS_TOWN);         // the town's own name, as its pill says it
     default: return "";
   }
 }
 
 const char *forkHelpLine(uint8_t page, uint8_t line) {
   if (page >= FORK_HELP_PAGES || line >= FORK_HELP_LINES) return "";
-  // The items page came later, so its lines sit at the end of the table.
+  // The items and town pages came later, so their lines sit at the end of the table.
   if (page == 8) return FT((FStrId)(FS_HELP_8_0 + line));
+  if (page == 9) return FT((FStrId)(FS_HELP_9_0 + line));
   return FT((FStrId)(FS_HELP_0_0 + page * FORK_HELP_LINES + line));
 }
 

@@ -5,6 +5,7 @@
 struct Link;   // link.h, section 15
 struct RaidNet;   // fork_raidnet.h, section 15
 struct PvpNet;    // fork_pvp.h, section 15
+struct VisitNet;  // fork_visit.h, section 15 (Town phase 9)
 
 // THE ANDROID FORK'S OWN STATE, KEPT APART FROM UPSTREAM'S.
 //
@@ -530,6 +531,13 @@ struct ForkHost {
   bool (*pvpBegin)(Link *l, PvpNet *p) = nullptr;
   void (*pvpPoll)() = nullptr;
   void (*pvpEnd)() = nullptr;
+  // Town phase 9: a LIVE VISIT (fork_visit.h). visitBegin() opens the socket
+  // for `v` (after netRole(.., FORK_NET_VISIT), which both advertises this
+  // phone and looks for friends); visitPoll() drains it into `v`; visitEnd()
+  // closes it and stops advertising and looking.
+  bool (*visitBegin)(VisitNet *v) = nullptr;
+  void (*visitPoll)() = nullptr;
+  void (*visitEnd)() = nullptr;
   // A number for THIS device, never 0 and the same every launch: how a host
   // knows a player coming back to their seat. Kept by the app, outside the
   // save, so a backup restored onto a second phone does not make it the
@@ -1353,7 +1361,7 @@ void forkHeadClear();
 // screen's questions about that. All of them are false/empty without a phone
 // transport, which keeps the board's screen exactly as upstream drew it.
 #define NET_LIST_MAX 6   // hosts the LAN screen lists at most
-enum : uint8_t { FORK_NET_LINK = 0, FORK_NET_RAID = 1 };   // phone_net.h's NET_LINK / NET_RAID
+enum : uint8_t { FORK_NET_LINK = 0, FORK_NET_RAID = 1, FORK_NET_VISIT = 2 };   // phone_net.h's NET_*
 bool forkNetOn();                        // a phone transport is plugged in
 void forkNetRole(bool host, const char *name);
 // A guest with no host yet: the LAN screen lists hosts instead of waiting.
@@ -1479,7 +1487,7 @@ uint8_t forkScrubPartial(uint8_t hygiene0, uint16_t wiped, uint16_t total);
 // menu's shade has the room for its button), opened from the menu, and once by
 // itself when a new save picks its starter. An existing save is never shown it
 // unasked: the trigger is the starter, which it has already chosen.
-#define FORK_HELP_PAGES 9   // the gestures, the seven tiles in axis order, then items (section 22)
+#define FORK_HELP_PAGES 10   // the gestures, the seven tiles in axis order, items (section 22), then the town
 // Should the help open by itself now (a starter just chosen)? True once per
 // save; marks it seen.
 bool forkHelpFirstRun();

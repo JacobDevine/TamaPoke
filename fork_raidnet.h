@@ -248,7 +248,7 @@ bool forkRaidBrowse(const char *name);
 // Why the last forkRaidHost/Browse or forkPvpHost/Browse said no, so the
 // screen can name the cause rather than blaming a network nobody checked:
 // both share one socket and one port, and refuse while the other holds it.
-enum : uint8_t { NETFAIL_NONE = 0, NETFAIL_ADVENTURE, NETFAIL_PVP, NETFAIL_SOCKET };
+enum : uint8_t { NETFAIL_NONE = 0, NETFAIL_ADVENTURE, NETFAIL_PVP, NETFAIL_SOCKET, NETFAIL_VISIT };
 extern uint8_t gForkNetFail;
 void forkRaidStop();         // goodbye, close the socket, forget the connection
 // Once a frame. `today` prices a fresh guest's run (advStartCost()).

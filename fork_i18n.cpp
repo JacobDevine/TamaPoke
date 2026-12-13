@@ -284,6 +284,11 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the Town's friends (fork_friends.h)
     "AMIGOS", "Los entrenadores que conozcas", "en el link o en el Den salen aqui",
     "Vino %s de visita!", "%s volvio!", "Que bien con %s!", "Ya jugamos hoy", "Su mascota visita tu parque",
+    // the Town's live visits (fork_visit.h)
+    "VISITA", "Buscando en este Wi-Fi...", "Pide a un amigo que toque VISITA", "Amigos aqui: toca uno", "Llamando a %s...", "%s no contesto",
+    "%s se fue a casa", "Actualiza ambos telefonos", "DIRECCION", "REINTENTAR", "ESTE MOVIL %s", "REGALO",
+    "Un dulce para %s", "A %s le encanto!", "%s se lo comio", "%s puso mala cara!", "%s no puede comer", "Un dulce de %s!", "CON %s", "UNA VISITA USA LA CONEXION",
+    "PUEBLO ESTA EN EXPLORAR", "TOCA UN SITIO PARA IR ALLI", "TIENDA, CAFE, PARQUE, CENTRO", "SELLOS: FILA LLENA = SOMBRERO", "CORAZON: AMIGOS Y VISITAS",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -562,6 +567,11 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the Town's friends (fork_friends.h)
     "FRIENDS", "Trainers you meet in the link", "room or a Den raid show up here",
     "%s came to visit!", "%s is here again!", "Fun with %s!", "We already played today", "Their pet visits your park",
+    // the Town's live visits (fork_visit.h)
+    "VISIT", "Looking on this Wi-Fi...", "Ask a friend to tap VISIT too", "Friends here: tap one", "Calling %s...", "%s did not answer",
+    "%s went home", "Update both phones to visit", "ADDRESS", "TRY AGAIN", "THIS PHONE %s", "GIFT",
+    "A treat for %s", "%s loved it!", "%s ate it up", "%s made a face!", "%s can't eat now", "A treat from %s!", "WITH %s", "A VISIT IS USING THE LINK",
+    "TOWN IS ON THE EXPLORE TAB", "TAP A PLACE TO TAKE IT THERE", "MART, CAFE, PARK, CENTER", "STAMPS: A FULL ROW, A HAT", "HEART: FRIENDS AND VISITS",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -843,6 +853,11 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the Town's friends (fork_friends.h)
     "AMIS", "Les dresseurs croises en link", "ou en raid du Den sont ici",
     "%s vient jouer!", "%s est revenu!", "Super avec %s!", "Deja joue aujourd'hui", "Son compagnon visite ton parc",
+    // the Town's live visits (fork_visit.h)
+    "VISITE", "Recherche sur ce Wi-Fi...", "Demande a un ami de toucher VISITE", "Amis ici: touche-en un", "On appelle %s...", "%s n'a pas repondu",
+    "%s est rentre", "Mets a jour les deux telephones", "ADRESSE", "REESSAYER", "CE TEL %s", "CADEAU",
+    "Une douceur pour %s", "%s a adore!", "%s a tout mange", "%s fait la grimace!", "%s ne peut pas manger", "Une douceur de %s!", "AVEC %s", "UNE VISITE UTILISE LE LIEN",
+    "VILLE EST DANS EXPLORER", "TOUCHE UN LIEU POUR Y ALLER", "BOUTIQUE, CAFE, PARC, CENTRE", "TAMPONS: UNE LIGNE = 1 CHAPEAU", "COEUR: AMIS ET VISITES",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -1123,6 +1138,11 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the Town's friends (fork_friends.h)
     "FREUNDE", "Trainer aus dem Link-Raum oder", "einem Den-Raid erscheinen hier",
     "%s ist zu Besuch!", "%s ist wieder da!", "Spass mit %s!", "Heute schon gespielt", "Der Begleiter besucht den Park",
+    // the Town's live visits (fork_visit.h)
+    "BESUCH", "Suche in diesem WLAN...", "Ein Freund soll auch BESUCH tippen", "Freunde hier: tippe einen an", "Rufe %s an...", "%s hat nicht geantwortet",
+    "%s ist heimgegangen", "Beide Handys aktualisieren", "ADRESSE", "NOCHMAL", "DIESES HANDY %s", "GESCHENK",
+    "Ein Leckerli fuer %s", "%s fand es toll!", "%s hat es gegessen", "%s verzieht das Gesicht!", "%s kann nicht essen", "Ein Leckerli von %s!", "MIT %s", "EIN BESUCH NUTZT DIE VERBINDUNG",
+    "STADT IST UNTER ERKUNDEN", "ORT TIPPEN: DORTHIN GEHEN", "LADEN, CAFE, PARK, CENTER", "STEMPEL: VOLLE REIHE = HUT", "HERZ: FREUNDE UND BESUCHE",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -1401,6 +1421,11 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the Town's friends (fork_friends.h)
     "AMICI", "Gli allenatori del link o", "dei raid nel Den sono qui",
     "%s e venuto a trovarci!", "%s e tornato!", "Che bello con %s!", "Gia giocato oggi", "Il suo compagno visita il parco",
+    // the Town's live visits (fork_visit.h)
+    "VISITA", "Cerco su questo Wi-Fi...", "Un amico tocchi VISITA anche lui", "Amici qui: toccane uno", "Chiamo %s...", "%s non ha risposto",
+    "%s e tornato a casa", "Aggiorna entrambi i telefoni", "INDIRIZZO", "RIPROVA", "QUESTO TEL %s", "REGALO",
+    "Un dolcetto per %s", "%s lo adora!", "%s l'ha mangiato", "%s fa una smorfia!", "%s non puo mangiare", "Un dolcetto da %s!", "CON %s", "UNA VISITA USA IL COLLEGAMENTO",
+    "CITTA E IN ESPLORA", "TOCCA UN LUOGO PER ANDARCI", "NEGOZIO, CAFFE, PARCO, CENTRO", "TIMBRI: RIGA PIENA = CAPPELLO", "CUORE: AMICI E VISITE",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -1678,6 +1703,11 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the Town's friends (fork_friends.h)
     "AMIGOS", "Treinadores da sala link ou", "de raides do Den ficam aqui",
     "%s veio visitar!", "%s voltou!", "Que legal com %s!", "Ja brincamos hoje", "O parceiro visita o teu parque",
+    // the Town's live visits (fork_visit.h)
+    "VISITA", "A procurar neste Wi-Fi...", "Pede a um amigo para tocar VISITA", "Amigos aqui: toca num", "A ligar a %s...", "%s nao respondeu",
+    "%s foi para casa", "Atualiza os dois telemoveis", "ENDERECO", "TENTAR DE NOVO", "ESTE TEL %s", "PRENDA",
+    "Um doce para %s", "%s adorou!", "%s comeu tudo", "%s fez uma careta!", "%s nao pode comer", "Um doce de %s!", "COM %s", "UMA VISITA USA A LIGACAO",
+    "CIDADE ESTA EM EXPLORAR", "TOCA NUM SITIO PARA IR LA", "LOJA, CAFE, PARQUE, CENTRO", "CARIMBOS: LINHA CHEIA=CHAPEU", "CORACAO: AMIGOS E VISITAS",
   },
   { // NL
     "MEER BAND NODIG",
@@ -1958,6 +1988,11 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the Town's friends (fork_friends.h)
     "VRIENDEN", "Trainers uit de linkkamer of", "een Den-raid staan hier",
     "%s komt op bezoek!", "%s is er weer!", "Lol met %s!", "Vandaag al gespeeld", "Hun maatje bezoekt je park",
+    // the Town's live visits (fork_visit.h)
+    "BEZOEK", "Zoeken op deze wifi...", "Laat een vriend ook BEZOEK tikken", "Vrienden hier: tik er een", "%s bellen...", "%s nam niet op",
+    "%s ging naar huis", "Werk beide telefoons bij", "ADRES", "OPNIEUW", "DEZE TELEFOON %s", "CADEAU",
+    "Een snoepje voor %s", "%s vond het heerlijk!", "%s at het op", "%s vond het vies!", "%s kan nu niet eten", "Een snoepje van %s!", "MET %s", "EEN BEZOEK GEBRUIKT DE VERBINDING",
+    "STAD STAAT ONDER VERKENNEN", "TIK EEN PLEK OM ERHEEN TE GAAN", "WINKEL, CAFE, PARK, CENTRUM", "STEMPELS: VOLLE RIJ = HOED", "HART: VRIENDEN EN BEZOEK",
   },
 };
 

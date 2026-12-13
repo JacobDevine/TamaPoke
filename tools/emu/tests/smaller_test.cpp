@@ -384,10 +384,14 @@ int main() {
         printf("  tile %s opens help page %u, titled '%s', not '%s'\n", t.tile, p, forkHelpTitle(p), t.title); bad++;
       }
     }
-    // the gestures first, a page per tile, then ITEMS last (fork.h section 22)
-    CHECK(bad == 0 && uiTileCount() + 2 == FORK_HELP_PAGES &&
-          !strcmp(forkHelpTitle(FORK_HELP_PAGES - 1), FT(FS_HELP_ITEMS)),
-          "each tile's help page carries that tile's own name: the help's order is the axis's, then ITEMS");
+    // the gestures first, a page per tile, then ITEMS (fork.h section 22), then TOWN
+    CHECK(bad == 0 && uiTileCount() + 3 == FORK_HELP_PAGES &&
+          !strcmp(forkHelpTitle(FORK_HELP_PAGES - 2), FT(FS_HELP_ITEMS)) &&
+          !strcmp(forkHelpTitle(FORK_HELP_PAGES - 1), FT(FS_TOWN)),
+          "each tile's help page carries that tile's own name: the help's order is the axis's, then ITEMS, then TOWN");
+    int town = 0;
+    for (uint8_t k = 0; k < FORK_HELP_LINES; k++) town += forkHelpLine(FORK_HELP_PAGES - 1, k)[0] ? 1 : 0;
+    CHECK(town == FORK_HELP_LINES, "the TOWN page has all %d lines (%d)", FORK_HELP_LINES, town);
   }
 
   // ---- the help: the menu's tile ----

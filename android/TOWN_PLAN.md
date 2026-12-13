@@ -6,7 +6,8 @@ settled" below); **phase 3, the berry cafe, built** on `feat/town-cafe`,
 stacked on the Mart (see "What phase 3 settled"); **phase 4, the park,
 built** on `feat/town-park`, stacked on the cafe (see "What phase 4 settled"). **Phase 5, the Center, built** on `feat/town-center`; **phase 6, the stamp
 card, built** on `feat/town-stamps`, stacked on the Center (see "What phase
-6 settled"). Phase 1 is the TOWN pill (TOWN | WILD | GYMS), the map with all
+6 settled"). **Phase 8, friends, and phase 9, live visits, are built** on
+`feat/town-friends` and `feat/town-visits` (section 6). Phase 1 is the TOWN pill (TOWN | WILD | GYMS), the map with all
 four buildings, the instant outing with its walk, likes and dislikes, the
 daily caps and the `twnA`/`twnB` record. The places inside are scenery only
 so far: each place's own action comes in its phase (2 to 5).
@@ -374,6 +375,25 @@ nickname, so no link protocol had to change. The friend list opens from a
 heart count on the town map's plate.
 
 ### 6.2 Live visits (phase 9, same Wi-Fi)
+
+**Built (2026-12-13, branch `feat/town-visits`).** What changed from the text
+below while it was built:
+
+- **There is no host.** Both phones tap VISIT on the friend list; each then
+  listens, advertises itself and looks for the others, and either may call.
+  The link room's socket code is reused (`phone_net.cpp`), with its own NSD
+  type so the visit list never offers a battle room. Only a friend on THIS
+  phone's list is offered or let in.
+- **Gifts are cafe treats only.** The owner settled in phase 3 that treats
+  are eaten at the cafe and are not bag items; a gift is the same five treats
+  bought for the friend's pet, which eats it on its own phone by its own
+  taste. Bag berries are not offered.
+- **Throws take turns.** While both pets can play, my throws alternate
+  between the friend's pet and mine; if one is too tired the other runs.
+- **"Friendship rises faster"** is `FRIEND_LIVE_POINTS` (2) for a day of live
+  play, against 1 for a snapshot.
+- **A visit ends when you leave the park** (or the Town): a pet never stays
+  "in the park" on the friend's phone while its player is elsewhere.
 
 - From a friend on the list, VISIT. This uses the link room's transport (the
   PvP room's sockets, `phone_net.cpp`) and is not a new protocol stack.
