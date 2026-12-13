@@ -204,6 +204,33 @@ static void twWindow(int x, int y, int w, int h) {
   twRect(x, y, w, h, TW_GLASS, 3);
   twThick(x + w / 2, y, x + w / 2, y + h, 2, TW_INK);
 }
+// A ball at (cx, cy), r its inside radius: outlined, `top` coloured above the
+// middle and white below, then a band of `band` rows and the button. The top
+// is a fan of triangles reaching under the outline, which is drawn again over
+// its edge: triangles are drawn at the screen's own resolution where a row by
+// row half disc steps at the game's, and a square top would poke past the
+// outline at its corners.
+static void twBallAt(int cx, int cy, int r, uint16_t top, int band, int button) {
+  gfx->fillCircle(cx, cy, r + 2, TW_INK);
+  gfx->fillCircle(cx, cy, r, UI_WHITE);
+  const int N = 16;
+  const float R = (float)(r + 1);
+  int px = cx + (int)lroundf(R), py = cy;
+  for (int i = 1; i <= N; i++) {
+    const float a = 3.14159265f * (float)i / (float)N;
+    const int qx = cx + (int)lroundf(R * cosf(a)), qy = cy - (int)lroundf(R * sinf(a));
+    gfx->fillTriangle(cx, cy, px, py, qx, qy, top);
+    px = qx; py = qy;
+  }
+  // twice each: the two rings meet half covered, and once lets the top show
+  for (int k = 0; k < 2; k++) {
+    gfx->drawCircle(cx, cy, r + 1, TW_INK);
+    gfx->drawCircle(cx, cy, r + 2, TW_INK);
+  }
+  if (band > 0) gfx->fillRect(cx - r, cy - band / 2, 2 * r + 1, band, TW_INK);
+  gfx->fillCircle(cx, cy, button, TW_INK);
+  if (button > 2) gfx->fillCircle(cx, cy, button - 2, UI_WHITE);
+}
 // A shadow on the grass under a building.
 static void twShadow(int cx, int y, int rx, int ry) {
   gfx->fillRoundRect(twx(cx - rx), twy(y - ry), tws(2 * rx), tws(2 * ry), tws(ry), TW_GRASS_DK);
@@ -610,10 +637,7 @@ static void insideMart(int x, int y, int w, int h) {
       const int ix = sx + 16 + i * 26, iy = ry - 11;
       if (r == 0) {   // balls: red, blue, yellow
         const uint16_t top = i % 3 == 0 ? TW_RED : i % 3 == 1 ? TW_BLUE : TW_YELLOW;
-        gfx->fillCircle(ix, iy, 10, TW_INK);
-        gfx->fillCircle(ix, iy, 8, UI_WHITE);
-        gfx->fillRect(ix - 8, iy - 8, 17, 8, top);
-        gfx->fillCircle(ix, iy, 3, TW_INK);
+        twBallAt(ix, iy, 8, top, 0, 3);
       } else if (r == 1) {   // tonics
         gfx->fillRoundRect(ix - 6, iy - 10, 13, 20, 3, TW_INK);
         gfx->fillRoundRect(ix - 4, iy - 8, 9, 16, 2, C565(176, 138, 216));
