@@ -137,7 +137,9 @@ Everything in the board game is here. On top of it, only in the app:
   day (only there), and a shopkeeper who notices how your creature is doing.
   The cafe sells five treats, one for each flavour, and every creature has a
   favourite flavour and one it can't stand. Find out which by feeding it:
-  its card shows the favourite once it has tasted it.
+  its card shows the favourite once it has tasted it. At the park you flick a
+  ball for it to chase, and wild creatures wander through: who you meet
+  depends on the time of day and the weather. They're just there to say hello.
 - **Expeditions.** Send it to the coast, a volcano and other places for 15, 30
   or 60 minutes, and it comes back with items. Walking while it's out brings
   back more.

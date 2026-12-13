@@ -177,6 +177,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "OFERTA DEL DIA", "%s no se ve bien!", "%s tiene hambre!", "%s necesita un bano!", "%s tiene sueno.", "%s se ve triste.", "%s se ve genial!",
     // the cafe (phase 3)
     "PEDIR", "MENU", "Toca un dulce. ? = sin probar", "PICANTE", "SECO", "DULCE", "AMARGO", "ACIDO", "Mmm! Mi favorito!", "Que rico!", "Puaj! Ese no.", "Cuantos dulces hoy!", "COMIDA +%u", "Faltan monedas", "PREFIERE %s", "LE GUSTA TODO",
+    // the park (phase 4)
+    "ENTRENAR", "Lanza la pelota!", "Otra vez! Otra vez!", "Muy cansado para correr...", "Hola, %s!", "%s! Como yo!", "VISTOS %u",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -348,6 +350,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "TODAY'S DEAL", "%s looks unwell!", "%s looks hungry!", "%s could use a bath!", "%s looks sleepy.", "%s looks a bit down.", "What a fine %s!",
     // the cafe (phase 3)
     "ORDER", "MENU", "Tap a treat. ? = not tried yet", "SPICY", "DRY", "SWEET", "BITTER", "SOUR", "Yum! My favourite!", "Tasty!", "Bleh! Not that one.", "So many treats today!", "FOOD +%u", "Not enough coins", "LOVES %s", "LIKES THEM ALL",
+    // the park (phase 4)
+    "TRAIN", "Flick the ball!", "Again! Again!", "Too tired to run...", "Hi, %s!", "%s! Just like me!", "MET %u",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -522,6 +526,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "PROMO DU JOUR", "%s n'a pas l'air bien!", "%s a faim, on dirait!", "%s aurait besoin d'un bain!", "%s a sommeil, on dirait.", "%s a l'air triste.", "%s a l'air en forme!",
     // the cafe (phase 3)
     "COMMANDER", "MENU", "Touche une douceur. ? = pas goute", "EPICE", "SEC", "SUCRE", "AMER", "ACIDE", "Miam! Mon prefere!", "Delicieux!", "Beurk! Pas celui-la.", "Que de douceurs!", "REPAS +%u", "Pas assez de pieces", "ADORE %s", "AIME TOUT",
+    // the park (phase 4)
+    "ENTRAINER", "Lance la balle!", "Encore! Encore!", "Trop fatigue pour courir...", "Salut, %s!", "%s! Comme moi!", "VUS %u",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -695,6 +701,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "ANGEBOT DES TAGES", "%s sieht krank aus!", "%s hat Hunger!", "%s braucht ein Bad!", "%s ist muede.", "%s wirkt traurig.", "%s sieht super aus!",
     // the cafe (phase 3)
     "BESTELLEN", "KARTE", "Tippe eine Leckerei. ? = neu", "SCHARF", "HERB", "SUESS", "BITTER", "SAUER", "Mmm! Mein Liebling!", "Lecker!", "Igitt! Das nicht.", "So viele Leckereien!", "ESSEN +%u", "Zu wenig Muenzen", "LIEBT %s", "MAG ALLES",
+    // the park (phase 4)
+    "TRAINING", "Wirf den Ball!", "Nochmal! Nochmal!", "Zu muede zum Rennen...", "Hallo, %s!", "%s! Wie ich!", "GESEHEN %u",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -866,6 +874,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "OFFERTA DEL GIORNO", "%s non sta bene!", "%s ha fame!", "%s ha bisogno di un bagno!", "%s ha sonno.", "%s sembra giu.", "%s sembra in forma!",
     // the cafe (phase 3)
     "ORDINA", "MENU", "Tocca un dolcetto. ? = mai provato", "PICCANTE", "SECCO", "DOLCE", "AMARO", "ASPRO", "Gnam! Il mio preferito!", "Buono!", "Bleah! Quello no.", "Quanti dolcetti oggi!", "CIBO +%u", "Monete insufficienti", "ADORA %s", "GLI PIACE TUTTO",
+    // the park (phase 4)
+    "ALLENA", "Lancia la palla!", "Ancora! Ancora!", "Troppo stanco per correre...", "Ciao, %s!", "%s! Come me!", "VISTI %u",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -1036,6 +1046,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "OFERTA DO DIA", "%s nao parece bem!", "%s esta com fome!", "%s precisa de um banho!", "%s esta com sono.", "%s parece triste.", "%s esta em forma!",
     // the cafe (phase 3)
     "PEDIR", "MENU", "Toque num doce. ? = nao provado", "PICANTE", "SECO", "DOCE", "AMARGO", "AZEDO", "Hum! Meu favorito!", "Gostoso!", "Eca! Esse nao.", "Quantos doces hoje!", "COMIDA +%u", "Moedas insuficientes", "AMA %s", "GOSTA DE TUDO",
+    // the park (phase 4)
+    "TREINAR", "Jogue a bola!", "De novo! De novo!", "Cansado demais para correr...", "Oi, %s!", "%s! Igual a mim!", "VISTOS %u",
   },
   { // NL
     "MEER BAND NODIG",
@@ -1209,6 +1221,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "AANBIEDING VAN DE DAG", "%s ziet er ziek uit!", "%s heeft honger!", "%s kan wel een bad gebruiken!", "%s is slaperig.", "%s kijkt wat sip.", "%s ziet er top uit!",
     // the cafe (phase 3)
     "BESTELLEN", "MENU", "Tik een snoepje. ? = nog niet geproefd", "PITTIG", "DROOG", "ZOET", "BITTER", "ZUUR", "Mmm! Mijn favoriet!", "Lekker!", "Bah! Die niet.", "Zoveel snoep vandaag!", "ETEN +%u", "Te weinig munten", "DOL OP %s", "LUST ALLES",
+    // the park (phase 4)
+    "TRAINEN", "Gooi de bal!", "Nog een keer!", "Te moe om te rennen...", "Hoi, %s!", "%s! Net als ik!", "GEZIEN %u",
   },
 };
 

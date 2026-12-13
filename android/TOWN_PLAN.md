@@ -3,7 +3,8 @@
 **Status (2026-12-12): phase 0 (the mockup) approved; phase 1 merged
 (PR #86); phase 2, the Mart, built** on `feat/town-mart` (see "What phase 2
 settled" below); **phase 3, the berry cafe, built** on `feat/town-cafe`,
-stacked on the Mart (see "What phase 3 settled"). Phase 1 is the TOWN pill (TOWN | WILD | GYMS), the map with all
+stacked on the Mart (see "What phase 3 settled"); **phase 4, the park,
+built** on `feat/town-park`, stacked on the cafe (see "What phase 4 settled"). Phase 1 is the TOWN pill (TOWN | WILD | GYMS), the map with all
 four buildings, the instant outing with its walk, likes and dislikes, the
 daily caps and the `twnA`/`twnB` record. The places inside are scenery only
 so far: each place's own action comes in its phase (2 to 5).
@@ -68,6 +69,28 @@ What phase 3 settled while it was built:
   the record grew a cafe block after `outings` and a phase-2 record reads it
   as empty. A player-wide `flavorsEver` and `treats` count are kept for the
   stamp card.
+
+What phase 4 settled while it was built:
+
+- **A finger in the park's scene is the ball's.** The sketch's touch loop
+  hands a finger that goes down there to the park until it lifts, the way
+  the type ritual takes the pet screen's: a flick throws, a tap throws to
+  that spot or greets a wanderer. A sideways flick would otherwise have left
+  the town along the tabs.
+- **The fetch counts when the ball is home**, not on the throw. The run is
+  worked out from the time of the throw, so a dropped frame changes nothing.
+  Play gives joy only (no bond, no energy cost), and below 5 energy the pet
+  will not run. A fetch past the day's cap writes nothing.
+- **Each condition's three types overlap any other's by one at most.** The
+  first draft had fog and night sharing two, and in Kanto (almost no DARK)
+  the two crowds came out the same. `park_test` checks that every condition
+  shows more of its own types than any other condition does, in Kanto and in
+  the mixed region.
+- **TRAIN opens upstream's training menu over the park.** `uiCurrentScreen()`
+  answers the menu and its games before the town, so their taps reach them,
+  and leaving uncovers the park.
+- **The MET list is a bitmap carrying its own size**, appended after the
+  cafe's block; a phase-3 record reads it as empty.
 
 ### Settled with the owner (2026-12-12)
 

@@ -1028,6 +1028,8 @@ void townTap(int16_t x, int16_t y);
 void townBack();
 void townOpenMap();
 bool townOnMap();
+bool townParkFingerAt(int16_t x, int16_t y);   // ...the park's ball takes the finger
+void townParkRelease(int16_t x0, int16_t y0, int16_t x1, int16_t y1);
 void openForkHelp();
 void closeForkHelp();
 void startBath();
@@ -3844,6 +3846,30 @@ void handleTouch() {
     }
     wasPressed = pressed;
     return;
+  }
+
+  // ANDROID FORK: the Town's park (fork_townui.h, phase 4). A finger that goes
+  // down in the park's scene is the park's until it lifts, so a flick throws
+  // the ball rather than becoming a swipe along the tabs; one that barely
+  // moved is handed back as a tap. Never on the board: there is no town.
+  {
+    static bool parkFinger = false;
+    static int16_t pkX0 = 0, pkY0 = 0, pkXl = 0, pkYl = 0;
+    if (!parkFinger && pressed && !wasPressed && uiCurrentScreen() == SCR_TOWN && !touchOnlyWakes() &&
+        townParkFingerAt(x, y)) {
+      parkFinger = true;
+      pkX0 = pkXl = x; pkY0 = pkYl = y;
+    }
+    if (parkFinger) {
+      if (pressed) { pkXl = x; pkYl = y; }
+      else {
+        parkFinger = false;
+        if (uiCurrentScreen() == SCR_TOWN) townParkRelease(pkX0, pkY0, pkXl, pkYl);
+      }
+      lastInteract = millis();
+      wasPressed = pressed;
+      return;
+    }
   }
 
   // saco de entrenamiento: cada toque cuenta al instante (aporrear rapido)
@@ -7070,7 +7096,12 @@ uint8_t uiCurrentScreen() {
   if (battleOpen) return SCR_BATTLE;
   if (pickOpen) return SCR_PICK;
   if (lanOpen) return SCR_LAN;
-  if (townOpen) return SCR_TOWN;   // ANDROID FORK: the Town, a stop of the Explore tab
+  if (townOpen) {   // ANDROID FORK: the Town, a stop of the Explore tab
+    // ...under the training the park opens over it (fork_townui.h)
+    if (gameOpen || sackOpen || spdOpen || memoOpen) return SCR_GAME;
+    if (trainOpen) return SCR_TRAIN;
+    return SCR_TOWN;
+  }
   if (exploreOpen) return SCR_EXPLORE;
   if (gymOpen) return gymPick ? SCR_GYMPICK : SCR_GYM;
   if (pet.hasLearnOffer()) return SCR_LEARN;

@@ -427,6 +427,12 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   FS_CAFE_ORDER, FS_CAFE_MENU, FS_CAFE_HINT, FS_FLAV_SPICY, FS_FLAV_DRY, FS_FLAV_SWEET, FS_FLAV_BITTER, FS_FLAV_SOUR,
   FS_CAFE_SAY_LOVE, FS_CAFE_SAY_MEH, FS_CAFE_SAY_YUCK, FS_CAFE_SAY_FULL, FS_CAFE_FOOD_FMT, FS_CAFE_NOCOINS,
   FS_TASTE_LOVES_FMT, FS_TASTE_ANY,
+  // The park (phase 4). TRAIN is size 3 on a half-width button (at most 15);
+  // the hint is size 2 on a chip in the park's sky (at most 30). The pet's
+  // bubble (at most 34 with a 12-letter species name in): after a fetch, too
+  // tired to run, and greeting a wanderer ("%s" its species), warmly when the
+  // two share a type. MET is a chip on the plate, "%u" how many species.
+  FS_PARK_TRAIN, FS_PARK_HINT, FS_PARK_SAY_AGAIN, FS_PARK_SAY_TIRED, FS_PARK_SAY_HI_FMT, FS_PARK_SAY_PAL_FMT, FS_PARK_MET_FMT,
   FS_COUNT
 };
 
