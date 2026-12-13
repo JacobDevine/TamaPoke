@@ -832,6 +832,7 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
             denGo(c);
             if (gDen.phase == DR_CAMP) denCamp(DEN_CAMP_DIG);
           }
+          while (denLearnAnswer(DEN_LEARN_SKIP)) {}   // a level-up move would cover the map
         }
         if (!strcmp(screen, "denspoils")) {   // a fight won, one hit from the end
           DenTurn t;
