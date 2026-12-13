@@ -326,6 +326,9 @@ static uint8_t studioPart = TP_HAIR;
 static uint8_t studioFavSlot = 0;
 static uint16_t studioFavPage = 0;
 static char studioHint[48] = "";   // what the last locked tap asks for
+// Leaving with a title the save has not earned asks first: the card would
+// show ROOKIE, and the studio's preview gives no hint of that (rule 4).
+static bool studioTitleAsk = false;
 enum : uint8_t { STUDIO_TAB_LOOK = 0, STUDIO_TAB_CARD, STUDIO_TAB_FAVS, STUDIO_TAB_EXTRA, STUDIO_TABS };
 
 #define STUDIO_FAV_COLS 6
@@ -355,10 +358,35 @@ void openCardStudio() {
   studioOpen = true;
   studioTab = STUDIO_TAB_LOOK;
   studioHint[0] = 0;
+  studioTitleAsk = false;
 }
 void closeCardStudio() {
   studioOpen = false;
+  studioTitleAsk = false;
   forkCardSave();
+}
+// DONE and Back both leave through here, so neither skips the question.
+// Back while it is asked only puts the question away.
+void leaveCardStudio() {
+  if (studioTitleAsk) { studioTitleAsk = false; return; }
+  if (!cardGoalMet(cardTitleGoal(forkCardEdit().title), forkCardProgress(pet))) {
+    studioTitleAsk = true;
+    sfxPlay(SFX_DENY);
+    return;
+  }
+  closeCardStudio();
+}
+bool cardStudioAsking() { return studioOpen && studioTitleAsk; }
+
+// The question's box and its two buttons: CHANGE IT (left), KEEP IT (right).
+static void titleAskRect(int *x, int *y, int *w, int *h) {
+  *w = 410; *h = 250; *x = (466 - *w) / 2; *y = (gPanelH - *h) / 2;
+}
+void uiStudioAskButton(int i, int *x, int *y, int *w, int *h) {
+  int bx, by, bw, bh;
+  titleAskRect(&bx, &by, &bw, &bh);
+  *w = (bw - 3 * 18) / 2; *h = UI_TAP_FINGER - 24;
+  *x = bx + 18 + i * (*w + 18); *y = by + bh - 18 - *h - UI_CHUNK_SHADOW;
 }
 // The keyboard's OK for the motto.
 void forkCardMottoDone(const char *text) {
@@ -595,7 +623,9 @@ static void studioDrawExtra(const StudioLayout &L, const TrainerCard &c, const C
   const bool open = cardGoalMet(cardTitleGoal(c.title), p);
   const char *tn = cardTitleName(c.title);
   gfx->setTextColor(open ? UI_INK : UI_INK_SOFT);
-  btlTextAt(CX - uiTextW(2, tn) / 2, y + 8, 2, tn);
+  const int tw = uiTextW(2, tn);
+  btlTextAt(CX - tw / 2, y + 8, 2, tn);
+  if (!open) cardLock(CX - tw / 2 - 16, y + 14, UI_INK_SOFT);   // not yours yet
   if (!open) {
     char g[40];
     cardGoalText(cardTitleGoal(c.title), g, sizeof(g));
@@ -657,6 +687,32 @@ void renderCardStudio() {
     case STUDIO_TAB_CARD: studioDrawCard(L, e, p); break;
     case STUDIO_TAB_FAVS: studioDrawFavs(L, e); break;
     default: studioDrawExtra(L, e, p); break;
+  }
+  if (studioTitleAsk) {
+    int x, y, w, h;
+    titleAskRect(&x, &y, &w, &h);
+    uiChunkyBox(x, y, w, h, 20, UI_WHITE, false);
+    gfx->setTextColor(UI_INK);
+    const char *hd = FT(FS_TC_LOCKED_TITLE);
+    btlTextAt(CX - uiTextW(2, hd) / 2, y + 22, 2, hd);
+    const char *tn = cardTitleName(e.title);
+    const int ts = uiTextW(3, tn) <= w - 80 ? 3 : 2;
+    const int tw = uiTextW(ts, tn);
+    btlTextAt(CX - tw / 2 + 12, y + 62 + (3 - ts) * 4, ts, tn);
+    cardLock(CX - tw / 2 - 12, y + 72, UI_INK);
+    char g[48];
+    cardGoalText(cardTitleGoal(e.title), g, sizeof(g));
+    gfx->setTextColor(UI_PHONE_RED);
+    uiTinyAt(CX - uiTinyW(g) / 2, y + 108, g);
+    char s[64];
+    snprintf(s, sizeof(s), FT(FS_TC_LOCKED_SHOWS_FMT), cardTitleName(CARD_TITLE_ROOKIE));
+    gfx->setTextColor(UI_INK_SOFT);
+    uiTinyAt(CX - uiTinyW(s) / 2, y + 136, s);
+    for (int i = 0; i < 2; i++) {
+      int bx, by, bw, bh;
+      uiStudioAskButton(i, &bx, &by, &bw, &bh);
+      studioChip(bx, by, bw, bh, FT(i ? FS_TC_KEEP_TITLE : FS_TC_CHANGE_TITLE), i == 0, false);
+    }
   }
   uiChrome();
   gfx->flush();
@@ -806,7 +862,25 @@ void cardStudioTap(int px, int py) {
   const StudioLayout L = studioLayout();
   TrainerCard &c = forkCardEdit();
   const CardProgress p = forkCardProgress(pet);
-  if (inRect(px, py, L.doneX, L.doneY, L.doneW, L.doneH)) { closeCardStudio(); sfxPlay(SFX_TAP); return; }
+  if (studioTitleAsk) {   // the question is modal: its two buttons, nothing under it
+    int x, y, w, h;
+    uiStudioAskButton(0, &x, &y, &w, &h);
+    if (inRect(px, py, x, y, w, h)) {   // CHANGE IT: back to the title's arrows
+      studioTitleAsk = false;
+      studioTab = STUDIO_TAB_EXTRA;
+      studioHint[0] = 0;
+      sfxPlay(SFX_TAP);
+      return;
+    }
+    uiStudioAskButton(1, &x, &y, &w, &h);
+    if (inRect(px, py, x, y, w, h)) { closeCardStudio(); sfxPlay(SFX_TAP); }   // KEEP IT
+    return;
+  }
+  if (inRect(px, py, L.doneX, L.doneY, L.doneW, L.doneH)) {
+    sfxPlay(SFX_TAP);
+    leaveCardStudio();
+    return;
+  }
   for (int i = 0; i < STUDIO_TABS; i++)
     if (inRect(px, py, L.cardX + i * (L.tabW + 8), L.tabY, L.tabW, L.tabH)) {
       studioTab = (uint8_t)i;

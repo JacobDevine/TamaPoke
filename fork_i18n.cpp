@@ -236,6 +236,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "ESPERANDO SU TARJETA...",
     "COMBATE LINK  %u V %u",
     "TOCA UN NOMBRE PARA VER SU TARJETA",
+    "TITULO AUN NO GANADO", "Tu tarjeta mostrara %s", "CAMBIAR", "MANTENER",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -466,6 +467,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "WAITING FOR THEIR CARD...",
     "LINK BATTLE  %u V %u",
     "TAP A NAME IN THE FIGHT TO SEE A CARD",
+    "TITLE NOT EARNED YET", "Your card shows %s until then", "CHANGE IT", "KEEP IT",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -699,6 +701,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "ATTENTE DE SA CARTE...",
     "COMBAT LINK  %u V %u",
     "TOUCHE UN NOM POUR VOIR SA CARTE",
+    "TITRE PAS ENCORE GAGNE", "Ta carte affiche %s d'ici la", "CHANGER", "GARDER",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -931,6 +934,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "WARTE AUF SEINEN PASS...",
     "LINK-KAMPF  %u V %u",
     "TIPPE EINEN NAMEN FUER DEN PASS",
+    "TITEL NOCH NICHT VERDIENT", "Dein Pass zeigt bis dahin %s", "AENDERN", "BEHALTEN",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -1161,6 +1165,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "IN ATTESA DELLA TESSERA...",
     "LOTTA LINK  %u V %u",
     "TOCCA UN NOME PER LA TESSERA",
+    "TITOLO NON ANCORA OTTENUTO", "La tessera mostra %s per ora", "CAMBIA", "TIENI",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -1390,6 +1395,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "A ESPERA DO CARTAO...",
     "BATALHA LINK  %u V %u",
     "TOCA NUM NOME PARA VER O CARTAO",
+    "TITULO AINDA NAO GANHO", "O cartao mostra %s ate la", "MUDAR", "MANTER",
   },
   { // NL
     "MEER BAND NODIG",
@@ -1622,6 +1628,7 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "WACHT OP HUN KAART...",
     "LINK-GEVECHT  %u V %u",
     "TIK OP EEN NAAM VOOR DE KAART",
+    "TITEL NOG NIET VERDIEND", "Je kaart toont %s tot dan", "WIJZIG", "HOUDEN",
   },
 };
 

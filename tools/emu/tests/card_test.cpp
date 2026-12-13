@@ -54,6 +54,9 @@ void uiStudioSwatchRect(int i, int *x, int *y, int *w, int *h);
 void uiStudioStickerRect(int i, int *x, int *y, int *w, int *h);
 void uiStudioMottoRect(int *x, int *y, int *w, int *h);
 void uiStudioDoneRect(int *x, int *y, int *w, int *h);
+void uiStudioAskButton(int i, int *x, int *y, int *w, int *h);
+bool cardStudioAsking();
+uint8_t uiStudioTab();
 void openCardSheet(const TrainerCard &c, const char *caption, const char *foot);
 void emuAdvanceMs(uint32_t ms);
 void emuSetClockPaused(bool paused);
@@ -416,6 +419,54 @@ int main() {
     onSwipeV(1);
     step(2);
     CHECK(!studioOpen && playerOpen, "a back swipe closes it, onto the card");
+
+    // Leaving with a title the save has not earned asks, by DONE and by Back alike.
+    const uint8_t keepTitle = forkCardEdit().title;
+    CHECK(cardGoalMet(cardTitleGoal(keepTitle), forkCardProgress(pet)), "the title so far is earned");
+    tap(ax, ay);
+    CHECK(studioOpen, "reopened for the title");
+    forkCardEdit().title = CARD_TITLE_DEVOTED;
+    CHECK(!cardGoalMet(cardTitleGoal(CARD_TITLE_DEVOTED), forkCardProgress(pet)), "DEVOTED is not earned here");
+    uiStudioDoneRect(&x, &y, &w, &h);
+    tapMid(x, y, w, h);
+    step(1);
+    CHECK(studioOpen && cardStudioAsking(), "DONE with an unearned title asks instead of closing");
+    if (const char *dir = getenv("TAMA_CARD_SHOTS")) {   // to look at
+      render();
+      char path[512];
+      snprintf(path, sizeof(path), "%s/studio_title_ask.ppm", dir);
+      if (FILE *f = fopen(path, "wb")) {
+        fprintf(f, "P6\n466 %d\n255\n", (int)gPanelH);
+        const uint16_t *b = gfx->getFramebuffer();
+        for (int i = 0; i < 466 * gPanelH; i++) {
+          const uint16_t c = b[i];
+          const uint8_t px[3] = { (uint8_t)((c >> 11) << 3), (uint8_t)(((c >> 5) & 63) << 2), (uint8_t)((c & 31) << 3) };
+          fwrite(px, 1, 3, f);
+        }
+        fclose(f);
+      }
+    }
+    tapMid(x, y, w, h);
+    CHECK(studioOpen && cardStudioAsking(), "...and DONE under the question does nothing");
+    onSwipeV(1);
+    step(1);
+    CHECK(studioOpen && !cardStudioAsking(), "Back puts the question away and stays");
+    onSwipeV(1);
+    step(1);
+    CHECK(studioOpen && cardStudioAsking(), "Back asks as well");
+    uiStudioAskButton(0, &x, &y, &w, &h);
+    tapMid(x, y, w, h);
+    CHECK(studioOpen && !cardStudioAsking() && uiStudioTab() == 3, "CHANGE IT goes to the title's tab");
+    CHECK(forkCardEdit().title == CARD_TITLE_DEVOTED, "...without changing it");
+    uiStudioDoneRect(&x, &y, &w, &h);
+    tapMid(x, y, w, h);
+    uiStudioAskButton(1, &x, &y, &w, &h);
+    tapMid(x, y, w, h);
+    CHECK(!studioOpen && playerOpen && forkCardEdit().title == CARD_TITLE_DEVOTED,
+          "KEEP IT leaves, keeping the stored title");
+    CHECK(forkCardMine(pet).title == CARD_TITLE_ROOKIE, "...which the card shows as ROOKIE");
+    forkCardEdit().title = keepTitle;
+    forkCardSave();
   }
 
   // ---- the sheet ---------------------------------------------------------------------
