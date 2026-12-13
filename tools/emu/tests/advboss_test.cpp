@@ -128,6 +128,7 @@ int uiAdvHeaderBottom();
 float uiAdvBossGhost();
 float uiAdvBossHpShown();
 int uiAdvBossAim();
+uint8_t uiFxDrawnTake();   // the move effect last drawn (fork_movefx.h), cleared
 int uiAdvQuake();
 bool uiAdvBarrierFlash();
 const RaidEvent *uiAdvEvent();
@@ -201,7 +202,9 @@ int main() {
   const uint16_t bossMax = gAdv.battle.boss.mon.maxHp;
   {
     int highest = 9999;
-    auto look = [&]() { render(); if (uiAdvBossTopY() < highest) highest = uiAdvBossTopY(); };
+    bool drew = false;   // a move's effect was drawn during this event
+    auto look = [&]() { render(); if (uiAdvBossTopY() < highest) highest = uiAdvBossTopY(); if (uiFxDrawnTake()) drew = true; };
+    int fxBoss = 0, fxSeat = 0;
     int aimed = 0, quaked = 0, aimWrong = 0, quakeWrong = 0, ghosts = 0, ghostWrong = 0, follows = 0;
     for (int turn = 0; turn < 40 && gAdv.phase == ADV_FIGHT; turn++) {
       heal();
@@ -224,9 +227,13 @@ int main() {
         } else if (uiAdvBossAim() != -1) aimWrong++;
         const bool onBoss = e.actor < RAID_SEATS && e.target == RAID_BOSS_ACTOR && !e.endTurn &&
                             e.log.damage && !e.shielded && !e.log.missed && !e.log.immune && !e.log.hurtSelf;
+        uiFxDrawnTake();
+        drew = false;
         for (uint32_t ms = 0; ms < hit; ms += 40) { emuAdvanceMs(40); look(); }   // the windup, every frame
         emuAdvanceMs(hit + 60 - (hit + 39) / 40 * 40);
         look();
+        if (drew && bossBlow) fxBoss++;
+        if (drew && onBoss) fxSeat++;
         if (lands) { if (uiAdvQuake() != 0) quaked++; else quakeWrong++; }
         else if (uiAdvQuake() != 0) quakeWrong++;
         if (onBoss && uiAdvBossHpShown() > 0.5f) {
@@ -250,6 +257,8 @@ int main() {
     ck(quaked >= 3 && quakeWrong == 0, "the screen shakes as a boss blow lands, and at no other time");
     ck(ghosts >= 5 && ghostWrong == 0, "the boss's bar keeps a ghost of what a hit took");
     ck(follows >= 3, "and the ghost then follows the bar down");
+    printf("      move effects drawn: %d boss blows, %d seat blows\n", fxBoss, fxSeat);
+    ck(fxBoss >= 3 && fxSeat >= 3, "a move's effect is drawn for the boss's blows and for the seats' (fork_movefx.h)");
   }
 
   // ---- a barrier: the bar stops on it, and it flares --------------------------

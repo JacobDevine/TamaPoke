@@ -46,6 +46,7 @@ uint8_t uiDenCharmShown();
 bool uiDenPlaying();
 bool uiDenOn();
 uint8_t uiDenPicker();
+uint8_t uiFxDrawnTake();   // the move effect last drawn (fork_movefx.h), cleared
 uint8_t learnableFor(int16_t dex, uint8_t lvl, uint8_t *out, uint8_t max);   // the sketch's move picker
 void rtcSetEpoch(uint32_t e);
 extern Pet pet;
@@ -80,6 +81,20 @@ static bool tap(uint8_t id, uint8_t arg = 0, bool *lit = nullptr) {
   onTap((int16_t)(x + w / 2), (int16_t)(y + h / 2));
   settle();
   return true;
+}
+// A move tapped and its turn played a frame at a time: whether a move's
+// effect (fork_movefx.h) was drawn while it played.
+static bool tapMoveSawFx(uint8_t arg) {
+  render();
+  int x, y, w, h;
+  bool on = false;
+  if (!uiDenHit(DNH_MOVE, arg, &x, &y, &w, &h, &on)) return false;
+  uiFxDrawnTake();
+  onTap((int16_t)(x + w / 2), (int16_t)(y + h / 2));
+  bool saw = false;
+  for (int i = 0; i < 1000 && uiDenPlaying(); i++) { at(16); if (uiFxDrawnTake()) saw = true; }
+  settle();
+  return saw;
 }
 // The first lit (id, arg) for arg in 0..n-1, or -1.
 static int lit(uint8_t id, int n) {
@@ -189,7 +204,7 @@ int main() {
 
   // --- the run, page by page, to its end ---
   bool seen[DR_EVENT + 1] = {};
-  bool sawReplace = false, sawPicker = false, sawBoss = false, sawStats = false, sawSwap = false;
+  bool sawReplace = false, sawPicker = false, sawBoss = false, sawStats = false, sawSwap = false, sawFx = false;
   int learnTook = 0, learnSkipped = 0;
   int steps = 0;
   const uint16_t banked = party.count() + party.boxCount();
@@ -345,7 +360,7 @@ int main() {
         f.foe.shields = 0;
         f.foe.barrier = RAID_BARRIERS_MAX;
         const int m = lit(DNH_MOVE, MOVE_SLOTS);
-        if (m >= 0) tap(DNH_MOVE, (uint8_t)m);
+        if (m >= 0) { if (tapMoveSawFx((uint8_t)m)) sawFx = true; }
         else tap(DNH_GUARD);
         break;
       }
@@ -392,6 +407,7 @@ int main() {
   ck(sawBoss, "a boss fight was on screen");
   ck(seen[DR_MART], "the mart was on screen");
   ck(sawStats && sawSwap, "the STATS sheet and the SWAP list were on screen");
+  ck(sawFx, "a move's effect is drawn while a Den turn plays");
   ck(sawReplace, "WHO GOES IN was on screen (one of yours fainted)");
   ck(sawPicker, "a picker was on screen (a NEW MOVE for one of the team)");
   ck(learnTook && learnSkipped, "a level up offered a new move to a full moveset, and both answers were tapped");

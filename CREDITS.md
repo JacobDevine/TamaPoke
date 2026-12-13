@@ -12,6 +12,14 @@ the party and box, the peer-to-peer link, the save backup, the Game Boy synth
 and the expansion to 386 species — sits on top of that foundation and would not
 exist without it.
 
+## Code from other forks (Android app)
+
+- **Move effects in battle** (`fork_movefx.h`): the type sprites, colour
+  ramps, move shapes and their timing are ported from `ui_movefx.ino` in
+  [vunguyen2712/TamaPoke](https://github.com/vunguyen2712/TamaPoke), MIT
+  licensed (© 2026 Quique Tortosa and that fork's contributors). The
+  geometry was reworked so the gym fight, the Den and raids share it.
+
 
 TamaPoke is a **non-commercial, personal-use** project. It does not sell or
 commercially redistribute any copyrighted material. Pokémon and all related

@@ -9687,6 +9687,8 @@ enum : uint8_t { ADV_END_NONE, ADV_END_STAGE, ADV_END_BOSS, ADV_END_LOST };
 static uint8_t advPlayEnd = ADV_END_NONE;
 #define ADV_PLAY_END_MS 1600
 static float advHpF[RAID_SEATS + 1];   // the bars, easing toward the shown HP
+#include "fork_movefx.h"   // ANDROID FORK: what a move looks like (COMMUNITY_PLAN.md, Phase A)
+
 static uint32_t advHpAt = 0;
 
 static uint8_t advPlaySpeed() { return adv2x && !advNet() ? 2 : 1; }
@@ -9728,7 +9730,13 @@ static void advEvTiming(const RaidEvent &e, uint32_t *hit, uint32_t *dur) {
   else if (e.log.missed || e.log.immune || !e.log.move) { *hit = 300; *dur = 900; }
   else if (e.staggered) { *hit = 300; *dur = 1600; }   // the last shield: the boss reels
   else if (e.barrier) { *hit = 300; *dur = 1350; }     // the shields go up one by one
-  else { *hit = 300; *dur = 1150; }
+  else {
+    // it lands when its effect does (fork_movefx.h), and stays until that is over
+    const MoveFx f = moveFxFor(e.log);
+    *hit = f.shape == FXS_NONE ? 300 : f.impact < 90 ? 90 : f.impact;
+    *dur = *hit + 850;
+    if (*dur < (uint32_t)f.dur + 250) *dur = f.dur + 250;
+  }
   if (e.heartsLost && *dur < *hit + ADV_DOWN_MS + 80) *dur = *hit + ADV_DOWN_MS + 80;   // the heart breaks first
   const uint8_t k = advPlaySpeed();
   *hit /= k;
@@ -10824,7 +10832,8 @@ static void renderAdvFight() {
   const bool net = advNet();
   uint32_t bEl = 0, bHit = 0;
   uint16_t bCol = 0;
-  const int bTarget = advBossTarget(&bEl, &bHit, &bCol), bAim = advBossAim();
+  advBossTarget(&bEl, &bHit, &bCol);   // bEl: how far into the boss's blow (its mark flashes)
+  const int bAim = advBossAim();
   uint32_t dSince = 0, rT = 0;
   const uint8_t dMask = advDownFx(&dSince);
   const int rSeat = advReviveFx(&rT);
@@ -10913,19 +10922,27 @@ static void renderAdvFight() {
   }
 
   if (den && !advPlayOn && iT < 0) advIntentMarks(V.b, F.seatY + qy);   // 12m: whom it is going for
-  if (bTarget >= 0 && bEl + 90 / advPlaySpeed() >= bHit && bEl < bHit + 200 / advPlaySpeed()) {
-    // the blow: a streak from the boss down to the seat's creature, as it lands
-    const int x1 = CX, y1 = F.bossGround - F.bossFit / 3 + qy;
-    int x2 = L.x + F.seatH / 2 + 4, y2 = F.seatY + bTarget * (F.seatH + 4) + F.seatH / 2 + qy;
-    if (den) {
-      int sx, sw;
-      advStripRect((uint8_t)bTarget, 0, 0, &sx, &sw);
-      x2 = sx + sw / 2; y2 = F.seatY + F.seatH / 2 + qy;
+  if (advPlayOn && advPlayAt < advPlayT.n) {
+    // the move on screen (fork_movefx.h): the boss's blow down to a seat's
+    // creature, or a seat's up to the boss
+    const RaidEvent &e = advPlayT.ev[advPlayAt];
+    const bool boss = e.actor == RAID_BOSS_ACTOR;
+    const uint8_t seat = boss ? e.target : e.actor;
+    if (!e.endTurn && !e.transformed && !e.revived && e.log.move && seat < RAID_SEATS) {
+      int sx2 = L.x + F.seatH / 2 + 4, sy2 = F.seatY + seat * (F.seatH + 4) + F.seatH / 2 + qy;
+      if (den) {
+        int sx, sw;
+        advStripRect(seat, 0, 0, &sx, &sw);
+        sx2 = sx + sw / 2; sy2 = F.seatY + F.seatH / 2 + qy;
+      }
+      const int bx = CX, by = F.bossGround - F.bossFit / 3 + qy;
+      FxStage S;
+      S.acx = boss ? bx : sx2; S.acy = boss ? by : sy2; S.afeet = boss ? F.bossGround + qy : sy2 + F.seatH / 2;
+      S.tcx = boss ? sx2 : bx; S.tcy = boss ? sy2 : by; S.tfeet = boss ? sy2 + F.seatH / 2 : F.bossGround + qy;
+      S.x0 = L.x; S.x1 = L.x + L.w;
+      S.y0 = F.bossTop - 20; S.y1 = F.seatY + RAID_SEATS * (F.seatH + 4);
+      moveFxDraw(moveFxFor(e.log), (int)((millis() - advPlayFrom) * advPlaySpeed()), S);
     }
-    for (int o = -3; o <= 3; o++) gfx->drawLine(x1 + o, y1, x2 + o, y2, o == 0 || o == 1 ? UI_WHITE : bCol);
-    gfx->fillCircle(x2, y2, 10, UI_WHITE);
-    gfx->drawCircle(x2, y2, 12, bCol);
-    gfx->drawCircle(x2, y2, 13, bCol);
   }
 
   int x0, y0, w0, h0, x3, y3, w3, h3;
@@ -14502,7 +14519,14 @@ static void btlEvTiming(const BtlEv &e, uint32_t *hit, uint32_t *dur) {
   if (e.kind == BEV_SAY) { *hit = 0; *dur = 1100; }
   else if (e.kind == BEV_CHIP) { *hit = 150; *dur = 900; }
   else if (!e.log.move || e.log.charged) { *hit = BTL_EV_HIT_MS; *dur = 1000; }
-  else { *hit = BTL_EV_HIT_MS; *dur = 1200; }
+  else {
+    // it lands when its effect does (fork_movefx.h), and stays until that is over
+    const MoveFx f = moveFxFor(e.log);
+    *hit = f.shape == FXS_NONE ? BTL_EV_HIT_MS : f.impact < 90 ? 90 : f.impact;
+    *dur = 1200;
+    if (*dur < *hit + 900) *dur = *hit + 900;
+    if (*dur < (uint32_t)f.dur + 300) *dur = f.dur + 300;
+  }
   *dur += extra * 350;   // time to read what else it says
   // a creature this event knocks out sinks away before the next one starts
   for (int i = 0; i < 2; i++)
@@ -15317,6 +15341,7 @@ static void btlSide(int tx, int ty, int sx, int sy, const Combatant &c, uint8_t 
 // goes dark and sinks away.
 
 static int btlMonCx[2] = { 0, 0 }, btlMonCy[2] = { 0, 0 };   // last drawn, for the effects
+static int btlMonFeet[2] = { 0, 0 };
 static bool btlMonDrawn[2] = { false, false };              // and whether it was (btlplay_test)
 
 // The head event, if a resolved action is on screen, and how far into it.
@@ -15360,8 +15385,11 @@ static void btlPhoneMon(uint8_t who, int cx, int feet, int fitH, uint32_t now) {
   uint32_t el, hit;
   if (const BtlEv *e = btlHeadAct(now, &el, &hit)) {
     const TurnLog &l = e->log;
-    if (e->kind == BEV_ACT && e->actor == (int8_t)who && l.move && !l.hurtSelf && el < hit + 140) {
-      const int amt = el < hit ? (int)(el * 36 / hit) : (int)((hit + 140 - el) * 36 / 140);
+    // the lunge: in over the windup (at most 200 ms, so a slow projectile is
+    // thrown rather than carried), then back
+    const uint32_t lw = hit < 200 ? hit : 200;
+    if (e->kind == BEV_ACT && e->actor == (int8_t)who && l.move && !l.hurtSelf && lw && el < lw + 140) {
+      const int amt = el < lw ? (int)(el * 36 / lw) : (int)((lw + 140 - el) * 36 / 140);
       dx += who ? -amt : amt;            // you lunge up and right, the foe down and left
       dy += who ? amt / 2 : -amt / 2;
       if (btlPmd[who].has(PMD_ATTACK)) { act = PMD_ATTACK; t = el; }
@@ -15377,8 +15405,10 @@ static void btlPhoneMon(uint8_t who, int cx, int feet, int fitH, uint32_t now) {
       const float a = (float)(el + 60 - hit) / 300.0f * 3.14159f;   // a sidestep, and back
       dx += (who ? 1 : -1) * (int)(30 * sinf(a));
     }
+    if (e->kind == BEV_ACT) moveFxShake(moveFxFor(l), (int)el, e->actor == (int8_t)who, dx, dy);   // a quake rocks both
   }
   btlMonDrawn[who] = true;
+  btlMonFeet[who] = feet + dy;
   PmdMon &m = btlPmd[who];
   if (m.loaded && m.has(PMD_IDLE)) {
     gFitLine = true;   // sized by its line, as on the pet screen
@@ -15407,22 +15437,7 @@ static void btlPhoneMon(uint8_t who, int cx, int feet, int fitH, uint32_t now) {
                        flash ? (int32_t)UI_WHITE : dark ? (int32_t)C565(0x30, 0x30, 0x38) : -1);
 }
 
-static void btlStar(int x, int y, int r, uint16_t col) {
-  if (r < 1) return;
-  gfx->fillRect(x - r, y - 1, 2 * r + 1, 3, col);
-  gfx->fillRect(x - 1, y - r, 3, 2 * r + 1, col);
-}
-
-static void btlThickLine(int x0, int y0, int x1, int y1, int w, uint16_t col) {
-  const float dx = (float)(x1 - x0), dy = (float)(y1 - y0);
-  const float len = sqrtf(dx * dx + dy * dy);
-  if (len < 1) return;
-  const float nx = -dy / len, ny = dx / len;
-  for (int k = -w / 2; k <= w / 2; k++)
-    gfx->drawLine(x0 + (int)(nx * k), y0 + (int)(ny * k), x1 + (int)(nx * k), y1 + (int)(ny * k), col);
-}
-
-static void btlPhoneFx(uint32_t now) {
+static void btlPhoneFx(uint32_t now, int top, int bot) {
   uint32_t el, hit;
   const BtlEv *e = btlHeadAct(now, &el, &hit);
   if (!e || e->hurt < 0) return;
@@ -15438,42 +15453,14 @@ static void btlPhoneFx(uint32_t now) {
     }
     return;
   }
-  if (!l.move || l.move >= MOVE_COUNT || l.hurtSelf || l.charged) return;
-  const MoveEntry &mv = MOVE_TBL[l.move];
-  const uint16_t col = typeColor(mv.type);
-  const int ax = btlMonCx[e->actor], ay = btlMonCy[e->actor];
-  const bool lands = !l.missed && !l.immune;
-  if (mv.cat == MC_SPEC && lands && el + 150 >= hit && el < hit + 80) {   // a beam across first
-    const float head = el >= hit ? 1.0f : (float)(el + 150 - hit) / 150.0f;
-    const float tail = el <= hit ? 0.0f : (float)(el - hit) / 80.0f;
-    const int x0 = ax + (int)((tx - ax) * tail), y0 = ay + (int)((ty - ay) * tail);
-    const int x1 = ax + (int)((tx - ax) * head), y1 = ay + (int)((ty - ay) * head);
-    btlThickLine(x0, y0, x1, y1, 14, col);
-    btlThickLine(x0, y0, x1, y1, 4, UI_WHITE);
-  }
-  if (l.damage && lands && el >= hit && el < hit + 380) {   // the burst where it lands
-    const uint32_t k = el - hit;
-    const int r = 22 + (int)(k * 80 / 380);
-    for (int w = 0; w < (l.effPct > 100 ? 5 : 3); w++) gfx->drawCircle(tx, ty, r - w, col);
-    const float spin = k / 380.0f * 0.6f;
-    for (int i = 0; i < 8; i++) {
-      const float a = i * 0.7854f + 0.39f + spin;
-      const int r0 = r * 6 / 10, r1 = r + 10;
-      btlThickLine(tx + (int)(cosf(a) * r0), ty + (int)(sinf(a) * r0),
-                   tx + (int)(cosf(a) * r1), ty + (int)(sinf(a) * r1), 4, i % 2 ? UI_WHITE : col);
-    }
-    if (l.crit) btlStar(tx, ty, 26 - (int)(k * 20 / 380), UI_WHITE);
-  }
-  if (mv.cat == MC_STATUS && !l.missed && el >= hit && el < hit + 700) {   // sparkles on who it changes
-    const uint32_t k = el - hit;
-    const uint8_t on = mv.target == TG_SELF ? e->actor : e->hurt;
-    const int cx = btlMonCx[on], cy = btlMonCy[on];
-    for (int i = 0; i < 6; i++) {
-      const float a = i * 1.0472f + k / 700.0f * 1.6f;
-      btlStar(cx + (int)(cosf(a) * 56), cy + (int)(sinf(a) * 40) - (int)(k * 30 / 700),
-              7 - (int)(k * 5 / 700), i % 2 ? UI_WHITE : col);
-    }
-  }
+  if (e->kind != BEV_ACT || e->actor < 0) return;
+  // the move itself (fork_movefx.h), from the actor to the other side
+  const uint8_t a = (uint8_t)e->actor, b = 1 - a;
+  FxStage S;
+  S.acx = btlMonCx[a]; S.acy = btlMonCy[a]; S.afeet = btlMonFeet[a];
+  S.tcx = btlMonCx[b]; S.tcy = btlMonCy[b]; S.tfeet = btlMonFeet[b];
+  S.x0 = 0; S.x1 = 466; S.y0 = top; S.y1 = bot;
+  moveFxDraw(moveFxFor(l), (int)el, S);
 }
 
 // The pale ghost of what a hit took: it holds, then follows the bar down.
@@ -15584,6 +15571,21 @@ uint8_t uiBtlEvLines() { return btlPlayOn() && btlMsgCount ? btlEvLines() : 0; }
 bool uiBtlEvHolds() { return btlPlayOn() && btlMsgCount && btlEvHolds(); }
 int uiBtlQuake() { return btlQuake(millis()); }
 bool uiBtlMonDrawn(uint8_t who) { return btlMonDrawn[who & 1]; }
+// movefx_test: what a move looks like and when it lands (fork_movefx.h), and
+// the shape the last frames drew (cleared on reading; FXS_NONE if none).
+uint8_t uiMoveFxShape(uint8_t mv) { return moveFxShape(mv); }
+void uiMoveFxFor(const void *log, uint8_t *shape, uint16_t *impact, uint16_t *dur) {   // a TurnLog
+  const MoveFx f = moveFxFor(*(const TurnLog *)log);
+  *shape = f.shape; *impact = f.impact; *dur = f.dur;
+}
+uint8_t uiFxDrawnTake() { const uint8_t s = gFxDrawn; gFxDrawn = FXS_NONE; return s; }
+// When the head event lands, ms from its start (its move's effect decides).
+uint32_t uiBtlEvHitMs() {
+  if (!btlPlayOn() || !btlMsgCount) return 0;
+  uint32_t hit, dur;
+  btlEvTiming(btlLineEv[0], &hit, &dur);
+  return hit;
+}
 int uiBtlEvActor() { return btlPlayOn() && btlMsgCount && btlLineEv[0].kind == BEV_ACT ? btlLineEv[0].actor : -1; }
 
 // A battle plate in the redesign's look (REDESIGN_PLAN.md step 6): a white
@@ -15693,7 +15695,7 @@ static void btlPhoneScene(const BtlLayout &BL) {
   const int foeFeet = top + (BL.sceneBot - top) * 57 / 100, youFeet = BL.sceneBot - 34;
   btlPhoneMon(1, 334, foeFeet, 170, now);
   btlPhoneMon(0, 128, youFeet, 210, now);
-  btlPhoneFx(now);
+  btlPhoneFx(now, top, BL.sceneBot);
   Combatant sf, sy;   // the plates read the turn as played so far
   btlPlateShown(sf, sy);
   int px, py, pw, ph;
