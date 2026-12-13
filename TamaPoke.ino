@@ -18938,6 +18938,10 @@ static const char *cardEvoStatus(char *evoBuf, size_t evoBufN, uint16_t *col) {
   uint16_t evoCol = UI_INK;
   if (d.evolvesTo == 0) {
     evo = T(S_FINAL_FORM);
+  } else if (pet.forkEvoNowhere()) {
+    // ANDROID FORK: its next form has no sprite, so it never evolves; a
+    // countdown here would promise one. False off the switch.
+    evo = FT(FS_EVO_NO_ART); evoCol = UI_INK_SOFT;
   } else {
     // The SAME sum canEvolveNow() uses -- including the day owed for retiring
     // the previous creature early. A card that left evoPenalty() out would
@@ -19118,10 +19122,12 @@ void renderCardEvolution() {
   // follows its title: centring there only opened a gap under it.
   const bool packed = uiStackColumn();
   if (n == 0) {
+    // Not a final form when its next one merely has no sprite.
+    const char *none = pet.forkEvoNowhere() ? FT(FS_EVO_NO_ART) : T(S_FINAL_FORM);
     gfx->setTextSize(2);
     gfx->setTextColor(UI_INK_SOFT);
-    gfx->setCursor(CX - (int)strlen(T(S_FINAL_FORM)) * 6, packed ? 88 : 220);
-    gfx->print(T(S_FINAL_FORM));
+    gfx->setCursor(CX - (int)strlen(none) * 6, packed ? 88 : 220);
+    gfx->print(none);
     return;
   }
 

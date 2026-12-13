@@ -415,6 +415,10 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // ANDROID FORK: the Town (fork_town.h, android/TOWN_PLAN.md). The pill is size 2
   // in a third of the width (10 characters); place names sit on signs.
   FS_TOWN, FS_TOWN_HINT, FS_TOWN_MART, FS_TOWN_CAFE, FS_TOWN_PARK, FS_TOWN_CENTER, FS_TOWN_LIKES, FS_TOWN_NOTFAN, FS_TOWN_WHY_EGG, FS_TOWN_WHY_ASLEEP, FS_TOWN_WHY_AWAY, FS_TOWN_WHY_TIRED, FS_TOWN_WHY_BUSY, FS_TOWN_SAY_LIKE, FS_TOWN_SAY_MEH, FS_TOWN_SAY_DISLIKE, FS_TOWN_SAY_SICK, FS_TOWN_SAY_DONE, FS_TOWN_JOY_FMT, FS_TOWN_BOND_FMT, FS_TOWN_LEAVE, FS_TOWN_CAPPED,
+  // A creature whose next form has no sprite never evolves: the card and the
+  // EVOLUTION page say so (size 3 when it fits the card, else 2; at most 28
+  // characters), and a Den recruit card tags it beside RECRUIT (size 2, at most 16).
+  FS_EVO_NO_ART, FS_DN_NO_EVO,
   FS_COUNT
 };
 

@@ -208,6 +208,10 @@ int main() {
     ck(denEvoOptions(6, o, DEN_EVO_MAX) == 0, "CHARIZARD goes nowhere");
     ck(denPartnerOk(4) && !denPartnerOk(5) && !denPartnerOk(6), "a partner is a first form");
     ck(!denPartnerOk(144) && !denPartnerOk(151), "...never a legendary or mythical");
+    ck(denEvoDeadEnd(755) && !denPartnerOk(755), "...never one whose next form has no sprite (MORELULL)");
+    bool noDead = true;
+    for (int16_t x = 1; x <= DEX_COUNT; x++) if (denPartnerOk(x) && denEvoOptions(x, nullptr, 0) == 0) noDead = false;
+    ck(noDead && !denEvoDeadEnd(4) && !denEvoDeadEnd(6), "every partner can evolve; CHARMANDER and a final form are no dead ends");
   }
 
   // --- starting, and the partner --------------------------------------------

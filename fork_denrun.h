@@ -260,6 +260,9 @@ bool denPartnerOk(int16_t dex);
 // each drawable. Writes up to `max` into `out` (may be null) and returns how
 // many there are.
 uint8_t denEvoOptions(int16_t dex, int16_t *out, uint8_t max);
+// It evolves in the games, but no form it could become can be drawn (its next
+// form has no sprite): it never evolves. Never a partner; a recruit card says so.
+bool denEvoDeadEnd(int16_t dex);
 // A team creature that has reached its evolution level and has somewhere to go.
 bool denCanEvolve(const DenMember &t);
 

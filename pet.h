@@ -387,6 +387,11 @@ public:
   uint8_t forkEvoBranches(struct ForkEvo *out) const;
   int16_t forkEvoPick() const;
   const char *forkEvoWaitText() const;
+  // forkEvoNowhere(): it evolves in the games, but no form it could become can
+  // be shown here (no sprite upstream, or no pack), so canEvolveNow() never
+  // holds. The card says so rather than count down to an evolution. False off
+  // the switch, for an egg, a frozen creature and a final form.
+  bool forkEvoNowhere() const;
   bool forkLineHasUnregistered(int16_t base) const;
   // The level canEvolveNow() asks for, for the fork's EVOLUTION card page.
   // evorules_test holds it to the level at which canEvolveNow() actually flips.

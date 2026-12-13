@@ -519,6 +519,17 @@ int16_t Pet::forkEvoPick() const {
   return 0;
 }
 
+// The same target test canEvolveNow() applies: the rule's branches where the
+// fork rules the species, else upstream's evoTargetShowable().
+bool Pet::forkEvoNowhere() const {
+  if (!forkFeatures() || isEgg() || frozen) return false;
+  if (forkEvoRuled(speciesId)) {
+    ForkEvo b[FORK_EVO_MAX];
+    return forkEvoBranches(b) == 0;
+  }
+  return DEX_TBL[speciesId].evolvesTo != 0 && !evoTargetShowable();
+}
+
 const char *Pet::forkEvoWaitText() const {
   ForkEvo b[FORK_EVO_MAX];
   const uint8_t n = forkEvoBranches(b);

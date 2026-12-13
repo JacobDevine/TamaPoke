@@ -188,8 +188,11 @@ static bool baseForm(int16_t dex) {
   return advDrawable(dex) && DEX_TBL[dex].rarity != R_EVO && notSpecial(dex);
 }
 
+// A partner is chosen for the forms ahead of it, so one whose next form has
+// no sprite (MORELULL, PIDOVE...) is never offered: it would never evolve.
 bool denPartnerOk(int16_t dex) {
-  return dex >= 1 && dex <= DEX_COUNT && baseForm(dex) && DEX_TBL[dex].evolvesTo != 0 &&
+  return dex >= 1 && dex <= DEX_COUNT && baseForm(dex) && !denEvoDeadEnd(dex) &&
+         DEX_TBL[dex].evolvesTo != 0 &&
          bst(dex) >= DEN_PARTNER_BST && advCanAttackAt(dex, DEN_START_LEVEL);
 }
 
@@ -213,6 +216,10 @@ uint8_t denEvoOptions(int16_t dex, int16_t *out, uint8_t max) {
     k++;
   }
   return k;
+}
+
+bool denEvoDeadEnd(int16_t dex) {
+  return dex >= 1 && dex <= DEX_COUNT && DEX_TBL[dex].evolvesTo != 0 && denEvoOptions(dex, nullptr, 0) == 0;
 }
 
 bool denCanEvolve(const DenMember &t) {
