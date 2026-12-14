@@ -13406,6 +13406,17 @@ static bool updateBtnLocal(int *x, int *y, int *w, int *h) {
   *y = by + bh + SAVE_BTN_GAP; *h = UI_TAP_FINGER;
   return true;
 }
+// ANDROID FORK: SEND FEEDBACK, under CHECK FOR UPDATES (or under the backup
+// buttons, without it), the same size. Only when the app offers it
+// (gForkHost.sendFeedback).
+static bool feedbackBtnLocal(int *x, int *y, int *w, int *h) {
+  int bx, by, bw, bh;
+  if (!forkFeatures() || !gForkHost.sendFeedback) return false;
+  if (!updateBtnLocal(&bx, &by, &bw, &bh) && !saveBtnLocal(0, &bx, &by, &bw, &bh)) return false;
+  setPhoneSpan(x, w);
+  *y = by + bh + SAVE_BTN_GAP; *h = UI_TAP_FINGER;
+  return true;
+}
 // A local rect moved to where the column draws the item now.
 static bool phoneRectOut(bool ok, int lx, int ly, int lw, int lh, int *x, int *y, int *w, int *h) {
   if (!ok) return false;
@@ -13463,6 +13474,26 @@ bool uiUpdateBtnRect(int *x, int *y, int *w, int *h) {
   int lx, ly, lw, lh;
   const bool ok = updateBtnLocal(&lx, &ly, &lw, &lh);
   return phoneRectOut(ok, lx, ly, lw, lh, x, y, w, h);
+}
+// ANDROID FORK: SEND FEEDBACK, where the column draws it now. False off the
+// phone or without the app's hook. The one answer for the drawing, clockTap()
+// and fps_test.
+bool uiFeedbackBtnRect(int *x, int *y, int *w, int *h) {
+  int lx, ly, lw, lh;
+  const bool ok = feedbackBtnLocal(&lx, &ly, &lw, &lh);
+  return phoneRectOut(ok, lx, ly, lw, lh, x, y, w, h);
+}
+// ANDROID FORK: what a feedback report says about the game, ASCII lines the
+// app shows the player before anything is sent: nothing they cannot read.
+void uiFeedbackDiag(char *out, size_t n) {
+  const char *reg = pet.region < REGION_COUNT ? REGIONS[pet.region].name : "?";
+  if (pet.isEgg())
+    snprintf(out, n, "Game v%s, language %s\nPet: an egg, region %s",
+             FW_VERSION, LANG_CODES[gLang], reg);
+  else
+    snprintf(out, n, "Game v%s, language %s\nPet: %s (#%d) level %u, region %s",
+             FW_VERSION, LANG_CODES[gLang], DEX_TBL[pet.speciesId].name, (int)pet.speciesId,
+             (unsigned)pet.level(), reg);
 }
 
 static void drawSaveButtons() {
@@ -13530,9 +13561,13 @@ void renderSetPhoneItem() {
   drawSaveButtons();
   int x, y, w, h;
   if (!saveBtnLocal(0, &x, &y, &w, &h)) return;
-  if (updateBtnLocal(&x, &y, &w, &h)) {   // ANDROID FORK: CHECK FOR UPDATES
+  // ANDROID FORK: CHECK FOR UPDATES, then SEND FEEDBACK, each the full span
+  for (int b = 0; b < 2; b++) {
+    int bx, by, bw, bh;
+    if (!(b ? feedbackBtnLocal(&bx, &by, &bw, &bh) : updateBtnLocal(&bx, &by, &bw, &bh))) continue;
+    x = bx; y = by; w = bw; h = bh;
     uiBoxDraw(x, y, w, h, 12, UI_WHITE);
-    const char *l = FT(FS_UPDATE_CHECK);
+    const char *l = FT(b ? FS_FEEDBACK : FS_UPDATE_CHECK);
     const int n = (int)strlen(l);
     const int s = n * 18 <= w - 16 ? 3 : 2;
     gfx->setTextColor(UI_INK);
@@ -13655,6 +13690,14 @@ void clockTap(int16_t x, int16_t y) {
         x >= bx && x <= bx + bw && y >= by && y <= by + bh) {
       sfxPlay(SFX_TAP);
       gForkHost.checkUpdate();
+      return;
+    }
+    if (!resetConfirm && uiFeedbackBtnRect(&bx, &by, &bw, &bh) &&   // SEND FEEDBACK
+        x >= bx && x <= bx + bw && y >= by && y <= by + bh) {
+      sfxPlay(SFX_TAP);
+      char diag[160];
+      uiFeedbackDiag(diag, sizeof(diag));
+      gForkHost.sendFeedback(diag);
       return;
     }
   }
@@ -20279,6 +20322,7 @@ static int stackItemOf(uint8_t scr, uint8_t page, uint8_t n) {
 }
 // The overview is the one item laid out for the canvas rather than the square.
 static int stackItemRows(uint8_t scr, int i) {
+  if (scr == SCR_CLOCK && i == SET_PHONE_ITEM) return gPanelH;   // ANDROID FORK: grows past the square with SEND FEEDBACK
   return scr == SCR_PLAYER && i == 0 ? gPanelH : LCD_HEIGHT;
 }
 static void stackItemDraw(uint8_t scr, int i) {

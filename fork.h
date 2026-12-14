@@ -551,6 +551,11 @@ struct ForkHost {
   // answers on its own (its dialog, or a line saying there is none). Unset
   // (the board, the tests unless they set it): no button.
   void (*checkUpdate)() = nullptr;
+  // Settings' SEND FEEDBACK: the app asks the player what happened and sends
+  // it on (the share sheet, or a prefilled GitHub issue), with `diag` -- a few
+  // lines about the game, built by the sketch -- shown and attached. Unset
+  // (the board, the tests unless they set it): no button.
+  void (*sendFeedback)(const char *diag) = nullptr;
 };
 extern ForkHost gForkHost;
 

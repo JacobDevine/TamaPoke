@@ -295,6 +295,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "NO PUEDE",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Sin evolucion en este juego", "NO EVOLUCIONA",
+    // settings' SEND FEEDBACK
+    "ENVIAR COMENTARIOS",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -584,6 +586,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "CAN'T LEARN",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "No evolution in this game", "NO EVOLUTION",
+    // settings' SEND FEEDBACK
+    "SEND FEEDBACK",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -876,6 +880,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "NE PEUT PAS",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Pas d'evolution ici", "N'EVOLUE PAS",
+    // settings' SEND FEEDBACK
+    "DONNER SON AVIS",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -1167,6 +1173,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "KANN ES NICHT",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Keine Entwicklung hier", "KEINE ENTWICKL.",
+    // settings' SEND FEEDBACK
+    "FEEDBACK SENDEN",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -1456,6 +1464,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "NON PUO",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Nessuna evoluzione qui", "NON SI EVOLVE",
+    // settings' SEND FEEDBACK
+    "INVIA UN COMMENTO",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -1744,6 +1754,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "NAO PODE",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Sem evolucao neste jogo", "NAO EVOLUI",
+    // settings' SEND FEEDBACK
+    "ENVIAR OPINIAO",
   },
   { // NL
     "MEER BAND NODIG",
@@ -2035,6 +2047,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "KAN HET NIET",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Geen evolutie in dit spel", "EVOLUEERT NIET",
+    // settings' SEND FEEDBACK
+    "FEEDBACK STUREN",
   },
 };
 

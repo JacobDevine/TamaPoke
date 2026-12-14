@@ -539,6 +539,9 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // EVOLUTION page say so (size 3 when it fits the card, else 2; at most 28
   // characters), and a Den recruit card tags it beside RECRUIT (size 2, at most 16).
   FS_EVO_NO_ART, FS_DN_NO_EVO,
+  // Settings' SEND FEEDBACK button on the phone, under CHECK FOR UPDATES and
+  // sized the same way (size 3 at most 21 characters, else 2, at most 31).
+  FS_FEEDBACK,
   FS_COUNT
 };
 

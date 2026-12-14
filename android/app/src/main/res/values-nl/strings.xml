@@ -24,4 +24,14 @@
     <string name="update_none">Je hebt de nieuwste versie.</string>
     <string name="update_check_failed">Kon niet naar updates zoeken. Probeer het opnieuw met een verbinding.</string>
     <string name="update_busy">Er wordt al naar een update gezocht of een gedownload.</string>
+    <!-- settings' SEND FEEDBACK -->
+    <string name="feedback_title">Feedback sturen</string>
+    <string name="feedback_hint">Wat gebeurde er, of wat zou je willen? Een fout, een idee, van alles.</string>
+    <string name="feedback_includes">Toegevoegd aan het bericht, zodat problemen makkelijker te vinden zijn:</string>
+    <string name="feedback_send">Versturen…</string>
+    <string name="feedback_github">Op GitHub</string>
+    <string name="feedback_cancel">Annuleren</string>
+    <string name="feedback_share_title">Je feedback versturen met</string>
+    <string name="feedback_subject">TamaPoke-feedback</string>
+    <string name="feedback_no_app">Geen app kon dit openen.</string>
 </resources>

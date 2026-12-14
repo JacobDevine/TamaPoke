@@ -234,6 +234,8 @@ static void fakeWeatherFetch(bool on, float lat, float lon) {
 extern void (*gHostSaveBackup)();
 extern void (*gHostSaveRestore)();
 static void fakeSaveButton() { printf("emu: the phone's backup buttons; use EXPORT / IMPORT here\n"); }
+static void fakeCheckUpdate() { printf("emu: CHECK FOR UPDATES (the app asks GitHub)\n"); }
+static void fakeFeedback(const char *diag) { printf("emu: SEND FEEDBACK, with:\n%s\n", diag); }
 
 int FakeSerial::available() {
   // intercept the emulator-only commands before the firmware ever sees them
@@ -1178,6 +1180,8 @@ int main(int argc, char **argv) {
       gForkHost.charging = fakeCharging;
       gForkHost.askBirthday = fakeAskBirthday;
       gHostSaveBackup = gHostSaveRestore = fakeSaveButton;
+      gForkHost.checkUpdate = fakeCheckUpdate;
+      gForkHost.sendFeedback = fakeFeedback;
       gForkHost.weather = fakeWeather;
       gForkHost.weatherFetch = fakeWeatherFetch;
     }
