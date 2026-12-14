@@ -175,7 +175,8 @@ bool townTreatGift(Pet &p, uint8_t flavor, TownTreat *out);
 // reads it), a bitmap in the town record that carries its own size.
 //
 // The training minigames are listed at the park too, but they are upstream's
-// screens, opened unchanged; nothing about them lives here.
+// screens, opened unchanged; nothing about them lives here. The two PARK GAMES
+// below are the park's own, listed under them (see "PARK GAMES").
 
 // What decides who is out: the weather when it is wet, snowy or foggy, else
 // the sky (a clear day is SUNNY). forkWeather() NONE means the sky alone.
@@ -222,6 +223,47 @@ struct TownPlay {
 // One fetch: joy up to the day's cap. False, changing nothing, if
 // townCanPlay() refuses.
 bool townPlay(Pet &p, TownPlay *out);
+
+// PARK GAMES (community plan, phase D): FISHING and RHYTHM, two rows the
+// training sheet shows only when the park opens it. Their rules are pure
+// headers ported from johanvanhelden's fork (fork_fishing.h, fork_rhythm.h);
+// what a round PAYS is here, in one function, so the screen and the tests ask
+// the same thing.
+//
+//  - JOY, from the same TOWN_PLAY_DAY as the fetch: the park's play is one
+//    daily allowance whichever way it is spent. A round scoring TOWN_GAME_FULL
+//    or more is worth TOWN_GAME_JOY, less pro rata, then scaled by the
+//    training tier's pay (forkTrainPay(), x1.25 to x1.75 as the games harden
+//    with level) BEFORE the cap.
+//  - FISHING: the first round each day that lands a rare fish also finds an
+//    item, one weighted draw over the wild drop table (Inventory's).
+//  - RHYTHM: bond, 1 + joy/4 (before the cap), under addBond()'s own daily cap.
+//  - A round left early is paid what it had scored (every minigame banks on
+//    exit). A round scoring 0 pays nothing and costs nothing.
+//  - Either costs TOWN_GAME_ENERGY, never below TOWN_PLAY_ENERGY's floor
+//    taken by a fetch: like the type quiz, it tires without being physical.
+//  - The record of each is the PLAYER's, in the town record.
+enum : uint8_t { TOWN_GAME_FISH = 0, TOWN_GAME_RHYTHM, TOWN_GAMES };
+#define TOWN_GAME_JOY       10    // a full round, before the tier's pay and the day's cap
+#define TOWN_GAME_ENERGY    4
+static const uint16_t TOWN_GAME_FULL[TOWN_GAMES] = { 12, 60 };   // score of a "full" round
+struct TownGame {
+  uint8_t joy = 0;        // what it actually gave, after the cap
+  uint8_t bond = 0;       // ...and bond, after addBond()'s cap (rhythm)
+  uint8_t item = 0;       // ItemKey found (fishing), 0 = none
+  bool capped = false;    // the day's TOWN_PLAY_DAY was already given
+  bool sick = false;      // half the joy, as a fetch
+  bool record = false;    // a new best
+};
+// Pays a round of `game` that scored `score` (and landed `rares` rare fish).
+// `tier` is the one the round was PLAYED at (forkTrainTier()). False,
+// changing nothing, if townCanPlay() refuses at the start -- the screen asks
+// that before a round begins, so a round once begun is always paid.
+bool townGamePay(Pet &p, uint8_t game, uint16_t score, uint8_t rares, uint8_t tier, TownGame *out);
+// The player's best round of `game`.
+uint16_t townGameBest(uint8_t game);
+// The joy a round is worth before the day's cap. Pure.
+uint8_t townGameJoyFor(uint8_t game, uint16_t score, uint8_t tier);
 
 // THE POKEMON CENTER (phase 5). Two things only happen here:
 //
@@ -340,6 +382,10 @@ struct TownState {
   uint32_t dealBuys = 0;                // ...of them, the day's deal
   uint16_t stampSeen = 0;               // stamps already announced, bit i = stamp i
   uint8_t stampPaid = 0;                // rewards given: bit p row p's hat, TOWN_PAID_MEDAL the medal
+  // community plan phase D, the park games
+  uint16_t gameBest[TOWN_GAMES] = {};   // the best round of each
+  uint32_t fishItemDay = 0;             // townDayOf() + 1 of the last fishing find; 0 = never
+  uint32_t gamesPlayed = 0;             // rounds ever, either game
 };
 extern TownState gTown;
 // How many species a record has met in the park (townMetCount() is gTown's).
@@ -368,8 +414,9 @@ bool townGo(Pet &p, uint8_t place, TownOuting *out);
 #define TOWN_PARK_BLOCK (8 + TOWN_MET_BYTES)      // phase 4's, after the cafe's
 #define TOWN_CENTER_BLOCK 8                       // phase 5's, after the park's
 #define TOWN_STAMP_BLOCK 12                       // phase 6's, after the Center's
+#define TOWN_GAMES_BLOCK 12                       // the park games', after the stamp card's
 #define TOWN_CAP     (CKPT_HDR + 8 + 2 * TOWN_PLACES + 4 + TOWN_CAFE_BLOCK + TOWN_PARK_BLOCK + \
-                      TOWN_CENTER_BLOCK + TOWN_STAMP_BLOCK + CKPT_CRC + 64)
+                      TOWN_CENTER_BLOCK + TOWN_STAMP_BLOCK + TOWN_GAMES_BLOCK + CKPT_CRC + 64)
 void townBegin();
 bool townSave();
 uint16_t townEncode(const TownState &s, uint8_t *buf, size_t cap, uint32_t generation);

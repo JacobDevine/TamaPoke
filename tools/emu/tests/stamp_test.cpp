@@ -205,7 +205,7 @@ int main() {
     // A phase-5 record ends after the Center: it loads with nothing announced
     // or paid, so its first poll announces what its counters already earned.
     memcpy(cut, buf, n);
-    const uint16_t n5 = ckptSeal(cut, n - CKPT_CRC - TOWN_STAMP_BLOCK, TOWN_MAGIC, 4, 9);
+    const uint16_t n5 = ckptSeal(cut, n - CKPT_CRC - TOWN_GAMES_BLOCK - TOWN_STAMP_BLOCK, TOWN_MAGIC, 4, 9);
     ck(n5 && townDecode(cut, n5, back) && back.cures == 2 && back.martBuys == 0 && back.stampSeen == 0 &&
            back.stampPaid == 0,
        "a record from before the card loads, with nothing announced or paid");

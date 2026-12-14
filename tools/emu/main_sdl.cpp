@@ -14,6 +14,8 @@
 #include "fork_denrun.h"
 #include "fork_ritual.h"   // the "ritual" shot picks its type
 #include "fork_town.h"     // the cafe shots
+#include "fork_fishing.h"   // the park games shots
+#include "fork_rhythm.h"
 #include "fork_townhit.h"
 #include "fork_card.h"     // the trainer-card shots
 #include "fork_friends.h"  // the friend shots
@@ -740,6 +742,40 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
     int x, y, w, h;
     if (!strcmp(screen, "parkhi")) { if (uiTownHit(TWH_WANDER, 0, &x, &y, &w, &h)) townTap(x + w / 2, y + h / 2); }
     else townParkRelease(150, 640, 330, 600);
+  }
+  // The park's games (community plan, phase D): the training sheet over the
+  // park with their two rows, a bite on the float, a rare catch, a rhythm
+  // round nine seconds in with a few notes hit, and a round's result.
+  else if (!strcmp(screen, "parkgames") || !strcmp(screen, "fishing") || !strcmp(screen, "fishcatch") ||
+           !strcmp(screen, "rhythm") || !strcmp(screen, "parkgameover")) {
+    extern void townShowPlace(uint8_t);
+    extern FishState &uiParkFishRef(); extern RhythmState &uiParkRhythmRef(); extern void uiParkRewind(uint32_t);
+    extern void uiTrainRowRect(int, int *, int *, int *, int *); extern void renderTown();
+    townShowPlace(TOWN_PARK);
+    renderTown();   // the park under the sheet, as the app has it
+    trainOpen = true;
+    int x, y, w, h;
+    if (!strcmp(screen, "fishing") || !strcmp(screen, "fishcatch")) {
+      uiTrainRowRect(4, &x, &y, &w, &h);
+      onTap(x + w / 2, y + h / 2);
+      FishState &f = uiParkFishRef();
+      f.casts = 3; f.score = 3; f.caught = 2;
+      f.phase = !strcmp(screen, "fishing") ? FISH_BITE : FISH_RESULT;
+      f.result = !strcmp(screen, "fishing") ? FISHRES_NONE : FISHRES_RARE;
+      f.phaseMs = 150; f.waitMs = 2000;
+    } else if (!strcmp(screen, "rhythm") || !strcmp(screen, "parkgameover")) {
+      uiTrainRowRect(5, &x, &y, &w, &h);
+      onTap(x + w / 2, y + h / 2);
+      RhythmState &r = uiParkRhythmRef();
+      uiParkRewind(9000);
+      for (uint8_t i = 0; i < r.count && r.notes[i].dueMs < 9000; i++) {
+        r.notes[i].state = i % 5 == 3 ? RHY_GOOD : RHY_PERFECT;
+        r.score += 2; r.combo++; r.perfects++;
+      }
+      r.bestCombo = r.combo;
+      r.lastJudge = RHY_J_PERFECT; r.lastJudgeMs = 8900; r.lastLane = 1;
+      if (!strcmp(screen, "parkgameover")) { r.score = 64; r.endMs = 8000; }
+    }
   }
   // The Center (phase 5): a sick pet with today's free cure on offer, and the
   // moment after the cure.

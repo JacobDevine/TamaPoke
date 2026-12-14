@@ -524,6 +524,28 @@ exactly as upstream. What the rules add is which form, and for some, whether.
   no catch. Every species seen joins the player's MET list, kept in the town
   record and shown on the park's sign. TRAIN opens the training menu over the
   park, and its games come back to the park.
+- **The park's games** (community plan, phase D; `fork_parkgameui.h`, rules in
+  `fork_fishing.h` and `fork_rhythm.h`, ported from johanvanhelden's fork):
+  over the park the training menu lists FISHING and RHYTHM under the four
+  trainers, each with its record; from HOME it is still the four. FISHING is
+  five casts: tap to cast, wait for the float to dip (1.5-4 s), tap again.
+  Within 380 ms is a big fish (4 points), 650 ms a good one (2), later a small
+  one (1); a tap before the bite wastes the cast and after 1 s the fish is
+  gone. RHYTHM is a 30 s round of notes falling down three lanes onto the
+  notes of a jukebox tune that plays meanwhile (each note's lane is its pitch:
+  low, middle, high); a tap within 90 ms of a note is PERFECT (2 points),
+  170 ms GOOD (1), times the combo (x2 from 10 in a row, x3 from 25). Both
+  harden by the training tier: fishing's windows shrink to 300 / 500 / 700 ms
+  at tier 3, rhythm's to 60 / 120 ms, and its notes come closer (the tune
+  moves from Route 1 to Pallet Town to the Pokemon Center). A round pays
+  `TOWN_GAME_JOY` (10) joy for a full one (12 fishing points, 60 rhythm), less
+  pro rata, times the tier's pay (x1.25-1.75), out of the same
+  `TOWN_PLAY_DAY` (20) as the fetch; halved when sick. Rhythm adds bond, 1 +
+  joy / 4. The first fishing round each day that lands a big fish also finds
+  an item (the wild drop table). A round costs `TOWN_GAME_ENERGY` (4), never
+  below the fetch's floor of 5, and needs what a fetch needs to start. BACK
+  banks what was scored. The records, the find's day and the round count are
+  a block at the end of the town record.
 - **The town's Pokemon Center** (android/TOWN_PLAN.md, phase 5, `fork_town.h`)
   cures and reads. CURE appears beside LEAVE only while the pet is sick. It
   never uses a medicine from the bag: the first cure each day is free, and

@@ -297,6 +297,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Sin evolucion en este juego", "NO EVOLUCIONA",
     // flick to throw: the settings switch (on, off) and the battle prompt
     "GESTO LANZAR SI", "GESTO LANZAR NO", "Gesto para lanzar %s",
+    // the park games (fork_fishing.h, fork_rhythm.h)
+    "PESCA", "RITMO", "TOCA PARA LANZAR", "ESPERA UNA PICADA", "YA!", "MUY PRONTO", "SE ESCAPO", "PEZ PEQUENO", "BUEN PEZ", "UNO GRANDE!", "LANCE %u/%u", "PERFECTO", "BIEN", "FALLO", "COMBO %u", "ENCONTRADO: %s", "TOCA CUANDO LLEGUE LA NOTA",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -588,6 +590,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "No evolution in this game", "NO EVOLUTION",
     // flick to throw: the settings switch (on, off) and the battle prompt
     "FLICK THROW ON", "FLICK THROW OFF", "Flick to throw %s",
+    // the park games (fork_fishing.h, fork_rhythm.h)
+    "FISHING", "RHYTHM", "TAP TO CAST", "WAIT FOR A BITE", "NOW!", "TOO SOON", "IT GOT AWAY", "SMALL FISH", "GOOD FISH", "BIG ONE!", "CAST %u/%u", "PERFECT", "GOOD", "MISS", "COMBO %u", "FOUND %s", "TAP AS EACH NOTE LANDS",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -882,6 +886,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Pas d'evolution ici", "N'EVOLUE PAS",
     // flick to throw: the settings switch (on, off) and the battle prompt
     "LANCER GESTE OUI", "LANCER GESTE NON", "Geste pour lancer %s",
+    // the park games (fork_fishing.h, fork_rhythm.h)
+    "PECHE", "RYTHME", "TOUCHE POUR LANCER", "ATTENDS UNE TOUCHE", "VAS-Y!", "TROP TOT", "IL S'EST ENFUI", "PETIT POISSON", "BEAU POISSON", "UN GROS!", "LANCER %u/%u", "PARFAIT", "BIEN", "RATE", "COMBO %u", "TROUVE: %s", "TOUCHE QUAND LA NOTE ARRIVE",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -1175,6 +1181,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Keine Entwicklung hier", "KEINE ENTWICKL.",
     // flick to throw: the settings switch (on, off) and the battle prompt
     "WURFGESTE AN", "WURFGESTE AUS", "Schwung wirft %s",
+    // the park games (fork_fishing.h, fork_rhythm.h)
+    "ANGELN", "RHYTHMUS", "TIPPE ZUM AUSWERFEN", "WARTE AUF EINEN BISS", "JETZT!", "ZU FRUEH", "ENTWISCHT", "KLEINER FISCH", "GUTER FISCH", "EIN GROSSER!", "WURF %u/%u", "PERFEKT", "GUT", "DANEBEN", "COMBO %u", "GEFUNDEN: %s", "TIPPE, WENN DIE NOTE LANDET",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -1466,6 +1474,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Nessuna evoluzione qui", "NON SI EVOLVE",
     // flick to throw: the settings switch (on, off) and the battle prompt
     "GESTO LANCIO SI", "GESTO LANCIO NO", "Gesto per lanciare %s",
+    // the park games (fork_fishing.h, fork_rhythm.h)
+    "PESCA", "RITMO", "TOCCA PER LANCIARE", "ASPETTA CHE ABBOCCHI", "ORA!", "TROPPO PRESTO", "E SCAPPATO", "PESCE PICCOLO", "BEL PESCE", "UNO GROSSO!", "LANCIO %u/%u", "PERFETTO", "BENE", "MANCATO", "COMBO %u", "TROVATO: %s", "TOCCA QUANDO ARRIVA LA NOTA",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -1756,6 +1766,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Sem evolucao neste jogo", "NAO EVOLUI",
     // flick to throw: the settings switch (on, off) and the battle prompt
     "GESTO LANCAR SIM", "GESTO LANCAR NAO", "Gesto para lancar %s",
+    // the park games (fork_fishing.h, fork_rhythm.h)
+    "PESCA", "RITMO", "TOQUE PARA LANCAR", "ESPERE UMA FISGADA", "AGORA!", "CEDO DEMAIS", "ESCAPOU", "PEIXE PEQUENO", "BOM PEIXE", "UM GRANDE!", "LANCE %u/%u", "PERFEITO", "BOM", "ERROU", "COMBO %u", "ACHOU: %s", "TOQUE QUANDO A NOTA CHEGAR",
   },
   { // NL
     "MEER BAND NODIG",
@@ -2049,6 +2061,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "Geen evolutie in dit spel", "EVOLUEERT NIET",
     // flick to throw: the settings switch (on, off) and the battle prompt
     "WERPGEBAAR AAN", "WERPGEBAAR UIT", "Zwaai en gooi %s",
+    // the park games (fork_fishing.h, fork_rhythm.h)
+    "VISSEN", "RITME", "TIK OM UIT TE WERPEN", "WACHT OP EEN BEET", "NU!", "TE VROEG", "ONTSNAPT", "KLEINE VIS", "MOOIE VIS", "EEN GROTE!", "WORP %u/%u", "PERFECT", "GOED", "MIS", "COMBO %u", "GEVONDEN: %s", "TIK ALS DE NOTE LANDT",
   },
 };
 

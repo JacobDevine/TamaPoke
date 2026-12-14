@@ -20,6 +20,14 @@ exist without it.
   licensed (© 2026 Quique Tortosa and that fork's contributors). The
   geometry was reworked so the gym fight, the Den and raids share it.
 
+- **Fishing and Rhythm in the park** (`fork_fishing.h`, `fork_rhythm.h`): the
+  rules of both games and their test cases are ported from `fishing.h`,
+  `rhythm.h` and `tests/minigame_tests.cpp` in
+  [johanvanhelden/TamaPoke](https://github.com/johanvanhelden/TamaPoke), MIT
+  licensed (© 2026 Quique Tortosa and that fork's contributors). Level tiers
+  and notes taken from the jukebox's tunes were added here; the screens are
+  this fork's own.
+
 
 TamaPoke is a **non-commercial, personal-use** project. It does not sell or
 commercially redistribute any copyrighted material. Pokémon and all related

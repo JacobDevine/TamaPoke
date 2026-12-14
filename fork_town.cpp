@@ -8,6 +8,7 @@
 #include "fork.h"
 #include "fork_i18n.h"
 #include "noart.h"
+#include "inventory.h"
 
 TownState gTown;
 
@@ -405,6 +406,61 @@ bool townPlay(Pet &p, TownPlay *out) {
   return true;
 }
 
+// --- the park games (community plan, phase D) ------------------------------------
+//
+// Fishing and Rhythm. Their rules are fork_fishing.h and fork_rhythm.h; this is
+// only what a round pays, and it shares the fetch's day (gTown.playToday).
+
+uint8_t townGameJoyFor(uint8_t game, uint16_t score, uint8_t tier) {
+  if (game >= TOWN_GAMES || !score) return 0;
+  const uint16_t full = TOWN_GAME_FULL[game];
+  uint16_t base = score >= full ? TOWN_GAME_JOY : (uint16_t)((uint32_t)score * TOWN_GAME_JOY / full);
+  if (!base) base = 1;   // anything scored is worth something
+  const uint16_t j = forkTrainPay(base, tier);
+  return (uint8_t)(j > 255 ? 255 : j);
+}
+
+uint16_t townGameBest(uint8_t game) { return game < TOWN_GAMES ? gTown.gameBest[game] : 0; }
+
+bool townGamePay(Pet &p, uint8_t game, uint16_t score, uint8_t rares, uint8_t tier, TownGame *out) {
+  if (!forkFeatures() || game >= TOWN_GAMES) return false;
+  // Asleep, an egg or a ceremony cannot have started a round; TIRED can arise
+  // DURING one (a round costs energy only at its end), so it is not asked.
+  const uint8_t why = townCanPlay(p);
+  if (why != TOWN_OK && why != TOWN_TIRED) return false;
+  townRollDay(p);
+  TownGame t;
+  t.sick = forkSick(p);
+  t.capped = gTown.playToday >= TOWN_PLAY_DAY;
+  t.record = score > gTown.gameBest[game];
+  if (t.record) gTown.gameBest[game] = score;
+  if (score) {
+    gTown.gamesPlayed++;
+    uint16_t joy = townGameJoyFor(game, score, tier);
+    const uint8_t bond = game == TOWN_GAME_RHYTHM ? (uint8_t)(1 + joy / 4) : 0;
+    if (t.sick) joy /= 2;
+    if (joy > (uint16_t)(TOWN_PLAY_DAY - gTown.playToday)) joy = TOWN_PLAY_DAY - gTown.playToday;
+    const uint8_t joy0 = p.joy, bond0 = p.bond;
+    p.forkTouchCare((int8_t)joy, bond);   // saves when the bond moved
+    t.joy = p.joy - joy0;
+    t.bond = p.bond - bond0;
+    gTown.playToday += (uint8_t)joy;
+    p.energy = p.energy > TOWN_PLAY_ENERGY + TOWN_GAME_ENERGY ? p.energy - TOWN_GAME_ENERGY
+             : p.energy > TOWN_PLAY_ENERGY ? TOWN_PLAY_ENERGY : p.energy;
+    const uint32_t today = townDay(p) + 1;
+    if (game == TOWN_GAME_FISH && rares && gTown.fishItemDay != today) {
+      t.item = bag.grantWeightedDrop((uint32_t)random(0x7fffffff));
+      if (t.item) gTown.fishItemDay = today;   // add() saved the bag
+    }
+    p.saveNow();
+  }
+  if (score || t.record) townSave();
+  if (out) *out = t;
+  Serial.printf("town: %s round %u, joy +%u bond +%u item %u%s%s\n", game == TOWN_GAME_FISH ? "fishing" : "rhythm",
+                (unsigned)score, t.joy, t.bond, t.item, t.sick ? " (sick)" : "", t.capped ? " (capped)" : "");
+  return true;
+}
+
 // --- the Pokemon Center (phase 5) ---------------------------------------------------
 
 uint8_t townLowestNeed(const Pet &p, uint8_t *value) {
@@ -605,6 +661,8 @@ void townMartBought(Pet &p, bool deal) {
 //   +c  u32 cureDay (townDayOf() + 1 of the last free cure, 0 never)   +4 u32 cures
 //   phase 6, after the Center (call it +s):
 //   +s  u32 martBuys   +4 u32 dealBuys   +8 u16 stampSeen   +10 u8 stampPaid   +11 u8 pad
+//   the park games, after the stamp card (call it +g):
+//   +g  u16 gameBest[FISH]   +2 u16 gameBest[RHYTHM]   +4 u32 fishItemDay   +8 u32 gamesPlayed
 // The met bitmap carries its own length, like the visits: a build with a
 // bigger dex reads this one's prefix, and this one ignores a bigger tail.
 // The visit array carries its own length, so a later build with more places
@@ -615,6 +673,8 @@ void townMartBought(Pet &p, bool deal) {
 #define TWN_PARK  8
 #define TWN_CENTER TOWN_CENTER_BLOCK
 #define TWN_STAMP TOWN_STAMP_BLOCK
+#define TWN_GAMES TOWN_GAMES_BLOCK
+static_assert(TOWN_GAMES == 2, "the games block holds two records; a third game appends its own block");
 static_assert(TOWN_MET_BYTES - 1 == (DEX_COUNT >> 3), "the met bitmap holds bit DEX_COUNT in its last byte");
 static_assert(TOWN_PARK_BLOCK == TWN_PARK + TOWN_MET_BYTES, "the park block is its fixed part and the bitmap");
 
@@ -623,7 +683,8 @@ uint16_t townEncode(const TownState &s, uint8_t *buf, size_t cap, uint32_t gener
   const size_t park = cafe + TWN_CAFE;
   const size_t center = park + TWN_PARK + TOWN_MET_BYTES;
   const size_t stamp = center + TWN_CENTER;
-  const size_t bodyEnd = stamp + TWN_STAMP;
+  const size_t games = stamp + TWN_STAMP;
+  const size_t bodyEnd = games + TWN_GAMES;
   if (cap < bodyEnd + CKPT_CRC) return 0;
   memset(buf, 0, bodyEnd + CKPT_CRC);
   uint8_t *b = buf + CKPT_HDR;
@@ -652,6 +713,11 @@ uint16_t townEncode(const TownState &s, uint8_t *buf, size_t cap, uint32_t gener
   ckptWr32(m + 4, s.dealBuys);
   ckptWr16(m + 8, s.stampSeen);
   m[10] = s.stampPaid;
+  uint8_t *g = buf + games;
+  ckptWr16(g + 0, s.gameBest[TOWN_GAME_FISH]);
+  ckptWr16(g + 2, s.gameBest[TOWN_GAME_RHYTHM]);
+  ckptWr32(g + 4, s.fishItemDay);
+  ckptWr32(g + 8, s.gamesPlayed);
   return ckptSeal(buf, bodyEnd, TOWN_MAGIC, TOWN_VERSION, generation);
 }
 
@@ -700,6 +766,14 @@ bool townDecode(const uint8_t *buf, uint16_t n, TownState &out) {
           s.dealBuys = ckptRd32(m + 4);
           s.stampSeen = ckptRd16(m + 8) & TOWN_STAMP_ALL;
           s.stampPaid = m[10] & (((1u << TOWN_PLACES) - 1) | TOWN_PAID_MEDAL);
+          const size_t games = stamp + TWN_STAMP;
+          if (games + TWN_GAMES <= body) {   // absent before the park games: no rounds yet
+            const uint8_t *g = b + games;
+            s.gameBest[TOWN_GAME_FISH] = ckptRd16(g + 0);
+            s.gameBest[TOWN_GAME_RHYTHM] = ckptRd16(g + 2);
+            s.fishItemDay = ckptRd32(g + 4);
+            s.gamesPlayed = ckptRd32(g + 8);
+          }
         }
       }
     }
@@ -770,4 +844,7 @@ void townPrint(const Pet &p) {
   Serial.printf("center: cures %lu  free today %s  can cure: %u  lowest %s %u  mistakes %u\n",
                 (unsigned long)gTown.cures, townCureFree(p) ? "yes" : "no", townCanCure(p),
                 NEED[lo], v, p.careMistakes);
+  Serial.printf("games: fishing best %u  rhythm best %u  rounds %lu  item found today %s\n",
+                gTown.gameBest[TOWN_GAME_FISH], gTown.gameBest[TOWN_GAME_RHYTHM],
+                (unsigned long)gTown.gamesPlayed, gTown.fishItemDay == townDay(p) + 1 ? "yes" : "no");
 }
