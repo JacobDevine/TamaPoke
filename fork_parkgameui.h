@@ -225,12 +225,19 @@ static void pgDrawFish(int x, int y, uint8_t result) {
   gfx->fillCircle(x - len / 4, y - len / 16, 4, UI_INK);
 }
 
+// The cursor x that centres `s` on cx. The UI font centres its proportional
+// glyphs inside the old monospace box, so it is that box (6 px a character a
+// size) that must be centred, not the narrower width uiTextW() measures: that
+// put every line here a few px right of centre on the phone (more, the longer
+// the line). gameTextC() centres the same way.
+static int pgCentreX(int cx, int size, const char *s) { return cx - (int)strlen(s) * 3 * size; }
+
 // A line of text centred at canvas row y, dropping from size 3 to 2 to fit.
 static void pgText(const char *s, int y, uint16_t color, int size = 3) {
   while (size > 2 && uiTextW(size, s) > 466 - 40) size--;
   gfx->setTextColor(color);
   gfx->setTextSize(size);
-  gfx->setCursor(466 / 2 - uiTextW(size, s) / 2, y);
+  gfx->setCursor(pgCentreX(466 / 2, size, s), y);
   gfx->print(s);
 }
 
@@ -370,7 +377,7 @@ static void pgRenderRhythm(uint32_t now, uint16_t ink) {
     while (sz > 2 && uiTextW(sz, s) > L.laneW - 8) sz--;
     gfx->setTextSize(sz);
     gfx->setTextColor(pgRhy.lastJudge == RHY_J_MISS ? UI_INK_SOFT : pgRhy.lastJudge == RHY_J_PERFECT ? UI_BAR_WARN : ink);
-    gfx->setCursor(pgRhy.lastLane * L.laneW + L.laneW / 2 - uiTextW(sz, s) / 2, L.hitY - 100);
+    gfx->setCursor(pgCentreX(pgRhy.lastLane * L.laneW + L.laneW / 2, sz, s), L.hitY - 100);
     gfx->print(s);
   }
   if (pgRhy.combo >= 2) {
