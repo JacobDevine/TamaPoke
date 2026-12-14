@@ -684,6 +684,14 @@ exactly as upstream. What the rules add is which form, and for some, whether.
 | Poke | a tap on its head or its belly | a different reaction each; pays the usual caress, nothing more |
 | Shake | three hard jolts within 0.9 s | dizzy for 4 s, -3 joy. Shaking again sways it again, but the joy is taken at most once per 30 s |
 | Face down | held face down for 1.5 s | the screen goes off, as the board's power button; face up turns it on |
+| Flick | one sharp flick of the phone, in a wild battle's BAG | throws the ringed ball, exactly as tapping it would: the same catch odds, no bonus |
+
+- **Flick to throw** only counts while the wild battle's BAG is on screen and
+  waiting for you, and only a flick from that moment: one made earlier is not
+  saved up. The ringed ball is the one thrown last, or else the first ball on
+  the page; the prompt above the bag names it. A shake throws one ball, not
+  three. SETTINGS' FLICK THROW switch (the row the board uses for its step
+  counter) turns it off, and a phone with no accelerometer never offers it.
 
 - **At most 20 joy a day** from strokes, tickles and hops together, kept in the
   fork's save so closing the app does not reset it. Their bond goes through the

@@ -1165,6 +1165,10 @@ void townVisitPoll(uint32_t now);   // ANDROID FORK: fork_townui.h, the Town's l
 const char *lanButtonText();
 void drawForkAway();
 uint8_t btlBagPages();   // the battle bag, paged by the rim like every other list
+// ANDROID FORK: flick to throw (fork.h section 9); the loop calls the poll.
+int btlFlickCell();
+bool btlFlickReady();
+void btlFlickPoll(uint32_t ms);
 bool startWildBattle(uint8_t region, bool hard);
 PartyMon wildToPartyMon();
 bool focusSwap(uint8_t slot);
@@ -3151,6 +3155,7 @@ void loop() {
       if (!screenOff) lastInteract = now;
     }
     forkMotionPoll(pet, !screenOff && uiCurrentScreen() == SCR_MAIN, now);
+    if (!screenOff) btlFlickPoll(now);   // a flick throws the wild BAG's ready ball
     // ...and whether the creature has something to say (section 10).
     forkSayPoll(pet, !screenOff && uiCurrentScreen() == SCR_MAIN, now, pet.lastSeenEpoch);
     // ...and whether a banked creature wanders past (section 13).
@@ -13251,6 +13256,17 @@ static void renderClockOptions() {
     gfx->setTextSize(2);
     gfx->setCursor(CX - (int)strlen(sl) * 6, ry + rh / 2 - 8);
     gfx->print(sl);
+  } else {
+    // ANDROID FORK: the phone has no use for that row (it counts its own
+    // steps), so flick to throw takes it, drawn the same way.
+    setRowRect(SET_STEPS, &rx, &ry, &rw, &rh);
+    const bool on = forkFlickOn();
+    const char *fl = FT(on ? FS_FLICK_ON : FS_FLICK_OFF);
+    uiBoxDraw(rx, ry, rw, rh, 10, on ? UI_BAR_OK : UI_WHITE);
+    gfx->setTextColor(on ? UI_BG_DAY : UI_INK);
+    gfx->setTextSize(2);
+    gfx->setCursor(CX - (int)strlen(fl) * 6, ry + rh / 2 - 8);
+    gfx->print(fl);
   }
 }
 
@@ -13896,6 +13912,11 @@ void clockTap(int16_t x, int16_t y) {
       }
       if (i == SET_STEPS && !forkFeatures()) {
         setStepCounter(!gStepCounterEnabled);
+        sfxPlay(SFX_TAP);
+        return;
+      }
+      if (i == SET_STEPS) {   // ANDROID FORK: flick to throw has the row on the phone
+        forkSetFlick(!forkFlickOn());
         sfxPlay(SFX_TAP);
         return;
       }
@@ -15064,6 +15085,9 @@ uint8_t btlBallChance(uint8_t k) {   // an ItemKey; uint8_t for the emulator's p
   return forkStepCatch(c, pet.lastSeenEpoch);
 }
 
+// ANDROID FORK: the ball thrown last, which a flick reaches for first.
+static ItemKey btlLastBall = (ItemKey)0;
+
 // Throwing a ball. Spends the turn either way: a free capture attempt every
 // round would make weakening the target pointless.
 static void btlThrowBall(ItemKey k) {
@@ -15073,6 +15097,7 @@ static void btlThrowBall(ItemKey k) {
   }
   if (!bag.consume(k)) { sfxPlay(SFX_DENY); return; }
   forkOnBallThrown();   // ANDROID FORK: the tips (fork.h section 22); nothing on the board
+  btlLastBall = k;      // ANDROID FORK: what a flick throws next (btlFlickBall())
   btlMenu = 0;
   btlSay(T(S_THREW), itemEntry(k).name);
   uint8_t chance = btlBallChance(k);
@@ -15095,6 +15120,47 @@ static void btlThrowBall(ItemKey k) {
   sfxPlay(SFX_DENY);
   btlSay("%s", T(S_BROKE_FREE));
   btlResolve(0);   // move 0 = no attack, so only the foe acts
+}
+
+// ANDROID FORK: FLICK TO THROW (fork.h section 9, community plan phase E).
+// The item in bag cell `cell` of the page on screen, or 0 for an empty cell --
+// the order the bag's draw and tap walk.
+static ItemKey btlBagCellKey(int cell) {
+  uint8_t shown = 0;
+  for (uint8_t idx = 0; idx < bag.distinctCount(); idx++) {
+    const ItemKey k = bag.keyAt(idx);
+    if (!itemUsableInBattle(k)) continue;
+    if (shown++ == btlBagPage * 4 + cell) return k;
+  }
+  return (ItemKey)0;
+}
+// The cell a flick throws from, or -1: the ball thrown last if it is on the
+// page on screen, otherwise the first ball there. Only a ball that page SHOWS,
+// so what is thrown is always what is highlighted.
+int btlFlickCell() {
+  if (btlMenu != 3 || !btlWild || btlLink) return -1;
+  int first = -1;
+  for (int c = 0; c < 4; c++) {
+    const ItemKey k = btlBagCellKey(c);
+    if (!k || !itemIsBall(k)) continue;
+    if (k == btlLastBall) return c;
+    if (first < 0) first = c;
+  }
+  return first;
+}
+// Would a flick throw right now: the switch, a sensor, the setting, and the
+// wild BAG on screen taking taps (no line waiting, no win screen).
+bool btlFlickReady() {
+  return forkHasMotion() && forkFlickOn() && battleOpen && uiCurrentScreen() == SCR_BATTLE &&
+         !btlWinUntil && !btlMsgCount && !btlOver && btlFlickCell() >= 0;
+}
+// From the loop: a fresh flick throws the ready ball, exactly as tapping it
+// would. A flick at any other moment is spent and throws nothing.
+void btlFlickPoll(uint32_t ms) {
+  if (!forkFlickTake(ms) || !btlFlickReady()) return;
+  const ItemKey k = btlBagCellKey(btlFlickCell());
+  uiHaptic(HAPTIC_TICK);
+  btlThrowBall(k);
 }
 
 // A potion or a full heal, on whichever creature is out. It works on the
@@ -15785,6 +15851,7 @@ const char *uiBtlPromptText() {
   static char l[48];
   if (btlWild && !forkHasBall()) snprintf(l, sizeof(l), "%s", FT(FS_TIP_NOBALLS_BTL));
   else if (btlWild && btlMenu == 0 && !forkTipSeen(FORK_TIP_THROW)) snprintf(l, sizeof(l), "%s", FT(FS_TIP_THROW));
+  else if (btlFlickReady()) snprintf(l, sizeof(l), FT(FS_FLICK_HINT_FMT), itemEntry(btlBagCellKey(btlFlickCell())).name);
   else snprintf(l, sizeof(l), FT(FS_BTL_PROMPT), btlYou.name);
   return l;
 }
@@ -16159,6 +16226,11 @@ void renderBattle() {
       int x = BTL_CELL_X(cell), y = BTL_CELL_Y(cell);
       bool live = !itemIsBall(k) || btlWild;   // a ball needs a wild target
       btlCellBg(x, y, live);
+      // ANDROID FORK: the ball a flick would throw, ringed (never on the board:
+      // btlFlickReady() needs the phone's sensor)
+      if (cell == btlFlickCell() && btlFlickReady())
+        for (int r = 0; r < 3; r++)
+          gfx->drawRoundRect(x - 3 + r, y - 3 + r, BTL_CELL_W + 6 - 2 * r, BTL_CELL_H + 6 - 2 * r, 18, UI_BAR_OK);
       // ANDROID FORK: its icon at the right, in the phone's tall cells only
       // (the board's are 54 px and forkDrawIcon() is off there anyway).
       const int iconW = BTL_CELL_H >= 80 ? 56 : 0;

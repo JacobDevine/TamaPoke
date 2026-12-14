@@ -295,6 +295,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "NO PUEDE",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Sin evolucion en este juego", "NO EVOLUCIONA",
+    // flick to throw: the settings switch (on, off) and the battle prompt
+    "GESTO LANZAR SI", "GESTO LANZAR NO", "Gesto para lanzar %s",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -584,6 +586,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "CAN'T LEARN",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "No evolution in this game", "NO EVOLUTION",
+    // flick to throw: the settings switch (on, off) and the battle prompt
+    "FLICK THROW ON", "FLICK THROW OFF", "Flick to throw %s",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -876,6 +880,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "NE PEUT PAS",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Pas d'evolution ici", "N'EVOLUE PAS",
+    // flick to throw: the settings switch (on, off) and the battle prompt
+    "LANCER GESTE OUI", "LANCER GESTE NON", "Geste pour lancer %s",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -1167,6 +1173,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "KANN ES NICHT",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Keine Entwicklung hier", "KEINE ENTWICKL.",
+    // flick to throw: the settings switch (on, off) and the battle prompt
+    "WURFGESTE AN", "WURFGESTE AUS", "Schwung wirft %s",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -1456,6 +1464,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "NON PUO",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Nessuna evoluzione qui", "NON SI EVOLVE",
+    // flick to throw: the settings switch (on, off) and the battle prompt
+    "GESTO LANCIO SI", "GESTO LANCIO NO", "Gesto per lanciare %s",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -1744,6 +1754,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "NAO PODE",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Sem evolucao neste jogo", "NAO EVOLUI",
+    // flick to throw: the settings switch (on, off) and the battle prompt
+    "GESTO LANCAR SIM", "GESTO LANCAR NAO", "Gesto para lancar %s",
   },
   { // NL
     "MEER BAND NODIG",
@@ -2035,6 +2047,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "KAN HET NIET",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Geen evolutie in dit spel", "EVOLUEERT NIET",
+    // flick to throw: the settings switch (on, off) and the battle prompt
+    "WERPGEBAAR AAN", "WERPGEBAAR UIT", "Zwaai en gooi %s",
   },
 };
 

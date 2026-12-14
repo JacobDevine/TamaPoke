@@ -148,6 +148,7 @@ void forkSetFeatures(bool on);
 // the app's only use of the network, and nothing is sent until it is asked for.
 #define FORK_FLAG_WEATHER   0x10   // the player turned the weather on (settings)
 #define FORK_FLAG_HELP_SEEN 0x20   // the help has been shown once (section 18)
+#define FORK_FLAG_NO_FLICK  0x40   // the player turned flick-to-throw off (settings)
 
 // Large enough for records written by LATER builds: ckptRead() copies nothing
 // at all when the stored blob is bigger than the buffer, so a tight one would
@@ -726,6 +727,14 @@ uint8_t forkExpFind(uint8_t site, uint8_t roll);
 //    press -- the screen goes off and Pet::setScreenOff() decides the rest, so
 //    it sleeps only in upstream's night window, exactly as the board does.
 //    Face up again turns it back on.
+//  - FLICK (community plan, phase E): one sharp jolt, harder than
+//    FORK_FLICK_JOLT, throws the ball the wild battle's BAG has ready -- the
+//    same throw a tap on that ball makes, with the same odds (the owner chose
+//    no bonus, 2026-12-13). It only counts inside FORK_FLICK_FRESH_MS of
+//    happening and only while that bag is on screen and taking taps
+//    (btlFlickReady() in the sketch), so a phone swung while walking throws
+//    nothing. A shake is three flicks and still one throw: the first closes the
+//    bag, and the rest find nothing ready. A setting turns it off.
 //
 // THE GESTURES NEVER TAKE ANYTHING UPSTREAM OWNS. A stroke has reversed at least
 // twice, which no swipe on the tile axis does, and it is classified on release
@@ -761,6 +770,8 @@ uint8_t forkExpFind(uint8_t site, uint8_t roll);
 #define FORK_FACEUP_Z       -3.0f   // ...and above this is not, any more
 #define FORK_FACEDOWN_MS     1500
 #define FORK_FACEUP_MS        300
+#define FORK_FLICK_JOLT      15.0f  // |a| further than this from 1 g is a flick
+#define FORK_FLICK_FRESH_MS   400   // a flick older than this throws nothing
 
 enum : uint8_t {
   FORK_GESTURE_NONE = 0,
@@ -803,6 +814,14 @@ void forkMotionSample(float ax, float ay, float az, uint32_t ms);
 void forkMotionPoll(Pet &p, bool onMain, uint32_t ms);
 // The face-down state changed: 1 face down, 0 face up, -1 no change. Spent once read.
 int8_t forkFaceDownChange();
+// Has the phone ever reported motion? No sensor, no flick (and no hint of one).
+bool forkHasMotion();
+// A flick that has happened in the last FORK_FLICK_FRESH_MS: true once, then
+// spent. False with the switch or the setting off.
+bool forkFlickTake(uint32_t ms);
+// The setting, on by default; the record keeps it.
+bool forkFlickOn();
+void forkSetFlick(bool on);
 
 // The reaction showing at `ms`, and how far into it.
 uint8_t forkReact(uint32_t ms);

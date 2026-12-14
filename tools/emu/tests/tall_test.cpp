@@ -1152,8 +1152,13 @@ int main() {
       CHECK(gStepCounterEnabled != was, "on the board, STEPS toggles where the test taps");
       setStepCounter(was);
       forkSetFeatures(true);
+      const bool flick = forkFlickOn();
       click(rx + rw / 2, oyO + ry + rh / 2);
       CHECK(gStepCounterEnabled == was, "on the phone, upstream's STEPS switch is not there");
+      // ...and flick to throw has the row instead (fork.h section 9)
+      CHECK(forkFlickOn() != flick, "on the phone, the row is the flick-to-throw switch");
+      click(rx + rw / 2, oyO + ry + rh / 2);
+      CHECK(forkFlickOn() == flick, "...and a second tap turns it back");
       forkSetFeatures(false);
     }
     // RESET is on the game page: it opens the confirm; NO closes it, where the

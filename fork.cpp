@@ -1222,11 +1222,24 @@ static struct {
   int8_t change = -1;
   bool shook = false;
   uint32_t lastShake = 0;
+  bool seen = false;          // a sample has arrived: the phone has a sensor
+  bool inFlick = false;       // inside a jolt past FORK_FLICK_JOLT
+  bool flick = false;         // one waiting to be taken
+  uint32_t flickAt = 0;
 } gMotion;
 
 void forkMotionSample(float ax, float ay, float az, uint32_t ms) {
   if (!forkFeatures()) return;
   const float dev = fabsf(sqrtf(ax * ax + ay * ay + az * az) - 9.81f);
+  gMotion.seen = true;
+  // A flick: the rising edge of one hard jolt.
+  if (!gMotion.inFlick && dev > FORK_FLICK_JOLT) {
+    gMotion.inFlick = true;
+    gMotion.flick = true;
+    gMotion.flickAt = ms;
+  } else if (gMotion.inFlick && dev < FORK_FLICK_JOLT / 2) {
+    gMotion.inFlick = false;
+  }
   if (!gMotion.inJolt && dev > FORK_SHAKE_JOLT) {
     gMotion.inJolt = true;
     // keep the last few jolts; a shake is that many inside the window
@@ -1260,6 +1273,24 @@ int8_t forkFaceDownChange() {
   const int8_t c = gMotion.change;
   gMotion.change = -1;
   return c;
+}
+
+bool forkHasMotion() { return forkFeatures() && gMotion.seen; }
+
+bool forkFlickTake(uint32_t ms) {
+  if (!gMotion.flick) return false;
+  gMotion.flick = false;   // spent whether or not it was fresh
+  return forkFeatures() && forkFlickOn() && ms - gMotion.flickAt <= FORK_FLICK_FRESH_MS;
+}
+
+bool forkFlickOn() { return !(forkData.st.flags & FORK_FLAG_NO_FLICK); }
+void forkSetFlick(bool on) {
+  const uint8_t f = on ? (uint8_t)(forkData.st.flags & ~FORK_FLAG_NO_FLICK)
+                       : (uint8_t)(forkData.st.flags | FORK_FLAG_NO_FLICK);
+  if (f == forkData.st.flags) return;
+  forkData.st.flags = f;
+  forkData.markDirty();
+  forkFlush();
 }
 
 void forkMotionPoll(Pet &p, bool onMain, uint32_t ms) {

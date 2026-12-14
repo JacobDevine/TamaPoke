@@ -280,6 +280,16 @@ int FakeSerial::available() {
       printf("emu: %s\n", netJoin(l.c_str() + 5) ? "joining" : "JOIN needs an address, and not while hosting");
       g_lines.pop_front();
     }
+    else if (l.rfind("FLICK", 0) == 0) {
+      // ANDROID FORK (--fork): the phone's accelerometer as a console command,
+      // `FLICK <m/s^2>` -- one jolt that far past 1 g, then still again (fork.h
+      // section 9). Default 20, a firm flick. Never reaches the firmware.
+      const float d = l.size() > 6 ? (float)atof(l.c_str() + 6) : 20.0f;
+      forkMotionSample(0, 0, 9.81f + d, millis());
+      forkMotionSample(0, 0, 9.81f, millis());
+      printf("emu: flick %.1f\n", d);
+      g_lines.pop_front();
+    }
     else if (l == "PANIC") { g_lines.pop_front(); crashArmAndReexec(ESP_RST_PANIC); }
     else if (l == "WDT") { g_lines.pop_front(); crashArmAndReexec(ESP_RST_TASK_WDT); }
     else break;
@@ -660,6 +670,12 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
     startWildBattle(currentExploreRegion(), false); btlMenu = 3;
     extern uint8_t btlMsgCount; btlMsgCount = 0;   // past "A wild X appeared!"
     extern uint8_t btlBagPage; if (!strcmp(screen, "btlbag2")) btlBagPage = 1;
+  }
+  else if (!strcmp(screen, "btlflick")) {   // ANDROID FORK: the bag with a ball ready to flick
+    for (ItemKey k = IT_POKEBALL; k < ITEM_COUNT; k++) bag.add(k, (uint8_t)(k * 3 % 7 + 1));
+    forkMotionSample(0, 0, 9.81f, millis());   // a phone with a sensor
+    startWildBattle(currentExploreRegion(), false); btlMenu = 3;
+    extern uint8_t btlMsgCount; btlMsgCount = 0;
   }
   else if (!strcmp(screen, "btlswitch")) { startTrainerBattle(3, false); btlMenu = 2; }
   else if (!strcmp(screen, "btlmoves")) { startTrainerBattle(3, false); btlMenu = 1; }

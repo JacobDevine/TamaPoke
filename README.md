@@ -188,6 +188,8 @@ Everything in the board game is here. On top of it, only in the app:
   by move: the attacker lunges, the hit bursts in the move's type colour, a
   super-effective blow shakes the screen, and a knocked-out creature sinks
   before the next one comes in. The winning blow plays before the badge.
+- **Flick to throw.** In a wild battle's BAG, flick the phone to throw the
+  ringed ball. Same odds as a tap; SETTINGS turns it off.
 - **Play with friends on the same Wi-Fi.** Up to four phones on one adventure,
   with AI companions filling the empty seats. Two phones can also meet in a
   room to battle 1v1 and to **trade** creatures from the party or box; KADABRA,
