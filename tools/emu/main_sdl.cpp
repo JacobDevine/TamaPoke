@@ -282,6 +282,18 @@ int FakeSerial::available() {
       printf("emu: accessories owned 0x%04x, worn %u\n", (unsigned)forkData.st.accOwned, (unsigned)forkAccWorn(pet));
       g_lines.pop_front();
     }
+    else if (l.rfind("BADGE ", 0) == 0) {
+      extern Pet pet;
+      // `BADGE <region> <trainer> [1]`: win that badge (1 = hard) and save, to
+      // reach what a beaten ladder opens (the Tower, rematches) without playing
+      // thirteen fights. Trainer 12 is the champion. Never reaches the firmware.
+      unsigned r = 0, i = 0, h = 0;
+      if (sscanf(l.c_str() + 6, "%u %u %u", &r, &i, &h) >= 2 && r < GYM_REGIONS && i < TRAINER_COUNT) {
+        pet.winBadge((uint8_t)r, (uint8_t)i, h != 0);
+        printf("emu: badge %u of region %u%s won\n", i, r, h ? " (hard)" : "");
+      }
+      g_lines.pop_front();
+    }
     else if (l.rfind("JOIN ", 0) == 0) {
       printf("emu: %s\n", netJoin(l.c_str() + 5) ? "joining" : "JOIN needs an address, and not while hosting");
       g_lines.pop_front();
