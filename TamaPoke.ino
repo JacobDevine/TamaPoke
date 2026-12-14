@@ -1824,6 +1824,17 @@ bool btlHard = false;
 Combatant btlSquad[TRAINER_TEAM_MAX + 1];
 uint8_t btlSquadN = 0, btlSquadAt = 0;
 uint8_t btlFoeAt = 0;
+// ANDROID FORK (community plan, Phase B): the battle OWNS its foe team. A
+// trainer fight copies its team in once, through btlOpenTeamFight(), and the
+// lead, every replacement, the pips and "anyone left?" all ask this copy, never
+// the roster. That is what lets a fight's team be something no roster holds (a
+// rematch, a Tower floor). btlFoeTeamN is 0 for every fight that is not one:
+// wild, debug, and LAN (which keeps its live btlFoeSquad, since a linked foe
+// can switch out and back). Idea from vunguyen2712/TamaPoke (MIT).
+TrainerMon btlFoeTeam[TRAINER_TEAM_MAX];
+uint8_t btlFoeTeamN = 0;
+uint8_t btlFoeIv = EASY_IV;
+const char *btlFoeName = "";
 
 // ---------------------------------------------------------------------------
 // The bag, and wild encounters.
@@ -14932,6 +14943,7 @@ void startLinkBattle() {
   btlLinkHost = lan.isHost;
   btlWild = false;
   btlTrainer = -1;
+  btlFoeTeamN = 0;   // ANDROID FORK: the peer's team is btlFoeSquad
   btlHard = false;
   btlFoeAt = 0;
   btlFoeSquadN = 0;
@@ -14957,6 +14969,20 @@ void startLinkBattle() {
   battleOpen = true;
 }
 
+// ANDROID FORK: copy a trainer's team into the battle and send out its lead.
+// Every later question about the foe's team asks btlFoeTeam, never a roster.
+// btlHard must already be set: the held items follow the difficulty.
+static void btlOpenTeamFight(const TrainerMon *team, uint8_t n, uint8_t iv, const char *name) {
+  if (n > TRAINER_TEAM_MAX) n = TRAINER_TEAM_MAX;
+  for (uint8_t k = 0; k < n; k++) btlFoeTeam[k] = team[k];
+  btlFoeTeamN = n;
+  btlFoeIv = iv;
+  btlFoeName = name;
+  btlFoeAt = 0;
+  foeFromSpecies(btlFoe, btlFoeTeam[0].dex, btlFoeTeam[0].level, btlFoeIv);
+  forkSquadHeld(btlFoe, heldForTrainer(btlFoeTeam[0].dex, 0, btlFoeTeamN, btlHard));
+}
+
 void startTrainerBattle(uint8_t idx, bool hard) {
   if (idx >= TRAINER_COUNT || pet.isEgg() || pet.ceremony != CER_NONE) return;
   uint8_t region = gymRegion % GYM_REGIONS;
@@ -14973,9 +14999,7 @@ void startTrainerBattle(uint8_t idx, bool hard) {
   btlRegion = region;
   btlHard = hard;
   btlWild = false;
-  btlFoeAt = 0;
-  foeFromSpecies(btlFoe, tr.team[0].dex, tr.team[0].level, hard ? HARD_IV : EASY_IV);
-  forkSquadHeld(btlFoe, heldForTrainer(tr.team[0].dex, 0, tr.count, hard));   // ANDROID FORK
+  btlOpenTeamFight(tr.team, tr.count, hard ? HARD_IV : EASY_IV, tr.name);   // ANDROID FORK
   btlMsgCount = 0;
   btlOver = false;
   btlWon = false;
@@ -15015,6 +15039,7 @@ void startBattle(int16_t dex, uint8_t lvl) {
   // Not a leader, not hard, not a link: without these a debug fight after a gym
   // fight kept that leader's index, and winning it awarded their badge.
   btlTrainer = -1;
+  btlFoeTeamN = 0;   // ANDROID FORK: a one-off, no team behind it
   btlHard = false;
   btlLink = false;
   btlMsgCount = 0;
@@ -15435,7 +15460,7 @@ static void btlResolve(uint8_t yourMove) {
     btlSwapWho = 1;
     return;
   }
-  if (btlFoe.fainted() && btlTrainer >= 0 && btlFoeAt + 1 < BTL_TRAINERS[btlTrainer].count) {
+  if (btlFoe.fainted() && !btlLink && btlFoeAt + 1 < btlFoeTeamN) {   // ANDROID FORK: the battle's own team
     btlFaintUntil[1] = deadlineIn(BTL_FAINT_MS);
     btlSwapWho = 1;
     return;
@@ -15769,7 +15794,7 @@ static void btlGhostBar(int x, int y, int w, const Combatant &c, uint8_t who) {
 // The trainer's team as balls under its plate: who is left to come.
 static void btlFoePips(int x, int y) {
   uint8_t n = 0;
-  if (btlTrainer >= 0 && !btlWild) n = BTL_TRAINERS[btlTrainer].count;
+  if (btlFoeTeamN && !btlWild) n = btlFoeTeamN;   // ANDROID FORK: the battle's own team
   else if (btlLink) n = btlFoeSquadN;
   if (n < 2) return;
   for (uint8_t i = 0; i < n; i++) {
@@ -16465,16 +16490,16 @@ static void btlDoSwap() {
     btlEnterUntil[1] = deadlineIn(BTL_ENTER_MS);
     btlSay(T(S_BTL_SENDS), lan.peerName, btlFoe.name);
   } else if (btlSwapWho == 1) {
-    const Trainer &t = BTL_TRAINERS[btlTrainer];
+    // ANDROID FORK: the next one comes from the battle's own team
+    if (btlFoeAt + 1 >= btlFoeTeamN) { btlSwapWho = -1; return; }
     btlFoeAt++;
-    foeFromSpecies(btlFoe, t.team[btlFoeAt].dex, t.team[btlFoeAt].level,
-                   btlHard ? HARD_IV : EASY_IV);
-    forkSquadHeld(btlFoe, heldForTrainer(t.team[btlFoeAt].dex, btlFoeAt, t.count, btlHard));   // ANDROID FORK
+    foeFromSpecies(btlFoe, btlFoeTeam[btlFoeAt].dex, btlFoeTeam[btlFoeAt].level, btlFoeIv);
+    forkSquadHeld(btlFoe, heldForTrainer(btlFoeTeam[btlFoeAt].dex, btlFoeAt, btlFoeTeamN, btlHard));
     btlHpShown[1] = btlFoe.maxHp;
     btlSyncSprite(1, btlFoe);
     btlLungeUntil[1] = btlHitUntil[1] = btlFaintUntil[1] = 0;
     btlEnterUntil[1] = deadlineIn(BTL_ENTER_MS);
-    btlSay(T(S_BTL_SENDS), t.name, btlFoe.name);
+    btlSay(T(S_BTL_SENDS), btlFoeName, btlFoe.name);
   } else if (btlSwapWho == 0) {
     btlSquad[btlSquadAt] = btlYou;     // remember how battered it was
     btlSquadAt++;
@@ -21872,6 +21897,7 @@ bool startWildBattle(uint8_t region, bool hard) {
   btlWild = true;
   btlLink = false;
   btlTrainer = -1;
+  btlFoeTeamN = 0;   // ANDROID FORK: a wild creature, no team behind it
   btlHard = hard;
   btlFoeAt = 0;
   btlFoeSquadN = 0;
