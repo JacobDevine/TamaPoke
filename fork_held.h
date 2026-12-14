@@ -40,6 +40,12 @@ class Pet;
 struct PartyMon;
 
 enum : uint8_t { HELD_NONE = 0 };
+// The fixed rows of HELD_TBL that other code names (the trainers' berries, the
+// Tower's rewards). Positional like the table, so append-only too.
+enum : uint8_t {
+  HELD_LEFTOVERS = 1, HELD_FOCUS_SASH = 2, HELD_SITRUS = 3, HELD_ORAN = 4,
+  HELD_LUM = 5, HELD_QUICK_CLAW = 6,
+};
 
 struct HeldItem {
   const char *name;

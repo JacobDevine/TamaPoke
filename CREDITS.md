@@ -28,6 +28,15 @@ exist without it.
   and notes taken from the jukebox's tunes were added here; the screens are
   this fork's own.
 
+- **The Battle Tower and gym rematches** (`fork_tower.cpp`, `fork_towerui.h`,
+  and the battle owning its foe team in `TamaPoke.ino`): the floors, the
+  species pool, the rematch teams, the rewards' shape and the test cases are
+  ported from `tower.cpp`, `ui_tower.ino` and `tools/emu/tests/tower_test.cpp`,
+  `tower_ui_test.cpp` and `rematch_ui_test.cpp` in
+  [vunguyen2712/TamaPoke](https://github.com/vunguyen2712/TamaPoke), MIT
+  licensed (© 2026 Quique Tortosa and that fork's contributors). The record,
+  the rewards' items and the screens are this fork's own.
+
 
 TamaPoke is a **non-commercial, personal-use** project. It does not sell or
 commercially redistribute any copyrighted material. Pokémon and all related

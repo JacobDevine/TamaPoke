@@ -45,8 +45,8 @@ const HeldItem HELD_TBL[] = {
 };
 static_assert(sizeof(HELD_TBL) / sizeof(HELD_TBL[0]) == HELD_COUNT, "HELD_COUNT is the table's size");
 #define HELD_BOOST0 9
-#define HELD_SITRUS 3
-#define HELD_ORAN 4
+static_assert(HELD_LEFTOVERS == 1 && HELD_FOCUS_SASH == 2 && HELD_SITRUS == 3 && HELD_ORAN == 4 &&
+              HELD_LUM == 5 && HELD_QUICK_CLAW == 6, "the named rows of HELD_TBL (fork_held.h)");
 static_assert(sizeof(HELD_TBL) / sizeof(HELD_TBL[0]) == HELD_BOOST0 + TYPE_COUNT,
               "the type boosters are the table's tail, one per type");
 static_assert(sizeof(HELD_TBL) / sizeof(HELD_TBL[0]) <= 64, "an id must fit the record's own-count block");

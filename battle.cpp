@@ -15,10 +15,11 @@ static void fill(Combatant &c, int16_t dex, uint8_t lvl, uint16_t hp,
   c.base[SI_SPA] = sa; c.base[SI_SPD] = sd; c.base[SI_SPE] = sp;
 }
 
-void combatantFromPet(Combatant &c, const Pet &p, uint8_t levelCap) {
+void combatantFromPet(Combatant &c, const Pet &p, uint8_t levelCap, uint8_t levelFix) {
   PartyMon stats;
   stats.dex = p.speciesId;
   stats.level = levelCap && p.level() > levelCap ? levelCap : p.level();
+  if (levelFix) stats.level = levelFix;   // ANDROID FORK: the Tower
   stats.ivAtk = p.ivAtk; stats.ivDef = p.ivDef;
   stats.ivSpe = p.ivSpe; stats.ivHp = p.ivHp;
   stats.trAtk = p.trAtk; stats.trDef = p.trDef; stats.trSpe = p.trSpe;

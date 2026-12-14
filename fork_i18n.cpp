@@ -305,6 +305,9 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "OBJETO", "DAR UN OBJETO", "LLEVAR UN OBJETO", "%s lleva %s", "%s no lleva nada",
     "QUITARSELO", "Aun no tienes objetos", "La Tienda vende uno al dia", "Daselo en su ficha  x%u", "Va primero en su 1er turno",
     "Cura un estado, una vez", "%s: %s le dio PS", "%s aguanto! (%s)", "%s: %s lo curo", "%s ataca antes: %s",
+    // the Battle Tower and rematches (fork_towerui.h)
+    "TORRE BATALLA", "TORRE", "Vence a un Campeon de liga", "para abrir la Torre", "PISO %u", "RACHA %u  MEJOR %u", "Premio en el piso %u", "Todos a Nv.50, 3 contra 3",
+    "IA EXPERTA", "EMPEZAR", "CONTINUAR", "Piso %u superado!", "Obtienes %u %s!", "Fin de la racha: %u", "REVANCHA", "REVANCHAS %u/%u",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -604,6 +607,9 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "HELD", "GIVE AN ITEM", "HOLD AN ITEM", "%s holds %s", "%s holds nothing",
     "TAKE IT BACK", "No items to hold yet", "The Mart sells one a day", "Give it on a card  x%u", "Goes first on its 1st turn",
     "Cures a status, once", "%s: %s healed it", "%s held on! (%s)", "%s: %s cured it", "%s moves first: %s",
+    // the Battle Tower and rematches (fork_towerui.h)
+    "BATTLE TOWER", "THE TOWER", "Beat any league's Champion", "to open the Tower", "FLOOR %u", "STREAK %u  BEST %u", "Prize at floor %u", "Everyone at Lv.50, 3 vs 3",
+    "EXPERT AI", "START", "CONTINUE", "Floor %u cleared!", "Got %u %s!", "The run ends at %u wins", "REMATCH", "REMATCHES %u/%u",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -906,6 +912,9 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "OBJET", "DONNER UN OBJET", "TENIR UN OBJET", "%s tient %s", "%s ne tient rien",
     "LE REPRENDRE", "Pas encore d'objet a tenir", "La Boutique en vend un par jour", "A donner sur sa fiche  x%u", "Agit d'abord a son 1er tour",
     "Soigne un statut, une fois", "%s: %s rend des PV", "%s tient bon! (%s)", "%s: %s le soigne", "%s agit d'abord: %s",
+    // the Battle Tower and rematches (fork_towerui.h)
+    "TOUR DE COMBAT", "LA TOUR", "Bats un Maitre de ligue", "pour ouvrir la Tour", "ETAGE %u", "SERIE %u  RECORD %u", "Prix a l'etage %u", "Tous au N.50, 3 contre 3",
+    "IA EXPERTE", "COMMENCER", "CONTINUER", "Etage %u reussi!", "Tu obtiens %u %s!", "Fin de serie: %u victoires", "REVANCHE", "REVANCHES %u/%u",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -1207,6 +1216,9 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "ITEM", "ITEM GEBEN", "ITEM TRAGEN", "%s tragt %s", "%s tragt nichts",
     "ZURUECKNEHMEN", "Noch keine Items zum Tragen", "Der Laden hat eins pro Tag", "Gib es auf der Karte  x%u", "Im 1. Zug zuerst dran",
     "Heilt einen Status, einmal", "%s: %s heilt KP", "%s haelt durch! (%s)", "%s: %s heilt es", "%s zuerst: %s",
+    // the Battle Tower and rematches (fork_towerui.h)
+    "DUELLTURM", "DER TURM", "Besiege einen Liga-Champ", "um den Turm zu oeffnen", "EBENE %u", "SERIE %u  BESTE %u", "Preis auf Ebene %u", "Alle auf Lv.50, 3 gegen 3",
+    "EXPERTEN-KI", "STARTEN", "WEITER", "Ebene %u geschafft!", "%u %s erhalten!", "Serie vorbei: %u Siege", "REVANCHE", "REVANCHEN %u/%u",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -1506,6 +1518,9 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "OGGETTO", "DAI UN OGGETTO", "TENERE UN OGGETTO", "%s tiene %s", "%s non tiene nulla",
     "RIPRENDILO", "Nessun oggetto da tenere", "Il Market ne vende uno al di", "Dallo dalla scheda  x%u", "Agisce prima al 1o turno",
     "Cura uno stato, una volta", "%s: %s recupera PS", "%s resiste! (%s)", "%s: %s lo guarisce", "%s agisce prima: %s",
+    // the Battle Tower and rematches (fork_towerui.h)
+    "TORRE LOTTA", "LA TORRE", "Batti un Campione di lega", "per aprire la Torre", "PIANO %u", "SERIE %u  RECORD %u", "Premio al piano %u", "Tutti al Lv.50, 3 contro 3",
+    "IA ESPERTA", "INIZIA", "CONTINUA", "Piano %u superato!", "Ottieni %u %s!", "Serie finita: %u vittorie", "RIVINCITA", "RIVINCITE %u/%u",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -1804,6 +1819,9 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "ITEM", "DAR UM ITEM", "SEGURAR UM ITEM", "%s segura %s", "%s nao segura nada",
     "TIRAR O ITEM", "Ainda sem itens para segurar", "A Loja vende um por dia", "De na ficha dele  x%u", "Age primeiro no 1o turno",
     "Cura um status, uma vez", "%s: %s recupera PS", "%s resistiu! (%s)", "%s: %s o curou", "%s age antes: %s",
+    // the Battle Tower and rematches (fork_towerui.h)
+    "TORRE BATALHA", "A TORRE", "Venca um Campeao de liga", "para abrir a Torre", "ANDAR %u", "SEQUENCIA %u  RECORDE %u", "Premio no andar %u", "Todos no Nv.50, 3 contra 3",
+    "IA EXPERIENTE", "COMECAR", "CONTINUAR", "Andar %u vencido!", "Ganhou %u %s!", "Fim da sequencia: %u", "REVANCHE", "REVANCHES %u/%u",
   },
   { // NL
     "MEER BAND NODIG",
@@ -2105,6 +2123,9 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "ITEM", "ITEM GEVEN", "ITEM VASTHOUDEN", "%s houdt %s vast", "%s houdt niets vast",
     "TERUGNEMEN", "Nog geen items om vast te houden", "De Winkel verkoopt er een per dag", "Geef het op de kaart  x%u", "Eerste in zijn 1e beurt",
     "Geneest een status, eenmaal", "%s: %s geeft HP", "%s houdt stand! (%s)", "%s: %s geneest het", "%s eerst: %s",
+    // the Battle Tower and rematches (fork_towerui.h)
+    "GEVECHTSTOREN", "DE TOREN", "Versla een Kampioen", "om de Toren te openen", "VERDIEPING %u", "REEKS %u  BESTE %u", "Prijs op verdieping %u", "Iedereen Lv.50, 3 tegen 3",
+    "EXPERT-AI", "START", "VERDER", "Verdieping %u gehaald!", "%u %s gekregen!", "Reeks voorbij: %u zeges", "REVANCHE", "REVANCHES %u/%u",
   },
 };
 

@@ -56,6 +56,8 @@ const SaveField SAVE_FIELDS[] = {
   {"twnA", SK_BYTES}, {"twnB", SK_BYTES},
   // ...and the held items: the bag of them and who holds what (fork_held.h).
   {"hldA", SK_BYTES}, {"hldB", SK_BYTES},
+  // ...and the Battle Tower's streak and the rematches won (fork_tower.h).
+  {"twrA", SK_BYTES}, {"twrB", SK_BYTES},
   // ...and the trainer card and its book of original trainers (fork_card.h).
   {"tcdA", SK_BYTES}, {"tcdB", SK_BYTES}, {"tcbA", SK_BYTES}, {"tcbB", SK_BYTES},
   // ...and the friends you have met (fork_friends.h).

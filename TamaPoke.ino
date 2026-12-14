@@ -73,6 +73,26 @@ bool monSheetHeldTap(const PartyMon &m, int16_t px, int16_t py);
 void drawCardHeldRow();
 bool cardHeldTap(int x, int ly);
 bool shopHeldRow(uint8_t row);
+// ANDROID FORK: fork_towerui.h, included at the end too: the Battle Tower's
+// screen, the gym rematches and their fights (community plan, Phase B).
+#include "fork_tower.h"
+extern bool gymTower, gymRematch;
+void renderTower();
+void towerTap(int16_t x, int16_t y);
+bool gymRematchOn();
+void gymCycleDifficulty();
+bool gymRowOpen(uint8_t idx);
+bool gymRowDone(uint8_t idx);
+uint8_t gymRowTop(uint8_t idx, uint8_t *count);
+uint8_t pickFoeHeader(char *out, size_t n);
+void towerPickFight();
+void rematchStartBattle(uint8_t idx);
+void towerBattleEnded(bool won);
+void rematchBattleWon();
+bool rpickTowerShown();
+void rpickTowerRect(int *x, int *y, int *w, int *h);
+void drawRpickTower();
+bool rematchWinBody(int badgeY, int newY, int countY, int textS);
 void drawShopHeldRow(int rx, int y, int rw, int rh, bool tall);
 void shopHeldTap();
 void openCardStudio();
@@ -656,6 +676,7 @@ enum : uint8_t {
   SCR_STUDIO, // ANDROID FORK: the trainer card's studio (fork_cardui.h); never on the board
   SCR_TCARD,  // ANDROID FORK: anybody's trainer card, as a sheet (fork_cardui.h)
   SCR_HELDPICK, // ANDROID FORK: give or take a held item (fork_heldui.h)
+  SCR_TOWER,    // ANDROID FORK: the Battle Tower (fork_towerui.h)
   SCR_COUNT
 };
 extern const char *const SCREEN_NAME[SCR_COUNT];   // const is internal linkage in C++
@@ -799,6 +820,7 @@ bool uiScreenTall(uint8_t scr) {
     case SCR_STUDIO: return true;   // ANDROID FORK: fork_cardui.h, phone only
     case SCR_TCARD: return true;    // ANDROID FORK: fork_cardui.h, phone only
     case SCR_HELDPICK: return true; // ANDROID FORK: fork_heldui.h, phone only
+    case SCR_TOWER: return true;    // ANDROID FORK: fork_towerui.h, phone only
     default: return false;
   }
 }
@@ -1278,7 +1300,7 @@ const char *const SCREEN_NAME[SCR_COUNT] = {
   "party", "keyboard", "card", "player", "clock", "gym", "gympick",
   "explore", "lan", "pick", "battle", "win", "learn", "train", "menu",
   "bag", "minigame", "jukebox", "main", "transfer", "medals", "evopick",
-  "help", "town", "stamps", "studio", "tcard", "heldpick"
+  "help", "town", "stamps", "studio", "tcard", "heldpick", "tower"
 };
 
 // Badge art for a region, or nullptr when that region has none yet.
@@ -1328,6 +1350,10 @@ bool spdNewHi = false;
 
 bool gymOpen = false;
 bool gymHard = false;   // which ladder the list is showing
+// ANDROID FORK (Phase B, step 2): the gym list's third mode, and the Battle
+// Tower over the gym chooser. Both false on the board, where neither opens.
+bool gymRematch = false;
+bool gymTower = false;
 
 // LAN battle. `lanOpen` is the pairing screen; once both squads are known the
 // normal battle screen takes over with btlLink set.
@@ -1708,6 +1734,12 @@ bool pickOpen = false;
 static void lanOffer(bool host);
 uint8_t pickTrainer = 0;
 bool pickHard = false;
+// ANDROID FORK (Phase B, step 2): the Tower is not a trainer index either, and
+// pickRematch says the trainer index is a REMATCH of that leader. Only the gym
+// list sets a trainer index, and it sets pickRematch with it, so a LAN or
+// Tower picker can never inherit it.
+#define PICK_TOWER 0xFE
+bool pickRematch = false;
 // Which region the picker was opened FOR, snapshotted when it opens -- the same
 // arrangement as btlRegion, and for the same reason. gymRegion belongs to the
 // chooser and the player can move it; anything the picker decides has to keep
@@ -1835,6 +1867,12 @@ TrainerMon btlFoeTeam[TRAINER_TEAM_MAX];
 uint8_t btlFoeTeamN = 0;
 uint8_t btlFoeIv = EASY_IV;
 const char *btlFoeName = "";
+// ANDROID FORK (Phase B, step 2): what kind of fight this is decides what a win
+// may touch. ONLY BK_GYM awards a badge: a rematch also has a leader in
+// btlTrainer, so the old guard (btlTrainer >= 0) would have handed out badges
+// on rematches. Every start sets it.
+enum : uint8_t { BK_OTHER = 0, BK_GYM, BK_REMATCH, BK_TOWER };
+uint8_t btlKind = BK_OTHER;
 
 // ---------------------------------------------------------------------------
 // The bag, and wild encounters.
@@ -2057,7 +2095,7 @@ void btlCellDrawRect(int i, int *x, int *y, int *w, int *h) {
 // tap both ask this, so a hidden button can never still be pressed.
 bool btlCanTransform() {
   return forkFeatures() && btlYou.canForm && !forkFormed(btlYou) && !btlYou.fainted() &&
-         !btlFormUsed && !btlLink && !(btlTrainer >= 0 && btlHard) && !btlOver;
+         !btlFormUsed && !btlLink && !(btlTrainer >= 0 && btlHard) && btlKind != BK_TOWER && !btlOver;
 }
 // The BACK bar, and beside it the TRANSFORM toggle when there is one. Only the
 // move screen ever splits the bar, so every other screen -- and the board,
@@ -2982,6 +3020,7 @@ void setup() {
   denRunBegin();      // fork_denrun.h: a Den run in progress resumes; likewise phone-only
   townBegin();        // fork_town.h: the Town's record; likewise phone-only
   heldBegin();        // fork_held.h: held items and their bag; phone-only too
+  towerBegin();       // fork_tower.h: the Tower's streak and the rematches won; phone-only too
   friendsBegin();     // fork_friends.h: the friends you have met; phone-only too
   // AFTER pet.begin(), because it compares against the pet checkpoint's loaded
   // generation, and BEFORE syncClock() below, so offline progression is applied
@@ -4247,6 +4286,7 @@ void onSwipeV(int dir) {
   // DOWN walks back out of them one step at a time; UP keeps the region
   // shortcut, which is now a convenience rather than the only way in.
   if (gymOpen) {
+    if (gymTower) { if (back) { gymTower = false; sfxPlay(SFX_TAP); } return; }   // ANDROID FORK
     if (gymPick) { if (back) uiTileGo(TILE_PET); return; }
     if (back) { gymPick = true; rpickPage = 0; sfxPlay(SFX_TAP); return; }
     gymRegion = (uint8_t)((gymRegion + 1) % GYM_REGIONS);
@@ -5218,7 +5258,20 @@ void onTap(int16_t x, int16_t y) {
     lanTap(x, y);
     return;
   }
+  if (gymOpen && gymTower) {   // ANDROID FORK: fork_towerui.h
+    towerTap(x, y);
+    return;
+  }
   if (gymOpen && gymPick) {
+    if (rpickTowerShown()) {   // ANDROID FORK: the Battle Tower, beside LAN BATTLE
+      int tx, ty, tw, th;
+      rpickTowerRect(&tx, &ty, &tw, &th);
+      if (x >= tx && x <= tx + tw && y >= ty && y <= ty + th) {
+        gymTower = true;
+        sfxPlay(SFX_TAP);
+        return;
+      }
+    }
     int r = regionPickTap(x, y, RPICK_FOR_GYMS);
     if (r >= 0) {
       gymRegion = (uint8_t)r;
@@ -5241,7 +5294,7 @@ void onTap(int16_t x, int16_t y) {
   }
   if (gymOpen) {
     if (gymDifHit(x, y)) {   // the difficulty pill
-      gymHard = !gymHard;
+      gymCycleDifficulty();   // ANDROID FORK: EASY, HARD, then REMATCH once it is open
       sfxPlay(SFX_TAP);
       return;
     }
@@ -5261,14 +5314,15 @@ void onTap(int16_t x, int16_t y) {
       int rx, ry, rw, rh;
       gymRowRect(i, &rx, &ry, &rw, &rh);
       if (x < rx || x > rx + rw || y < ry || y > ry + rh) continue;
-      if (!gymUnlocked(idx, gymHard)) { sfxPlay(SFX_DENY); return; }
+      if (!gymRowOpen(idx)) { sfxPlay(SFX_DENY); return; }   // ANDROID FORK: the rematch too
       sfxPlay(SFX_TAP);
       gymOpen = false;
       pickTrainer = idx;
-      pickHard = gymHard;
+      pickRematch = gymRematchOn();   // ANDROID FORK
+      pickHard = gymHard && !pickRematch;
       pickRegion = gymRegion;     // BEFORE squadCap: it reads pickRegion now
       pickPage = 0;
-      pickDefault(squadCap(idx, gymHard));
+      pickDefault(squadCap(idx, pickHard));
       pickOpen = true;
       return;
     }
@@ -7393,7 +7447,7 @@ uint8_t uiCurrentScreen() {
     return SCR_TOWN;
   }
   if (exploreOpen) return SCR_EXPLORE;
-  if (gymOpen) return gymPick ? SCR_GYMPICK : SCR_GYM;
+  if (gymOpen) return gymTower ? SCR_TOWER : gymPick ? SCR_GYMPICK : SCR_GYM;   // ANDROID FORK: the Tower
   if (pet.hasLearnOffer()) return SCR_LEARN;
   if (gameOpen || sackOpen || spdOpen || memoOpen || parkGameOpen) return SCR_GAME;
   if (trainOpen) return SCR_TRAIN;
@@ -7440,6 +7494,7 @@ int uiTileIndex() {
   uint8_t s = uiCurrentScreen();
   if (s == SCR_TOWN) s = SCR_EXPLORE;   // ANDROID FORK: the Town lives on Explore's stop
   if (s == SCR_STAMPS) s = SCR_MEDALS;  // ANDROID FORK: ...and the stamp card on the medals'
+  if (s == SCR_TOWER) s = SCR_GYMPICK;  // ANDROID FORK: ...and the Tower on the gyms'
   for (int i = 0; i < TILE_COUNT; i++)
     if (TILE[i].scr == s || TILE[i].alt == s) return i;
   return -1;   // not on the axis: a modal, a minigame, a fight
@@ -7479,7 +7534,7 @@ void uiTileGo(int i) {
     // The two multi-region screens land on their CHOOSER, never on whichever
     // region was last set. Opening straight into it is how Johto and Hoenn came
     // to be built, reachable, and completely invisible.
-    case SCR_GYM: gymOpen = true; gymPick = true; gymPage = 0; rpickPage = 0; break;
+    case SCR_GYM: gymOpen = true; gymPick = true; gymTower = false; gymPage = 0; rpickPage = 0; break;
     case SCR_EXPLORE: exploreOpen = true; break;
     case SCR_PARTY: partyOpen = true; break;
     case SCR_GALLERY:
@@ -7785,6 +7840,7 @@ bool uiBackArrowOn() {
     case SCR_PICK:
     case SCR_GAME:      // leaves a game, keeping what was earned (leaveGame() etc.)
     case SCR_HELDPICK:  // ANDROID FORK: back to the sheet or card it came from
+    case SCR_TOWER:     // ANDROID FORK: back to the gym chooser
       return true;
     case SCR_LAN:       // ANDROID FORK: not on the VS splash, which ignores Back
       return !uiPvpVsShowing();
@@ -7870,7 +7926,7 @@ int uiTabBarTop() { return gPanelH - gInsetBot - UI_TAB_H; }
 static bool uiTabsFive() { return forkFeatures(); }
 // The tab a screen belongs to, named by its first stop's screen.
 static uint8_t tabHome(uint8_t scr) {
-  return (scr == SCR_MEDALS || scr == SCR_STAMPS) ? SCR_PLAYER : (scr == SCR_GYM || scr == SCR_GYMPICK || scr == SCR_TOWN) ? SCR_EXPLORE : scr;
+  return (scr == SCR_MEDALS || scr == SCR_STAMPS) ? SCR_PLAYER : (scr == SCR_GYM || scr == SCR_GYMPICK || scr == SCR_TOWN || scr == SCR_TOWER) ? SCR_EXPLORE : scr;
 }
 static int tabCells() {
   if (!uiTabsFive()) return TILE_COUNT;
@@ -12498,7 +12554,8 @@ void renderScreen() {
     return;
   }
   if (gymOpen) {
-    if (gymPick) renderRegionPick(RPICK_FOR_GYMS);
+    if (gymTower) renderTower();   // ANDROID FORK: fork_towerui.h
+    else if (gymPick) renderRegionPick(RPICK_FOR_GYMS);
     else renderGyms();
     return;
   }
@@ -14893,7 +14950,9 @@ static void foeFromSpecies(Combatant &c, int16_t dex, uint8_t lvl, uint8_t iv) {
 // like ailments.
 // ANDROID FORK (12f): `forms` brings each creature's kept form (fork_adv.h,
 // forkSquadForm()); false for a LAN squad, which must go out as plain species.
-static void buildSquad(uint8_t maxLvl, uint8_t maxCount, uint16_t mask, bool forms = true) {
+// ANDROID FORK (Phase B): `fixLvl` (the Tower) puts every creature at exactly
+// that level, raising as well as capping -- on the copies, never the stored one.
+static void buildSquad(uint8_t maxLvl, uint8_t maxCount, uint16_t mask, bool forms = true, uint8_t fixLvl = 0) {
   btlSquadN = 0;
   btlSquadAt = 0;
   btlPetIn = false;
@@ -14902,6 +14961,9 @@ static void buildSquad(uint8_t maxLvl, uint8_t maxCount, uint16_t mask, bool for
   // ANDROID FORK: not while it is out on an expedition (fork.h section 8).
   if (!pet.isEgg() && !forkAway(pet) && btlSquadN < maxCount && (mask & 1)) {
     combatantFromPet(btlSquad[btlSquadN++], pet, maxLvl);
+    // ANDROID FORK: the Tower rebuilds it at its level (the line above stays
+    // upstream's, which tools/emu/tests/mutations.mjs anchors on)
+    if (fixLvl) combatantFromPet(btlSquad[btlSquadN - 1], pet, 0, fixLvl);
     forkSickBattle(pet, btlSquad[btlSquadN - 1]);   // ANDROID FORK: weaker while sick
     if (forms) forkSquadForm(btlSquad[btlSquadN - 1], forkCreatureKey(pet));   // ANDROID FORK (12f)
     forkSquadHeld(btlSquad[btlSquadN - 1], heldOfPet(pet));   // ANDROID FORK: its item
@@ -14911,6 +14973,7 @@ static void buildSquad(uint8_t maxLvl, uint8_t maxCount, uint16_t mask, bool for
     if (party.slots[i].empty() || !(mask & (1 << (i + 1)))) continue;
     PartyMon m = party.slots[i];
     if (maxLvl && m.level > maxLvl) m.level = maxLvl;
+    if (fixLvl) m.level = fixLvl;   // ANDROID FORK: the Tower
     combatantFromParty(btlSquad[btlSquadN++], m);
     if (forms) forkSquadForm(btlSquad[btlSquadN - 1], monKey(m));   // ANDROID FORK (12f)
     forkSquadHeld(btlSquad[btlSquadN - 1], heldOfMon(m));   // ANDROID FORK: its item
@@ -14922,6 +14985,7 @@ static void buildSquad(uint8_t maxLvl, uint8_t maxCount, uint16_t mask, bool for
 // PICK_TRAINERS, not TRAINERS -- this answers for the fight being set up, so it
 // must read the region the picker was opened for.
 uint8_t squadCap(uint8_t idx, bool hard) {
+  if (idx == PICK_TOWER) return TOWER_TEAM;            // ANDROID FORK: 3 vs 3
   if (idx >= TRAINER_COUNT) return TRAINER_TEAM_MAX;   // PICK_LAN: uncapped six
   return hard ? PICK_TRAINERS[idx].count : TRAINER_TEAM_MAX;
 }
@@ -14944,6 +15008,7 @@ void startLinkBattle() {
   btlWild = false;
   btlTrainer = -1;
   btlFoeTeamN = 0;   // ANDROID FORK: the peer's team is btlFoeSquad
+  btlKind = BK_OTHER;
   btlHard = false;
   btlFoeAt = 0;
   btlFoeSquadN = 0;
@@ -14983,6 +15048,7 @@ static void btlOpenTeamFight(const TrainerMon *team, uint8_t n, uint8_t iv, cons
   forkSquadHeld(btlFoe, heldForTrainer(btlFoeTeam[0].dex, 0, btlFoeTeamN, btlHard));
 }
 
+static void btlBeginTeamFight();   // ANDROID FORK: below
 void startTrainerBattle(uint8_t idx, bool hard) {
   if (idx >= TRAINER_COUNT || pet.isEgg() || pet.ceremony != CER_NONE) return;
   uint8_t region = gymRegion % GYM_REGIONS;
@@ -14998,8 +15064,17 @@ void startTrainerBattle(uint8_t idx, bool hard) {
   btlTrainer = (int8_t)idx;
   btlRegion = region;
   btlHard = hard;
-  btlWild = false;
+  btlKind = BK_GYM;   // ANDROID FORK: the one kind that awards a badge
   btlOpenTeamFight(tr.team, tr.count, hard ? HARD_IV : EASY_IV, tr.name);   // ANDROID FORK
+  btlBeginTeamFight();
+}
+
+// ANDROID FORK: the rest of a trainer fight's start, shared by the ladder, a
+// rematch and the Tower (fork_towerui.h). The squad is built and btlKind,
+// btlTrainer, btlRegion, btlHard and the foe team (btlOpenTeamFight) are set.
+static void btlBeginTeamFight() {
+  btlWild = false;
+  btlLink = false;
   btlMsgCount = 0;
   btlOver = false;
   btlWon = false;
@@ -15040,6 +15115,7 @@ void startBattle(int16_t dex, uint8_t lvl) {
   // fight kept that leader's index, and winning it awarded their badge.
   btlTrainer = -1;
   btlFoeTeamN = 0;   // ANDROID FORK: a one-off, no team behind it
+  btlKind = BK_OTHER;
   btlHard = false;
   btlLink = false;
   btlMsgCount = 0;
@@ -15476,10 +15552,12 @@ static void btlResolve(uint8_t yourMove) {
     btlNewBadge = false;
     btlTrainGain = 0;
     btlWinItem = ITEM_NONE;
-    if (btlWon && btlTrainer >= 0 && !pet.hasBadge(btlRegion, btlTrainer, btlHard)) {
+    // ANDROID FORK: BK_GYM, not just a leader: a rematch has one in btlTrainer too.
+    if (btlWon && btlKind == BK_GYM && btlTrainer >= 0 && !pet.hasBadge(btlRegion, btlTrainer, btlHard)) {
       pet.winBadge(btlRegion, btlTrainer, btlHard);
       btlNewBadge = true;
     }
+    if (btlWon && btlKind == BK_REMATCH) rematchBattleWon();   // ANDROID FORK: its mask and items
     // A badge and nothing else made the ladder a one-way checklist. A win now
     // trains the creature that fought for it -- so a leader you can already
     // beat is worth returning to. It goes to the LIVE pet only: banked members
@@ -15501,6 +15579,9 @@ static void btlResolve(uint8_t yourMove) {
     // other device sits on a battle that will never take another turn.
     if (btlLink && btlLinkHost) lan.sendEnd(btlWon);
     if (btlLink) { btlSay("%s", btlWon ? T(S_BTL_WIN) : T(S_BTL_LOSE)); return; }
+    // ANDROID FORK: a Tower floor narrates its result; the Tower screen under
+    // the fight shows it again when the fight closes. No badge, no win screen.
+    if (btlKind == BK_TOWER) { towerBattleEnded(btlWon); return; }
     // A wild win reports its drops as narration rather than on the win screen:
     // that screen is the badge ceremony, and it has no badge to show.
     // ANDROID FORK: a win pays coins (fork.h section 6); 0 on the board.
@@ -16135,8 +16216,10 @@ void renderWin() {
   snprintf(l, sizeof(l), T(S_BTL_BEAT), t.name);
   winText(l, L.beatY, L.beatS, UI_INK);
 
+  // ANDROID FORK: a rematch has no badge to show; its count and items instead
+  const bool rematch = rematchWinBody(L.badgeY, L.newY, L.countY, L.textS);
   // the badge, large, with the hard-mode halo if that is how it was won
-  if (btlTrainer < TRAINER_GYMS) {
+  if (!rematch && btlTrainer < TRAINER_GYMS) {
     int by = L.badgeY;
     if (btlHard) {
       for (int r = L.haloR1; r >= L.haloR0; r--) gfx->drawCircle(CX, by, r, r % 2 ? 0xFEA0 : 0xFF60);
@@ -16168,8 +16251,10 @@ void renderWin() {
     }
     if (btlNewBadge) winText(T(S_BTL_NEWBADGE), L.newY, L.textS, UI_BAR_OK);
   }
-  snprintf(l, sizeof(l), T(S_BADGES_FMT), pet.badgeCountIn(btlRegion, btlHard));
-  winText(l, L.countY, L.textS, UI_INK);
+  if (!rematch) {
+    snprintf(l, sizeof(l), T(S_BADGES_FMT), pet.badgeCountIn(btlRegion, btlHard));
+    winText(l, L.countY, L.textS, UI_INK);
+  }
 
   // what the win was worth beyond the badge
   if (btlTrainGain) {
@@ -16623,6 +16708,8 @@ static void btlRun() {
     return;
   }
   sfxPlay(SFX_DENY);
+  // ANDROID FORK: walking out of a Tower floor ends the run, like losing it.
+  if (btlKind == BK_TOWER && !btlOver) towerBattleEnded(false);
   btlFreeSprites();
   audioMusic(MUS_NONE);
   if (btlLink) { lanLeave(); btlLink = false; lanOpen = true; }
@@ -17957,6 +18044,7 @@ static void drawPickCell(uint8_t n, int x, int y, uint8_t capLvl, int w = 0, int
     nm = m.nick[0] ? m.nick : DEX_TBL[dex].name;
   }
   if (capLvl && lvl > capLvl) lvl = capLvl;   // show the level it will FIGHT at
+  if (pickTrainer == PICK_TOWER) lvl = TOWER_LEVEL;   // ANDROID FORK: raised as well
   if (w) { drawPickCellTall(x, y, w, h, on, dex, key, lvl, nm, shiny); return; }
   uiBoxDrawL(x, y, PICK_CELL_W, PICK_CELL_H, 10, on ? UI_BG_DAY : UI_TRACK, on ? UI_INK : 0x8410);
   const uint8_t *th = creatureThumb(dex, key);
@@ -17992,6 +18080,8 @@ void renderPick() {
   } else if (pickTrainer == PICK_LAN) {
     snprintf(head, sizeof(head), "%s: %s", T(S_LAN),
              lanWantHost ? T(S_LAN_HOST) : T(S_LAN_JOIN));
+  } else if (pickTrainer == PICK_TOWER || (pickRematch && pickTrainer < TRAINER_COUNT)) {
+    top = pickFoeHeader(head, sizeof(head));   // ANDROID FORK: fork_towerui.h
   } else {
     const Trainer &t = PICK_TRAINERS[pickTrainer];
     for (int k = 0; k < t.count; k++)
@@ -18076,6 +18166,8 @@ void pickTap(int16_t x, int16_t y) {
     // were shown and the ladder the badge lands on all the same region -- without
     // giving the function a second source of truth to disagree with.
     gymRegion = pickRegion;
+    if (pickTrainer == PICK_TOWER) { towerPickFight(); return; }   // ANDROID FORK: fork_towerui.h
+    if (pickRematch && pickTrainer < TRAINER_COUNT) { rematchStartBattle(pickTrainer); return; }
     startTrainerBattle(pickTrainer, pickHard);
     return;
   }
@@ -19101,13 +19193,15 @@ void renderGyms() {
   // from, so it was both redundant and in the way.
   // difficulty pill: hard caps YOUR team to the leader's size and level, so it
   // is a different ladder with its own badges rather than a damage multiplier
-  const char *dif = T(gymHard ? S_HARD : S_EASY);
+  // ANDROID FORK: REMATCH is the third mode once this region's champion fell
+  const bool rm = gymRematchOn();
+  const char *dif = rm ? FT(FS_RM_PILL) : T(gymHard ? S_HARD : S_EASY);
   int dw = (int)strlen(dif) * 12 + 48;      // wider as well as taller
   if (dw < 120) dw = 120;
   if (tall && dw < 220) dw = 220;
   const int difY = tall ? TL.difY : GYMDIF_Y, difH = tall ? TL.difH : GYMDIF_H;
-  uiPillDraw(CX - dw / 2, difY, dw, difH, 12, gymHard ? UI_BAR_BAD : UI_TRACK);
-  gfx->setTextColor(gymHard ? UI_BG_DAY : UI_INK);
+  uiPillDraw(CX - dw / 2, difY, dw, difH, 12, rm ? UI_BAR_WARN : gymHard ? UI_BAR_BAD : UI_TRACK);
+  gfx->setTextColor(gymHard && !rm ? UI_BG_DAY : UI_INK);
   gfx->setTextSize(2);
   gfx->setCursor(CX - (int)strlen(dif) * 6, difY + (difH - 16) / 2);
   gfx->print(dif);
@@ -19119,15 +19213,15 @@ void renderGyms() {
     const Trainer &t = TRAINERS[idx];
     int rx, y, rw, rh;
     gymRowRect(i, &rx, &y, &rw, &rh);
-    bool done = pet.hasBadge(gymRegion, idx, gymHard);
-    bool open_ = gymUnlocked(idx, gymHard);
+    // ANDROID FORK: these three answer for the rematch list too (fork_towerui.h)
+    bool done = gymRowDone(idx);
+    bool open_ = gymRowOpen(idx);
     uiBoxDrawL(rx, y, rw, rh, 10, done ? UI_TRACK : UI_BG_DAY, open_ ? UI_INK : UI_TRACK);
     // the level of the strongest creature: the honest measure of the wall
-    uint8_t top = 0;
-    for (int k = 0; k < t.count; k++)
-      if (t.team[k].level > top) top = t.team[k].level;
+    uint8_t cnt = 0;
+    const uint8_t top = gymRowTop(idx, &cnt);
     char lv[16];
-    snprintf(lv, sizeof(lv), "Lv.%u x%u", top, t.count);
+    snprintf(lv, sizeof(lv), "Lv.%u x%u", top, cnt);
     // Full height: the same four things a tier up, the name on top and the
     // place and the wall along the bottom of the row.
     const int k = tall ? 2 : 1;
@@ -19309,6 +19403,8 @@ void rpickLanRect(int *x, int *y, int *w, int *h) {
   if (rpickTall(RPICK_FOR_GYMS)) {
     const RpickTallLayout L = rpickTallLayout(RPICK_FOR_GYMS);
     *x = L.lanX; *y = L.lanY; *w = L.lanW; *h = L.lanH;
+    // ANDROID FORK: the left half of the row, THE TOWER the right (fork_towerui.h)
+    if (rpickTowerShown()) { *x = TL_X; *w = (TL_W - 16) / 2; }
     return;
   }
   *x = LANBTN_X; *y = LANBTN_Y; *w = LANBTN_W; *h = LANBTN_H;
@@ -19447,7 +19543,9 @@ static void renderRegionPick(uint8_t mode) {
     gfx->setCursor(CX - (int)strlen(rl) * 6, rpickTall(RPICK_FOR_START) ? qy + (qh - 16) / 2 : qy + 14);
     gfx->print(rl);
   }
-  if (forGyms) {
+  if (forGyms && rpickTowerShown()) {
+    drawRpickTower();   // ANDROID FORK: LAN BATTLE and THE TOWER side by side
+  } else if (forGyms) {
     int lx, ly, lw, lh;
     rpickLanRect(&lx, &ly, &lw, &lh);
     uiBoxDraw(lx, ly, lw, lh, 11, UI_BG_DAY);
@@ -21898,6 +21996,7 @@ bool startWildBattle(uint8_t region, bool hard) {
   btlLink = false;
   btlTrainer = -1;
   btlFoeTeamN = 0;   // ANDROID FORK: a wild creature, no team behind it
+  btlKind = BK_OTHER;
   btlHard = hard;
   btlFoeAt = 0;
   btlFoeSquadN = 0;
@@ -27710,3 +27809,4 @@ void forkDrawWeather(uint8_t biome, uint32_t now, bool night) {
 // ANDROID FORK: trainer cards -- the studio and the card sheet (fork_cardui.h).
 #include "fork_cardui.h"
 #include "fork_heldui.h"   // ANDROID FORK: held items on screen
+#include "fork_towerui.h"  // ANDROID FORK: the Battle Tower and gym rematches (community plan, phase B)

@@ -51,7 +51,8 @@ struct Combatant {
   bool fainted() const { return hp == 0; }
 };
 
-void combatantFromPet(Combatant &c, const Pet &p, uint8_t levelCap = 0);
+// ANDROID FORK: levelFix (the Battle Tower) builds it at exactly that level.
+void combatantFromPet(Combatant &c, const Pet &p, uint8_t levelCap = 0, uint8_t levelFix = 0);
 void combatantFromParty(Combatant &c, const PartyMon &m);
 
 // What one action did, so the UI can narrate it without recomputing anything.

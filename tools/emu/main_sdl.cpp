@@ -12,6 +12,7 @@
 #include "fork.h"
 #include "fork_adv.h"
 #include "fork_denrun.h"
+#include "fork_tower.h"   // the Battle Tower shots
 #include "fork_ritual.h"   // the "ritual" shot picks its type
 #include "fork_town.h"     // the cafe shots
 #include "fork_fishing.h"   // the park games shots
@@ -950,6 +951,28 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   }
   else if (!strcmp(screen, "gymsj")) { gymOpen = true; gymRegion = 1; }
   else if (!strcmp(screen, "gymsh")) { gymOpen = true; gymRegion = 2; }
+  // ANDROID FORK, with --fork: the Battle Tower (locked, then open with a run
+  // going) and the gym rematches (the ladder, and a rematch's win screen)
+  else if (!strcmp(screen, "towerlock") || !strcmp(screen, "tower") || !strcmp(screen, "rematch") ||
+           !strcmp(screen, "rmwin")) {
+    extern bool gymTower, gymRematch;
+    extern void rematchStartBattle(uint8_t idx);
+    extern void rematchBattleWon();
+    extern bool btlWon, btlOver;
+    const bool lock = !strcmp(screen, "towerlock");
+    if (!lock) pet.winBadge(0, TRAINER_COUNT - 1, false);
+    gymOpen = true;
+    if (!strcmp(screen, "tower")) { for (int i = 0; i < 4; i++) towerWin(nullptr); }
+    if (lock || !strcmp(screen, "tower")) gymTower = true;
+    else { gymRematch = true; gymRegion = 0; }
+    if (!strcmp(screen, "rmwin")) {
+      rematchStartBattle(0);
+      btlWon = btlOver = true;
+      rematchBattleWon();
+      btlTrainGain = 4; btlTrainWhich = 0;
+      btlWinUntil = deadlineIn(60000);
+    }
+  }
   else if (!strcmp(screen, "lan")) { lanOpen = true; lan.state = LINK_OFF; }
   else if (!strcmp(screen, "transfer")) {
     // a sprite pack mid-stream over USB: transferMode() is a recent PUT
