@@ -2,6 +2,7 @@
 #include "moves.h"
 #include "dex.h"
 #include "pet.h"
+#include "fork_held.h"   // ANDROID FORK: HELD_COUNT, in the tag
 #include <string.h>
 
 // Packets are [type][len][payload]. Small and fixed so a truncated or
@@ -27,6 +28,7 @@ uint16_t linkBuildTag() {
     (uint16_t)MOVE_COUNT, (uint16_t)DEX_COUNT, (uint16_t)MOVE_SLOTS,
     (uint16_t)TRAINER_TEAM_MAX, (uint16_t)sizeof(LinkMon),
     (uint16_t)sizeof(LinkResult), (uint16_t)SI_COUNT,
+    (uint16_t)HELD_COUNT,   // ANDROID FORK: what LinkMon.held means
   };
   for (uint16_t b : bits) { h ^= b; h *= 16777619u; }
   return (uint16_t)(h ^ (h >> 16));
@@ -43,6 +45,7 @@ void linkMonFrom(LinkMon &out, const Combatant &c) {
   for (int i = 0; i < MOVE_SLOTS; i++) out.moves[i] = c.moves[i];
   out.shiny = c.shiny ? 1 : 0;
   snprintf(out.name, sizeof(out.name), "%s", c.name);
+  out.held = c.held;   // ANDROID FORK (fork_held.h); 0 on the board
 }
 
 // Everything here is untrusted. A creature off the air indexes DEX_TBL and
@@ -58,6 +61,7 @@ void linkMonTo(Combatant &out, const LinkMon &m) {
   for (int i = 0; i < SI_COUNT; i++) out.base[i] = m.base[i] ? m.base[i] : 1;
   for (int i = 0; i < MOVE_SLOTS; i++) out.moves[i] = linkSafeMove(m.moves[i]);
   out.shiny = m.shiny != 0;
+  out.held = m.held < HELD_COUNT ? m.held : 0;   // ANDROID FORK: an unknown item is none
   // NOT snprintf("%s"): a name off the wire need not be terminated, and reading
   // it as a C string would run off the end of the struct.
   uint8_t n = sizeof(out.name) - 1;

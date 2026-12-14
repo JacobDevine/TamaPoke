@@ -28,7 +28,7 @@ void loop();
 extern Pet pet;
 extern Arduino_Canvas *gfx;
 extern int16_t gPanelH, gInsetTop, gInsetBot, gGfxOriginY, gFrameSquareY;
-extern bool gPanelRound, cardOpen, kbOpen, movePickOpen;
+extern bool gPanelRound, cardOpen, kbOpen, movePickOpen, heldPickOpen;
 extern uint8_t cardPage, movePickSlot;
 extern void (*gHostSaveBackup)();
 extern void (*gHostSaveRestore)();
@@ -174,9 +174,11 @@ int main() {
   {
     openCard(2);
     int x, y, w, h;
-    uiCardMoveRowRect(3, &x, &y, &w, &h);
-    tap(x + w / 2, uiStackPageOy(2) + y + h + 60);
-    CHECK(cardOpen && !movePickOpen, "under the last row nothing opens, and the card stays");
+    // under the last row: the HELD row (fork_heldui.h) is row 4's rect, so
+    // aim under that
+    uiCardMoveRowRect(MOVE_SLOTS, &x, &y, &w, &h);
+    tap(x + w / 2, uiStackPageOy(2) + y + h + 10);
+    CHECK(cardOpen && !movePickOpen && !heldPickOpen, "under the last row nothing opens, and the card stays");
   }
 
   // ---- RENAME ----

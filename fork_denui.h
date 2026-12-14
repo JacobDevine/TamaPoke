@@ -203,7 +203,7 @@ static void dnThumb(int16_t dex, int cx, int cy, int box, bool sil = false) {
 // An effect's line, in the current language.
 static void dnFxText(uint8_t fx, uint8_t param, char *b, size_t n) {
   b[0] = 0;
-  if (fx < FX_TYPE || fx >= FX_COUNT) return;
+  if (fx < FX_TYPE || fx > FX_CAMP) return;   // FX_LUM on: held items only
   const char *f = FT((FStrId)(FS_DN_FX_TYPE + (fx - FX_TYPE)));
   if (fx == FX_TYPE) snprintf(b, n, f, param < TYPE_COUNT ? typeName(param) : "?", (unsigned)DEN_TYPE_BOOST);
   else snprintf(b, n, f, (unsigned)param);

@@ -60,7 +60,7 @@
 // types are not link.cpp's (1..8) nor the raid's (0x51..), so one can never
 // parse as another; phone_net.cpp routes them by the first byte.
 
-#define PVP_PROTO 2          // bump on ANY wire change; a mismatch is refused
+#define PVP_PROTO 3          // bump on ANY wire change; a mismatch is refused (3: the held item)
 #define PVP_HDR 2
 #define PVP_NAME_LEN 12
 #define PVP_RESEND_MS LINK_RESEND_MS
@@ -93,6 +93,7 @@ struct PvpSide {
   uint32_t confirmFor = 0;    // the OTHER side's offer nonce this side accepts
   PartyMon offer;
   uint8_t offerForm = 0;      // a kept form travelling with it (fork_adv.h), or 0
+  uint8_t offerHeld = 0;      // the item it holds, travelling with it (fork_held.h), or 0
   TrainerCard card;           // the trainer's own card (tid 0 = none heard yet)
   TrainerCard offerOt;        // the offer's original trainer
   uint32_t otFor = 0;         // the offer nonce offerOt belongs to; 0 = none held
@@ -134,6 +135,7 @@ struct PvpNet {
   PvpSlot pendSlot;
   PartyMon pendGive, pendGet;
   uint8_t pendGetForm = 0;
+  uint8_t pendGetHeld = 0;
   TrainerCard pendGetOt;
   PvpTradeNews news;
   bool tradeFailed = false;       // the last apply could not be stored
@@ -151,9 +153,10 @@ struct PvpNet {
   // evolved if it does) takes its place and is stored, with its kept form.
   // False when it could not be stored, and then nothing may have changed.
   // Set by the game (forkPvpGame()) or a test.
-  // `getOt` is the received creature's original trainer.
+  // `getOt` is the received creature's original trainer, `getHeld` the item
+  // it holds (fork_held.h; the given creature's goes with it).
   bool (*apply)(void *ctx, const PvpSlot &at, const PartyMon &give, const PartyMon &get,
-                uint8_t getForm, const TrainerCard &getOt) = nullptr;
+                uint8_t getForm, uint8_t getHeld, const TrainerCard &getOt) = nullptr;
   void *applyCtx = nullptr;
 
   void host(uint32_t player, const char *name);
@@ -169,7 +172,8 @@ struct PvpNet {
   void setBusy(bool b);
   void setCard(const TrainerCard &c);  // this phone's card, as shown now
   // `ot`: the creature's original trainer (forkCardOutgoing()).
-  bool offer(const PvpSlot &at, const PartyMon &m, uint8_t form, const TrainerCard &ot);
+  // `held`: the item it holds (heldOfMon()), which goes with it.
+  bool offer(const PvpSlot &at, const PartyMon &m, uint8_t form, const TrainerCard &ot, uint8_t held = 0);
   void withdraw();
   bool confirm();                      // accept the pair on screen
   bool confirmed() const;              // my acceptance still stands

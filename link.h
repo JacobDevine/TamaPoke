@@ -93,6 +93,10 @@ struct LinkMon {
   uint8_t moves[MOVE_SLOTS];
   uint8_t shiny;
   char name[LINK_NAME_LEN];
+  // ANDROID FORK (fork_held.h): the item it holds, in what was the struct's
+  // trailing padding, so sizeof(LinkMon) is unchanged. linkBuildTag() carries
+  // HELD_COUNT, so two builds that disagree about items refuse each other.
+  uint8_t held;
 };
 
 // What the host tells the guest happened. Everything the guest needs to render

@@ -32,7 +32,9 @@ enum : uint8_t {
   ICON_HERB = ICON_CHARM1 + FORK_ICON_CHARMS,  // the mart's REVIVAL HERB
   ICON_CANDY,                                  // the mart's RARE CANDY
   ICON_TM,                                     // a disc of type t is ICON_TM + t
-  ICON_COUNT = ICON_TM + FORK_ICON_TMS,
+  // held items that are not charms (fork_held.h); the rest wear their charm's
+  ICON_ORAN = ICON_TM + FORK_ICON_TMS, ICON_LUM,
+  ICON_COUNT,
 };
 
 // Index = icon id. Entry 0 is no icon.
@@ -55,6 +57,8 @@ static const char *const FORK_ICON_SLUG[] = {
   "tm-normal", "tm-fire", "tm-water", "tm-electric", "tm-grass", "tm-ice",
   "tm-fighting", "tm-poison", "tm-ground", "tm-flying", "tm-psychic", "tm-bug",
   "tm-rock", "tm-ghost", "tm-dragon", "tm-dark", "tm-steel", "tm-fairy",
+  // the held items' own
+  "oran-berry", "lum-berry",
 };
 static_assert(sizeof(FORK_ICON_SLUG) / sizeof(FORK_ICON_SLUG[0]) == ICON_COUNT,
               "FORK_ICON_SLUG must have one name per icon id");

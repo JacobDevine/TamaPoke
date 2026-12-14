@@ -100,6 +100,7 @@ struct DenMods {
   uint8_t guards = 0;            // extra GUARDs per creature per fight
   uint8_t sitrus = 0;            // once a fight per creature: hit under half, heal this %
   uint8_t koHeal = 0;            // the foe falling heals the team this %
+  bool lum = false;              // LUM BERRY (held items only): once a fight, an ailment cured
   DenMods() { for (uint8_t &p : typePct) p = 100; }
 };
 

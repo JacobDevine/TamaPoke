@@ -2,6 +2,7 @@
 #include "fork_denloot.h"
 #include "fork_items.h"
 #include "moves.h"
+#include "dex.h"
 
 const DenCharm DEN_CHARMS[] = {
   { "-", FX_NONE, 0, false },                     // 0: no charm
@@ -100,9 +101,13 @@ DenMods denModsFor(const uint8_t *charms, uint8_t n, uint8_t trait) {
   DenMods d;
   Fx fx[24];
   const uint8_t k = gather(charms, n, trait, fx, 24);
-  for (uint8_t i = 0; i < k; i++) {
-    const uint8_t p = fx[i].param;
-    switch (fx[i].fx) {
+  for (uint8_t i = 0; i < k; i++) denModsApply(d, fx[i].fx, fx[i].param);
+  return d;
+}
+
+void denModsApply(DenMods &d, uint8_t fx, uint8_t p) {
+  {
+    switch (fx) {
       case FX_TYPE: if (p < TYPE_COUNT) up(d.typePct[p], DEN_TYPE_BOOST); break;
       case FX_PHYS: up(d.physPct, p); break;
       case FX_SPEC: up(d.specPct, p); break;
@@ -121,10 +126,10 @@ DenMods denModsFor(const uint8_t *charms, uint8_t n, uint8_t trait) {
       case FX_GUARD: d.guards = (uint8_t)(d.guards + p); break;
       case FX_SITRUS: d.sitrus = (uint8_t)(d.sitrus + p); break;
       case FX_KO_HEAL: d.koHeal = (uint8_t)(d.koHeal + p); break;
+      case FX_LUM: d.lum = true; break;
       default: break;   // FX_DUST, FX_CAMP: the run's, not the fight's
     }
   }
-  return d;
 }
 
 uint16_t denFxSum(const uint8_t *charms, uint8_t n, uint8_t trait, uint8_t fx) {
@@ -160,4 +165,54 @@ const char *denWareName(const DenWare &w) {
     case DW_POTION: return "POTION";
     default: return "-";
   }
+}
+
+// --- the charms' arithmetic (fork_denloot.h), the Den's and held items' ---
+
+static bool validMove(uint8_t mv) { return mv && mv < MOVE_COUNT; }
+
+uint32_t denModsHitPct(const DenMods &d, const Combatant &foe, uint8_t mv, uint32_t p, uint16_t wxPct) {
+  if (!validMove(mv) || MOVE_TBL[mv].cat == MC_STATUS) return p;
+  const MoveEntry &e = MOVE_TBL[mv];
+  if (e.type < TYPE_COUNT) p = p * d.typePct[e.type] / 100;
+  p = p * wxPct / 100;
+  p = p * (e.cat == MC_PHYS ? d.physPct : d.specPct) / 100;
+  if (battleEffVs(e.type, foe) > 100) p = p * d.sePct / 100;
+  p = p * d.orbPct / 100;
+  return p;
+}
+
+uint32_t denModsTakenPct(const DenMods &d, const Combatant &me, uint8_t mv, uint16_t wxPct) {
+  if (!validMove(mv) || MOVE_TBL[mv].cat == MC_STATUS) return 100;
+  const MoveEntry &e = MOVE_TBL[mv];
+  uint32_t p = d.takenPct;
+  p = p * wxPct / 100;
+  if (DEX_TBL[me.dex].evolvesTo) p = p * d.evioPct / 100;   // EEVEE's branches too
+  if (e.cat == MC_SPEC) p = p * d.specTakenPct / 100;
+  if (battleEffVs(e.type, me) > 100) p = p * d.seTakenPct / 100;
+  return p;
+}
+
+uint16_t denHealBy(uint16_t hp, uint16_t maxHp, uint8_t pct, bool atLeast1) {
+  const uint32_t add = (uint32_t)maxHp * pct / 100;
+  const uint32_t to = hp + (add ? add : atLeast1 ? 1 : 0);
+  return (uint16_t)(to > maxHp ? maxHp : to);
+}
+
+uint16_t denBellHeal(uint16_t dealt, uint8_t div) {
+  if (!div || !dealt) return 0;
+  return dealt / div ? dealt / div : 1;
+}
+
+uint16_t denOrbCost(uint16_t maxHp, uint16_t hp, uint8_t pct) {
+  if (!pct) return 0;
+  const uint16_t cost = (uint16_t)((uint32_t)maxHp * pct / 100);
+  const uint16_t c = cost ? cost : 1;
+  return c >= hp ? hp : c;
+}
+
+uint16_t denHelmetChip(uint16_t maxHp, uint16_t hp, uint8_t div) {
+  if (!div) return 0;
+  const uint16_t c = maxHp / div;
+  return c ? (c >= hp ? hp : c) : 1;
 }

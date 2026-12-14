@@ -42,6 +42,11 @@ struct Combatant {
   // battleAct() call and put back; 100 everywhere else, so the board and every
   // prediction never see it.
   uint8_t dmgPct = 100;
+  // ANDROID FORK (fork_held.h): the item it holds into this fight, and which
+  // of its once-a-fight effects it has spent (HELD_SPENT_*). Both 0 on the
+  // board, so battle.cpp and every upstream path never see them.
+  uint8_t held = 0;
+  uint8_t heldSpent = 0;
 
   bool fainted() const { return hp == 0; }
 };

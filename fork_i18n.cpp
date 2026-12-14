@@ -295,6 +295,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "NO PUEDE",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Sin evolucion en este juego", "NO EVOLUCIONA",
+    // held items (fork_heldui.h)
+    "OBJETO", "DAR UN OBJETO", "LLEVAR UN OBJETO", "%s lleva %s", "%s no lleva nada",
+    "QUITARSELO", "Aun no tienes objetos", "La Tienda vende uno al dia", "Daselo en su ficha  x%u", "Va primero en su 1er turno",
+    "Cura un estado, una vez", "%s: %s le dio PS", "%s aguanto! (%s)", "%s: %s lo curo", "%s ataca antes: %s",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -584,6 +588,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "CAN'T LEARN",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "No evolution in this game", "NO EVOLUTION",
+    // held items (fork_heldui.h)
+    "HELD", "GIVE AN ITEM", "HOLD AN ITEM", "%s holds %s", "%s holds nothing",
+    "TAKE IT BACK", "No items to hold yet", "The Mart sells one a day", "Give it on a card  x%u", "Goes first on its 1st turn",
+    "Cures a status, once", "%s: %s healed it", "%s held on! (%s)", "%s: %s cured it", "%s moves first: %s",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -876,6 +884,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "NE PEUT PAS",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Pas d'evolution ici", "N'EVOLUE PAS",
+    // held items (fork_heldui.h)
+    "OBJET", "DONNER UN OBJET", "TENIR UN OBJET", "%s tient %s", "%s ne tient rien",
+    "LE REPRENDRE", "Pas encore d'objet a tenir", "La Boutique en vend un par jour", "A donner sur sa fiche  x%u", "Agit d'abord a son 1er tour",
+    "Soigne un statut, une fois", "%s: %s rend des PV", "%s tient bon! (%s)", "%s: %s le soigne", "%s agit d'abord: %s",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -1167,6 +1179,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "KANN ES NICHT",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Keine Entwicklung hier", "KEINE ENTWICKL.",
+    // held items (fork_heldui.h)
+    "ITEM", "ITEM GEBEN", "ITEM TRAGEN", "%s tragt %s", "%s tragt nichts",
+    "ZURUECKNEHMEN", "Noch keine Items zum Tragen", "Der Laden hat eins pro Tag", "Gib es auf der Karte  x%u", "Im 1. Zug zuerst dran",
+    "Heilt einen Status, einmal", "%s: %s heilt KP", "%s haelt durch! (%s)", "%s: %s heilt es", "%s zuerst: %s",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -1456,6 +1472,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "NON PUO",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Nessuna evoluzione qui", "NON SI EVOLVE",
+    // held items (fork_heldui.h)
+    "OGGETTO", "DAI UN OGGETTO", "TENERE UN OGGETTO", "%s tiene %s", "%s non tiene nulla",
+    "RIPRENDILO", "Nessun oggetto da tenere", "Il Market ne vende uno al di", "Dallo dalla scheda  x%u", "Agisce prima al 1o turno",
+    "Cura uno stato, una volta", "%s: %s recupera PS", "%s resiste! (%s)", "%s: %s lo guarisce", "%s agisce prima: %s",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -1744,6 +1764,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "NAO PODE",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Sem evolucao neste jogo", "NAO EVOLUI",
+    // held items (fork_heldui.h)
+    "ITEM", "DAR UM ITEM", "SEGURAR UM ITEM", "%s segura %s", "%s nao segura nada",
+    "TIRAR O ITEM", "Ainda sem itens para segurar", "A Loja vende um por dia", "De na ficha dele  x%u", "Age primeiro no 1o turno",
+    "Cura um status, uma vez", "%s: %s recupera PS", "%s resistiu! (%s)", "%s: %s o curou", "%s age antes: %s",
   },
   { // NL
     "MEER BAND NODIG",
@@ -2035,6 +2059,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "KAN HET NIET",
     // a next form with no sprite (the card, the EVOLUTION page, a Den recruit)
     "Geen evolutie in dit spel", "EVOLUEERT NIET",
+    // held items (fork_heldui.h)
+    "ITEM", "ITEM GEVEN", "ITEM VASTHOUDEN", "%s houdt %s vast", "%s houdt niets vast",
+    "TERUGNEMEN", "Nog geen items om vast te houden", "De Winkel verkoopt er een per dag", "Geef het op de kaart  x%u", "Eerste in zijn 1e beurt",
+    "Geneest een status, eenmaal", "%s: %s geeft HP", "%s houdt stand! (%s)", "%s: %s geneest het", "%s eerst: %s",
   },
 };
 

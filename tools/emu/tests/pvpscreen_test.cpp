@@ -128,7 +128,7 @@ static void rSendRaw(const uint8_t *b, uint8_t n) {
 static void rSendL(void *, const uint8_t *b, uint8_t n) { rSendRaw(b, n); }
 static TrainerCard rOt;   // the OT the rival was handed with what it received
 static bool rApply(void *, const PvpSlot &at, const PartyMon &give, const PartyMon &get, uint8_t,
-                   const TrainerCard &ot) {
+                   uint8_t, const TrainerCard &ot) {
   if (at.slot >= 2 || memcmp(&rSlot[at.slot], &give, sizeof(PartyMon))) return false;
   rSlot[at.slot] = get;
   rOt = ot;

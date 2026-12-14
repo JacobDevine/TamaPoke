@@ -144,6 +144,14 @@ Everything in the board game is here. On top of it, only in the app:
   lowest need, its care mistakes and how close it is to evolving. If it's
   sick she cures it without using your medicine. The first cure each day is
   free, and after that it costs 30 coins, the same as a medicine.
+- **Held items.** The Mart's counter sells one held item a day, from 26:
+  LEFTOVERS, FOCUS SASH, SITRUS, ORAN and LUM BERRY, QUICK CLAW, MUSCLE BAND,
+  WISE GLASSES and a booster for each type. Give one from the HELD row under
+  your creature's moves on its card, or the HELD chip on a party or box
+  creature's sheet. It works in gym, wild and link fights, and stays on
+  through evolution and trades. Gym leaders hold items too: their last
+  creature holds a berry, and on hard mode the others hold their type's
+  booster.
 - **The stamp card.** The STAMPS button on your trainer tab shows sixteen
   stamps, four for each place in town: the first visit, then things like ten
   treats, every flavour tasted, ten species met in the park or a cure at the

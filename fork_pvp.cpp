@@ -4,6 +4,7 @@
 #include "fork_raidnet.h"
 #include "fork_visit.h"
 #include "fork_trade_evo.h"
+#include "fork_held.h"   // HELD_COUNT: an offer's item
 #include "pet.h"
 #include "dex.h"
 #include "moves.h"
@@ -28,7 +29,8 @@
 #define SB_TGUEST 38      // u32: ...and guest nonce
 #define SB_FORM 42
 #define SB_MON 43         // sizeof(PartyMon)
-#define SB_CARD (SB_MON + (int)sizeof(PartyMon))   // CARD_WIRE_LEN: the sender's card
+#define SB_HELD (SB_MON + (int)sizeof(PartyMon))   // u8: the offer's held item (fork_held.h)
+#define SB_CARD (SB_HELD + 1)   // CARD_WIRE_LEN: the sender's card, last
 #define SB_LEN (SB_CARD + CARD_WIRE_LEN)
 static_assert(PVP_HDR + SB_LEN <= 2 + LINK_MAX_PAYLOAD,
               "a lobby state must fit the link socket's datagram");
@@ -114,6 +116,7 @@ static void sendState(PvpNet &n, uint32_t now) {
   wr32(b + SB_TGUEST, n.isHost ? n.tradeGuestNonce : 0);
   if (n.me.offerNonce) {
     b[SB_FORM] = n.me.offerForm;
+    b[SB_HELD] = n.me.offerHeld;
     memcpy(b + SB_MON, &n.me.offer, sizeof(PartyMon));
   }
   cardEncode(n.me.card, b + SB_CARD);
@@ -183,10 +186,12 @@ void PvpNet::setCard(const TrainerCard &c) {
   sendNow = true;
 }
 
-bool PvpNet::offer(const PvpSlot &at, const PartyMon &m, uint8_t form, const TrainerCard &ot) {
+bool PvpNet::offer(const PvpSlot &at, const PartyMon &m, uint8_t form, const TrainerCard &ot,
+                   uint8_t held) {
   if (state != PVP_LOBBY || m.dex < 1 || m.dex > DEX_COUNT || !ot.valid()) return false;
   me.offer = m;
   me.offerForm = form;
+  me.offerHeld = held < HELD_COUNT ? held : 0;
   me.offerOt = ot;
   me.offerNonce = pvRandom();
   me.confirmFor = 0;
@@ -201,6 +206,7 @@ void PvpNet::withdraw() {
   me.offerNonce = 0;
   me.confirmFor = 0;
   me.offer = PartyMon();
+  me.offerHeld = 0;
   me.offerOt = TrainerCard();
   sendNow = true;
 }
@@ -208,7 +214,7 @@ void PvpNet::withdraw() {
 // The trade's two halves meet here: the host's at its commit, the guest's when
 // it hears of it. `get` arrives evolved if it evolves by trade.
 static bool pvApply(PvpNet &n, const PvpSlot &at, const PartyMon &give, const PartyMon &sent,
-                    uint8_t form, const TrainerCard &ot) {
+                    uint8_t form, uint8_t held, const TrainerCard &ot) {
   if (!n.apply) return false;
   PartyMon get = sent;
   const int16_t to = pvpTradeEvolve(get.dex);
@@ -217,7 +223,8 @@ static bool pvApply(PvpNet &n, const PvpSlot &at, const PartyMon &give, const Pa
     get.dex = to;
     form = 0;   // a form belongs to the species it was kept as
   }
-  if (!n.apply(n.applyCtx, at, give, get, form, ot)) {
+  // An evolution keeps the item: it is the creature's line that holds it.
+  if (!n.apply(n.applyCtx, at, give, get, form, held, ot)) {
     n.tradeFailed = true;
     return false;
   }
@@ -233,7 +240,7 @@ static bool pvApply(PvpNet &n, const PvpSlot &at, const PartyMon &give, const Pa
 static void hostTryCommit(PvpNet &n) {
   if (!n.isHost || n.state != PVP_LOBBY) return;
   if (!n.confirmed() || !n.peerConfirmed() || !n.peerOtHeld()) return;
-  if (!pvApply(n, n.mySlot, n.me.offer, n.peer.offer, n.peer.offerForm, n.peer.offerOt)) {
+  if (!pvApply(n, n.mySlot, n.me.offer, n.peer.offer, n.peer.offerForm, n.peer.offerHeld, n.peer.offerOt)) {
     n.me.confirmFor = 0;   // say so by standing down; the player can try again
     n.sendNow = true;
     return;
@@ -245,6 +252,7 @@ static void hostTryCommit(PvpNet &n) {
   n.me.offerNonce = 0;
   n.me.confirmFor = 0;
   n.me.offer = PartyMon();
+  n.me.offerHeld = 0;
   n.me.offerOt = TrainerCard();
   n.peer.offerNonce = 0;   // spent: a late repeat of it is ignored below
   n.peer.confirmFor = 0;
@@ -266,6 +274,7 @@ bool PvpNet::confirm() {
     pendGive = me.offer;
     pendGet = peer.offer;
     pendGetForm = peer.offerForm;
+    pendGetHeld = peer.offerHeld;
     pendGetOt = peer.offerOt;
   }
   sendNow = true;
@@ -347,10 +356,14 @@ void PvpNet::onPacket(const uint8_t *buf, uint8_t len) {
   }
   // The host ignores a repeat of an offer it already traded for.
   if (isHost && nonce && nonce == tradeGuestNonce) nonce = 0;
-  if (nonce != peer.offerNonce || (nonce && memcmp(&m, &peer.offer, sizeof(m)))) {
+  // An item this build does not know arrives as nothing held.
+  const uint8_t held = nonce && b[SB_HELD] < HELD_COUNT ? b[SB_HELD] : 0;
+  if (nonce != peer.offerNonce || (nonce && memcmp(&m, &peer.offer, sizeof(m))) ||
+      held != peer.offerHeld) {
     peer.offerNonce = nonce;
     peer.offer = nonce ? m : PartyMon();
     peer.offerForm = nonce ? b[SB_FORM] : 0;
+    peer.offerHeld = held;
   }
   // My acceptance was for the pair on screen; a new offer voids it.
   if (me.confirmFor && me.confirmFor != peer.offerNonce) { me.confirmFor = 0; sendNow = true; }
@@ -368,7 +381,7 @@ void PvpNet::onPacket(const uint8_t *buf, uint8_t len) {
   }
   const uint32_t tHost = rd32(b + SB_THOST), tGuest = rd32(b + SB_TGUEST);
   if (trade && trade != tradeId && pendOk && tGuest == pendMine && tHost == pendTheirs) {
-    if (pvApply(*this, pendSlot, pendGive, pendGet, pendGetForm, pendGetOt)) {
+    if (pvApply(*this, pendSlot, pendGive, pendGet, pendGetForm, pendGetHeld, pendGetOt)) {
       tradeId = trade;
       pendOk = false;
       if (me.offerNonce == pendMine) {
