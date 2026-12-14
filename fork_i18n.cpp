@@ -301,6 +301,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "PESCA", "RITMO", "TOCA PARA LANZAR", "ESPERA UNA PICADA", "YA!", "MUY PRONTO", "SE ESCAPO", "PEZ PEQUENO", "BUEN PEZ", "UNO GRANDE!", "LANCE %u/%u", "PERFECTO", "BIEN", "FALLO", "COMBO %u", "ENCONTRADO: %s", "TOCA CUANDO LLEGUE LA NOTA",
     // settings' SEND FEEDBACK
     "ENVIAR COMENTARIOS",
+    // held items (fork_heldui.h)
+    "OBJETO", "DAR UN OBJETO", "LLEVAR UN OBJETO", "%s lleva %s", "%s no lleva nada",
+    "QUITARSELO", "Aun no tienes objetos", "La Tienda vende uno al dia", "Daselo en su ficha  x%u", "Va primero en su 1er turno",
+    "Cura un estado, una vez", "%s: %s le dio PS", "%s aguanto! (%s)", "%s: %s lo curo", "%s ataca antes: %s",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -596,6 +600,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "FISHING", "RHYTHM", "TAP TO CAST", "WAIT FOR A BITE", "NOW!", "TOO SOON", "IT GOT AWAY", "SMALL FISH", "GOOD FISH", "BIG ONE!", "CAST %u/%u", "PERFECT", "GOOD", "MISS", "COMBO %u", "FOUND %s", "TAP AS EACH NOTE LANDS",
     // settings' SEND FEEDBACK
     "SEND FEEDBACK",
+    // held items (fork_heldui.h)
+    "HELD", "GIVE AN ITEM", "HOLD AN ITEM", "%s holds %s", "%s holds nothing",
+    "TAKE IT BACK", "No items to hold yet", "The Mart sells one a day", "Give it on a card  x%u", "Goes first on its 1st turn",
+    "Cures a status, once", "%s: %s healed it", "%s held on! (%s)", "%s: %s cured it", "%s moves first: %s",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -894,6 +902,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "PECHE", "RYTHME", "TOUCHE POUR LANCER", "ATTENDS UNE TOUCHE", "VAS-Y!", "TROP TOT", "IL S'EST ENFUI", "PETIT POISSON", "BEAU POISSON", "UN GROS!", "LANCER %u/%u", "PARFAIT", "BIEN", "RATE", "COMBO %u", "TROUVE: %s", "TOUCHE QUAND LA NOTE ARRIVE",
     // settings' SEND FEEDBACK
     "DONNER SON AVIS",
+    // held items (fork_heldui.h)
+    "OBJET", "DONNER UN OBJET", "TENIR UN OBJET", "%s tient %s", "%s ne tient rien",
+    "LE REPRENDRE", "Pas encore d'objet a tenir", "La Boutique en vend un par jour", "A donner sur sa fiche  x%u", "Agit d'abord a son 1er tour",
+    "Soigne un statut, une fois", "%s: %s rend des PV", "%s tient bon! (%s)", "%s: %s le soigne", "%s agit d'abord: %s",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -1191,6 +1203,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "ANGELN", "RHYTHMUS", "TIPPE ZUM AUSWERFEN", "WARTE AUF EINEN BISS", "JETZT!", "ZU FRUEH", "ENTWISCHT", "KLEINER FISCH", "GUTER FISCH", "EIN GROSSER!", "WURF %u/%u", "PERFEKT", "GUT", "DANEBEN", "COMBO %u", "GEFUNDEN: %s", "TIPPE, WENN DIE NOTE LANDET",
     // settings' SEND FEEDBACK
     "FEEDBACK SENDEN",
+    // held items (fork_heldui.h)
+    "ITEM", "ITEM GEBEN", "ITEM TRAGEN", "%s tragt %s", "%s tragt nichts",
+    "ZURUECKNEHMEN", "Noch keine Items zum Tragen", "Der Laden hat eins pro Tag", "Gib es auf der Karte  x%u", "Im 1. Zug zuerst dran",
+    "Heilt einen Status, einmal", "%s: %s heilt KP", "%s haelt durch! (%s)", "%s: %s heilt es", "%s zuerst: %s",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -1486,6 +1502,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "PESCA", "RITMO", "TOCCA PER LANCIARE", "ASPETTA CHE ABBOCCHI", "ORA!", "TROPPO PRESTO", "E SCAPPATO", "PESCE PICCOLO", "BEL PESCE", "UNO GROSSO!", "LANCIO %u/%u", "PERFETTO", "BENE", "MANCATO", "COMBO %u", "TROVATO: %s", "TOCCA QUANDO ARRIVA LA NOTA",
     // settings' SEND FEEDBACK
     "INVIA UN COMMENTO",
+    // held items (fork_heldui.h)
+    "OGGETTO", "DAI UN OGGETTO", "TENERE UN OGGETTO", "%s tiene %s", "%s non tiene nulla",
+    "RIPRENDILO", "Nessun oggetto da tenere", "Il Market ne vende uno al di", "Dallo dalla scheda  x%u", "Agisce prima al 1o turno",
+    "Cura uno stato, una volta", "%s: %s recupera PS", "%s resiste! (%s)", "%s: %s lo guarisce", "%s agisce prima: %s",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -1780,6 +1800,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "PESCA", "RITMO", "TOQUE PARA LANCAR", "ESPERE UMA FISGADA", "AGORA!", "CEDO DEMAIS", "ESCAPOU", "PEIXE PEQUENO", "BOM PEIXE", "UM GRANDE!", "LANCE %u/%u", "PERFEITO", "BOM", "ERROU", "COMBO %u", "ACHOU: %s", "TOQUE QUANDO A NOTA CHEGAR",
     // settings' SEND FEEDBACK
     "ENVIAR OPINIAO",
+    // held items (fork_heldui.h)
+    "ITEM", "DAR UM ITEM", "SEGURAR UM ITEM", "%s segura %s", "%s nao segura nada",
+    "TIRAR O ITEM", "Ainda sem itens para segurar", "A Loja vende um por dia", "De na ficha dele  x%u", "Age primeiro no 1o turno",
+    "Cura um status, uma vez", "%s: %s recupera PS", "%s resistiu! (%s)", "%s: %s o curou", "%s age antes: %s",
   },
   { // NL
     "MEER BAND NODIG",
@@ -2077,6 +2101,10 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     "VISSEN", "RITME", "TIK OM UIT TE WERPEN", "WACHT OP EEN BEET", "NU!", "TE VROEG", "ONTSNAPT", "KLEINE VIS", "MOOIE VIS", "EEN GROTE!", "WORP %u/%u", "PERFECT", "GOED", "MIS", "COMBO %u", "GEVONDEN: %s", "TIK ALS DE NOTE LANDT",
     // settings' SEND FEEDBACK
     "FEEDBACK STUREN",
+    // held items (fork_heldui.h)
+    "ITEM", "ITEM GEVEN", "ITEM VASTHOUDEN", "%s houdt %s vast", "%s houdt niets vast",
+    "TERUGNEMEN", "Nog geen items om vast te houden", "De Winkel verkoopt er een per dag", "Geef het op de kaart  x%u", "Eerste in zijn 1e beurt",
+    "Geneest een status, eenmaal", "%s: %s geeft HP", "%s houdt stand! (%s)", "%s: %s geneest het", "%s eerst: %s",
   },
 };
 

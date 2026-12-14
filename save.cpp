@@ -54,6 +54,8 @@ const SaveField SAVE_FIELDS[] = {
   {"dmtA", SK_BYTES}, {"dmtB", SK_BYTES},
   // ...and the Town (fork_town.h): visits and the day's outing caps.
   {"twnA", SK_BYTES}, {"twnB", SK_BYTES},
+  // ...and the held items: the bag of them and who holds what (fork_held.h).
+  {"hldA", SK_BYTES}, {"hldB", SK_BYTES},
   // ...and the trainer card and its book of original trainers (fork_card.h).
   {"tcdA", SK_BYTES}, {"tcdB", SK_BYTES}, {"tcbA", SK_BYTES}, {"tcbB", SK_BYTES},
   // ...and the friends you have met (fork_friends.h).

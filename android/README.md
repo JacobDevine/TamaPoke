@@ -1509,6 +1509,46 @@ drops and duplicates packets. It covers the lobby, turns, catches, drops,
 rejoins, both kinds of kill, refusals, corrupt states and a whole run with a
 third of the packets lost.
 
+### Held items
+
+A creature can hold one item into a gym, wild or link fight (`fork_held.h`).
+Each one is a Deep Den charm effect, built through the same `denModsApply()`
+and applied through the same arithmetic as the Den's fight, so a held LEFTOVERS
+and a Den LEFTOVERS heal the same amount. The Den ignores held items; its
+charms are the run's version.
+
+| Item | Effect | Price |
+|---|---|---|
+| LEFTOVERS | heals 6% of max HP at the end of each turn | 100 |
+| FOCUS SASH | a knockout from full HP leaves 1 HP, once a fight | 90 |
+| SITRUS BERRY | under half HP after a hit or a chip: heals 25%, once | 50 |
+| ORAN BERRY | the same, 10% | 20 |
+| LUM BERRY | cures an ailment or confusion, once | 40 |
+| QUICK CLAW | goes first on its first action of the fight | 70 |
+| MUSCLE BAND / WISE GLASSES | physical / special moves +10% | 70 |
+| 18 type boosters (CHARCOAL...) | that type's moves +20% | 50 |
+
+An item is not used up: the once-a-fight ones reset the next fight. The Mart
+sells one a day (`heldOfDay()`, every item in turn over 26 days; never the
+same two days running) from its fifth row, at list price. They are given and
+taken from the HELD row under the live pet's moves on its card, or the HELD
+chip on a party or box creature's sheet; a taken item goes back in the bag.
+
+**Leaders hold items too.** The last creature of a trainer's team holds an
+ORAN BERRY on easy and a SITRUS BERRY on hard; on hard the rest hold their
+first type's booster. Measured by `helditem_test` on the hard Kanto ladder (a
+team of starters at each leader's top level, both sides choosing smartly):
+80% of fights won without the trainers' items, 73% with them, 82% with them
+when your team holds LEFTOVERS.
+
+**Stored apart from the creature.** `PartyMon` does not grow: the record
+`hldA`/`hldB` maps a creature's key (its IVs and shiny bit) and its family's
+first species to an item, so an evolution keeps it, plus the bag of held items.
+An id this build does not know loads as nothing held. A link squad carries the
+item in what was `LinkMon`'s padding (`linkBuildTag()` includes `HELD_COUNT`,
+so builds with different items refuse each other); a trade carries it in the
+lobby state (`PVP_PROTO` 3), and the given creature's item leaves with it.
+
 ## Things that were wrong the first time, and why
 
 - **Taps vanished.** `handleTouch()` polls at most every 20 ms; the loop runs at

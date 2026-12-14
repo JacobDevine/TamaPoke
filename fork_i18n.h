@@ -554,6 +554,16 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   // Settings' SEND FEEDBACK button on the phone, under CHECK FOR UPDATES and
   // sized the same way (size 3 at most 21 characters, else 2, at most 31).
   FS_FEEDBACK,
+  // Held items (fork_heldui.h). HELD is the sheet chip's tiny label and the
+  // card row's size 2 label (at most 7); GIVE the card row's size 3 name when
+  // nothing is held (at most 17); TITLE the picker's size 3 title (at most 24);
+  // HOLDS, HOLDS_NONE (a name of 11 and an item of 13), EMPTY_1/2 and SHOP size
+  // 2 lines (at most 36, SHOP 28); TAKE a size 3 row (at most 22); FX_CLAW and
+  // FX_LUM tiny lines. HEAL/SASH/CURE/CLAW are battle lines, a name of 11 and an
+  // item of 13: at most 39 all told.
+  FS_HELD, FS_HELD_GIVE, FS_HELD_TITLE, FS_HELD_HOLDS_FMT, FS_HELD_HOLDS_NONE_FMT,
+  FS_HELD_TAKE, FS_HELD_EMPTY_1, FS_HELD_EMPTY_2, FS_HELD_SHOP_FMT, FS_HELD_FX_CLAW,
+  FS_HELD_FX_LUM, FS_HELD_HEAL_FMT, FS_HELD_SASH_FMT, FS_HELD_CURE_FMT, FS_HELD_CLAW_FMT,
   FS_COUNT
 };
 

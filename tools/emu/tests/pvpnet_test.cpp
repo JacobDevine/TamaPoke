@@ -51,6 +51,7 @@ struct Phone {
   PvpNet net;
   PartyMon slot[SLOTS];
   uint8_t form[SLOTS] = { 0 };
+  uint8_t held[SLOTS] = { 0 };   // the item each arrived holding (fork_held.h)
   int applies = 0;
   bool failApply = false;
   std::deque<std::vector<uint8_t>> inbox;
@@ -75,12 +76,13 @@ static void busSend(void *ctx, const uint8_t *b, uint8_t n) {
   if ((int)rnd(100) < gDupPct) to->inbox.emplace_back(b, b + n);
 }
 static bool fakeApply(void *ctx, const PvpSlot &at, const PartyMon &give, const PartyMon &get,
-                      uint8_t form, const TrainerCard &ot) {
+                      uint8_t form, uint8_t held, const TrainerCard &ot) {
   Phone *p = (Phone *)ctx;
   if (p->failApply || at.inBox || at.slot >= SLOTS) return false;
   if (memcmp(&p->slot[at.slot], &give, sizeof(PartyMon))) return false;
   p->slot[at.slot] = get;
   p->form[at.slot] = form;
+  p->held[at.slot] = held;
   p->lastOt = ot;
   p->applies++;
   return true;
@@ -212,7 +214,8 @@ int main() {
   connect();
   fill(H, 1); fill(G, 100);
   const PartyMon h1 = H.slot[1], g2 = G.slot[2];
-  ck(H.net.offer(at(1), h1, 0, H.card) && G.net.offer(at(2), g2, 0, G.card), "both offer");
+  // the host's creature holds LEFTOVERS (1); the guest's an item no build knows
+  ck(H.net.offer(at(1), h1, 0, H.card, 1) && G.net.offer(at(2), g2, 0, G.card, 250), "both offer");
   step(10);
   ck(same(H.net.peer.offer, g2) && same(G.net.peer.offer, h1), "each sees the other's offer exactly");
   ck(H.net.confirm(), "the host confirms");
@@ -223,6 +226,8 @@ int main() {
   step(20);
   ck(H.applies == 1 && G.applies == 1, "both confirmations: each phone applies once");
   ck(same(H.slot[1], g2) && same(G.slot[2], h1), "the creatures changed places, slot for slot");
+  ck(G.held[2] == 1, "a held item crosses with its creature");
+  ck(H.held[1] == 0, "an item no build knows arrives as nothing held");
   ck(H.net.news.fresh && G.net.news.fresh && same(G.net.news.got, h1) && same(H.net.news.got, g2),
      "both screens get the news of what arrived");
   ck(!H.net.me.offerNonce && !G.net.me.offerNonce, "and both tables are clear");

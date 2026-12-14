@@ -1089,7 +1089,7 @@ static void fbOffer() {
   at.inBox = fbSelBox;
   at.slot = fbSelSlot;
   const bool ok = gPvp.offer(at, *m, forkKeptForm(monKey(*m), m->dex),
-                             forkCardOutgoing(pet, monKey(*m), m->dex));
+                             forkCardOutgoing(pet, monKey(*m), m->dex), heldOfMon(*m));
   sfxPlay(ok ? SFX_TAP : SFX_DENY);
   fbClose();
 }

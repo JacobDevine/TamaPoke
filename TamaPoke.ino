@@ -56,10 +56,25 @@
 #include "fork_acc_art.h"   // the accessories' pixel art (fork.h section 14)
 #include "fork_ritual.h"   // the type ritual (section 19)
 #include "fork_town.h"     // ANDROID FORK: the Town (android/TOWN_PLAN.md)
+#include "fork_held.h"     // ANDROID FORK: held items (android/COMMUNITY_PLAN.md, Phase C)
 #include "fork_friends.h"  // ANDROID FORK: the Town's friends (phase 8)
 #include "fork_card.h"     // ANDROID FORK: trainer cards
 // ANDROID FORK: fork_cardui.h, included at the end of the sketch, defines these.
 extern bool studioOpen, tcardOpen;
+// ANDROID FORK: fork_heldui.h, included at the end too: the held-item picker,
+// the sheet's HELD chip, the card's HELD row and the Mart's held item.
+extern bool heldPickOpen;
+void renderHeldPick();
+void heldPickTap(int16_t px, int16_t py);
+void heldPickClose();
+struct PartyMon;
+void drawSheetHeld(const PartyMon &m);
+bool monSheetHeldTap(const PartyMon &m, int16_t px, int16_t py);
+void drawCardHeldRow();
+bool cardHeldTap(int x, int ly);
+bool shopHeldRow(uint8_t row);
+void drawShopHeldRow(int rx, int y, int rw, int rh, bool tall);
+void shopHeldTap();
 void openCardStudio();
 void closeCardStudio();
 void leaveCardStudio();
@@ -606,6 +621,7 @@ bool trainOpen = false;
 // a level-up "you learned a move" prompt would almost never fire -- the moveset
 // is edited on demand instead.
 bool movePickOpen = false;
+bool cardHeldShown();   // ANDROID FORK: fork_heldui.h
 uint8_t movePickSlot = 0;   // which of the 4 slots is being replaced
 uint8_t movePickParty = 0;  // 0 = the live pet, else the party slot + 1
 uint8_t movePickPage = 0;
@@ -639,6 +655,7 @@ enum : uint8_t {
   SCR_STAMPS, // ANDROID FORK: the stamp card (fork_stampui.h); never on the board
   SCR_STUDIO, // ANDROID FORK: the trainer card's studio (fork_cardui.h); never on the board
   SCR_TCARD,  // ANDROID FORK: anybody's trainer card, as a sheet (fork_cardui.h)
+  SCR_HELDPICK, // ANDROID FORK: give or take a held item (fork_heldui.h)
   SCR_COUNT
 };
 extern const char *const SCREEN_NAME[SCR_COUNT];   // const is internal linkage in C++
@@ -781,6 +798,7 @@ bool uiScreenTall(uint8_t scr) {
     case SCR_STAMPS: return true;   // ANDROID FORK: the stamp card, phone only
     case SCR_STUDIO: return true;   // ANDROID FORK: fork_cardui.h, phone only
     case SCR_TCARD: return true;    // ANDROID FORK: fork_cardui.h, phone only
+    case SCR_HELDPICK: return true; // ANDROID FORK: fork_heldui.h, phone only
     default: return false;
   }
 }
@@ -1260,7 +1278,7 @@ const char *const SCREEN_NAME[SCR_COUNT] = {
   "party", "keyboard", "card", "player", "clock", "gym", "gympick",
   "explore", "lan", "pick", "battle", "win", "learn", "train", "menu",
   "bag", "minigame", "jukebox", "main", "transfer", "medals", "evopick",
-  "help", "town", "stamps", "studio", "tcard"
+  "help", "town", "stamps", "studio", "tcard", "heldpick"
 };
 
 // Badge art for a region, or nullptr when that region has none yet.
@@ -2952,6 +2970,7 @@ void setup() {
   advBegin();         // fork_adv.h: a run in progress resumes; likewise phone-only
   denRunBegin();      // fork_denrun.h: a Den run in progress resumes; likewise phone-only
   townBegin();        // fork_town.h: the Town's record; likewise phone-only
+  heldBegin();        // fork_held.h: held items and their bag; phone-only too
   friendsBegin();     // fork_friends.h: the friends you have met; phone-only too
   // AFTER pet.begin(), because it compares against the pet checkpoint's loaded
   // generation, and BEFORE syncClock() below, so offline progression is applied
@@ -3773,6 +3792,19 @@ void handleSerial() {
       if (!townTreat(pet, (uint8_t)line.substring(11).toInt(), &t)) Serial.println("NO TREAT");
     }
     townPrint(pet);
+  } else if (forkFeatures() && line.startsWith("HELD")) {
+    // ANDROID FORK: held items (fork_held.h). `HELD` prints the bag and who
+    // holds what; `HELD ADD <id> [n]` puts items in the bag; `HELD PET <id>`
+    // gives one from the bag to the live pet (0 takes it back).
+    if (line.startsWith("HELD ADD ")) {
+      int id = 0, n = 1;
+      sscanf(line.c_str() + 9, "%d %d", &id, &n);
+      if (!heldAdd((uint8_t)id, (uint8_t)(n > 0 ? n : 1))) Serial.println("HELD FAIL");
+    } else if (line.startsWith("HELD PET ")) {
+      if (!heldGive(forkCreatureKey(pet), pet.speciesId, (uint8_t)line.substring(9).toInt()))
+        Serial.println("HELD FAIL");
+    }
+    heldPrint();
   } else if (forkFeatures() && line.startsWith("DEN RUN")) {
     denRunSerial(line.c_str(), advToday());
   } else if (forkFeatures() && line.startsWith("DEN")) {
@@ -4159,6 +4191,7 @@ void onSwipeV(int dir) {
   const bool back = dir > 0;
   if (helpOpen) { if (back) closeForkHelp(); return; }   // ANDROID FORK: a modal, like the others
   if (tcardOpen) { if (back) closeCardSheet(); return; }   // ANDROID FORK: fork_cardui.h
+  if (heldPickOpen) { if (back) heldPickClose(); return; }   // ANDROID FORK: fork_heldui.h
 
   // Modals and sheets: down backs out, up has nowhere deeper to go.
   if (pickOpen)     { if (back) pickOpen = false; return; }
@@ -4507,6 +4540,7 @@ void renderMonSheet(const PartyMon &m, bool fromBox) {
     const uint8_t *th = monThumb(m);
     if (th) drawThumbCentred(th, CX, L.thumbCy, L.thumbScale);
     drawSheetOt(m);   // ANDROID FORK: ORIGIN
+    drawSheetHeld(m); // ANDROID FORK: its held item (fork_heldui.h)
   }
 
   for (int i = 0; i < MOVE_SLOTS; i++)
@@ -4831,6 +4865,7 @@ void partyTap(int16_t x, int16_t y) {
     // or a miss on YES would fall through to the move rows underneath it.
     if (releaseConfirm) { monSheetConfirmTap(x, y, false); return; }
     if (monSheetOtTap(party.slots[partyDetail - 1], x, y)) return;   // ANDROID FORK: ORIGIN
+    if (monSheetHeldTap(party.slots[partyDetail - 1], x, y)) return;   // ANDROID FORK: held item
     if (monSheetBtn(x, y, true)) {           // MAKE ACTIVE
       if (pet.ceremony != CER_NONE || pet.awaitingStarter()) { sfxPlay(SFX_DENY); return; }
       if (!focusSwap((uint8_t)(partyDetail - 1))) { sfxPlay(SFX_DENY); return; }
@@ -4935,6 +4970,7 @@ void onSwipe(int dir) {
   if (battleOpen) return;   // no swiping out of a fight
   if (helpOpen) { closeForkHelp(); return; }   // ANDROID FORK: off the axis, so it backs out
   if (tcardOpen) { closeCardSheet(); return; }   // ANDROID FORK: likewise
+  if (heldPickOpen) return;                      // ANDROID FORK: off the axis; Back closes it
   if (studioOpen) return;                        // ANDROID FORK: off the axis; Back closes it
 
   int t = uiTileIndex();
@@ -5032,6 +5068,10 @@ void onTap(int16_t x, int16_t y) {
   if (tcardOpen) {   // ANDROID FORK: a card sheet closes on a tap anywhere
     closeCardSheet();
     sfxPlay(SFX_TAP);
+    return;
+  }
+  if (heldPickOpen) {   // ANDROID FORK: fork_heldui.h
+    heldPickTap(x, y);
     return;
   }
   if (studioOpen) {   // ANDROID FORK: the studio, or the motto's keyboard over it
@@ -5371,6 +5411,7 @@ void onTap(int16_t x, int16_t y) {
       int ly;
       const int hit = uiStackLocate(y, &ly);
       if (hit == 2) {
+        if (cardHeldTap(x, ly)) return;   // ANDROID FORK: its held item (fork_heldui.h)
         const int i = cardMoveRowAt(x, ly);
         if (i >= 0) {
           sfxPlay(SFX_TAP);
@@ -7317,6 +7358,7 @@ uint8_t uiCurrentScreen() {
   if (pet.awaitingStarter()) return starterRegionDone ? SCR_STARTER : SCR_REGION;
   if (helpOpen) return SCR_HELP;   // ANDROID FORK: over everything; never on the board
   if (tcardOpen) return SCR_TCARD;  // ANDROID FORK: a card sheet, over everything
+  if (heldPickOpen) return SCR_HELDPICK;   // ANDROID FORK: over the sheet or card it came from
   if (evoPickOpen) return SCR_EVOPICK;
   if (galleryOpen) return galleryPick ? SCR_DEXPICK : SCR_GALLERY;
   if (movePickOpen) return SCR_MOVEPICK;
@@ -7731,6 +7773,7 @@ bool uiBackArrowOn() {
     case SCR_MOVEPICK:
     case SCR_PICK:
     case SCR_GAME:      // leaves a game, keeping what was earned (leaveGame() etc.)
+    case SCR_HELDPICK:  // ANDROID FORK: back to the sheet or card it came from
       return true;
     case SCR_LAN:       // ANDROID FORK: not on the VS splash, which ignores Back
       return !uiPvpVsShowing();
@@ -12357,6 +12400,10 @@ void renderScreen() {
     renderCardSheet();
     return;
   }
+  if (heldPickOpen) {   // ANDROID FORK: fork_heldui.h
+    renderHeldPick();
+    return;
+  }
   if (evoPickOpen) {
     renderEvoPick();
     return;
@@ -14846,6 +14893,7 @@ static void buildSquad(uint8_t maxLvl, uint8_t maxCount, uint16_t mask, bool for
     combatantFromPet(btlSquad[btlSquadN++], pet, maxLvl);
     forkSickBattle(pet, btlSquad[btlSquadN - 1]);   // ANDROID FORK: weaker while sick
     if (forms) forkSquadForm(btlSquad[btlSquadN - 1], forkCreatureKey(pet));   // ANDROID FORK (12f)
+    forkSquadHeld(btlSquad[btlSquadN - 1], heldOfPet(pet));   // ANDROID FORK: its item
     btlPetIn = true;      // the training reward goes to whoever fought for it
   }
   for (int i = 0; i < PARTY_SLOTS && btlSquadN < maxCount; i++) {
@@ -14854,6 +14902,7 @@ static void buildSquad(uint8_t maxLvl, uint8_t maxCount, uint16_t mask, bool for
     if (maxLvl && m.level > maxLvl) m.level = maxLvl;
     combatantFromParty(btlSquad[btlSquadN++], m);
     if (forms) forkSquadForm(btlSquad[btlSquadN - 1], monKey(m));   // ANDROID FORK (12f)
+    forkSquadHeld(btlSquad[btlSquadN - 1], heldOfMon(m));   // ANDROID FORK: its item
   }
   if (btlSquadN) btlYou = btlSquad[0];
 }
@@ -14926,6 +14975,7 @@ void startTrainerBattle(uint8_t idx, bool hard) {
   btlWild = false;
   btlFoeAt = 0;
   foeFromSpecies(btlFoe, tr.team[0].dex, tr.team[0].level, hard ? HARD_IV : EASY_IV);
+  forkSquadHeld(btlFoe, heldForTrainer(tr.team[0].dex, 0, tr.count, hard));   // ANDROID FORK
   btlMsgCount = 0;
   btlOver = false;
   btlWon = false;
@@ -15266,6 +15316,37 @@ static void btlTransform() {
   btlSyncSprite(0, btlYou);
 }
 
+// ANDROID FORK (fork_held.h): what the items did, said after the action it
+// followed. Every effect was decided by fork_held.cpp; this only reports it.
+static void btlHeldHealSay(const Combatant &c, uint16_t heal, uint8_t item) {
+  if (heal && heldValid(item)) btlSay(FT(FS_HELD_HEAL_FMT), c.name, heldName(item));
+}
+static void btlHeldSay(const Combatant &atk, const Combatant &def, const HeldNews &n) {
+  if (n.sash) btlSay(FT(FS_HELD_SASH_FMT), def.name, heldName(def.held));
+  btlHeldHealSay(def, n.defHeal, n.defBerry);
+  btlHeldHealSay(atk, n.atkHeal, n.atkBerry);
+  if (n.defLum) btlSay(FT(FS_HELD_CURE_FMT), def.name, heldName(def.held));
+  if (n.atkLum) btlSay(FT(FS_HELD_CURE_FMT), atk.name, heldName(atk.held));
+}
+// One action with the items around it: the share of damage they make, then
+// the sash, the berries and LUM -- the sash before the narration, so a blow it
+// survived is never called a knockout.
+static void btlHeldAct(Combatant &atk, Combatant &def, uint8_t mv, TurnLog &lg) {
+  const uint16_t hpBefore = heldBeforeAct(atk, def, mv);
+  battleAct(atk, def, mv, lg);
+  const HeldNews n = heldAfterAct(atk, def, hpBefore, lg);
+  btlNarrate(atk, def, lg);
+  btlHeldSay(atk, def, n);
+}
+// After a creature's end-of-turn chip: a berry for it, then LEFTOVERS.
+static void btlHeldEnd(Combatant &c) {
+  uint16_t berry = 0;
+  uint8_t which = 0;
+  const uint16_t left = heldEndTurn(c, &berry, &which);
+  btlHeldHealSay(c, berry, which);
+  btlHeldHealSay(c, left, c.held);
+}
+
 // One exchange: both sides act in speed order, then burn/poison chip.
 static void btlResolve(uint8_t yourMove) {
   TurnLog lg;
@@ -15311,18 +15392,26 @@ static void btlResolve(uint8_t yourMove) {
   (void)foeSwitched;
 
   bool youFirst = battleMovesFirst(btlYou, yourMove, btlFoe, foeMove);
+  // ANDROID FORK: a QUICK CLAW jumps the queue on its holder's first action
+  // (fork_held.h); 0 on the board, where nobody holds one.
+  const int8_t claw = heldQuickOrder(btlYou, btlFoe);
+  if (claw && (claw > 0) != youFirst) {
+    youFirst = claw > 0;
+    const Combatant &q = youFirst ? btlYou : btlFoe;
+    btlSay(FT(FS_HELD_CLAW_FMT), q.name, heldName(q.held));
+  }
+  heldClawSpend(btlYou);
+  heldClawSpend(btlFoe);
   Combatant *a = youFirst ? &btlYou : &btlFoe;
   Combatant *b = youFirst ? &btlFoe : &btlYou;
   uint8_t ma = youFirst ? yourMove : foeMove;
   uint8_t mb = youFirst ? foeMove : yourMove;
 
   uint16_t hp0You = btlYou.hp, hp0Foe = btlFoe.hp;
-  battleAct(*a, *b, ma, lg);
-  btlNarrate(*a, *b, lg);
+  btlHeldAct(*a, *b, ma, lg);   // ANDROID FORK: battleAct + btlNarrate, items around them
   if (lg.damage && !lg.hurtSelf) btlLungeUntil[a == &btlYou ? 0 : 1] = deadlineIn(BTL_LUNGE_MS);
   if (!b->fainted()) {
-    battleAct(*b, *a, mb, lg);
-    btlNarrate(*b, *a, lg);
+    btlHeldAct(*b, *a, mb, lg);
     if (lg.damage && !lg.hurtSelf)
       btlLungeUntil[b == &btlYou ? 0 : 1] = deadlineIn(BTL_LUNGE_MS + BTL_LUNGE_MS);
   }
@@ -15333,8 +15422,10 @@ static void btlResolve(uint8_t yourMove) {
   if (!btlYou.fainted() && !btlFoe.fainted()) {
     battleEndTurn(btlYou, lg);
     if (lg.damage) btlNarrate(btlYou, btlYou, lg);
+    btlHeldEnd(btlYou);   // ANDROID FORK: a berry, LEFTOVERS
     battleEndTurn(btlFoe, lg);
     if (lg.damage) btlNarrate(btlFoe, btlFoe, lg);
+    btlHeldEnd(btlFoe);
   }
   // Someone went down. The replacement is NOT swapped in here -- that made the
   // change instant and read as a jump cut. Flag it, let the sprite drop out of
@@ -16378,6 +16469,7 @@ static void btlDoSwap() {
     btlFoeAt++;
     foeFromSpecies(btlFoe, t.team[btlFoeAt].dex, t.team[btlFoeAt].level,
                    btlHard ? HARD_IV : EASY_IV);
+    forkSquadHeld(btlFoe, heldForTrainer(t.team[btlFoeAt].dex, btlFoeAt, t.count, btlHard));   // ANDROID FORK
     btlHpShown[1] = btlFoe.maxHp;
     btlSyncSprite(1, btlFoe);
     btlLungeUntil[1] = btlHitUntil[1] = btlFaintUntil[1] = 0;
@@ -18428,7 +18520,7 @@ static uint16_t pvpPickPages() {
 // checkpoint), and only then is anything else touched -- the kept form and the
 // Pokedex follow a stored creature, never one that could still be rolled back.
 static bool pvpApplyTrade(void *, const PvpSlot &at, const PartyMon &give, const PartyMon &get,
-                          uint8_t form, const TrainerCard &ot) {
+                          uint8_t form, uint8_t held, const TrainerCard &ot) {
   if (!party.writable()) return false;
   PartyMon *cur = pvpSlotMon(at);
   if (!cur || memcmp(cur, &give, sizeof(PartyMon))) {
@@ -18444,6 +18536,10 @@ static bool pvpApplyTrade(void *, const PvpSlot &at, const PartyMon &give, const
   *cur = get;
   if (!party.savePair()) { *cur = before; return false; }
   if (form) forkKeepForm(monKey(get), get.dex, form);
+  // Its held item comes with it, and the given one's went with that one
+  // (fork_held.h): neither returns to the bag.
+  heldSet(monKey(give), give.dex, HELD_NONE);
+  if (held) heldSet(monKey(get), get.dex, held);
   // Its original trainer goes in the card book (fork_card.h). The creature is
   // stored already; a book that cannot be written costs its history, not it.
   forkCardReceived(monKey(get), get.dex, ot, rtcEpoch() / 86400u);
@@ -18885,7 +18981,7 @@ void pvpTap(int16_t x, int16_t y) {
       if (!pvpHit(x, y, bx, by, bw, bh)) continue;
       const PartyMon &m = *pvpSlotMon(at);
       const bool ok = gPvp.offer(at, m, forkKeptForm(monKey(m), m.dex),
-                                 forkCardOutgoing(pet, monKey(m), m.dex));
+                                 forkCardOutgoing(pet, monKey(m), m.dex), heldOfMon(m));
       sfxPlay(ok ? SFX_TAP : SFX_DENY);
       pvpView = PVPV_TRADE;
       return;
@@ -20273,8 +20369,10 @@ static void renderCardStatsPhone() {
 }
 
 // MOVES: the move picker's own big rows, so a move looks the same in both.
-#define CARD_MOVE_H 100
-#define CARD_MOVE_GAP 16
+// ANDROID FORK: 78 + 12, not 100 + 16, so the HELD row (fork_heldui.h) fits
+// under the four moves inside the page's 466 rows.
+#define CARD_MOVE_H 78
+#define CARD_MOVE_GAP 12
 void uiCardMoveRowRect(int i, int *x, int *y, int *w, int *h) {
   *x = CARD_PX; *y = 4 + i * (CARD_MOVE_H + CARD_MOVE_GAP); *w = CARD_PW; *h = CARD_MOVE_H;
 }
@@ -20284,6 +20382,9 @@ static void renderCardMovesPhone() {
     uiCardMoveRowRect(i, &x, &y, &w, &h);
     drawMoveRowAt(x, y, w, h, pet.moves[i], false, pet.speciesId, true);
   }
+  // ANDROID FORK: what it holds, where the hint was (it fell past the page's
+  // 466 rows, so it never showed); without held items, the hint.
+  if (cardHeldShown()) { drawCardHeldRow(); return; }
   uiCardMoveRowRect(MOVE_SLOTS, &x, &y, &w, &h);
   gfx->setTextColor(UI_INK_SOFT);
   gfx->setTextSize(2);
@@ -21391,7 +21492,9 @@ void bagRowRect(int i, int *x, int *y, int *w, int *h) {
 // section 6). Both are 0 on the board, so its list is exactly upstream's.
 uint8_t forkBagRows() { return forkFeatures() ? 2 : 0; }
 static uint8_t bagRowCount() {
-  if (bagShop) return FORK_SHOP_ROWS;   // ANDROID FORK: the shop's rows (fork.h section 22)
+  // ANDROID FORK: the shop's rows (fork.h section 22), and at the Mart one
+  // more: the day's held item (fork_heldui.h)
+  if (bagShop) return FORK_SHOP_ROWS + (shopHeldRow(FORK_SHOP_ROWS) ? 1 : 0);
   return (uint8_t)(bag.distinctCount() + forkBagRows());
 }
 
@@ -21628,6 +21731,7 @@ void renderBag() {
     if (idx >= n) break;
     int rx, y, rw, rh;
     bagRowRect(i, &rx, &y, &rw, &rh);
+    if (bagShop && shopHeldRow(idx)) { drawShopHeldRow(rx, y, rw, rh, tall); continue; }   // ANDROID FORK
     if (bagShop) { drawShopRow(idx, rx, y, rw, rh, tall); continue; }   // ANDROID FORK
     const uint8_t nFork = forkBagRows();
     if (idx < nFork) { drawForkBagRow(idx, rx, y, rw, rh, tall); continue; }
@@ -21688,6 +21792,7 @@ void bagTap(int16_t x, int16_t y) {
     int rx, ry, rw, rh;
     bagRowRect(i, &rx, &ry, &rw, &rh);
     if (x < rx || x > rx + rw || y < ry || y > ry + rh) continue;
+    if (bagShop && shopHeldRow(idx)) { shopHeldTap(); return; }   // ANDROID FORK: fork_heldui.h
     if (bagShop) { shopTap(idx); return; }   // ANDROID FORK (fork.h section 22)
     const uint8_t nFork = forkBagRows();
     if (idx < nFork) { forkBagTap(idx); return; }
@@ -22067,6 +22172,7 @@ void boxTap(int16_t x, int16_t y) {
   if (boxDetail) {
     if (releaseConfirm) { monSheetConfirmTap(x, y, true); return; }
     if (monSheetOtTap(party.box[boxDetail - 1], x, y)) return;   // ANDROID FORK: ORIGIN
+    if (monSheetHeldTap(party.box[boxDetail - 1], x, y)) return;   // ANDROID FORK: held item
     if (monSheetBtn(x, y, true)) {          // TO PARTY
       int free = party.firstFree();
       if (free < 0) {
@@ -27577,3 +27683,4 @@ void forkDrawWeather(uint8_t biome, uint32_t now, bool night) {
 
 // ANDROID FORK: trainer cards -- the studio and the card sheet (fork_cardui.h).
 #include "fork_cardui.h"
+#include "fork_heldui.h"   // ANDROID FORK: held items on screen

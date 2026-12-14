@@ -1,6 +1,7 @@
 // The Deep Den's 1v1 fight. See fork_den.h for the rules and
 // android/ROGUELIKE_PLAN.md section 5 for why they are these.
 #include "fork_den.h"
+#include "fork_denloot.h"   // the charms' arithmetic
 #include "fork_i18n.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -262,28 +263,14 @@ static uint8_t staleOf(const DenMon &m, uint8_t mv) {
 static uint8_t pctFor(const DenFight &f, const DenMon &m, uint8_t mv) {
   uint32_t p = staleOf(m, mv);
   if (f.foe.exposed) p = p * DEN_EXPOSE_PCT / 100;
-  if (validMove(mv) && MOVE_TBL[mv].cat != MC_STATUS) {
-    const DenMods &d = f.mods;
-    const MoveEntry &e = MOVE_TBL[mv];
-    if (e.type < TYPE_COUNT) p = p * d.typePct[e.type] / 100;
-    p = p * denWeatherPct(f.weather, e.type) / 100;
-    p = p * (e.cat == MC_PHYS ? d.physPct : d.specPct) / 100;
-    if (battleEffVs(e.type, f.foe.mon) > 100) p = p * d.sePct / 100;
-    p = p * d.orbPct / 100;
-  }
+  if (validMove(mv)) p = denModsHitPct(f.mods, f.foe.mon, mv, p, denWeatherPct(f.weather, MOVE_TBL[mv].type));
   return (uint8_t)(p > 255 ? 255 : p);
 }
 
 // A hit on team slot `i`: the defensive charms (GUARD is the caller's).
 static uint8_t takenFor(const DenFight &f, const DenMon &m, uint8_t mv) {
   if (!validMove(mv) || MOVE_TBL[mv].cat == MC_STATUS) return 100;
-  const DenMods &d = f.mods;
-  const MoveEntry &e = MOVE_TBL[mv];
-  uint32_t p = d.takenPct;
-  p = p * denWeatherPct(f.weather, e.type) / 100;
-  if (DEX_TBL[m.mon.dex].evolvesTo) p = p * d.evioPct / 100;   // EEVEE's branches too
-  if (e.cat == MC_SPEC) p = p * d.specTakenPct / 100;
-  if (battleEffVs(e.type, m.mon) > 100) p = p * d.seTakenPct / 100;
+  const uint32_t p = denModsTakenPct(f.mods, m.mon, mv, denWeatherPct(f.weather, MOVE_TBL[mv].type));
   return (uint8_t)(p > 255 ? 255 : p);
 }
 
@@ -378,11 +365,10 @@ static void settleFoe(DenFight &f, uint16_t hpBefore, DenEvent &e) {
 // SITRUS BERRY: the first time a creature of yours ends an action at half
 // HP or under (and standing), it heals.
 static void berry(DenFight &f, DenMon &m, DenEvent &e) {
-  if (!f.mods.sitrus || m.sitrusUsed || m.mon.fainted() || m.mon.hp * 2 > m.mon.maxHp) return;
+  if (!f.mods.sitrus || m.sitrusUsed || !denBerryDue(m.mon.hp, m.mon.maxHp)) return;
   m.sitrusUsed = true;
   const uint16_t was = m.mon.hp;
-  const uint32_t hp = m.mon.hp + (uint32_t)m.mon.maxHp * f.mods.sitrus / 100;
-  m.mon.hp = (uint16_t)(hp > m.mon.maxHp ? m.mon.maxHp : hp);
+  m.mon.hp = denHealBy(m.mon.hp, m.mon.maxHp, f.mods.sitrus, false);
   e.healed += m.mon.hp - was;
 }
 
@@ -438,15 +424,13 @@ static void iAttack(DenCtx &x, uint8_t slot) {
     const uint16_t dealt = before.hp - k.mon.hp;
     if (d.bellDiv && dealt && !m.mon.fainted()) {   // SHELL BELL
       const uint16_t was = m.mon.hp;
-      const uint32_t hp = m.mon.hp + (uint32_t)(dealt / d.bellDiv ? dealt / d.bellDiv : 1);
+      const uint32_t hp = m.mon.hp + (uint32_t)denBellHeal(dealt, d.bellDiv);
       m.mon.hp = (uint16_t)(hp > m.mon.maxHp ? m.mon.maxHp : hp);
       e.healed += m.mon.hp - was;
     }
   }
   if (landed && f.mods.orbCost && !m.mon.fainted()) {   // LIFE ORB, shields or not
-    const uint16_t cost = (uint16_t)((uint32_t)m.mon.maxHp * f.mods.orbCost / 100);
-    const uint16_t c = cost ? cost : 1;
-    e.charmHurt = c >= m.mon.hp ? m.mon.hp : c;
+    e.charmHurt = denOrbCost(m.mon.maxHp, m.mon.hp, f.mods.orbCost);
     m.mon.hp -= e.charmHurt;
   }
   berry(f, m, e);
@@ -480,7 +464,7 @@ static void foeMax(DenCtx &x, bool guarding) {
     const uint16_t before = m.mon.hp;
     m.mon.hp = d >= m.mon.hp ? 0 : (uint16_t)(m.mon.hp - d);
     e.log.damage = (uint16_t)(before - m.mon.hp);
-    if (f.mods.sash && !m.sashUsed && !m.mon.hp && before == m.mon.maxHp) {
+    if (f.mods.sash && !m.sashUsed && denSashDue(before, m.mon.maxHp, m.mon.hp)) {
       m.mon.hp = 1;
       m.sashUsed = true;
       e.sash = true;
@@ -541,7 +525,7 @@ static void foeActs(DenCtx &x, bool guarding) {
   if (wound && (e.log.skipped || e.log.hurtSelf)) k.mon.charging = 0;
   const bool hit = e.log.damage && !e.log.hurtSelf && !e.log.skipped && m.mon.hp < mineBefore;
   // FOCUS SASH: a blow that would have knocked it out from full leaves 1 HP.
-  if (hit && f.mods.sash && !m.sashUsed && m.mon.fainted() && mineBefore == m.mon.maxHp) {
+  if (hit && f.mods.sash && !m.sashUsed && denSashDue(mineBefore, m.mon.maxHp, m.mon.hp)) {
     m.mon.hp = 1;
     m.sashUsed = true;
     e.sash = true;
@@ -549,9 +533,8 @@ static void foeActs(DenCtx &x, bool guarding) {
   }
   // ROCKY HELMET: a foe that hurts you hurts itself, unless its shields are up.
   if (hit && f.mods.helmetDiv && !k.shields && !k.mon.fainted()) {
-    const uint16_t c = k.mon.maxHp / f.mods.helmetDiv;
     const uint16_t before = k.mon.hp;
-    e.charmHurt = c ? (c >= k.mon.hp ? k.mon.hp : c) : 1;
+    e.charmHurt = denHelmetChip(k.mon.maxHp, k.mon.hp, f.mods.helmetDiv);
     k.mon.hp -= e.charmHurt;
     settleFoe(f, before, e);
   }
@@ -646,9 +629,7 @@ bool denAct(DenFight &f, uint8_t kind, uint8_t arg, DenTurn &out, RaidRoll roll)
       DenEvent &e = x.next(true, f.active);
       e.endTurn = true;
       const uint16_t was = m.mon.hp;
-      const uint32_t add = (uint32_t)m.mon.maxHp * f.mods.leftovers / 100;
-      const uint32_t hp = m.mon.hp + (add ? add : 1);
-      m.mon.hp = (uint16_t)(hp > m.mon.maxHp ? m.mon.maxHp : hp);
+      m.mon.hp = denHealBy(m.mon.hp, m.mon.maxHp, f.mods.leftovers, true);
       e.healed = m.mon.hp - was;
       x.stamp(e);
     }

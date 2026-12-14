@@ -34,6 +34,9 @@ enum : uint8_t {
   FX_KO_HEAL,      // a won fight heals everyone standing param%
   FX_DUST,         // dust earned +param%
   FX_CAMP,         // a camp's REST heals param% instead of DEN_REST_PCT
+  // Held items only (fork_held.h): no charm has these, so the Den's text
+  // (FS_DN_FX_*, which stops at FX_CAMP) never needs a line for them.
+  FX_LUM,          // once a fight per creature: an ailment or confusion is cured
   FX_COUNT
 };
 
@@ -65,9 +68,36 @@ uint8_t denTraitFor(int16_t dex);   // the trait id a partner of `dex` brings
 // The fight's numbers from the charms held and the trait. Effects of one
 // kind stack: percentages multiply, counts add.
 DenMods denModsFor(const uint8_t *charms, uint8_t n, uint8_t trait);
+// One effect onto `d`, by the same rule denModsFor() stacks them with. A held
+// item (fork_held.h) is exactly one of these.
+void denModsApply(DenMods &d, uint8_t fx, uint8_t param);
 // A run-level effect's strength (FX_DUST, FX_CAMP): the sum over the charms
 // and the trait; 0 if none has it.
 uint16_t denFxSum(const uint8_t *charms, uint8_t n, uint8_t trait, uint8_t fx);
+
+// The charms' ARITHMETIC, in one place: the Den's fight and the held items of
+// gym, wild and link fights (fork_held.h) both call these, so a LEFTOVERS
+// charm and a held LEFTOVERS can never heal different amounts.
+//
+// The share, in percent, that `mv` deals to `foe` from an attacker under `d`,
+// starting from `p` (the Den's STALE and EXPOSED, or 100) and taking the
+// weather's `wxPct` (100 outside the Den). Each factor rounds down in turn.
+uint32_t denModsHitPct(const DenMods &d, const Combatant &foe, uint8_t mv, uint32_t p, uint16_t wxPct);
+// The share of `mv` a defender under `d` takes, likewise.
+uint32_t denModsTakenPct(const DenMods &d, const Combatant &me, uint8_t mv, uint16_t wxPct);
+// LEFTOVERS, SITRUS BERRY: `hp` raised by `pct` of `maxHp` (at least 1 if
+// `atLeast1`), never past `maxHp`.
+uint16_t denHealBy(uint16_t hp, uint16_t maxHp, uint8_t pct, bool atLeast1);
+// SHELL BELL: what dealing `dealt` heals (at least 1 when anything was dealt).
+uint16_t denBellHeal(uint16_t dealt, uint8_t div);
+// LIFE ORB: what a landed hit costs the user, out of its `hp`.
+uint16_t denOrbCost(uint16_t maxHp, uint16_t hp, uint8_t pct);
+// ROCKY HELMET: what hurting a holder costs the attacker, out of its `hp`.
+uint16_t denHelmetChip(uint16_t maxHp, uint16_t hp, uint8_t div);
+// SITRUS BERRY's moment: standing, at half HP or under.
+inline bool denBerryDue(uint16_t hp, uint16_t maxHp) { return hp && (uint32_t)hp * 2 <= maxHp; }
+// FOCUS SASH's moment: a blow from full HP that knocked it out.
+inline bool denSashDue(uint16_t before, uint16_t maxHp, uint16_t hp) { return !hp && before == maxHp; }
 
 // --- Kecleon's Mart (plan section 6) ---
 // Ware kinds. APPEND-ONLY: a saved mart stores them raw.

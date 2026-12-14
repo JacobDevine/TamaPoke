@@ -19,6 +19,7 @@
 #include "fork_townhit.h"
 #include "fork_card.h"     // the trainer-card shots
 #include "fork_friends.h"  // the friend shots
+#include "fork_held.h"     // the held-item shots
 void uiDenOpen(uint8_t what);
 extern bool denLobbyRaid;
 void uiDenShowTurn(const DenTurn &t);
@@ -1064,6 +1065,32 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
     snprintf(m.nick,sizeof(m.nick),"NESSIE");
     party.replaceAt(0,m);
     partyOpen = true; partyDetail = 1;
+  }
+  // ANDROID FORK: held items (fork_heldui.h), with --fork. A bag of a few;
+  // the pet holds LEFTOVERS; the sheet's NESSIE a FOCUS SASH.
+  else if (!strncmp(screen, "held", 4)) {
+    heldClear();
+    heldAdd(1, 1); heldAdd(3, 2); heldAdd(5, 1); heldAdd(7, 1); heldAdd(10, 1); heldAdd(2, 1);
+    heldGive(forkCreatureKey(pet), pet.speciesId, 1);
+    if (!strcmp(screen, "heldsheet")) {
+      PartyMon m; m.dex = 131; m.level = 54;
+      m.ivAtk = m.ivDef = m.ivSpe = m.ivHp = 27;
+      Pet t; t.dbgHatchAs(131, false); t.ageMinutes = 53UL * MINUTES_PER_LEVEL; t.relearnFromLevel();
+      for (int k = 0; k < MOVE_SLOTS; k++) m.moves[k] = t.moves[k];
+      snprintf(m.nick, sizeof(m.nick), "NESSIE");
+      party.replaceAt(0, m);
+      heldGive(forkKeyOf(27, 27, 27, 27, false), 131, 2);
+      partyOpen = true; partyDetail = 1;
+    } else if (!strcmp(screen, "heldmoves")) {
+      cardOpen = true; cardPage = 2;
+    } else if (!strcmp(screen, "heldmart")) {
+      extern uint8_t bagShop;
+      forkData.st.coins = 75;
+      bagOpen = true; bagShop = 3;
+    } else {   // heldpick
+      extern void heldPickOpenFor(uint32_t key, int16_t dex, const char *name);
+      heldPickOpenFor(forkCreatureKey(pet), pet.speciesId, "");
+    }
   }
   else if (!strcmp(screen, "pick")) {
     static const int fill[]={9,25,143,94,131,3};
