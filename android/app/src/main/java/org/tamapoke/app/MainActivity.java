@@ -16,6 +16,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.VibrationEffect;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
 import android.os.Vibrator;
 import android.provider.MediaStore;
 import android.util.Log;
@@ -24,6 +27,9 @@ import android.view.DisplayCutout;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.WindowInsets;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.ByteArrayOutputStream;
@@ -127,6 +133,111 @@ public class MainActivity extends SDLActivity {
             if (updater == null) updater = new Updater(this);
             updater.checkNow(lang);
         });
+    }
+
+    // ---- settings' SEND FEEDBACK ----
+
+    // Where the "On GitHub" choice opens a new issue, prefilled.
+    private static final String ISSUES = "https://github.com/JacobDevine/TamaPoke/issues/new";
+    // A prefilled URL that is too long is cut by GitHub or refused by the
+    // browser, so the message is capped well under it.
+    private static final int URL_BODY_MAX = 4000;
+
+    // From native: ask the player what happened, show what is added to it, and
+    // send it the way they choose. Nothing leaves the phone from here: the
+    // share sheet and the browser are the player's own apps.
+    public void sendFeedback(final int lang, final String gameDiag) {
+        runOnUiThread(() -> {
+            if (isFinishing()) return;
+            final Context c = inLang(lang);
+            final String diag = gameDiag + "\n" + phoneDiag();
+            final int pad = (int) (20 * getResources().getDisplayMetrics().density);
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setPadding(pad, pad / 2, pad, 0);
+            final EditText text = new EditText(this);
+            text.setHint(c.getString(R.string.feedback_hint));
+            text.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            text.setMinLines(3);
+            text.setMaxLines(8);
+            box.addView(text);
+            TextView what = new TextView(this);
+            what.setText(c.getString(R.string.feedback_includes) + "\n" + diag);
+            what.setTextIsSelectable(true);
+            what.setAlpha(0.7f);
+            what.setPadding(0, pad / 2, 0, 0);
+            box.addView(what);
+            final AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(c.getString(R.string.feedback_title))
+                .setView(box)
+                .setPositiveButton(c.getString(R.string.feedback_send),
+                    (dd, w) -> feedbackShare(c, text.getText().toString().trim(), diag))
+                .setNeutralButton(c.getString(R.string.feedback_github),
+                    (dd, w) -> feedbackGitHub(c, text.getText().toString().trim(), diag))
+                .setNegativeButton(c.getString(R.string.feedback_cancel), null)
+                .create();
+            d.setOnShowListener(x -> {
+                // nothing to send until something is written
+                d.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+                d.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(false);
+                text.requestFocus();
+            });
+            text.addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int n) {}
+                @Override public void onTextChanged(CharSequence s, int a, int b, int n) {}
+                @Override public void afterTextChanged(Editable s) {
+                    final boolean any = s.toString().trim().length() > 0;
+                    if (d.getButton(AlertDialog.BUTTON_POSITIVE) == null) return;
+                    d.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(any);
+                    d.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(any);
+                }
+            });
+            d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+            d.show();
+        });
+    }
+
+    // The app and the phone, for the lines under the game's.
+    private String phoneDiag() {
+        String app = "?";
+        try {
+            app = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) { /* keep "?" */ }
+        return "App " + app + "\nAndroid " + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + "), "
+            + Build.MANUFACTURER + " " + Build.MODEL;
+    }
+
+    // The share sheet: whatever the player uses to reach the developer.
+    private void feedbackShare(Context c, String msg, String diag) {
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_SUBJECT, c.getString(R.string.feedback_subject));
+        send.putExtra(Intent.EXTRA_TEXT, msg + "\n\n---\n" + diag);
+        try {
+            startActivity(Intent.createChooser(send, c.getString(R.string.feedback_share_title)));
+        } catch (Exception e) {
+            Log.e(TAG, "feedback: no share sheet", e);
+            Toast.makeText(this, c.getString(R.string.feedback_no_app), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    // A new GitHub issue, prefilled; the player signs in and submits it there.
+    private void feedbackGitHub(Context c, String msg, String diag) {
+        String first = msg.split("\n", 2)[0];
+        if (first.length() > 60) first = first.substring(0, 57) + "...";
+        String body = msg.length() > URL_BODY_MAX ? msg.substring(0, URL_BODY_MAX) + "\n[cut]" : msg;
+        body += "\n\n---\n```\n" + diag + "\n```\n_Sent from the app's SEND FEEDBACK._";
+        Uri uri = Uri.parse(ISSUES).buildUpon()
+            .appendQueryParameter("title", first)
+            .appendQueryParameter("body", body)
+            .build();
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, uri));
+        } catch (Exception e) {
+            Log.e(TAG, "feedback: no browser", e);
+            Toast.makeText(this, c.getString(R.string.feedback_no_app), Toast.LENGTH_LONG).show();
+        }
     }
 
     // Updater.Status, when Android wants the player to confirm an install. A

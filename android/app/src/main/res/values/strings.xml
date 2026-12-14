@@ -27,4 +27,14 @@
     <string name="update_none">You have the newest version.</string>
     <string name="update_check_failed">Could not check for updates. Try again with a connection.</string>
     <string name="update_busy">An update is already being checked or downloaded.</string>
+    <!-- settings' SEND FEEDBACK -->
+    <string name="feedback_title">Send feedback</string>
+    <string name="feedback_hint">What happened, or what would you like? A bug, an idea, anything.</string>
+    <string name="feedback_includes">Added to the message so problems are easier to find:</string>
+    <string name="feedback_send">Send…</string>
+    <string name="feedback_github">On GitHub</string>
+    <string name="feedback_cancel">Cancel</string>
+    <string name="feedback_share_title">Send your feedback with</string>
+    <string name="feedback_subject">TamaPoke feedback</string>
+    <string name="feedback_no_app">No app could open this.</string>
 </resources>

@@ -24,4 +24,14 @@
     <string name="update_none">Ya tienes la versión más reciente.</string>
     <string name="update_check_failed">No se pudo buscar actualizaciones. Inténtalo de nuevo con conexión.</string>
     <string name="update_busy">Ya se está buscando o descargando una actualización.</string>
+    <!-- settings' SEND FEEDBACK -->
+    <string name="feedback_title">Enviar comentarios</string>
+    <string name="feedback_hint">¿Qué pasó o qué te gustaría? Un fallo, una idea, lo que sea.</string>
+    <string name="feedback_includes">Se añade al mensaje para encontrar los problemas más fácil:</string>
+    <string name="feedback_send">Enviar…</string>
+    <string name="feedback_github">En GitHub</string>
+    <string name="feedback_cancel">Cancelar</string>
+    <string name="feedback_share_title">Envía tus comentarios con</string>
+    <string name="feedback_subject">Comentarios de TamaPoke</string>
+    <string name="feedback_no_app">Ninguna app pudo abrir esto.</string>
 </resources>

@@ -551,6 +551,9 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   FS_PG_FISH, FS_PG_RHYTHM, FS_PG_CAST, FS_PG_WAIT, FS_PG_BITE, FS_PG_EARLY, FS_PG_AWAY,
   FS_PG_SMALL, FS_PG_MEDIUM, FS_PG_RARE, FS_PG_CASTS_FMT, FS_PG_PERFECT, FS_PG_GOOD, FS_PG_MISS,
   FS_PG_COMBO_FMT, FS_PG_FOUND_FMT, FS_PG_RHY_HINT,
+  // Settings' SEND FEEDBACK button on the phone, under CHECK FOR UPDATES and
+  // sized the same way (size 3 at most 21 characters, else 2, at most 31).
+  FS_FEEDBACK,
   FS_COUNT
 };
 

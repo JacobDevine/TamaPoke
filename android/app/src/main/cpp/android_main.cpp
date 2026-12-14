@@ -551,6 +551,20 @@ static void hostSaveRestore() { callVoid("pickRestore", "()V"); }
 // Settings' CHECK FOR UPDATES: Updater.checkNow(), past the hourly limit.
 static void hostCheckUpdate() { callVoid("checkForUpdateNow", "(I)V", (jint)gLang); }
 
+// Settings' SEND FEEDBACK: MainActivity.sendFeedback(), with the game's lines.
+static void hostSendFeedback(const char *diag) {
+  JNIEnv *env;
+  jobject act = activityRef(&env);
+  if (!act) return;
+  if (jmethodID m = activityMethod(env, act, "sendFeedback", "(ILjava/lang/String;)V")) {
+    jstring jd = env->NewStringUTF(diag ? diag : "");
+    env->CallVoidMethod(act, m, (jint)gLang, jd);
+    if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); }
+    env->DeleteLocalRef(jd);
+  }
+  env->DeleteLocalRef(act);
+}
+
 // A minigame hit (gameBuzz() in the sketch): MainActivity.haptic().
 extern void (*gHostHaptic)(uint8_t kind);
 static void hostHaptic(uint8_t kind) { callVoid("haptic", "(I)V", (jint)kind); }
@@ -1197,6 +1211,7 @@ int main(int argc, char **argv) {
   gForkHost.visitEnd = hostNetEnd;
   gForkHost.deviceId = hostDeviceId;
   gForkHost.checkUpdate = hostCheckUpdate;    // settings' CHECK FOR UPDATES
+  gForkHost.sendFeedback = hostSendFeedback;  // settings' SEND FEEDBACK
   gForkHost.maxHz = hostMaxHz;               // the frame-rate setting (part 10d)
   setup();
   forkWeatherSync();   // a saved WEATHER setting starts the fetching; off tells the phone to forget

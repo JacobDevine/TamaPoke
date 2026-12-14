@@ -40,6 +40,7 @@ bool uiFrameRateRect(int i, int *x, int *y, int *w, int *h);
 bool uiSaveBtnRect(int i, int *x, int *y, int *w, int *h);
 bool uiStandbyRect(int *x, int *y, int *w, int *h);
 bool uiUpdateBtnRect(int *x, int *y, int *w, int *h);
+bool uiFeedbackBtnRect(int *x, int *y, int *w, int *h);
 bool uiStackBand(int *top, int *bot);
 float uiStackScrollPos();
 void uiStackScrollSet(float pos);
@@ -64,6 +65,12 @@ static void tap(int x, int y) {
 static uint16_t hz = 60;
 static int updateCalls = 0;
 static void countUpdate() { updateCalls++; }
+static int feedbackCalls = 0;
+static char feedbackDiag[200];
+static void countFeedback(const char *d) {
+  feedbackCalls++;
+  snprintf(feedbackDiag, sizeof(feedbackDiag), "%s", d ? d : "");
+}
 #define SAVE_GAP_PROBE 10   // inside the 20 px gap between RESTORE and the button
 static uint16_t fakeMaxHz() { return hz; }
 static void noop() {}
@@ -236,6 +243,51 @@ int main() {
     gForkHost.checkUpdate = nullptr;
     step(3);
     CHECK(!uiUpdateBtnRect(nullptr, nullptr, nullptr, nullptr), "and it goes with the hook");
+    clockOpen = false;
+    gHostSaveBackup = gHostSaveRestore = nullptr;
+  }
+
+  // ---- SEND FEEDBACK: under CHECK FOR UPDATES, only with the app's hook ----
+  {
+    gHostSaveBackup = gHostSaveRestore = noop;
+    gForkHost.checkUpdate = countUpdate;
+    clockOpen = true; clockPage = 3; resetConfirm = false;
+    step(3);
+    CHECK(!uiFeedbackBtnRect(nullptr, nullptr, nullptr, nullptr), "no hook, no feedback button");
+    gForkHost.sendFeedback = countFeedback;
+    step(3);
+    int fx, fy, fw, fh, ux, uy, uw, uh, top = 0, bot = 0;
+    const bool laid = uiFeedbackBtnRect(&fx, &fy, &fw, &fh) && uiUpdateBtnRect(&ux, &uy, &uw, &uh);
+    CHECK(laid && fy > uy + uh && fh >= 94 && fx == ux && fw == uw,
+          "a finger-tall button under CHECK FOR UPDATES, as wide (y %d)", laid ? fy : -1);
+    for (int i = 0; i < 60 && laid && uiStackBand(&top, &bot) && !(fy >= top && fy + fh <= bot); i++) {
+      uiStackScrollSet(uiStackScrollPos() + 40); step(2);
+      uiFeedbackBtnRect(&fx, &fy, &fw, &fh);
+    }
+    CHECK(laid && fy >= top && fy + fh <= bot, "it can be scrolled into view (y %d, band %d..%d)", fy, top, bot);
+    if (laid) {
+      feedbackCalls = 0; updateCalls = 0; feedbackDiag[0] = 0;
+      tap(fx + fw / 2, fy + fh / 2);
+      CHECK(feedbackCalls == 1 && updateCalls == 0 && clockOpen, "a tap asks the app for feedback, once");
+      CHECK(strncmp(feedbackDiag, "Game v", 6) == 0 && strstr(feedbackDiag, "Pet: "), "and hands it the game's version: '%s'", feedbackDiag);
+      bool ascii = true;
+      for (const char *c = feedbackDiag; *c; c++) if ((unsigned char)*c > 126) ascii = false;
+      CHECK(ascii && strlen(feedbackDiag) < 160, "in ASCII, inside the button's buffer");
+      tap(fx + fw / 2, fy - SAVE_GAP_PROBE);
+      CHECK(feedbackCalls == 1 && updateCalls == 0, "a tap in the gap above it does neither");
+      resetConfirm = true; step(2);
+      tap(fx + fw / 2, fy + fh / 2);
+      CHECK(feedbackCalls == 1, "nothing answers under the reset confirm");
+      resetConfirm = false; step(2);
+    }
+    gForkHost.checkUpdate = nullptr;   // without CHECK FOR UPDATES it moves up under BACK UP
+    step(3);
+    int bx, by, bw, bh;
+    CHECK(uiFeedbackBtnRect(&fx, &fy, &fw, &fh) && uiSaveBtnRect(0, &bx, &by, &bw, &bh) && fy > by + bh &&
+          fy - (by + bh) < 40, "with no update hook it sits under BACK UP");
+    gForkHost.sendFeedback = nullptr;
+    step(3);
+    CHECK(!uiFeedbackBtnRect(nullptr, nullptr, nullptr, nullptr), "and it goes with the hook");
     clockOpen = false;
     gHostSaveBackup = gHostSaveRestore = nullptr;
   }
