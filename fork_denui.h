@@ -1211,6 +1211,22 @@ static void renderDenFight() {
     if (foeHp) dnSprite(1, foe, L.x + L.w - 120, stageBot - 6, fit, 220, false);
     Combatant me = f.team[active].mon;
     dnSprite(0, me, L.x + 58, stageBot - 6, 92, 116, myHp == 0);
+    // the move on screen (fork_movefx.h), squeezed into the event if it is longer
+    if (play && dnPlay.at < dnPlay.t.n) {
+      const DenEvent &e = dnPlay.t.ev[dnPlay.at];
+      if (!e.swapIn && !e.guard && !e.endTurn && !e.weatherHurt && !e.windup && !e.stunned) {
+        const MoveFx fx = moveFxFor(e.log);
+        const uint32_t step = dnPlayMs(), el = millis() - dnPlay.from;
+        const int t = (int)(fx.dur > step ? el * fx.dur / step : el);
+        const int youCy = stageBot - 6 - 46, foeCy = stageBot - 6 - fit * 45 / 100;
+        FxStage S;
+        S.acx = e.mine ? L.x + 58 : L.x + L.w - 120;   S.acy = e.mine ? youCy : foeCy;
+        S.tcx = e.mine ? L.x + L.w - 120 : L.x + 58;   S.tcy = e.mine ? foeCy : youCy;
+        S.afeet = S.tfeet = stageBot - 6;
+        S.x0 = L.x; S.x1 = L.x + L.w; S.y0 = stageTop; S.y1 = stageBot;
+        moveFxDraw(fx, t, S);
+      }
+    }
   }
   if (!play) dnIntent(f, L.x, stageTop + 4, 250);
   y = stageBot + 6;

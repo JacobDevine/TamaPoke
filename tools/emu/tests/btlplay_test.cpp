@@ -40,6 +40,7 @@ bool uiBtlEvHolds();
 int uiBtlQuake();
 bool uiBtlMonDrawn(uint8_t who);
 int uiBtlEvActor();
+uint32_t uiBtlEvHitMs();
 extern Pet pet;
 extern Arduino_Canvas *gfx;
 extern int16_t gPanelH, gInsetTop, gInsetBot, gGfxOriginY, gFrameSquareY;
@@ -119,10 +120,13 @@ int main() {
   const int first = uiBtlEvActor();
   ck(first == 0 || first == 1, "the first event is an action");
   const int target = first ? 0 : 1, other = first;   // the first is hit, then the other side
-  step(160);
+  // when it lands is the move's effect's to say (fork_movefx.h): ask, never assume
+  const uint32_t hit1 = uiBtlEvHitMs();
+  ck(hit1 >= 160, "the hit comes after a windup");
+  step(hit1 - 80);
   ck(g_emuSfxCount == sfxAtTap, "no hit sound before the hit");
   ck(btlShowHpOf(target) == (target ? foe0 : you0), "the hit has not landed during the windup");
-  step(240);   // past the hit
+  step(160);   // past the hit
   ck(g_emuSfxCount > sfxAtTap, "the hit sounds as it lands, not on the tap");
   ck(btlShowHpOf(target) < (target ? foe0 : you0), "the first action's damage lands at its hit");
   ck(btlShowHpOf(other) == (other ? foe0 : you0), "the second action's damage waits for its own event");
@@ -130,7 +134,7 @@ int main() {
   strcpy(head, btlMsg[0]);
   for (int i = 0; i < 200 && !strcmp(head, btlMsg[0]) && btlMsgCount; i++) step(16);
   ck(btlMsgCount && strcmp(head, btlMsg[0]) && uiBtlEvActor() == target, "the second action follows without a tap");
-  step(500);
+  step(uiBtlEvHitMs() + 80);
   ck(btlShowHpOf(other) == (other ? btlFoe.hp : btlYou.hp), "and lands at its own hit");
   step(4000);
   ck(btlMsgCount == 0 && battleOpen, "the menu comes back by itself");
