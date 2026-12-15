@@ -41,6 +41,7 @@ int uiBtlQuake();
 bool uiBtlMonDrawn(uint8_t who);
 int uiBtlEvActor();
 uint32_t uiBtlEvHitMs();
+int uiTextAtMeasured(int x, int y, int ts, const char *t);
 extern Pet pet;
 extern Arduino_Canvas *gfx;
 extern int16_t gPanelH, gInsetTop, gInsetBot, gGfxOriginY, gFrameSquareY;
@@ -100,6 +101,30 @@ int main() {
   pet.dbgHatchAs(6, false);   // CHARIZARD
   pet.ageMinutes = 40 * 60;
   pet.relearnFromLevel();
+
+  // ---- text lands where it was measured ----------------------------------------
+  // A plate puts "Lv." right after the name's measured width, so a measure
+  // that disagrees with the face actually drawn puts the level on top of the
+  // name and pushes its first letter off the plate (STONJOURNER did both).
+  {
+    static const char *const NAMES[] = { "MEW", "CHARIZARD", "DRAGON CLAW", "STONJOURNER", "CRABOMINABLE" };
+    bool fits = true;
+    for (const char *nm : NAMES) {
+      const int x0 = 100, y0 = 300;
+      gfx->fillScreen(0);         // the whole canvas: the text lands at y0 + the frame's origin
+      gfx->setTextColor(0xFFFF);
+      const int w = uiTextAtMeasured(x0, y0, 2, nm);
+      int lo = 9999, hi = -1;
+      for (int y = 0; y < H; y++)
+        for (int x = 0; x < 466; x++)
+          if (gfx->getFramebuffer()[y * 466 + x]) { if (x < lo) lo = x; if (x > hi) hi = x; }
+      if (hi < 0 || lo < x0 - 1 || hi > x0 + w + 1) {   // no ink at all fails too
+        printf("  \"%s\" inked %d..%d, measured %d..%d\n", nm, lo, hi, x0, x0 + w);
+        fits = false;
+      }
+    }
+    ck(fits, "a name's ink starts at its left edge and ends within its measured width");
+  }
 
   // ---- a turn plays, an event at a time --------------------------------------
   startBattle(9, 38);         // BLASTOISE
