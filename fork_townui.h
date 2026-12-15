@@ -501,6 +501,7 @@ static void twBubble(int x, int y, int w, const char *t, int tail = -1) {
     snprintf(l2, sizeof(l2), "%s", t + cut + (t[cut] == ' '));
     if ((int)strlen(t + cut + (t[cut] == ' ')) >= (int)sizeof(l2)) twOver(t);
   }
+  gUiTextMaxW = w - 24;   // a long name steps a line down a size rather than past the bubble
   if (uiTextW(ts, l1) > w - 24 || uiTextW(ts, l2) > w - 24) twOver(t);
   const int h = (l2[0] ? 2 : 1) * 8 * ts + (l2[0] ? 6 : 0) + 20;   // twBubbleH()
   uiChunkyBox(x, y, w, h, 14, UI_WHITE, true);
@@ -516,6 +517,7 @@ static void twBubble(int x, int y, int w, const char *t, int tail = -1) {
   gfx->setTextColor(UI_INK);
   btlTextAt(x + 14, y + 12, ts, l1);
   if (l2[0]) btlTextAt(x + 14, y + 12 + 8 * ts + 6, ts, l2);
+  gUiTextMaxW = 0;
 }
 
 // A small chip: a coloured pill with white or ink text.

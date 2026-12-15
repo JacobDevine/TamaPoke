@@ -16126,7 +16126,9 @@ static void btlPhonePrompt(const BtlLayout &BL) {
   gfx->fillRoundRect(x, y, w, h, 14, UI_INK);
   const char *l = uiBtlPromptText();
   gfx->setTextColor(UI_WHITE);
+  gUiTextMaxW = w - 36;   // a long name steps the line down a size rather than off the strip
   btlTextAt(x + 18, y + (h - 16) / 2, 2, l);
+  gUiTextMaxW = 0;
   gBtlPromptDrawn = true;
 }
 // What fivetab_test reads: the room left in the strip for a name, whether it
@@ -16134,7 +16136,11 @@ static void btlPhonePrompt(const BtlLayout &BL) {
 int uiBtlPromptSpare(const char *name) {
   char l[48];
   snprintf(l, sizeof(l), FT(FS_BTL_PROMPT), name);
-  return 466 - 2 * btlLayout().gridX - 36 - uiTextW(2, l);
+  const int room = 466 - 2 * btlLayout().gridX - 36;
+  gUiTextMaxW = room;   // as btlPhonePrompt() draws it
+  const int w = uiTextW(2, l);
+  gUiTextMaxW = 0;
+  return room - w;
 }
 bool uiBtlPromptDrawn() { return gBtlPromptDrawn; }
 int uiBtlSceneBot() { return btlLayout().sceneBot; }
@@ -16309,15 +16315,16 @@ static void btlCellBg(int x, int y, bool live) {
 // The face UiCanvas::write() will pick for this text at this size on a
 // rectangle (its ladder, stepped down for a long string), and its width.
 static int uiTextW(int ts, const char *t) {
-  static const UiFont *const LADDER[] = { &UIF_TINY, &UIF_SMALL, &UIF_MID, &UIF_BIG, &UIF_HUGE };
+  // write()'s own rule, step for step: measuring a face it would not draw
+  // shifts the text left and puts whatever follows it on top of it.
   const size_t n = strlen(t);
   if (ts <= 1) return (int)n * 6;
-  int idx = (ts >= 5) ? 4 : (ts == 4) ? 3 : (ts == 3) ? 2 : 1;
-  const int mono = (int)n * 6 * ts;
-  int maxW = (n >= 11) ? (mono + 18) : (mono + 32);
-  if (maxW > LCD_WIDTH - 16) maxW = LCD_WIDTH - 16;
-  while (idx > 0 && UiCanvas::measureUi(*LADDER[idx], (const uint8_t *)t, n) > maxW) idx--;
-  return UiCanvas::measureUi(*LADDER[idx], (const uint8_t *)t, n);
+  uint8_t tier = (ts >= 5) ? UIT_HUGE : (ts == 4) ? UIT_BIG : (ts == 3) ? UIT_MID : UIT_SMALL;
+  int maxW = LCD_WIDTH - 16;
+  if (gUiTextRoomW > 0 && gUiTextRoomW < maxW) maxW = gUiTextRoomW;
+  if (gUiTextMaxW > 0 && gUiTextMaxW < maxW) maxW = gUiTextMaxW;
+  while (tier > UIT_MICRO && uiFontMeasure(uiFontForTier(tier), t, n) > maxW) tier--;
+  return uiFontMeasure(uiFontForTier(tier), t, n);
 }
 static void btlTextAt(int x, int y, int ts, const char *t) {
   const size_t n = strlen(t);
@@ -16327,6 +16334,8 @@ static void btlTextAt(int x, int y, int ts, const char *t) {
   gfx->setCursor(x - (mono - prop) / 2, y);
   gfx->print(t);
 }
+// For the tests: draw at the measured left edge, return the measured width.
+int uiTextAtMeasured(int x, int y, int ts, const char *t) { btlTextAt(x, y, ts, t); return uiTextW(ts, t); }
 // A move filled with its type's colour: the name, the type on a darker pill,
 // the power, and an optional tag (x2, x1/2...) on a pill over its top right
 // corner. The battle's cells and the adventure's (part 12b) both draw this.
@@ -16345,8 +16354,10 @@ static void phoneMoveCell(int x, int y, int w, int h, uint8_t mv, const char *ta
   // too long even at 2 to clear the tag: it drops below the tag instead
   const int ny = tag && uiTextW(ts, name) > room ? by + bh + 6 : y + 14;
   gfx->setTextColor(fg);
+  gUiTextMaxW = ny == y + 14 ? room : w - 28;   // past even that, a size down rather than out of the cell
   btlTextAt(x + 14, ny, ts, name);
   advLblAdd(x + 14, ny, uiTextW(ts, name), 8 * ts);
+  gUiTextMaxW = 0;
   // the type on a darker pill of its own colour, the power at the right
   const char *tn = typeName(m.type);
   const int pw = uiTextW(2, tn) + 16, ph = 22;
