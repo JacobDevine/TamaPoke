@@ -144,6 +144,10 @@ Everything in the board game is here. On top of it, only in the app:
   lowest need, its care mistakes and how close it is to evolving. If it's
   sick she cures it without using your medicine. The first cure each day is
   free, and after that it costs 30 coins, the same as a medicine.
+- **Fishing and rhythm.** While your creature is at the park, its training
+  list adds FISHING (cast, then tap the moment the float dips) and RHYTHM
+  (tap the notes as they fall to a jukebox tune). Both give joy out of the
+  park's daily amount, and the day's first big fish finds an item.
 - **Held items.** The Mart's counter sells one held item a day, from 26:
   LEFTOVERS, FOCUS SASH, SITRUS, ORAN and LUM BERRY, QUICK CLAW, MUSCLE BAND,
   WISE GLASSES and a booster for each type. Give one from the HELD row under
@@ -196,6 +200,13 @@ Everything in the board game is here. On top of it, only in the app:
   by move: the attacker lunges, the hit bursts in the move's type colour, a
   super-effective blow shakes the screen, and a knocked-out creature sinks
   before the next one comes in. The winning blow plays before the badge.
+- **Rematches and the Battle Tower.** Beat a region's Champion on EASY and
+  the gym button cycles on to REMATCH: the same thirteen trainers, stronger,
+  for training, coins and items but no badges. Beat any Champion and THE
+  TOWER opens beside LAN BATTLE: an endless climb of 3-on-3 fights with
+  everyone at level 50, a streak to beat, and items every seventh win.
+- **Choose who leads.** On the team screen the order you tap is the order
+  you fight in; each chosen card shows its number, and 1 goes out first.
 - **Flick to throw.** In a wild battle's BAG, flick the phone to throw the
   ringed ball. Same odds as a tap; SETTINGS turns it off.
 - **Play with friends on the same Wi-Fi.** Up to four phones on one adventure,
@@ -224,6 +235,9 @@ Everything in the board game is here. On top of it, only in the app:
 - **A frame-rate setting**: AUTO saves battery, 60 or 120 for smoothness on a
   phone whose screen can do it.
 - **Updates itself** from this repo's releases.
+- **SEND FEEDBACK** in Settings shares a report through any app on the
+  phone, or opens it as a GitHub issue, with the version and phone model
+  added (shown before you send).
 
 **Your save is safe**
 - **Back up and restore** from Settings, as a `.tpsave` file the board's web
