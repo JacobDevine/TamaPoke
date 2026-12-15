@@ -179,6 +179,8 @@ void uiPickCellRect(int i, int *x, int *y, int *w, int *h);
 void uiPickButtonRect(bool go, int *x, int *y, int *w, int *h);
 void pickDefault(uint8_t cap);
 uint8_t pickChosen();
+uint8_t pickOrderOf(uint8_t n);
+extern Combatant btlYou, btlSquad[];
 extern uint16_t squadMask;
 extern uint8_t pickPage, pickRegion;
 extern bool pickHard;
@@ -1452,6 +1454,13 @@ int main() {
     uiPickCellRect(0, &cx0, &cy0, &cw, &ch);
     click(cx0 + 3, cy0 + 3);
     CHECK(!(squadMask & 1) && pickChosen() == 2, "the 1st card answers at its corner (chosen %u)", pickChosen());
+    // The order you tap is the order you fight in: drop the 2nd card and take
+    // it back, and the 7th, picked before it now, leads.
+    uiPickCellRect(1, &cx0, &cy0, &cw, &ch);
+    click(cx0 + cw / 2, cy0 + ch / 2);
+    click(cx0 + cw / 2, cy0 + ch / 2);
+    CHECK(pickChosen() == 2 && pickOrderOf(6) == 1 && pickOrderOf(1) == 2,
+          "a card taken back goes to the end of the order (7th is #%u, 2nd is #%u)", pickOrderOf(6), pickOrderOf(1));
     // BACK at its top-left corner
     uiPickButtonRect(false, &bx, &by, &bw, &bh);
     click(bx + 3, by + 3);
@@ -1461,6 +1470,8 @@ int main() {
     uiPickButtonRect(true, &bx, &by, &bw, &bh);
     click(bx + bw - 3, by + bh - 3);
     CHECK(!pickOpen && battleOpen, "FIGHT answers at its corner and starts the fight");
+    CHECK(btlYou.dex == party.slots[5].dex && btlSquad[1].dex == party.slots[0].dex,
+          "the fight goes in the picked order: #1 leads (lead dex %d, then %d)", btlYou.dex, btlSquad[1].dex);
 
     // ...and that fight's win screen, at full height like the battle it
     // follows, not a square dropped into the middle of it.

@@ -7917,6 +7917,12 @@ struct PortraitScope {
   ~PortraitScope() { gIconPortrait = prev; }
 };
 bool drawPortrait(const uint8_t *b, int x, int y, int side);
+// ANDROID FORK: >= 0 mixes every colour of the next thumbnails halfway to it
+// (a creature left out of the team). Set around one draw, -1 after.
+int32_t gThumbFade = -1;
+static inline uint16_t thumbFade(uint16_t c) {
+  return gThumbFade < 0 ? c : (uint16_t)(((c >> 1) & 0x7BEF) + (((uint16_t)gThumbFade >> 1) & 0x7BEF));
+}
 
 // A thumbnail scaled so the creature itself -- its painted pixels, not the
 // bitmap's margin -- fills a `box` px square centred on (cx, cy), at any
@@ -14872,6 +14878,38 @@ static void foeFromSpecies(Combatant &c, int16_t dex, uint8_t lvl, uint8_t iv) {
   combatantFromPet(c, foe);
 }
 
+// ANDROID FORK: the order the picker's cards were tapped in, so the player
+// chooses who leads. squadRank[n] is candidate n's place (1 = first), 0 for
+// one never tapped, which keeps upstream's order (live pet, then the party)
+// behind every ranked one. squadMask still says WHO comes; this only says in
+// what order. Not saved: pickDefault() clears it.
+uint8_t squadRank[PARTY_SLOTS + 1] = { 0 };
+bool pickExists(uint8_t n);
+static int pickOrderKey(uint8_t n) { return squadRank[n] ? squadRank[n] : 100 + n; }
+// Chosen candidate n's place in the fight, 1-based, as buildSquad() orders it.
+uint8_t pickOrderOf(uint8_t n) {
+  uint8_t at = 1;
+  for (uint8_t k = 0; k <= PARTY_SLOTS; k++)
+    if (k != n && (squadMask & (1 << k)) && pickExists(k) && pickOrderKey(k) < pickOrderKey(n)) at++;
+  return at;
+}
+// Renumber the chosen 1..N in their current order, so a new pick goes last
+// and a removed one closes the gap.
+static void pickRenumber() {
+  uint8_t at[PARTY_SLOTS + 1];
+  for (uint8_t n = 0; n <= PARTY_SLOTS; n++)
+    at[n] = (squadMask & (1 << n)) && pickExists(n) ? pickOrderOf(n) : 0;
+  memcpy(squadRank, at, sizeof(at));
+}
+// buildSquad() builds in upstream's order; this sorts what it built by rank.
+static void pickOrderSquad(uint8_t *src) {
+  for (uint8_t i = 1; i < btlSquadN; i++)
+    for (uint8_t j = i; j > 0 && pickOrderKey(src[j]) < pickOrderKey(src[j - 1]); j--) {
+      Combatant c = btlSquad[j]; btlSquad[j] = btlSquad[j - 1]; btlSquad[j - 1] = c;
+      uint8_t t = src[j]; src[j] = src[j - 1]; src[j - 1] = t;
+    }
+}
+
 // Your side: the live pet first, then the banked party.
 //
 // Both ladders cap your LEVEL to the leader's best, so a gym is always fought
@@ -14887,6 +14925,7 @@ static void buildSquad(uint8_t maxLvl, uint8_t maxCount, uint16_t mask, bool for
   btlSquadAt = 0;
   btlPetIn = false;
   btlFormUsed = btlFormArmed = false;
+  uint8_t src[TRAINER_TEAM_MAX + 1];   // ANDROID FORK: which candidate each one is
   if (maxCount > TRAINER_TEAM_MAX) maxCount = TRAINER_TEAM_MAX;
   // ANDROID FORK: not while it is out on an expedition (fork.h section 8).
   if (!pet.isEgg() && !forkAway(pet) && btlSquadN < maxCount && (mask & 1)) {
@@ -14894,6 +14933,7 @@ static void buildSquad(uint8_t maxLvl, uint8_t maxCount, uint16_t mask, bool for
     forkSickBattle(pet, btlSquad[btlSquadN - 1]);   // ANDROID FORK: weaker while sick
     if (forms) forkSquadForm(btlSquad[btlSquadN - 1], forkCreatureKey(pet));   // ANDROID FORK (12f)
     forkSquadHeld(btlSquad[btlSquadN - 1], heldOfPet(pet));   // ANDROID FORK: its item
+    src[btlSquadN - 1] = 0;   // ANDROID FORK: the picker's order
     btlPetIn = true;      // the training reward goes to whoever fought for it
   }
   for (int i = 0; i < PARTY_SLOTS && btlSquadN < maxCount; i++) {
@@ -14903,7 +14943,9 @@ static void buildSquad(uint8_t maxLvl, uint8_t maxCount, uint16_t mask, bool for
     combatantFromParty(btlSquad[btlSquadN++], m);
     if (forms) forkSquadForm(btlSquad[btlSquadN - 1], monKey(m));   // ANDROID FORK (12f)
     forkSquadHeld(btlSquad[btlSquadN - 1], heldOfMon(m));   // ANDROID FORK: its item
+    src[btlSquadN - 1] = i + 1;   // ANDROID FORK: the picker's order
   }
+  pickOrderSquad(src);   // ANDROID FORK: whoever was picked first leads
   if (btlSquadN) btlYou = btlSquad[0];
 }
 
@@ -17872,6 +17914,7 @@ uint8_t pickCandidates() {
 // six -- so the screen opened already invalid.
 void pickDefault(uint8_t cap) {
   squadMask = 0;
+  memset(squadRank, 0, sizeof(squadRank));   // ANDROID FORK: back to upstream's order
   uint8_t taken = 0;
   for (uint8_t n = 0; n <= PARTY_SLOTS && taken < cap; n++)
     if (pickExists(n)) { squadMask |= (1 << n); taken++; }
@@ -17880,7 +17923,7 @@ void pickDefault(uint8_t cap) {
 // The full-height card: name across the top, the thumbnail at 3x on the
 // left, level and typing beside it at a size that can be read.
 static void drawPickCellTall(int x, int y, int w, int h, bool on, int16_t dex, uint32_t key,
-                             uint16_t lvl, const char *nm, bool shiny) {
+                             uint16_t lvl, const char *nm, bool shiny, uint8_t order) {
   PortraitScope portraitIcons;   // ANDROID FORK: a card icon
   uiBoxDrawL(x, y, w, h, 14, on ? UI_BG_DAY : UI_TRACK, on ? UI_INK : 0x8410);
   const uint8_t *th = creatureThumb(dex, key);
@@ -17889,7 +17932,10 @@ static void drawPickCellTall(int x, int y, int w, int h, bool on, int16_t dex, u
   // size 2) with a margin to the border; the thumbnail is centred in what is
   // left. drawThumb() centres a sprite in an 80 px box at (x, y).
   const int tx = x + w - 10 - 8 * 12;
-  if (th) drawThumb(th, (x + tx) / 2 - 40, (body + y + h) / 2 - 40, 3, !on);
+  // ANDROID FORK: left out, it keeps its portrait, faded into the grey card
+  if (!on) gThumbFade = UI_TRACK;
+  if (th) drawThumb(th, (x + tx) / 2 - 40, (body + y + h) / 2 - 40, 3, false);
+  gThumbFade = -1;
   gfx->setTextColor(on ? UI_INK : 0x8410);
   gfx->setTextSize(2);
   char name[16];
@@ -17911,11 +17957,13 @@ static void drawPickCellTall(int x, int y, int w, int h, bool on, int16_t dex, u
     gfx->setCursor(tx, body + 58);
     gfx->print(typeName(d.type2));
   }
-  if (on) {
+  if (on) {   // ANDROID FORK: its place in the fight, 1 leads
+    char o[4];
+    snprintf(o, sizeof(o), "%u", (unsigned)order);
     gfx->fillCircle(x + w - 22, y + 20, 13, UI_BAR_OK);
     gfx->setTextColor(UI_BG_DAY);
-    gfx->setCursor(x + w - 27, y + 13);
-    gfx->print("*");
+    gfx->setCursor(x + w - 28, y + 13);
+    gfx->print(o);
   }
 }
 
@@ -17932,7 +17980,7 @@ static void drawPickCell(uint8_t n, int x, int y, uint8_t capLvl, int w = 0, int
     nm = m.nick[0] ? m.nick : DEX_TBL[dex].name;
   }
   if (capLvl && lvl > capLvl) lvl = capLvl;   // show the level it will FIGHT at
-  if (w) { drawPickCellTall(x, y, w, h, on, dex, key, lvl, nm, shiny); return; }
+  if (w) { drawPickCellTall(x, y, w, h, on, dex, key, lvl, nm, shiny, on ? pickOrderOf(n) : 0); return; }
   uiBoxDrawL(x, y, PICK_CELL_W, PICK_CELL_H, 10, on ? UI_BG_DAY : UI_TRACK, on ? UI_INK : 0x8410);
   const uint8_t *th = creatureThumb(dex, key);
   if (th) drawThumb(th, x - 12, y - 6, 2, !on);
@@ -18065,6 +18113,9 @@ void pickTap(int16_t x, int16_t y) {
     drawn++;
     if (x < cx0 || x > cx0 + cw || y < cy0 || y > cy0 + ch) continue;
     squadMask ^= (1 << n);
+    // ANDROID FORK: a new pick goes last, a dropped one closes the gap
+    if (squadMask & (1 << n)) { pickRenumber(); squadRank[n] = 0; pickRenumber(); }
+    else { squadRank[n] = 0; pickRenumber(); }
     sfxPlay(SFX_TAP);
     return;
   }
@@ -22756,7 +22807,7 @@ void drawThumb(const uint8_t *b, int x, int y, int s, bool sil) {
     const uint8_t *row = d + r * w;
     forRuns(w, [&](int c) { return indexedKey(row[c], sil); },
             [&](int c0, int len, int k) {
-              uint16_t col = sil ? INK_K : (uint16_t)(pal[k * 2] | (pal[k * 2 + 1] << 8));
+              uint16_t col = sil ? INK_K : thumbFade((uint16_t)(pal[k * 2] | (pal[k * 2 + 1] << 8)));
               gfx->fillRect(ox + c0 * s, oy + r * s, len * s, s, col);
             });
   }
@@ -27568,7 +27619,7 @@ bool drawPortrait(const uint8_t *b, int x, int y, int side) {
   const uint8_t *p = portraitFor(b);
   if (!p || side <= 0 || !gfx->getFramebuffer()) return false;
   uint16_t pal[256];
-  for (int k = 0; k < p[2]; k++) pal[k] = (uint16_t)(p[3 + k * 2] | (p[4 + k * 2] << 8));
+  for (int k = 0; k < p[2]; k++) pal[k] = thumbFade((uint16_t)(p[3 + k * 2] | (p[4 + k * 2] << 8)));
   blitSmooth(p + 3 + p[2] * 2, p[0], p[1], pal, p[2], false, -1, x, y, side, side, true);
   return true;
 }
@@ -27580,7 +27631,7 @@ bool drawThumbHd(const uint8_t *lo, int dx, int dy, int dw, int dh, bool flip, i
   const uint8_t *hd = thumbHdFor(lo);
   if (!hd || dw <= 0 || dh <= 0 || !gfx->getFramebuffer()) return false;
   uint16_t pal[256];
-  for (int i = 0; i < hd[2]; i++) pal[i] = (uint16_t)(hd[3 + i * 2] | (hd[4 + i * 2] << 8));
+  for (int i = 0; i < hd[2]; i++) pal[i] = thumbFade((uint16_t)(hd[3 + i * 2] | (hd[4 + i * 2] << 8)));
   blitSmooth(hd + 3 + hd[2] * 2, hd[0], hd[1], pal, hd[2], flip, sil, dx, dy, dw, dh);
   return true;
 }
