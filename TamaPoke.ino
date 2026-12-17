@@ -8586,12 +8586,60 @@ static void forkExpBackIn(char *b, size_t n) {
 }
 
 static int uiTextW(int ts, const char *t);
+// The size a line is drawn at: ts, dropping while it is too wide for w.
+static int forkExpFit(const char *t, int ts, int w) {
+  while (ts > 1 && uiTextW(ts, t) > w) ts--;   // what is drawn, not 6 px a letter
+  return ts;
+}
 // A centred line at size ts, dropping a size while it is too wide for w.
 static void forkExpLine(const char *t, int y, int ts, int w) {
-  while (ts > 1 && uiTextW(ts, t) > w) ts--;   // what is drawn, not 6 px a letter
+  ts = forkExpFit(t, ts, w);
   gfx->setTextSize(ts);
   gfx->setCursor(CX - (int)strlen(t) * 3 * ts, y);   // print() centres the face in that box
   gfx->print(t);
+}
+
+// The middle's text: the walking bonus, or (out) the site and the countdown.
+static void forkExpMiddle(bool away, uint8_t site, uint8_t len, char *b, size_t n,
+                          char *name, size_t nn) {
+  if (away) {
+    snprintf(name, nn, "%s", forkExpSiteName(site));
+    forkExpBackIn(b, n);
+  } else {
+    name[0] = 0;
+    snprintf(b, n, FT(FS_EXP_WALK_FMT), (unsigned)FORK_EXP_WALK[len]);
+  }
+}
+// The card the middle's text sits on, on the phone: there the scene fills the
+// sky, and free text landed on whatever the biome draws (the volcano's smoke
+// column). False on the board, which keeps its bare line. The drawing and
+// exped_test read this.
+#define FORK_EXP_CARD_PAD 20
+bool uiExpCardRect(int *x, int *y, int *w, int *h) {
+  const ExploreLayout L = exploreLayout();
+  if (L.groundY < 0) return false;
+  const bool away = forkAway(pet);
+  char b[40], name[24];
+  forkExpMiddle(away, away ? forkData.st.expSite : forkExpSite, away ? forkData.st.expLen : forkExpLen,
+                b, sizeof(b), name, sizeof(name));
+  const int cy = L.iconY + 8 * L.iconScale, room = L.regW - 2 * FORK_EXP_CARD_PAD;
+  int tw;
+  if (away) {
+    tw = uiTextW(forkExpFit(name, 3, room), name);
+    // as wide as the widest the countdown can read, or the card would twitch
+    // a pixel or two every second as its digits changed width
+    for (unsigned d = 0; d < 10; d++) {
+      snprintf(b, sizeof(b), FT(FS_EXP_BACK_IN_FMT), d * 11, d * 11);
+      tw = max(tw, uiTextW(forkExpFit(b, 3, room), b));
+    }
+    *y = cy - 34 - 16; *h = 40 + 24 + 32;
+  } else {
+    tw = uiTextW(forkExpFit(b, 2, room), b);
+    *y = cy - 8 - 14; *h = 16 + 28;
+  }
+  *w = tw + 2 * FORK_EXP_CARD_PAD;
+  *x = CX - *w / 2;
+  return true;
 }
 
 void renderForkExpedition() {
@@ -8605,18 +8653,20 @@ void renderForkExpedition() {
   if (L.groundY >= 0) uiOrigin(0);
   drawForkExploreTabs();
 
-  char b[40];
+  char b[40], name[24];
+  forkExpMiddle(away, site, len, b, sizeof(b), name, sizeof(name));
   // the middle: what walking earns, or the countdown while it is out
   const int cy = L.iconY + 8 * L.iconScale;
-  const uint16_t ink = gNight ? UI_INK_NIGHT : UI_INK;
-  gfx->setTextColor(ink);
+  int kx, ky, kw, kh;
+  const bool card = uiExpCardRect(&kx, &ky, &kw, &kh);
+  if (card) uiBoxDraw(kx, ky, kw, kh, 16, UI_BG_DAY);
+  const int lineW = card ? L.regW - 2 * FORK_EXP_CARD_PAD : L.regW;
+  gfx->setTextColor(card ? UI_INK : gNight ? UI_INK_NIGHT : UI_INK);
   if (away) {
-    forkExpLine(forkExpSiteName(site), cy - 34, 3, L.regW);
-    forkExpBackIn(b, sizeof(b));
-    forkExpLine(b, cy + 6, 3, L.regW);
+    forkExpLine(name, cy - 34, 3, lineW);
+    forkExpLine(b, cy + 6, 3, lineW);
   } else {
-    snprintf(b, sizeof(b), FT(FS_EXP_WALK_FMT), (unsigned)FORK_EXP_WALK[len]);
-    forkExpLine(b, cy - 8, 2, L.regW);
+    forkExpLine(b, cy - 8, 2, lineW);
   }
 
   // the site row, explore's region row
@@ -16019,6 +16069,8 @@ uint8_t uiBtlEvLines() { return btlPlayOn() && btlMsgCount ? btlEvLines() : 0; }
 bool uiBtlEvHolds() { return btlPlayOn() && btlMsgCount && btlEvHolds(); }
 int uiBtlQuake() { return btlQuake(millis()); }
 bool uiBtlMonDrawn(uint8_t who) { return btlMonDrawn[who & 1]; }
+// Where a creature was last drawn: its centre and its feet (sceneclear_test).
+void uiBtlMonFeet(uint8_t who, int *cx, int *feet) { *cx = btlMonCx[who & 1]; *feet = btlMonFeet[who & 1]; }
 // movefx_test: what a move looks like and when it lands (fork_movefx.h), and
 // the shape the last frames drew (cleared on reading; FXS_NONE if none).
 uint8_t uiMoveFxShape(uint8_t mv) { return moveFxShape(mv); }
@@ -16134,13 +16186,46 @@ bool uiBtlPlateRect(uint8_t who, int *x, int *y, int *w, int *h) {
   return true;
 }
 
+// Where your creature's feet go so its idle frame clears your own plate. The
+// sprite is fitted by its HEIGHT, never its width, so a wide one (CORVIKNIGHT's
+// wings) ran under the plate at its right. Each painted row that reaches the
+// plate's left edge must end above the plate's top; a creature that clears it
+// keeps `feet`, and none is ever lifted past the plate's top edge, where all of
+// it is clear.
+static int btlYouFeetClear(int cx, int feet, int fitH) {
+  int px, py, pw, ph;
+  if (!uiBtlPlateRect(0, &px, &py, &pw, &ph)) return feet;
+  PmdMon &m = btlPmd[0];
+  if (!m.loaded || !m.has(PMD_IDLE)) return feet;
+  const PmdAct &a = m.acts[PMD_IDLE];
+  if (!a.data || !a.w || !a.h) return feet;
+  gFitLine = true;
+  const int s = pmdFitScale(m, 6, fitH);
+  gFitLine = false;
+  const int gap = 6, base = a.base ? a.base : a.h, x0 = cx - a.w * s / 2;
+  int best = feet;
+  for (int r = 0; r < a.h && r < base; r++) {
+    int right = -1;   // the rightmost painted column in this row, any frame
+    for (uint8_t f = 0; f < a.frames; f++) {
+      const uint8_t *row = a.data + (uint32_t)f * a.w * a.h + (uint32_t)r * a.w;
+      for (int c = a.w - 1; c > right; c--)
+        if (row[c] != 0xFF) { right = c; break; }
+    }
+    if (right < 0 || x0 + (right + 1) * s <= px - gap) continue;
+    const int need = py - gap + (base - r - 1) * s;   // this row's bottom on the plate's top
+    if (need < best) best = need;
+  }
+  return best < py - gap ? py - gap : best;
+}
+
 // The scene above the grid: both creatures, what hits them, both plates.
 static void btlPhoneScene(const BtlLayout &BL) {
   const uint32_t now = millis();
   const int top = btlBackTop();
   // the foe a little past the middle of the scene, on the art's ground; you
   // at the front, nearer the viewer and larger
-  const int foeFeet = top + (BL.sceneBot - top) * 57 / 100, youFeet = BL.sceneBot - 34;
+  const int foeFeet = top + (BL.sceneBot - top) * 57 / 100;
+  const int youFeet = btlYouFeetClear(128, BL.sceneBot - 34, 210);
   btlPhoneMon(1, 334, foeFeet, 170, now);
   btlPhoneMon(0, 128, youFeet, 210, now);
   btlPhoneFx(now, top, BL.sceneBot);
