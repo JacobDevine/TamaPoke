@@ -45,6 +45,13 @@ void uiHeaderBand(int *top, int *bot);
 void uiMenuChevronRect(int *x, int *y, int *w, int *h);
 void uiPlateBarRect(int *x, int *y, int *w, int *h);
 bool uiPetPlate();
+struct PlateHead {
+  char name[24];
+  uint8_t ns, cs, chips, type[2];
+  int nameY, chipY, chipX[2], chipW[2];
+};
+void uiPlateHead(struct PlateHead *h);
+int uiPlateTextMaxW();
 void closeForkHelp();
 
 static const int H = 1010;
@@ -230,6 +237,52 @@ int main() {
     CHECK(fresh < 15 && frozen > 85, "the bar is empty at a level's start (%d%%) and full for a companion (%d%%)",
           fresh, frozen);
   }
+  // The first line -- name, then a chip per type -- stops short of the menu
+  // button for EVERY species, under its longest name and the widest nickname,
+  // and never drops a type to get there. DEWPIDER's BUG chip sat under the
+  // button: the fit was checked against the type's text, not the chip.
+  {
+    home();
+    int mx, my, mw, mh;
+    uiMenuChevronRect(&mx, &my, &mw, &mh);
+    const int16_t keepDex = pet.speciesId;
+    const bool keepShiny = pet.shiny;
+    char keepNick[sizeof(pet.nick)];
+    memcpy(keepNick, pet.nick, sizeof(keepNick));
+    int bad = 0, small = 0;
+    for (int nick = 0; nick < 2; nick++)
+      for (int16_t d = 1; d <= DEX_COUNT; d++) {
+        pet.speciesId = d;
+        pet.shiny = true;   // the "*" makes the name one wider
+        if (nick) { memset(pet.nick, 'W', sizeof(pet.nick) - 1); pet.nick[sizeof(pet.nick) - 1] = 0; }
+        else pet.nick[0] = 0;
+        PlateHead ph;
+        uiPlateHead(&ph);
+        const uint8_t want = DEX_TBL[d].type2 != T_NONE ? 2 : 1;
+        const int end = ph.chipX[ph.chips - 1] + ph.chipW[ph.chips - 1];
+        if (ph.chips < want || end > mx - 8) {
+          if (bad++ < 5) printf("  #%d %s: %d chips, ending at %d (button at %d)\n", d, ph.name, ph.chips, end, mx);
+        }
+        if (ph.cs < 2) small++;
+      }
+    CHECK(bad == 0, "every species' name and typing end before the menu button (%d do not)", bad);
+    printf("  (%d of %d lines needed the small chips)\n", small, 2 * DEX_COUNT);
+    // and on the panel: DEWPIDER (WATER/BUG) leaves the gap before the button plate white
+    pet.speciesId = 751;
+    pet.nick[0] = 0;
+    pet.shiny = false;
+    step(3);
+    int ink = 0;
+    for (int y = my; y < my + mh - 10; y++)
+      for (int x = mx - 8; x < mx; x++)
+        if (gfx->buffer()[(size_t)y * 466 + x] != 0xFFFF) ink++;
+    CHECK(ink == 0, "DEWPIDER's chips leave the gap before the button clear (%d px)", ink);
+    pet.speciesId = keepDex;
+    pet.shiny = keepShiny;
+    memcpy(pet.nick, keepNick, sizeof(keepNick));
+    step(3);
+  }
+
   // switch off: no plate, and the band is upstream's
   {
     home();

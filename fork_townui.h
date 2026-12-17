@@ -228,6 +228,9 @@ static void twQuad(int x0, int y0, int x1, int y1, int x2, int y2, int x3, int y
   twThick(x2, y2, x3, y3, 3, TW_INK);
   twThick(x3, y3, x0, y0, 3, TW_INK);
 }
+// The last sign drawn, outline included, in canvas pixels: the map keeps
+// its LIKES tag off it.
+static int twSignR[4];
 // A sign: a white board with the place's name, as wide as the name needs.
 static void twSign(int cx, int y, int h, uint16_t board, uint16_t ink, const char *t) {
   const int ts = 2;
@@ -235,6 +238,7 @@ static void twSign(int cx, int y, int h, uint16_t board, uint16_t ink, const cha
   const int minW = tws(56);
   if (w < minW) w = minW;
   const int X = twx(cx) - w / 2, Y = twy(y), H = tws(h), L = twLine();
+  twSignR[0] = X - L; twSignR[1] = Y - L; twSignR[2] = w + 2 * L; twSignR[3] = H + 2 * L;
   gfx->fillRoundRect(X - L, Y - L, w + 2 * L, H + 2 * L, tws(7) + L, TW_INK);
   gfx->fillRoundRect(X, Y, w, H, tws(7), board);
   gfx->setTextSize(ts);
@@ -621,8 +625,14 @@ static void townDrawMapScene(const TownLayout &L) {
     gfx->fillCircle(24 + i * 52, L.sceneBot - 10 - (i % 2) * 8, 5, fl[i % 3]);
 }
 
+// A tag at a building's top right, `rx` its right edge. One that would land
+// on the building's sign (MART's sits at the top, where the tag went over
+// its name) drops to just below the sign instead.
 static void townDrawTag(int rx, int y, uint16_t fill, const char *t) {
-  const int w = uiTextW(2, t) + 24;
+  const int w = uiTextW(2, t) + 24, h = 30 + 4;   // twChip's outline included
+  const int *S = twSignR;
+  if (rx - w - 2 < S[0] + S[2] && S[0] < rx + 2 && y - 2 < S[1] + S[3] && S[1] < y - 2 + h)
+    y = S[1] + S[3] + 6;
   twChip(rx - w, y, fill, UI_WHITE, t);
 }
 
@@ -671,6 +681,7 @@ static void renderTownMap() {
 
   // the buildings, back row first, each tappable over its whole box
   for (uint8_t p = 0; p < TOWN_PLACES; p++) {
+    twSignR[0] = twSignR[1] = twSignR[2] = twSignR[3] = 0;
     twBuilding(p, L.bx[p], L.by[p], L.k);
     twHit(L.bx[p], L.by[p], L.bw, L.bh, TWH_PLACE, p);
     const uint8_t like = townLikeOf(pet, p);

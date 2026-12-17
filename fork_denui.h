@@ -910,11 +910,14 @@ static void dnIntent(const DenFight &f, int x, int y, int w) {
   if (then[0]) dnTxt(x + 12, ty, dnFit(2, then, w - 24), then, UI_INK_SOFT);
 }
 
-// The foe's plate: tags, name, level, types, shields, HP, chips.
+// The foe's plate: tags, name, level, types, shields, HP, chips. Tall
+// enough that the chip row (y + 60, 30 high) ends inside the box: at 96 it
+// sat on the bottom border.
+#define DN_FOE_H 102
 static void dnFoePlate(const DenFight &f, int y, uint16_t hp, uint8_t shields) {
   const AdvLayout L = advLayout();
   const DenFoe &k = f.foe;
-  const int h = 96;
+  const int h = DN_FOE_H;
   dnCard(L.x, y, L.w, h);
   int x = L.x + 14;
   if (k.boss) x += dnTag(x, y + 10, FT(FS_ADV_BOSS), UI_BAR_BAD, UI_WHITE) + 8;
@@ -1198,7 +1201,7 @@ static void renderDenFight() {
   int y = dnRunBar();
   if (dnStatsOpen && !play) { dnStatsSheet(f, y + 6, L.bot); return; }   // the sheet hides the fight
   // the stage: the foe large at the right, yours small at the left
-  const int stageTop = y + 6, stageBot = stageTop + 218;
+  const int stageTop = y + 6, stageBot = stageTop + 218 - (DN_FOE_H - 96);   // the plate grew into it
   if (f.weather) {
     const char *wn = dnWxName(f.weather);
     const int pw = uiTextW(2, wn) + 20;
@@ -1231,7 +1234,7 @@ static void renderDenFight() {
   if (!play) dnIntent(f, L.x, stageTop + 4, 250);
   y = stageBot + 6;
   dnFoePlate(f, y, foeHp, shields);
-  y += 96 + 8;
+  y += DN_FOE_H + 8;
   dnMyBar(f, active, myHp, y);
   y += 46 + 14;
   // the four moves, or the bench, or the turn playing
