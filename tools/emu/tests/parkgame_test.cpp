@@ -63,6 +63,11 @@ uint32_t uiParkRhythmNow();
 void uiParkLanePoint(uint8_t lane, int *x, int *y);
 void uiParkPondPoint(int *x, int *y);
 const uint8_t *uiParkTunes();
+uint8_t uiParkTuneCount();
+uint8_t uiParkTune();
+int16_t uiParkRhythmCal();
+extern int32_t g_emuMusicPos;
+extern int g_emuRestarts;
 
 static const int H = 1010;
 static int fails = 0;
@@ -154,27 +159,48 @@ static bool patternFair(const RhythmState &s, uint16_t minCount) {
   return true;
 }
 
-// Is `t` the start of a sounding note in `track`, played whole once and then
-// from its loop point, as the audio task plays it?
+// Is `t` the start of a sounding note in either channel of `track`, played
+// whole once and then from its loop point, as the audio task plays it? Walked
+// here by hand rather than through rhythmWalk(), so the test does not share
+// the code it checks.
 static bool onTuneOnset(uint8_t track, uint32_t t) {
-  const uint16_t *f, *ms;
-  uint16_t n, loop, stride;
-  if (!audioTrackMelody(track, &f, &ms, &n, &loop, &stride)) return false;
-  uint32_t at = 0;
-  for (uint32_t k = 0; at <= t; k++) {
-    const uint16_t i = (uint16_t)(k < n ? k : loop + (k - n) % (n - loop));
-    const uint16_t fi = *(const uint16_t *)((const uint8_t *)f + (uint32_t)i * stride);
-    if (at == t && fi) return true;
-    at += *(const uint16_t *)((const uint8_t *)ms + (uint32_t)i * stride);
+  for (uint8_t c = 0; c < 2; c++) {
+    const uint16_t *f, *ms;
+    uint16_t n, loop, stride;
+    if (!audioTrackChannel(track, c, &f, &ms, &n, &loop, &stride)) return false;
+    uint32_t at = 0;
+    for (uint32_t k = 0; at <= t; k++) {
+      const uint16_t i = (uint16_t)(k < n ? k : loop + (k - n) % (n - loop));
+      const uint16_t fi = *(const uint16_t *)((const uint8_t *)f + (uint32_t)i * stride);
+      if (at == t && fi) return true;
+      at += *(const uint16_t *)((const uint8_t *)ms + (uint32_t)i * stride);
+    }
   }
   return false;
 }
 
+static uint8_t tuneChannels(uint8_t track, RhyChannel *ch) {
+  uint8_t n = 0;
+  for (uint8_t c = 0; c < 2; c++)
+    if (audioTrackChannel(track, c, &ch[n].freq, &ch[n].ms, &ch[n].n, &ch[n].loop, &ch[n].stride)) n++;
+  return n;
+}
 static void tuneRound(RhythmState &s, uint8_t track, uint8_t tier, uint32_t seed) {
-  const uint16_t *f, *ms;
-  uint16_t n, loop, stride;
-  audioTrackMelody(track, &f, &ms, &n, &loop, &stride);
-  rhythmInitFromTune(s, seed, tier, f, ms, n, loop, stride);
+  RhyChannel ch[2];
+  const uint8_t n = tuneChannels(track, ch);
+  rhythmInitFromTracks(s, seed, tier, ch, n);
+}
+// Is every gap a whole number of the tier's grid (a half beat at tier 0, a
+// beat at 1, an eighth above)? The grid is the tune's real one: within 3% of a
+// whole step, since the Game Boy's eighths come out 234, 235 and 251 ms.
+static bool onGrid(const RhythmState &s) {
+  const float step = s.beatMs * RHY_GRID[s.tier] / 4.0f;
+  for (uint8_t i = 1; i < s.count; i++) {
+    const float g = (s.notes[i].dueMs - s.notes[i - 1].dueMs) / step;
+    const float whole = (float)(int)(g + 0.5f);
+    if (whole < 1 || (g - whole) > 0.04f * whole + 0.03f || (whole - g) > 0.04f * whole + 0.03f) return false;
+  }
+  return true;
 }
 
 static void testRhythm() {
@@ -187,34 +213,58 @@ static void testRhythm() {
     }
   CHECK(fair, "rhythm, their seeded pattern: in the round, never closer than the tier's gap, no lane 3x running");
 
-  const uint8_t *tunes = uiParkTunes();   // the screen's own table, by tier
-  bool onBeat = true, tuneFair = true, allLanes = true;
-  for (uint8_t t = 0; t < 4; t++) {
-    RhythmState s;
-    tuneRound(s, tunes[t], t, 7);
-    tuneFair &= patternFair(s, 25);
-    uint8_t used = 0;
-    for (uint8_t i = 0; i < s.count; i++) {
-      onBeat &= onTuneOnset(tunes[t], s.notes[i].dueMs);
-      used |= (uint8_t)(1u << s.notes[i].lane);
+  const uint8_t *tunes = uiParkTunes();   // the screen's own pool
+  bool onBeat = true, tuneFair = true, allLanes = true, grid = true, rising = true, aligned = true;
+  for (uint8_t k = 0; k < uiParkTuneCount(); k++) {
+    // both channels put the same moment on the same sixteenth: the grid is one
+    RhyChannel ch[2];
+    tuneChannels(tunes[k], ch);
+    const uint32_t e16 = rhythmEighth16(ch, 2);
+    uint32_t atU[400];
+    for (uint32_t &a : atU) a = UINT32_MAX;
+    rhythmWalk(ch[0], e16, RHY_LAST_NOTE_MS, [&](uint32_t t, uint32_t u, uint16_t) { if (u < 400) atU[u] = t; });
+    uint16_t shared = 0;
+    rhythmWalk(ch[1], e16, RHY_LAST_NOTE_MS, [&](uint32_t t, uint32_t u, uint16_t) {
+      if (u < 400 && atU[u] != UINT32_MAX) { shared++; aligned &= atU[u] == t; }
+    });
+    aligned &= shared > 20;
+    uint8_t prev = 0;
+    for (uint8_t t = 0; t < RHY_TIERS; t++) {
+      RhythmState s;
+      tuneRound(s, tunes[k], t, 7);
+      tuneFair &= patternFair(s, 24);
+      grid &= onGrid(s);
+      rising &= s.count >= prev;
+      prev = s.count;
+      uint8_t used = 0;
+      for (uint8_t i = 0; i < s.count; i++) {
+        onBeat &= onTuneOnset(tunes[k], s.notes[i].dueMs);
+        used |= (uint8_t)(1u << s.notes[i].lane);
+      }
+      allLanes &= used == 7;
+      printf("     %s at tier %u: %u notes over %lu ms, beat %u ms\n", audioTrackName(tunes[k]), t, s.count,
+             (unsigned long)s.endMs, s.beatMs);
     }
-    allLanes &= used == 7;
-    printf("     %s at tier %u: %u notes over %lu ms\n", audioTrackName(tunes[t]), t, s.count, (unsigned long)s.endMs);
   }
-  CHECK(onBeat, "every note of a tune round falls on a note of the tune itself (loop included)");
-  bool rising = true;
-  for (uint8_t t = 1; t < RHY_TIERS; t++) {
-    RhythmState lo, hi;
-    tuneRound(lo, tunes[t - 1], t - 1, 7);
-    tuneRound(hi, tunes[t], t, 7);
-    rising &= hi.count >= lo.count;
-  }
-  CHECK(rising, "each tier's tune gives at least as many notes as the tier before");
-  CHECK(tuneFair && allLanes, "and the round is fair, with notes in all three lanes, for each tier's tune");
+  CHECK(aligned, "the tunes' two channels land on the same sixteenth at the same ms: one grid for both");
+  CHECK(onBeat, "every note of a tune round falls where the tune starts a note (melody or bass, loop included)");
+  CHECK(grid, "and ON THE BEAT: every gap is a whole number of the tier's step (half beats, beats, eighths)");
+  CHECK(rising, "each tier gives at least as many notes as the tier before, for every tune");
+  CHECK(tuneFair && allLanes, "and the round is fair, with notes in all three lanes, for every tune at every tier");
   RhythmState d0, d3;
   tuneRound(d0, TUNE_PALLET, 0, 7);
   tuneRound(d3, TUNE_PALLET, 3, 7);
   CHECK(d3.count > d0.count, "a higher tier spaces the notes closer: more of them (%u > %u)", d3.count, d0.count);
+  bool steady = true;
+  for (uint8_t k = 0; k < uiParkTuneCount(); k++) {
+    RhythmState z;
+    tuneRound(z, tunes[k], 0, 7);
+    for (uint8_t i = 2; i < z.count; i++) {
+      const int32_t a = (int32_t)(z.notes[i - 1].dueMs - z.notes[i - 2].dueMs), b = (int32_t)(z.notes[i].dueMs - z.notes[i - 1].dueMs);
+      steady &= (a - b < 0 ? b - a : a - b) <= 3 || b >= 2 * a - 6 || a >= 2 * b - 6;
+    }
+  }
+  CHECK(steady, "tier 0 keeps a steady pulse: each gap equals the last, or doubles or halves it (a rest)");
   RhythmState x1, x2, x3;
   tuneRound(x1, TUNE_ROUTE1, 0, 77);
   tuneRound(x2, TUNE_ROUTE1, 0, 77);
@@ -246,6 +296,27 @@ static void testRhythm() {
   CHECK(rhythmTap(h, 2, 5000 + RHY_PERFECT_MS[0]) == RHY_J_GOOD, "tier 3: what was PERFECT at tier 0 is only GOOD");
   CHECK(rhythmMultiplier(0) == 1 && rhythmMultiplier(9) == 1 && rhythmMultiplier(10) == 2 &&
         rhythmMultiplier(24) == 2 && rhythmMultiplier(25) == 3, "the combo: x1, x2 from 10, x3 from 25");
+
+  // learning the player's timing
+  RhythmState c;
+  rhythmInitRandom(c, 3, 0);
+  for (uint8_t i = 0; i < 10 && i < c.count; i++) rhythmTap(c, c.notes[i].lane, c.notes[i].dueMs + 100);
+  CHECK(c.offsetN == 10 && c.offsetSum == 1000, "each hit keeps how late it was: 10 hits, 100 ms late each");
+  CHECK(rhythmLearnCal(0, c) == 50 && rhythmLearnCal(40, c) == 90, "and the offset moves HALFWAY there per round");
+  CHECK(rhythmLearnCal(240, c) == RHY_CAL_MAX_MS, "never past %d ms", RHY_CAL_MAX_MS);
+  RhythmState few;
+  rhythmInitRandom(few, 3, 0);
+  for (uint8_t i = 0; i < RHY_CAL_MIN_HITS - 1; i++) rhythmTap(few, few.notes[i].lane, few.notes[i].dueMs + 100);
+  CHECK(rhythmLearnCal(30, few) == 30, "a round with under %u hits teaches nothing", RHY_CAL_MIN_HITS);
+  RhythmState gr;
+  rhythmInitRandom(gr, 3, 0);
+  gr.count = 20;
+  gr.perfects = 20;
+  CHECK(rhythmGrade(gr) == 'S' && rhythmAccuracy(gr) == 100, "all PERFECT: S, 100%%");
+  gr.perfects = 19; gr.misses = 1;
+  CHECK(rhythmGrade(gr) == 'A', "one miss can never be an S (95%%: A)");
+  gr.perfects = 0; gr.goods = 20; gr.misses = 0;
+  CHECK(rhythmGrade(gr) == 'C' && rhythmAccuracy(gr) == 50, "all GOOD: half the accuracy, C");
 }
 
 // ---------------------------------------------------------------- the pay ---
@@ -418,8 +489,10 @@ static void testScreens() {
   openPark();
   uiTrainRowRect(5, &x, &y, &w, &h);
   tap(x + w / 2, y + h / 2);
-  CHECK(uiParkGameOpen() && uiParkGame() == TOWN_GAME_RHYTHM && audioCurrentTrack() == TUNE_ROUTE1,
-        "the RHYTHM row opens the game, and its tune plays");
+  bool inPool = false;
+  for (uint8_t k = 0; k < uiParkTuneCount(); k++) inPool |= uiParkTunes()[k] == uiParkTune();
+  CHECK(uiParkGameOpen() && uiParkGame() == TOWN_GAME_RHYTHM && inPool && audioCurrentTrack() == uiParkTune(),
+        "the RHYTHM row opens the game, and one of its tunes plays");
   CHECK(flushed(), "and its frame is flushed");
   const RhythmState &r = uiParkRhythm();
   const uint8_t notes = r.count;
@@ -438,8 +511,77 @@ static void testScreens() {
   CHECK(uiParkGamePaid().record && uiParkGamePaid().bond > 0 && uiParkGameScore() > 2 * notes,
         "a full combo scores past 2 a note (%u), a record, and bond", uiParkGameScore());
   CHECK(audioCurrentTrack() == 0xFF, "and the speaker is given back: nothing was playing before");
-  step(200);
+  CHECK(forkData.st.rhyCal == 0, "taps right on the note teach no offset (%d)", forkData.st.rhyCal);
+  step(400);
   CHECK(!uiParkGameOpen(), "the result screen closes by itself");
+
+  // THE SPEAKER IS THE CLOCK. Here it runs 150 ms behind the wall, as a phone's
+  // does: a tap on each note as it is HEARD must be PERFECT. Timed from the
+  // wall clock, every one would land 150 ms late -- GOOD at best.
+  pet.lastSeenEpoch += 86400;
+  rested(10);
+  openPark();
+  audioPlayTrack(TUNE_CENTER);   // the park already playing a pool tune: the round must still start it over
+  const int restarts = g_emuRestarts;
+  uiTrainRowRect(5, &x, &y, &w, &h);
+  tap(x + w / 2, y + h / 2);
+  CHECK(g_emuRestarts == restarts + 1, "a round restarts its tune from the first note, whatever was playing");
+  const uint32_t wall0 = millis();
+  auto speaker = [&]() { g_emuMusicPos = (int32_t)(millis() - wall0) - 150; };
+  speaker();
+  step(1);
+  const RhythmState &rs = uiParkRhythm();
+  int heardPerfect = 0;
+  for (uint8_t i = 0; i < rs.count; i++) {
+    for (int g = 0; g < 2000 && g_emuMusicPos + 20 < (int32_t)rs.notes[i].dueMs; g++) { speaker(); step(1, 5); }
+    speaker();
+    int lx2, ly2;
+    uiParkLanePoint(rs.notes[i].lane, &lx2, &ly2);
+    g_touchX = lx2; g_touchY = ly2; g_touchDown = true; emuFireInterrupt(); speaker(); step(1);
+    g_touchDown = false; emuFireInterrupt(); speaker(); step(1);
+    heardPerfect += rs.notes[i].state == RHY_PERFECT;
+  }
+  CHECK(heardPerfect == rs.count, "notes follow the speaker, not the wall: %d of %u PERFECT 150 ms behind it",
+        heardPerfect, rs.count);
+  g_emuMusicPos = AUDIO_POS_NONE;
+  step(500);
+
+  // and a player whose taps land late is learned: half the lateness a round
+  pet.lastSeenEpoch += 86400;
+  rested(10);
+  forkData.st.rhyCal = 0;
+  openPark();
+  uiTrainRowRect(5, &x, &y, &w, &h);
+  tap(x + w / 2, y + h / 2);
+  const RhythmState &rl = uiParkRhythm();
+  for (uint8_t i = 0; i < rl.count; i++) {
+    const uint32_t now2 = uiParkRhythmNow();
+    if (rl.notes[i].dueMs + 130 > now2 + 20) emuAdvanceMs(rl.notes[i].dueMs + 130 - now2 - 20);
+    int lx2, ly2;
+    uiParkLanePoint(rl.notes[i].lane, &lx2, &ly2);
+    tap(lx2, ly2);
+  }
+  step(100);
+  CHECK(rl.perfects == 0 && rl.goods == rl.count, "taps 130 ms late: every one only GOOD");
+  CHECK(forkData.st.rhyCal * 2 >= 60 && forkData.st.rhyCal * 2 <= 70,
+        "and the offset learned is half that (%d ms)", forkData.st.rhyCal * 2);
+  step(400);
+  openPark();
+  uiTrainRowRect(5, &x, &y, &w, &h);
+  tap(x + w / 2, y + h / 2);
+  CHECK(uiParkRhythmCal() == forkData.st.rhyCal * 2, "and the next round judges with it (%d ms)", uiParkRhythmCal());
+  {
+    const RhythmState &rn = uiParkRhythm();
+    const uint32_t now2 = uiParkRhythmNow();
+    emuAdvanceMs(rn.notes[0].dueMs + 130 - now2 - 20);
+    int lx2, ly2;
+    uiParkLanePoint(rn.notes[0].lane, &lx2, &ly2);
+    tap(lx2, ly2);
+    CHECK(rn.notes[0].state == RHY_PERFECT, "so the same 130 ms late tap is PERFECT now");
+  }
+  uiBackKey();
+  step(1);
+  forkData.st.rhyCal = 0;
 
   // a stray tap off the lanes' notes changes nothing; BACK banks
   openPark();

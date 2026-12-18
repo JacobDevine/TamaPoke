@@ -167,6 +167,7 @@ uint16_t Fork::encode(const ForkState &s, uint8_t *buf, size_t cap,
   ckptWr32(b + FORK_OFF_MELTAN_STEPS, s.meltanSteps);
   b[FORK_OFF_FPS] = s.fps;
   b[FORK_OFF_TIPS] = s.tips;
+  b[FORK_OFF_RHY_CAL] = (uint8_t)s.rhyCal;
   return ckptSeal(buf, bodyEnd, FORK_MAGIC, FORK_VERSION, generation);
 }
 
@@ -291,6 +292,7 @@ bool Fork::decode(const uint8_t *buf, uint16_t n, ForkState &out) {
   // A later build's frame rate this one does not know is AUTO here.
   if (stored >= FORK_OFF_FPS + 1) s.fps = body[FORK_OFF_FPS] < FORK_FPS_COUNT ? body[FORK_OFF_FPS] : FORK_FPS_AUTO;
   if (stored >= FORK_OFF_TIPS + 1) s.tips = body[FORK_OFF_TIPS];
+  if (stored >= FORK_OFF_RHY_CAL + 1) s.rhyCal = (int8_t)body[FORK_OFF_RHY_CAL];
   out = s;
   return true;
 }

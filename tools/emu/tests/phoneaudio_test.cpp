@@ -31,6 +31,7 @@ String FakeSerial::readStringUntil(char) { return String(""); }
 static std::atomic<size_t> gSamples{0}, gAudible{0}, gWrites{0};
 static std::atomic<bool> gBadBuf{false};
 
+uint32_t hostAudioLatencyMs() { return 0; }
 size_t hostAudioWrite(const uint8_t *data, size_t length) {
   if (!length || length % 4) gBadBuf = true;   // stereo 16-bit frames only
   const int16_t *pcm = reinterpret_cast<const int16_t *>(data);

@@ -41,6 +41,21 @@ const char *audioTrackName(uint8_t track);
 // the last note it restarts at `loop`, as the player does. False past the table.
 bool audioTrackMelody(uint8_t track, const uint16_t **freq, const uint16_t **ms,
                       uint16_t *n, uint16_t *loop, uint16_t *stride);
+// ANDROID FORK: either channel, 0 the melody and 1 the second voice, in the
+// same shape. False past the table or past channel 1.
+bool audioTrackChannel(uint8_t track, uint8_t ch, const uint16_t **freq, const uint16_t **ms,
+                       uint16_t *n, uint16_t *loop, uint16_t *stride);
+// ANDROID FORK: plays `track` from its first note, even if it is the tune
+// already playing (audioPlayTrack() leaves that one alone).
+void audioRestartTrack(uint8_t track);
+// ANDROID FORK: how far into the track the SPEAKER is, in ms -- what the
+// player hears now, not what has been rendered -- so the rhythm game can keep
+// its notes on the music. AUDIO_POS_NONE when no tune is sounding (sound off,
+// no device, the emulator), AUDIO_POS_STARTING while a restart has not reached
+// the speaker yet. May run a little below 0 just after a start.
+#define AUDIO_POS_NONE ((int32_t)-0x40000000)
+#define AUDIO_POS_STARTING ((int32_t)-0x3FFFFFFF)
+int32_t audioMusicPosMs();
 
 // 0..10. Stored, and applied as the square wave's amplitude; 0 is silence
 // without disabling the system, which is what a mute expects to do.

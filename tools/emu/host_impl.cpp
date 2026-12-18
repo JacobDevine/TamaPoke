@@ -306,17 +306,29 @@ const char *audioTrackName(uint8_t track) {
   return (track < MUSIC_TRACKS) ? MUSIC_TBL[track].name : "";
 }
 // ANDROID FORK: the same as audio.cpp's (audio.h).
-bool audioTrackMelody(uint8_t track, const uint16_t **freq, const uint16_t **ms,
-                      uint16_t *n, uint16_t *loop, uint16_t *stride) {
-  if (track >= MUSIC_TRACKS) return false;
+bool audioTrackChannel(uint8_t track, uint8_t ch, const uint16_t **freq, const uint16_t **ms,
+                       uint16_t *n, uint16_t *loop, uint16_t *stride) {
+  if (track >= MUSIC_TRACKS || ch > 1) return false;
   const MusicTrack &t = MUSIC_TBL[track];
-  *freq = &t.ch1[0].freq;
-  *ms = &t.ch1[0].ms;
-  *n = t.n1;
-  *loop = t.loop1 < t.n1 ? t.loop1 : 0;
+  const MusicNote *notes = ch ? t.ch2 : t.ch1;
+  const uint16_t count = ch ? t.n2 : t.n1, lp = ch ? t.loop2 : t.loop1;
+  *freq = &notes[0].freq;
+  *ms = &notes[0].ms;
+  *n = count;
+  *loop = lp < count ? lp : 0;
   *stride = (uint16_t)sizeof(MusicNote);
   return true;
 }
+bool audioTrackMelody(uint8_t track, const uint16_t **freq, const uint16_t **ms,
+                      uint16_t *n, uint16_t *loop, uint16_t *stride) {
+  return audioTrackChannel(track, 0, freq, ms, n, loop, stride);
+}
+// Nothing sounds here, so there is no heard position -- unless a test sets
+// one, to play the part of a speaker that runs behind (parkgame_test).
+int32_t g_emuMusicPos = AUDIO_POS_NONE;
+int g_emuRestarts = 0;
+void audioRestartTrack(uint8_t track) { g_emuRestarts++; audioPlayTrack(track); }
+int32_t audioMusicPosMs() { return audioCurrentTrack() == 0xFF ? AUDIO_POS_NONE : g_emuMusicPos; }
 void audioSetVolume(uint8_t v) { g_emuVol = v > 10 ? 10 : v; }
 uint8_t audioVolume() { return g_emuVol; }
 void audioSetEnabled(bool on) { g_emuSnd = on; }
