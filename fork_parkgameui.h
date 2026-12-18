@@ -57,8 +57,8 @@ static uint8_t pgPrevTrack = 0xFF;  // the jukebox's tune before rhythm took the
 // The tunes a rhythm round may play, one picked at random each round. All
 // three are in the jukebox and keep a steady Game Boy tempo (eighths of 226,
 // 239 and 251 ms), which is what lets rhythmInitFromTracks() put every note on
-// their beat; the battle themes do not, and are left out. The tier no longer
-// picks the tune: it picks how much of the beat is played (RHY_GRID).
+// their grid; the battle themes do not, and are left out. The tier no longer
+// picks the tune: it picks how much of the melody is played (RHY_MIN_UNITS).
 // parkgame_test counts each tune's notes at every tier.
 static const uint8_t PG_TUNES[] = { TUNE_ROUTE1, TUNE_PALLET, TUNE_CENTER };
 #define PG_TUNE_COUNT (sizeof(PG_TUNES) / sizeof(PG_TUNES[0]))

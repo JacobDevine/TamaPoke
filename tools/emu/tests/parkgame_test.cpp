@@ -162,23 +162,30 @@ static bool patternFair(const RhythmState &s, uint16_t minCount) {
   return true;
 }
 
-// Is `t` the start of a sounding note in either channel of `track`, played
-// whole once and then from its loop point, as the audio task plays it? Walked
-// here by hand rather than through rhythmWalk(), so the test does not share
-// the code it checks.
-static bool onTuneOnset(uint8_t track, uint32_t t) {
-  for (uint8_t c = 0; c < 2; c++) {
-    const uint16_t *f, *ms;
-    uint16_t n, loop, stride;
-    if (!audioTrackChannel(track, c, &f, &ms, &n, &loop, &stride)) return false;
-    uint32_t at = 0;
-    for (uint32_t k = 0; at <= t; k++) {
-      const uint16_t i = (uint16_t)(k < n ? k : loop + (k - n) % (n - loop));
-      const uint16_t fi = *(const uint16_t *)((const uint8_t *)f + (uint32_t)i * stride);
-      if (at == t && fi) return true;
-      at += *(const uint16_t *)((const uint8_t *)ms + (uint32_t)i * stride);
-    }
+// The melody (channel 0) of `track` as the audio task plays it -- whole once,
+// then from its loop point -- each sounding note's start and length in ms,
+// walked here by hand rather than through rhythmWalk(), so the test does not
+// share the code it checks.
+struct TestMel { uint32_t t, ms; };
+static int melodyOf(uint8_t track, TestMel *out, int cap) {
+  const uint16_t *f, *ms;
+  uint16_t n, loop, stride;
+  if (!audioTrackChannel(track, 0, &f, &ms, &n, &loop, &stride)) return 0;
+  int c = 0;
+  uint32_t at = 0;
+  for (uint32_t k = 0; at <= RHY_ROUND_MS && c < cap; k++) {
+    const uint16_t i = (uint16_t)(k < n ? k : loop + (k - n) % (n - loop));
+    const uint16_t fi = *(const uint16_t *)((const uint8_t *)f + (uint32_t)i * stride);
+    const uint16_t len = *(const uint16_t *)((const uint8_t *)ms + (uint32_t)i * stride);
+    if (fi) out[c++] = { at, len };
+    at += len;
   }
+  return c;
+}
+static bool onMelody(uint8_t track, uint32_t t) {
+  static TestMel m[600];
+  const int n = melodyOf(track, m, 600);
+  for (int i = 0; i < n; i++) if (m[i].t == t) return true;
   return false;
 }
 
@@ -193,15 +200,15 @@ static void tuneRound(RhythmState &s, uint8_t track, uint8_t tier, uint32_t seed
   const uint8_t n = tuneChannels(track, ch);
   rhythmInitFromTracks(s, seed, tier, ch, n);
 }
-// Is every gap a whole number of the tier's grid (a half beat at tier 0, a
-// beat at 1, an eighth above)? The grid is the tune's real one: within 3% of a
-// whole step, since the Game Boy's eighths come out 234, 235 and 251 ms.
+// Is every gap a whole number of the tune's sixteenths, and at least the
+// tier's spacing? Within 4%: the Game Boy's eighths come out 234, 235 and 251.
 static bool onGrid(const RhythmState &s) {
-  const float step = s.beatMs * RHY_GRID[s.tier] / 4.0f;
+  const float step = s.beatMs / 4.0f;
   for (uint8_t i = 1; i < s.count; i++) {
     const float g = (s.notes[i].dueMs - s.notes[i - 1].dueMs) / step;
     const float whole = (float)(int)(g + 0.5f);
-    if (whole < 1 || (g - whole) > 0.04f * whole + 0.03f || (whole - g) > 0.04f * whole + 0.03f) return false;
+    if (whole < RHY_MIN_UNITS[s.tier] || (g - whole) > 0.04f * whole + 0.03f || (whole - g) > 0.04f * whole + 0.03f)
+      return false;
   }
   return true;
 }
@@ -217,7 +224,8 @@ static void testRhythm() {
   CHECK(fair, "rhythm, their seeded pattern: in the round, never closer than the tier's gap, no lane 3x running");
 
   const uint8_t *tunes = uiParkTunes();   // the screen's own pool
-  bool onBeat = true, tuneFair = true, allLanes = true, grid = true, rising = true, aligned = true;
+  bool melodyOnly = true, tuneFair = true, allLanes = true, grid = true, rising = true, aligned = true,
+       pitched = true, longKept = true, notMetronome = true;
   for (uint8_t k = 0; k < uiParkTuneCount(); k++) {
     // both channels put the same moment on the same sixteenth: the grid is one
     RhyChannel ch[2];
@@ -231,80 +239,68 @@ static void testRhythm() {
       if (u < 400 && atU[u] != UINT32_MAX) { shared++; aligned &= atU[u] == t; }
     });
     aligned &= shared > 20;
+    static TestMel mel[600];
+    const int nmel = melodyOf(tunes[k], mel, 600);
     uint8_t prev = 0;
     for (uint8_t t = 0; t < RHY_TIERS; t++) {
       RhythmState s;
       tuneRound(s, tunes[k], t, 7);
-      tuneFair &= patternFair(s, 24);
+      tuneFair &= patternFair(s, 20);
       grid &= onGrid(s);
       rising &= s.count >= prev;
       prev = s.count;
       uint8_t used = 0;
       for (uint8_t i = 0; i < s.count; i++) {
-        onBeat &= onTuneOnset(tunes[k], s.notes[i].dueMs);
+        melodyOnly &= onMelody(tunes[k], s.notes[i].dueMs);
+        pitched &= s.notes[i].freq != 0;
         used |= (uint8_t)(1u << s.notes[i].lane);
       }
       allLanes &= used == 7;
-      printf("     %s at tier %u: %u notes over %lu ms, beat %u ms\n", audioTrackName(tunes[k]), t, s.count,
-             (unsigned long)s.endMs, s.beatMs);
+      // the tune's LONG notes (a beat or more) are what the ear follows: kept
+      int longs = 0, kept = 0;
+      for (int i = 0; i < nmel; i++) {
+        if (mel[i].t < RHY_LEADIN_MS || mel[i].t > RHY_LAST_NOTE_MS || mel[i].ms * 100 < s.beatMs * 95u) continue;
+        longs++;
+        for (uint8_t j = 0; j < s.count; j++) kept += s.notes[j].dueMs == mel[i].t;
+      }
+      longKept &= kept * 100 >= longs * (t == 0 ? 60 : 90);
+      // and the gaps vary as the melody does, rather than ticking evenly
+      uint16_t gaps[8];
+      uint8_t ng = 0;
+      for (uint8_t i = 1; i < s.count; i++) {
+        const uint16_t g = (uint16_t)((s.notes[i].dueMs - s.notes[i - 1].dueMs) * 4 / s.beatMs + 0.5f);
+        bool seen = false;
+        for (uint8_t q = 0; q < ng; q++) seen |= gaps[q] == g;
+        if (!seen && ng < 8) gaps[ng++] = g;
+      }
+      if (t >= 1) notMetronome &= ng >= 3;
+      printf("     %s at tier %u: %u notes over %lu ms, %d of %d long notes kept, %u gap lengths\n",
+             audioTrackName(tunes[k]), t, s.count, (unsigned long)s.endMs, kept, longs, ng);
     }
   }
   CHECK(aligned, "the tunes' two channels land on the same sixteenth at the same ms: one grid for both");
-  CHECK(onBeat, "every note of a tune round falls where the tune starts a note (melody or bass, loop included)");
-  CHECK(grid, "and ON THE BEAT: every gap is a whole number of the tier's step (half beats, beats, eighths)");
+  CHECK(melodyOnly, "every note of a tune round is a note the MELODY starts (loop included)");
+  CHECK(longKept, "the melody's long notes are kept: 9 in 10 from tier 1, 6 in 10 at tier 0");
+  CHECK(notMetronome, "and from tier 1 the gaps vary as the melody does (3+ lengths), not a steady tick");
+  CHECK(grid, "every gap is a whole number of the tune's sixteenths, at least the tier's spacing");
   CHECK(rising, "each tier gives at least as many notes as the tier before, for every tune");
   CHECK(tuneFair && allLanes, "and the round is fair, with notes in all three lanes, for every tune at every tier");
+  CHECK(pitched, "every note carries the melody's pitch there, for its blip");
   RhythmState d0, d3;
   tuneRound(d0, TUNE_PALLET, 0, 7);
   tuneRound(d3, TUNE_PALLET, 3, 7);
-  CHECK(d3.count > d0.count, "a higher tier spaces the notes closer: more of them (%u > %u)", d3.count, d0.count);
-  bool steady = true;
-  for (uint8_t k = 0; k < uiParkTuneCount(); k++) {
-    RhythmState z;
-    tuneRound(z, tunes[k], 0, 7);
-    for (uint8_t i = 2; i < z.count; i++) {
-      const int32_t a = (int32_t)(z.notes[i - 1].dueMs - z.notes[i - 2].dueMs), b = (int32_t)(z.notes[i].dueMs - z.notes[i - 1].dueMs);
-      steady &= (a - b < 0 ? b - a : a - b) <= 3 || b >= 2 * a - 6 || a >= 2 * b - 6;
-    }
-  }
-  CHECK(steady, "tier 0 keeps a steady pulse: each gap equals the last, or doubles or halves it (a rest)");
-
-  // ON THE BEAT, not just on the grid: a note's place in its beat, 0..1
-  auto inBeat = [](const RhythmState &z, uint8_t i) {
-    const int32_t d = (int32_t)z.notes[i].dueMs - (int32_t)z.beat0Ms;
-    const float b = (float)d / z.beatMs;
-    return b - (float)(int)(b + 1000.0f) + 1000.0f;   // fractional part, also below beat0
-  };
-  auto isOff = [&](const RhythmState &z, uint8_t i) { const float f = inBeat(z, i); return f > 0.12f && f < 0.88f; };
-  bool easyOnBeat = true, noOffRuns = true, mostlyOn = true, pitched = true;
-  for (uint8_t k = 0; k < uiParkTuneCount(); k++)
-    for (uint8_t t = 0; t < RHY_TIERS; t++) {
-      RhythmState z;
-      tuneRound(z, tunes[k], t, 7);
-      uint8_t off = 0;
-      for (uint8_t i = 0; i < z.count; i++) {
-        const bool o = isOff(z, i);
-        off += o;
-        if (t <= 1) easyOnBeat &= !o;
-        if (i && o && isOff(z, i - 1)) noOffRuns = false;
-        pitched &= z.notes[i].freq != 0;
-      }
-      mostlyOn &= off * 5 <= z.count * 2;
-      if (t >= 2) printf("     %s tier %u: %u of %u notes on an offbeat\n", audioTrackName(tunes[k]), t, off, z.count);
-    }
-  CHECK(easyOnBeat, "tiers 0 and 1: every note on a beat (the Pokemon Center's easy chart was all offbeats)");
-  CHECK(noOffRuns && mostlyOn, "tiers 2 and 3: offbeats only between beats, never two running, at most two notes in five");
-  CHECK(pitched, "and every note of a tune round carries the tune's pitch there, for its blip");
-  // Where the beat is comes from note LENGTH (the long notes start on it). Pinned
-  // here per tune: Pallet Town and the Center open on the beat; Route 1's long
-  // notes start an eighth in, after its "ta-ta" pickup. If one of these moves,
-  // listen to the tune before believing the new value.
+  CHECK(d3.count > d0.count, "a higher tier plays more of the melody (%u > %u)", d3.count, d0.count);
+  // Where the beat is (the screen's pulse) comes from note LENGTH: the long
+  // notes start on it. Pinned per tune: Pallet Town and the Center open on the
+  // beat; Route 1's long notes start an eighth in, after its pickup. If one of
+  // these moves, listen to the tune before believing the new value.
   RhythmState bR, bP, bC;
   tuneRound(bR, TUNE_ROUTE1, 1, 7);
   tuneRound(bP, TUNE_PALLET, 1, 7);
   tuneRound(bC, TUNE_CENTER, 1, 7);
-  CHECK(bP.beat0Ms == 0 && bC.beat0Ms == 0 && bR.beat0Ms > 200 && bR.beat0Ms < 260,
-        "the beat: Pallet and the Center on their first note, Route 1 an eighth in (%u ms)", bR.beat0Ms);
+  const uint32_t rPhase = bR.beat0Ms % bR.beatMs;
+  CHECK(bP.beat0Ms % bP.beatMs == 0 && bC.beat0Ms % bC.beatMs == 0 && rPhase > 200 && rPhase < 260,
+        "the beat: Pallet and the Center on their first note, Route 1 an eighth in (%u ms)", rPhase);
   RhythmState x1, x2, x3;
   tuneRound(x1, TUNE_ROUTE1, 0, 77);
   tuneRound(x2, TUNE_ROUTE1, 0, 77);

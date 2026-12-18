@@ -23,7 +23,7 @@
 // depend on the frame rate.
 
 #define RHY_LANES 3
-#define RHY_MAX_NOTES 96   // tier 3 fills a round with ~70; the pay caps at TOWN_GAME_FULL, not by note count
+#define RHY_MAX_NOTES 128  // tier 3 fills a round with up to ~110; the pay caps at TOWN_GAME_FULL, not by note count
 #define RHY_LEADIN_MS 2000       // the first note is due no sooner: it must fall from the top
 #define RHY_ROUND_MS 30000
 #define RHY_LAST_NOTE_MS 28000   // no note is due later than this
@@ -34,10 +34,9 @@
 static const uint8_t RHY_PERFECT_MS[RHY_TIERS] = { 90, 80, 70, 60 };
 static const uint8_t RHY_GOOD_MS[RHY_TIERS]    = { 170, 150, 135, 120 };
 // The closest two notes may be, so the lanes never turn into a drum roll: a
-// floor under the beat rules below (RHY_GRID), which do the real spacing on
-// the tune's own beat. The park's tunes have eighths of 226-251 ms, so tier 3 may
-// take two in a row and the others never.
-static const uint16_t RHY_GAP_MS[RHY_TIERS]    = { 700, 400, 400, 200 };
+// floor under RHY_MIN_UNITS below, which does the real spacing on the tune's
+// own grid.
+static const uint16_t RHY_GAP_MS[RHY_TIERS]    = { 600, 400, 200, 200 };
 
 enum : uint8_t { RHY_PENDING = 0, RHY_PERFECT, RHY_GOOD, RHY_MISS };
 enum : uint8_t { RHY_NONE = 0, RHY_J_PERFECT, RHY_J_GOOD, RHY_J_MISS };
@@ -214,101 +213,94 @@ inline void rhythmWalk(const RhyChannel &c, uint32_t eighth16, uint32_t limitMs,
   }
 }
 
-// How a tier reads the tune, all of it anchored on the tune's BEAT:
-//   tier 0  every other beat (half notes), whichever of the two halves the
-//           tune fills more
-//   tier 1  every beat
-//   tier 2  every beat, and an offbeat only as a SYNCOPATION: a note the tune
-//           starts between two beats when the beat after it is silent
-//   tier 3  as 2, plus an offbeat straight after a beat -- never more than
-//           three eighths running (beat, offbeat, beat)
-// RHY_GRID is the step a gap is a whole number of (in sixteenths); RHY_GAP_MS
-// is a floor in ms on top, so a fast tune cannot turn into a drum roll.
-static const uint8_t RHY_GRID[RHY_TIERS] = { 8, 4, 2, 2 };
+// How close two notes may be at each tier, in sixteenths of the tune: a beat
+// and a half, a beat, an eighth, an eighth. Tier 2 takes eighths only in
+// PAIRS (RHY_EIGHTH_RUN); tier 3 takes the melody's eighths whole. RHY_GAP_MS
+// is a floor in ms on top, so a fast tune cannot turn into a drum roll, and
+// sixteenths are never charted.
+static const uint8_t RHY_MIN_UNITS[RHY_TIERS] = { 6, 4, 2, 2 };
+static const uint8_t RHY_EIGHTH_RUN[RHY_TIERS] = { 0, 0, 2, 255 };   // eighths in a row, at most
 
-// The notes of a tune, ON ITS BEAT. Every note is due on a moment where the
-// tune's melody (ch 0) or its bass (ch 1) starts a note, so what falls is what
-// you hear, and the tier says which of those moments are played (above).
+// THE NOTES FOLLOW THE MELODY. Every note is due where the tune's melody
+// (channel 0) starts a note, its lane is that note's pitch (low, middle, high)
+// and it keeps the pitch for its hit sound. A tier only THINS the melody: when
+// two melody notes are closer than RHY_MIN_UNITS, the more important one stays
+// -- the longer, and then the one on a beat -- so an easy chart is the tune's
+// long notes and a hard one nearly all of it.
 //
-// WHERE THE BEAT IS. A sixteenth grid has two candidate phases for the beat
-// (u % 4 == 0 or 2), and counting onsets cannot tell them apart -- a melody of
-// running eighths starts as many notes on the offbeats. What does tell them
-// apart is LENGTH: the long notes of a tune start on its beats, and the short
-// ones lead into them. So the phase is whichever has more note-length starting
-// on it, both channels summed. The first version picked the phase that gave the
-// most notes, and put every note of the Pokemon Center's easy chart on the
-// offbeat; the player hears that as "the notes do not match the music".
+// Two earlier charts got this wrong in opposite ways. The first took every
+// melody note far enough from the last, so it kept whichever came FIRST, often
+// a short pickup, and dropped the long note it led into. The second put a note
+// on every beat the tune sounded anything on, which was steady but read as a
+// metronome over the music -- the owner's "notes don't follow the tune".
 //
-// The lane is the melody's pitch sounding then (low, middle, high), or the
-// bass's where the melody rests; the note keeps that pitch for its hit sound.
+// WHERE THE BEAT IS (for the screen's pulse, and to weigh notes). A sixteenth
+// grid has two candidate phases (u % 4 == 0 or 2); counting onsets cannot tell
+// them apart, but LENGTH can: the long notes start on the beats. So the phase
+// is whichever has more note-length starting on it, both channels summed.
 inline void rhythmInitFromTracks(RhythmState &s, uint32_t seed, uint8_t tier, const RhyChannel *ch, uint8_t nch) {
   s = RhythmState();
   s.rng = seed ? seed : 0x5EED1u;
   s.tier = rhythmTier(tier);
   if (nch > 2) nch = 2;
-  uint16_t pitch[2][RHY_PITCHES];
-  uint8_t np[2] = { 0, 0 };
-  for (uint8_t k = 0; k < nch; k++) np[k] = rhythmPitches(ch[k], pitch[k]);
+  uint16_t pitch[RHY_PITCHES];
+  const uint8_t np = nch ? rhythmPitches(ch[0], pitch) : 0;
   const uint32_t e16 = nch ? rhythmEighth16(ch, nch) : 0;
-  if (!nch || !np[0] || !e16) { rhythmInitRandom(s, seed, tier); return; }
-  // every sixteenth that starts a note in the round: its time, lane and pitch
-  static const uint16_t SLOTS = 352;   // 28 s of sixteenths at the slowest eighth rhythmEighth16() allows (170 ms) is 330
-  struct Slot { uint32_t t; uint16_t freq; uint8_t lane, from; };   // from: 0 none, 1 melody, 2 bass
-  Slot slot[SLOTS];
-  for (uint16_t i = 0; i < SLOTS; i++) slot[i] = { 0, 0, 0, 0 };
-  uint16_t top = 0;
+  if (!np || !e16) { rhythmInitRandom(s, seed, tier); return; }
+  // the melody's notes in the round, with their lengths in sixteenths
+  struct Mel { uint32_t t; uint16_t u, len, freq; };
+  static const uint16_t MAXMEL = 352;   // a note per sixteenth of 28 s at the slowest eighth (170 ms)
+  Mel mel[MAXMEL];
+  uint16_t nm = 0;
   uint32_t weight[2] = { 0, 0 };   // note-length starting on each beat phase
   for (uint8_t k = 0; k < nch; k++) {
-    if (!np[k]) continue;
-    int32_t openU = -1;   // the sounding note's start, to weigh it when it ends
-    rhythmWalk(ch[k], e16, RHY_LAST_NOTE_MS, [&](uint32_t t, uint32_t u, uint16_t f) {
-      if (openU >= 0 && openU % 2 == 0) weight[(openU / 2) % 2] += u - (uint32_t)openU;
+    int32_t openU = -1;
+    rhythmWalk(ch[k], e16, RHY_LAST_NOTE_MS + 4000, [&](uint32_t t, uint32_t u, uint16_t f) {
+      if (openU >= 0) {
+        const uint32_t len = u - (uint32_t)openU;
+        if (openU % 2 == 0) weight[(openU / 2) % 2] += len;
+        if (k == 0 && nm && mel[nm - 1].u == (uint16_t)openU) mel[nm - 1].len = (uint16_t)len;
+      }
       openU = f ? (int32_t)u : -1;
-      if (!f || u >= SLOTS) return;
-      if (slot[u].from && slot[u].from <= k + 1) return;   // the melody's lane wins a shared moment
-      slot[u] = { t, f, rhythmLaneOf(pitch[k], np[k], f), (uint8_t)(k + 1) };
-      if (u + 1 > top) top = (uint16_t)(u + 1);
+      if (k == 0 && f && t <= RHY_LAST_NOTE_MS && nm < MAXMEL) mel[nm++] = { t, (uint16_t)u, 0, f };
     });
   }
   const uint16_t bp = weight[1] > weight[0] ? 2 : 0;
-  auto has = [&](int32_t u) { return u >= 0 && u < (int32_t)top && slot[u].from && slot[u].t >= RHY_LEADIN_MS; };
-  auto onBeat = [&](int32_t u) { return ((u - bp) % 4 + 4) % 4 == 0; };
-  // the chart of one half-beat phase (tier 0) or the whole beat (tiers 1-3)
-  auto build = [&](RhythmState &c, uint16_t half) {
-    int32_t last = -1000, before = -1000;
-    for (int32_t u = bp; u < (int32_t)top && c.count < RHY_MAX_NOTES; u += 2) {
-      if (!has(u)) continue;
-      const int32_t gap = u - last;
-      bool take;
-      if (c.tier == 0) take = (u - bp) % 8 == half && gap >= 8;
-      else if (onBeat(u)) take = gap >= (c.tier >= 3 ? 2 : 4);
-      else if (c.tier == 1) take = false;
-      else {
-        const bool syncopation = gap >= 4 && !has(u + 2);
-        const bool afterBeat = c.tier >= 3 && gap == 2 && last - before >= 4;
-        take = syncopation || afterBeat;
-      }
-      if (!take) continue;
-      const uint8_t n0 = c.count;
-      rhythmPush(c, slot[u].t, slot[u].lane);
-      if (c.count == n0) continue;   // under the ms floor
-      c.notes[c.count - 1].freq = slot[u].freq;
-      before = last;
-      last = u;
-    }
+  // how much a note matters: its length first, then whether it is on a beat
+  auto weigh = [&](const Mel &m) {
+    const uint16_t off = (uint16_t)(((int32_t)m.u - bp) % 4 + 4) % 4;
+    return (uint32_t)m.len * 4 + (off == 0 ? 3 : off == 2 ? 1 : 0);
   };
-  if (s.tier == 0) {
-    RhythmState a = s, b = s;
-    build(a, 0);
-    build(b, 4);
-    s = b.count > a.count ? b : a;
-  } else {
-    build(s, 0);
+  // thin the melody: walk it in time; a note too close to the last kept one
+  // REPLACES it if it matters more and still clears the one before that
+  const uint16_t minU = RHY_MIN_UNITS[s.tier];
+  const uint16_t minMs = RHY_GAP_MS[s.tier];
+  int16_t keep[MAXMEL];
+  uint16_t nk = 0;
+  for (uint16_t i = 0; i < nm; i++) {
+    if (mel[i].t < RHY_LEADIN_MS) continue;
+    auto clears = [&](uint16_t a, uint16_t b) {   // b far enough after a
+      return mel[b].u - mel[a].u >= minU && mel[b].t - mel[a].t >= minMs;
+    };
+    // how many eighths run into the last kept note
+    uint8_t run = 0;
+    for (int32_t k = (int32_t)nk - 1; k > 0 && mel[keep[k]].u - mel[keep[k - 1]].u < 4; k--) run++;
+    const bool runOk = !nk || mel[i].u - mel[keep[nk - 1]].u >= 4 || run < RHY_EIGHTH_RUN[s.tier];
+    if (!nk || (clears((uint16_t)keep[nk - 1], i) && runOk)) { keep[nk++] = (int16_t)i; continue; }
+    if (weigh(mel[i]) > weigh(mel[keep[nk - 1]]) && (nk < 2 || clears((uint16_t)keep[nk - 2], i)))
+      keep[nk - 1] = (int16_t)i;
+  }
+  for (uint16_t k = 0; k < nk && s.count < RHY_MAX_NOTES; k++) {
+    const Mel &m = mel[keep[k]];
+    const uint8_t n0 = s.count;
+    rhythmPush(s, m.t, rhythmLaneOf(pitch, np, m.freq));
+    if (s.count > n0) s.notes[s.count - 1].freq = m.freq;
   }
   s.beatMs = (uint16_t)((e16 * 2 + 8) / 16);
+  // a moment on the beat: the first melody note on the beat phase
   s.beat0Ms = 0;
-  for (uint16_t u = bp; u < top; u = (uint16_t)(u + 4))
-    if (slot[u].from) { s.beat0Ms = slot[u].t; break; }
+  for (uint16_t i = 0; i < nm; i++)
+    if (mel[i].u >= bp && (mel[i].u - bp) % 4 == 0) { s.beat0Ms = mel[i].t; break; }
   // A tune too sparse to fill a round still has to be a game.
   if (s.count < 8) { rhythmInitRandom(s, seed, tier); return; }
   rhythmFinishInit(s);
