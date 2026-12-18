@@ -76,6 +76,10 @@ uint8_t uiParkTune() { return pgTune; }
 // 32 ms gulps and a snapping clock would judder the notes. With no tune
 // sounding (sound off, the emulator) the wall clock simply runs on.
 static bool pgLocked = false;      // pgStartAt has been set from the speaker
+// For the round's log line: is the speaker keeping real time?
+static uint32_t pgWall0 = 0;       // millis() the round started
+static uint16_t pgSnaps = 0;       // times the anchor jumped (>200 ms) rather than eased
+static uint32_t pgLatSum = 0, pgLatN = 0;
 static int16_t pgCalMs = 0;        // the player's learned tap offset (rhythmLearnCal())
 
 // What made the screen move, in round time.
@@ -137,7 +141,10 @@ static void pgFollowSpeaker(uint32_t now) {
   }
   const uint32_t target = now - (uint32_t)pos;
   const int32_t d = (int32_t)(target - pgStartAt);
+  pgLatSum += audioOutLatencyMs();
+  pgLatN++;
   if (!pgLocked || d > 200 || d < -200) {       // the first fix, or the speaker stalled
+    if (pgLocked) pgSnaps++;
     pgStartAt = target;
     pgLocked = true;
     return;
@@ -195,6 +202,9 @@ void parkGameStart(uint8_t game) {
   else rhythmInitRandom(pgRhy, seed, pgTier);
   pgPrevTrack = audioCurrentTrack();
   pgLocked = false;
+  pgWall0 = millis();
+  pgSnaps = 0;
+  pgLatSum = pgLatN = 0;
   pgCalMs = (int16_t)(2 * forkData.st.rhyCal);
   memset(pgFx, 0, sizeof(pgFx));
   memset(pgPressAt, 0, sizeof(pgPressAt));
@@ -223,6 +233,12 @@ static void pgFinish() {
     printf("rhythm: %s tier %u, %u/%u/%u perfect/good/miss, taps %+ld ms on average over %u, offset %d -> %d ms\n",
            audioTrackName(pgTune), pgTier, pgRhy.perfects, pgRhy.goods, pgRhy.misses,
            pgRhy.offsetN ? (long)(pgRhy.offsetSum / pgRhy.offsetN) : 0L, pgRhy.offsetN, pgCalMs, 2 * cal);
+    // and whether the music kept real time: the round's clock against the wall
+    const uint32_t wall = millis() - pgWall0, t = pgT(millis());
+    printf("rhythm: clock %lu ms over %lu ms of wall (%ld%%), %s, %u jumps, %lu notes, out latency %lu ms\n",
+           (unsigned long)t, (unsigned long)wall, wall ? (long)(100 * (int64_t)t / wall) : 0L,
+           pgLocked ? "on the speaker" : "on the wall clock (no music position)", pgSnaps,
+           (unsigned long)pgRhy.count, (unsigned long)(pgLatN ? pgLatSum / pgLatN : 0));
     if (cal != forkData.st.rhyCal) {
       forkData.st.rhyCal = cal;
       forkData.markDirty();

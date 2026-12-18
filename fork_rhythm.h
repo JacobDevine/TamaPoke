@@ -36,7 +36,7 @@ static const uint8_t RHY_GOOD_MS[RHY_TIERS]    = { 170, 150, 135, 120 };
 // The closest two notes may be, so the lanes never turn into a drum roll: a
 // floor under RHY_MIN_UNITS below, which does the real spacing on the tune's
 // own grid.
-static const uint16_t RHY_GAP_MS[RHY_TIERS]    = { 600, 400, 200, 200 };
+static const uint16_t RHY_GAP_MS[RHY_TIERS]    = { 200, 200, 200, 200 };
 
 enum : uint8_t { RHY_PENDING = 0, RHY_PERFECT, RHY_GOOD, RHY_MISS };
 enum : uint8_t { RHY_NONE = 0, RHY_J_PERFECT, RHY_J_GOOD, RHY_J_MISS };
@@ -213,13 +213,15 @@ inline void rhythmWalk(const RhyChannel &c, uint32_t eighth16, uint32_t limitMs,
   }
 }
 
-// How close two notes may be at each tier, in sixteenths of the tune: a beat
-// and a half, a beat, an eighth, an eighth. Tier 2 takes eighths only in
-// PAIRS (RHY_EIGHTH_RUN); tier 3 takes the melody's eighths whole. RHY_GAP_MS
-// is a floor in ms on top, so a fast tune cannot turn into a drum roll, and
-// sixteenths are never charted.
-static const uint8_t RHY_MIN_UNITS[RHY_TIERS] = { 6, 4, 2, 2 };
-static const uint8_t RHY_EIGHTH_RUN[RHY_TIERS] = { 0, 0, 2, 255 };   // eighths in a row, at most
+// How close two notes may be, in sixteenths of the tune: an eighth at every
+// tier, so a round plays the WHOLE melody but its sixteenth flourishes. Tier 0
+// takes eighths only in pairs (RHY_EIGHTH_RUN); above it, the tier is in the
+// timing windows alone. Thinning the melody by a beat or more per tier was
+// tried and the owner played it as "too few notes" that did not belong to
+// the sounds: with half the melody left out, a tap no longer matches a note
+// you hear. RHY_GAP_MS is a floor in ms on top.
+static const uint8_t RHY_MIN_UNITS[RHY_TIERS] = { 2, 2, 2, 2 };
+static const uint8_t RHY_EIGHTH_RUN[RHY_TIERS] = { 2, 255, 255, 255 };   // eighths in a row, at most
 
 // THE NOTES FOLLOW THE MELODY. Every note is due where the tune's melody
 // (channel 0) starts a note, its lane is that note's pitch (low, middle, high)

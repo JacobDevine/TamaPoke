@@ -327,6 +327,7 @@ bool audioTrackMelody(uint8_t track, const uint16_t **freq, const uint16_t **ms,
 // one, to play the part of a speaker that runs behind (parkgame_test).
 int32_t g_emuMusicPos = AUDIO_POS_NONE;
 int g_emuRestarts = 0;
+uint32_t audioOutLatencyMs() { return 0; }
 void audioRestartTrack(uint8_t track) { g_emuRestarts++; audioPlayTrack(track); }
 int32_t audioMusicPosMs() { return audioCurrentTrack() == 0xFF ? AUDIO_POS_NONE : g_emuMusicPos; }
 // Counted, like sfxPlay(): whether a hit ASKS for its click is logic.

@@ -466,18 +466,20 @@ static void moveTaskToBack() {
 // long enough to ride out the audio thread being scheduled late.
 #define AUDIO_RATE 16000        // audio.cpp's SAMPLE_RATE and gbsynth's GB_RATE
 #define AUDIO_AHEAD_MS 60
-// What lies past SDL's queue on the way to the speaker: SDL's own device
-// buffers (measured from what the device was opened with), then the Android
-// AudioTrack under OpenSL ES and the mixer behind it, which resamples our
-// 16 kHz on its normal (not fast) path. SDL2 cannot ask for that last part, so
-// AUDIO_TRACK_MS is what Android itself MEASURED for this stream on the S24:
-// `adb shell dumpsys media.audio_flinger`, the Latency column of the app's
-// 16 kHz track, read 126 ms. (A guess of 40 here had every rhythm note reach
-// its ring ~85 ms before it was heard.) Another phone differs; the rhythm game
+// What lies past SDL's queue before a sound is heard, LESS how long a drawn
+// frame takes to reach the glass -- the notes are drawn at the round's time
+// but shown a few frames later, so the music is held back by the difference.
+// Neither can be asked for from SDL2, and modelling it went wrong twice: the
+// AudioTrack's latency as dumpsys reports it (126 ms), with and without SDL's
+// device buffer on top, had the sound 101 and then 68 ms AHEAD of the notes.
+//
+// So it is MEASURED on the S24, with tools/rhythm_sync.py over a scrcpy
+// recording of a real round: 126 - 68 = 58. Each recording held its offset to
+// within 4 ms over the whole round, so it is a constant, not drift. Re-measure
+// after changing the audio path; another phone differs, and the rhythm game
 // learns the rest from the player's own taps (fork_parkgameui.h).
-#define AUDIO_TRACK_MS 126
+#define AUDIO_TRACK_MS 58
 static SDL_AudioDeviceID g_audioDev = 0;
-static uint32_t g_audioDevMs = 0;
 
 static void audioOpen() {
   if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
@@ -497,14 +499,13 @@ static void audioOpen() {
     return;
   }
   // SDL's OpenSL ES and AAudio paths both hold two device buffers
-  if (have.freq > 0) g_audioDevMs = (uint32_t)(2000u * have.samples / (uint32_t)have.freq);
   SDL_PauseAudioDevice(g_audioDev, 0);
 }
 
 uint32_t hostAudioLatencyMs() {
   if (!g_audioDev) return 0;
   const uint32_t queued = SDL_GetQueuedAudioSize(g_audioDev) * 1000u / (AUDIO_RATE * 4);
-  return queued + g_audioDevMs + AUDIO_TRACK_MS;
+  return queued + AUDIO_TRACK_MS;
 }
 
 size_t hostAudioWrite(const uint8_t *data, size_t length) {

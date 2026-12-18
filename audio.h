@@ -56,6 +56,9 @@ void audioRestartTrack(uint8_t track);
 #define AUDIO_POS_NONE ((int32_t)-0x40000000)
 #define AUDIO_POS_STARTING ((int32_t)-0x3FFFFFFF)
 int32_t audioMusicPosMs();
+// ANDROID FORK: what audioMusicPosMs() takes off for the way to the speaker,
+// now, in ms (0 on the board). For the rhythm game's log.
+uint32_t audioOutLatencyMs();
 // ANDROID FORK: the rhythm game's soft blip on a hit, an octave above `gbFreq`
 // (the tune's pitch at that note, Game Boy register; 0 for a fixed one), a
 // little louder for a PERFECT. It sounds over the music instead of

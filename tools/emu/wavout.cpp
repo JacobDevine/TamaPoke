@@ -11,7 +11,9 @@
 // speaker should be what comes out of this file.
 #include "../../gbsynth.h"
 #include "../../music.h"
+#include "../../fork_rhythm.h"
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <cmath>
 #include <string>
@@ -53,10 +55,92 @@ static uint16_t gbNote(int semitonesAboveC4) {
   return (uint16_t)f;
 }
 
+// ANDROID FORK: a rhythm round as a PERFECT player hears it -- the tune as
+// the audio task plays it, plus the game's hit blip on every chart note -- so
+// whether the chart follows the music can be judged by ear on a computer,
+// apart from any phone's audio delay.
+//
+//   tools/emu/tamapoke-emu --wav round.wav --demo rhythm:pallettown:1
+//
+// Also writes round.csv beside it: each note's time, lane and pitch, and each
+// melody/bass note's start, for measuring against a recording.
+static int rhythmWav(const char *path, const std::string &spec) {
+  // rhythm:<tune name>[:<tier>[:music]] -- "music" leaves the blips out, to
+  // line a phone recording up against the tune alone
+  std::string rest = spec.substr(7), name = rest;
+  int tier = 0;
+  bool blips = true;
+  const size_t colon = rest.find(':');
+  if (colon != std::string::npos) {
+    name = rest.substr(0, colon);
+    tier = atoi(rest.c_str() + colon + 1);
+    blips = rest.find(":music", colon) == std::string::npos;
+  }
+  int t = -1;
+  for (int i = 0; i < MUSIC_TRACKS; i++)
+    if (name == MUSIC_TBL[i].name) t = i;
+  if (t < 0) {
+    fprintf(stderr, "no tune '%s'; one of:", name.c_str());
+    for (int i = 0; i < MUSIC_TRACKS; i++) fprintf(stderr, " %s", MUSIC_TBL[i].name);
+    fprintf(stderr, "\n");
+    return 1;
+  }
+  const MusicTrack &m = MUSIC_TBL[t];
+  RhyChannel ch[2];
+  ch[0].freq = &m.ch1[0].freq; ch[0].ms = &m.ch1[0].ms; ch[0].n = m.n1; ch[0].loop = m.loop1; ch[0].stride = sizeof(MusicNote);
+  ch[1].freq = &m.ch2[0].freq; ch[1].ms = &m.ch2[0].ms; ch[1].n = m.n2; ch[1].loop = m.loop2; ch[1].stride = sizeof(MusicNote);
+  RhythmState r;
+  rhythmInitFromTracks(r, 7, (uint8_t)tier, ch, 2);
+  printf("%s tier %d: %u notes, beat %u ms\n", m.name, tier, r.count, r.beatMs);
+
+  std::string csv = path;
+  if (csv.size() > 4 && csv.substr(csv.size() - 4) == ".wav") csv.resize(csv.size() - 4);
+  csv += ".csv";
+  FILE *c = fopen(csv.c_str(), "w");
+  if (c) fprintf(c, "kind,ms,lane,freq\n");
+
+  // the tune exactly as audio.cpp's task walks it: each channel loops back to
+  // its own loop point when it runs out
+  GbSynth syn;
+  std::vector<int16_t> out;
+  const uint32_t END = r.endMs + 1000;
+  uint32_t at[2] = { 0, 0 };
+  uint16_t idx[2] = { 0, 0 };
+  uint8_t next = 0;
+  for (uint32_t ms = 0; ms < END; ms++) {
+    for (int k = 0; k < 2; k++) {
+      if (ms < at[k]) continue;
+      const MusicNote *notes = k ? m.ch2 : m.ch1;
+      const uint16_t n = k ? m.n2 : m.n1, lp = k ? m.loop2 : m.loop1;
+      if (idx[k] >= n) idx[k] = lp < n ? lp : 0;
+      const MusicNote &e = notes[idx[k]++];
+      if (e.freq) {
+        syn.note((uint8_t)k, e.freq, e.duty, e.vol, e.envDir, e.envPeriod, e.ms);
+        if (c) fprintf(c, "%s,%u,,%u\n", k ? "bass" : "melody", at[k], e.freq);
+      } else {
+        syn.silence((uint8_t)k);
+      }
+      at[k] += e.ms;
+    }
+    // the hit blip, as audio.cpp's playTick() plays it for a PERFECT
+    while (next < r.count && r.notes[next].dueMs <= ms) {
+      const RhyNote &h = r.notes[next++];
+      uint16_t f = h.freq && h.freq < 2048 ? h.freq : 1798;
+      if (blips) syn.note(2, (uint16_t)(2048 - (2048 - f) / 2), 0, 6, -1, 1, 70);
+      if (c) fprintf(c, "note,%u,%u,%u\n", h.dueMs, h.lane, h.freq);
+    }
+    run(syn, out, 1);
+  }
+  if (c) { fclose(c); printf("wrote %s\n", csv.c_str()); }
+  writeWav(path, out);
+  return 0;
+}
+
 int wavMain(const char *path, const char *demo) {
   GbSynth syn;
   std::vector<int16_t> out;
   std::string d = demo ? demo : "tour";
+  if (d.rfind("rhythm:", 0) == 0) return rhythmWav(path, d);
 
   if (d == "duty") {
     // the four duty cycles on the same note, so the difference is obvious

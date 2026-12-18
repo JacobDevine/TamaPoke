@@ -213,6 +213,15 @@ static bool onGrid(const RhythmState &s) {
   return true;
 }
 
+// A round of `n` notes a second apart, lanes in turn: far enough apart that a
+// late tap can only be judged on its own note.
+static void spacedRound(RhythmState &s, uint8_t n) {
+  rhythmInitRandom(s, 3, 0);
+  s.count = n;
+  for (uint8_t i = 0; i < n; i++) s.notes[i] = { 3000u + 1000u * i, (uint8_t)(i % RHY_LANES), RHY_PENDING };
+  s.endMs = 3000u + 1000u * n;
+}
+
 static void testRhythm() {
   bool fair = true;
   for (uint32_t seed = 1; seed <= 200; seed++)
@@ -335,20 +344,20 @@ static void testRhythm() {
 
   // learning the player's timing
   RhythmState c;
-  rhythmInitRandom(c, 3, 0);
+  spacedRound(c, 12);
   for (uint8_t i = 0; i < 10 && i < c.count; i++) rhythmTap(c, c.notes[i].lane, c.notes[i].dueMs + 100);
   CHECK(c.offsetN == 10 && c.offsetSum == 1000, "each hit keeps how late it was: 10 hits, 100 ms late each");
   CHECK(rhythmLearnCal(0, c) == 50 && rhythmLearnCal(40, c) == 90, "and the offset moves HALFWAY there per round");
   CHECK(rhythmLearnCal(240, c) == RHY_CAL_MAX_MS, "never past %d ms", RHY_CAL_MAX_MS);
   RhythmState nm;
-  rhythmInitRandom(nm, 3, 0);
+  spacedRound(nm, 12);
   for (uint8_t i = 0; i < 6; i++) rhythmTap(nm, nm.notes[i].lane, nm.notes[i].dueMs + 250);
   CHECK(nm.score == 0 && nm.offsetN == 6 && nm.offsetSum == 1500,
         "a tap 250 ms late is no hit, but still teaches where this player's taps land");
   rhythmTap(nm, nm.notes[7].lane, nm.notes[7].dueMs + RHY_CAL_NEAR_MS + 1);
   CHECK(nm.offsetN == 6, "past %u ms it is just a stray tap", RHY_CAL_NEAR_MS);
   RhythmState few;
-  rhythmInitRandom(few, 3, 0);
+  spacedRound(few, 12);
   for (uint8_t i = 0; i < RHY_CAL_MIN_HITS - 1; i++) rhythmTap(few, few.notes[i].lane, few.notes[i].dueMs + 100);
   CHECK(rhythmLearnCal(30, few) == 30, "a round with under %u hits teaches nothing", RHY_CAL_MIN_HITS);
   RhythmState gr;
@@ -606,14 +615,16 @@ static void testScreens() {
   const RhythmState &rl = uiParkRhythm();
   for (uint8_t i = 0; i < rl.count; i++) {
     const uint32_t now2 = uiParkRhythmNow();
-    if (rl.notes[i].dueMs + 130 > now2 + 20) emuAdvanceMs(rl.notes[i].dueMs + 130 - now2 - 20);
+    if (rl.notes[i].dueMs + 110 > now2 + 20) emuAdvanceMs(rl.notes[i].dueMs + 110 - now2 - 20);
     int lx2, ly2;
     uiParkLanePoint(rl.notes[i].lane, &lx2, &ly2);
     tap(lx2, ly2);
   }
   step(100);
-  CHECK(rl.perfects == 0 && rl.goods == rl.count, "taps 130 ms late: every one only GOOD");
-  CHECK(forkData.st.rhyCal * 2 >= 60 && forkData.st.rhyCal * 2 <= 70,
+  // 110, not more: the melody's eighths are 226 ms apart, and a tap later than
+  // half that would be judged on the NEXT note of its lane
+  CHECK(rl.perfects == 0 && rl.goods == rl.count, "taps 110 ms late: every one only GOOD");
+  CHECK(forkData.st.rhyCal * 2 >= 50 && forkData.st.rhyCal * 2 <= 60,
         "and the offset learned is half that (%d ms)", forkData.st.rhyCal * 2);
   step(400);
   openPark();
@@ -623,11 +634,11 @@ static void testScreens() {
   {
     const RhythmState &rn = uiParkRhythm();
     const uint32_t now2 = uiParkRhythmNow();
-    emuAdvanceMs(rn.notes[0].dueMs + 130 - now2 - 20);
+    emuAdvanceMs(rn.notes[0].dueMs + 110 - now2 - 20);
     int lx2, ly2;
     uiParkLanePoint(rn.notes[0].lane, &lx2, &ly2);
     tap(lx2, ly2);
-    CHECK(rn.notes[0].state == RHY_PERFECT, "so the same 130 ms late tap is PERFECT now");
+    CHECK(rn.notes[0].state == RHY_PERFECT, "so the same 110 ms late tap is PERFECT now");
   }
   uiBackKey();
   step(1);

@@ -437,6 +437,7 @@ int32_t audioMusicPosMs() {
   }
   return AUDIO_POS_STARTING;
 }
+uint32_t audioOutLatencyMs() { return (uint32_t)AUDIO_OUT_LATENCY_MS(); }
 void audioHitTick(uint16_t gbFreq, bool strong) {
   if (gOn && gReady) gTickReq = 0x80000000u | (strong ? 0x10000u : 0) | gbFreq;
 }
