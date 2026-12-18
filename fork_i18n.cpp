@@ -308,6 +308,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the Battle Tower and rematches (fork_towerui.h)
     "TORRE BATALLA", "TORRE", "Vence a un Campeon de liga", "para abrir la Torre", "PISO %u", "RACHA %u  MEJOR %u", "Premio en el piso %u", "Todos a Nv.50, 3 contra 3",
     "IA EXPERTA", "EMPEZAR", "CONTINUAR", "Piso %u superado!", "Obtienes %u %s!", "Fin de la racha: %u", "REVANCHA", "REVANCHAS %u/%u",
+    // the rhythm game, reworked (fork_parkgameui.h)
+    "PRONTO", "TARDE", "COMBO MAX %u",
   },
   { // EN
     "NEEDS MORE BOND",
@@ -610,6 +612,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the Battle Tower and rematches (fork_towerui.h)
     "BATTLE TOWER", "THE TOWER", "Beat any league's Champion", "to open the Tower", "FLOOR %u", "STREAK %u  BEST %u", "Prize at floor %u", "Everyone at Lv.50, 3 vs 3",
     "EXPERT AI", "START", "CONTINUE", "Floor %u cleared!", "Got %u %s!", "The run ends at %u wins", "REMATCH", "REMATCHES %u/%u",
+    // the rhythm game, reworked (fork_parkgameui.h)
+    "EARLY", "LATE", "MAX COMBO %u",
   },
   { // FR
     "IL FAUT PLUS DE LIEN",
@@ -915,6 +919,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the Battle Tower and rematches (fork_towerui.h)
     "TOUR DE COMBAT", "LA TOUR", "Bats un Maitre de ligue", "pour ouvrir la Tour", "ETAGE %u", "SERIE %u  RECORD %u", "Prix a l'etage %u", "Tous au N.50, 3 contre 3",
     "IA EXPERTE", "COMMENCER", "CONTINUER", "Etage %u reussi!", "Tu obtiens %u %s!", "Fin de serie: %u victoires", "REVANCHE", "REVANCHES %u/%u",
+    // the rhythm game, reworked (fork_parkgameui.h)
+    "TOT", "TARD", "COMBO MAX %u",
   },
   { // DE
     "BRAUCHT MEHR BINDUNG",
@@ -1219,6 +1225,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the Battle Tower and rematches (fork_towerui.h)
     "DUELLTURM", "DER TURM", "Besiege einen Liga-Champ", "um den Turm zu oeffnen", "EBENE %u", "SERIE %u  BESTE %u", "Preis auf Ebene %u", "Alle auf Lv.50, 3 gegen 3",
     "EXPERTEN-KI", "STARTEN", "WEITER", "Ebene %u geschafft!", "%u %s erhalten!", "Serie vorbei: %u Siege", "REVANCHE", "REVANCHEN %u/%u",
+    // the rhythm game, reworked (fork_parkgameui.h)
+    "FRUEH", "SPAET", "MAX. COMBO %u",
   },
   { // IT
     "SERVE PIU LEGAME",
@@ -1521,6 +1529,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the Battle Tower and rematches (fork_towerui.h)
     "TORRE LOTTA", "LA TORRE", "Batti un Campione di lega", "per aprire la Torre", "PIANO %u", "SERIE %u  RECORD %u", "Premio al piano %u", "Tutti al Lv.50, 3 contro 3",
     "IA ESPERTA", "INIZIA", "CONTINUA", "Piano %u superato!", "Ottieni %u %s!", "Serie finita: %u vittorie", "RIVINCITA", "RIVINCITE %u/%u",
+    // the rhythm game, reworked (fork_parkgameui.h)
+    "PRESTO", "TARDI", "COMBO MAX %u",
   },
   { // PT
     "PRECISA DE MAIS LACO",
@@ -1822,6 +1832,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the Battle Tower and rematches (fork_towerui.h)
     "TORRE BATALHA", "A TORRE", "Venca um Campeao de liga", "para abrir a Torre", "ANDAR %u", "SEQUENCIA %u  RECORDE %u", "Premio no andar %u", "Todos no Nv.50, 3 contra 3",
     "IA EXPERIENTE", "COMECAR", "CONTINUAR", "Andar %u vencido!", "Ganhou %u %s!", "Fim da sequencia: %u", "REVANCHE", "REVANCHES %u/%u",
+    // the rhythm game, reworked (fork_parkgameui.h)
+    "CEDO", "TARDE", "COMBO MAX %u",
   },
   { // NL
     "MEER BAND NODIG",
@@ -2126,6 +2138,8 @@ static const char *const FORK_STRINGS[LANG_COUNT][FS_COUNT] = {
     // the Battle Tower and rematches (fork_towerui.h)
     "GEVECHTSTOREN", "DE TOREN", "Versla een Kampioen", "om de Toren te openen", "VERDIEPING %u", "REEKS %u  BESTE %u", "Prijs op verdieping %u", "Iedereen Lv.50, 3 tegen 3",
     "EXPERT-AI", "START", "VERDER", "Verdieping %u gehaald!", "%u %s gekregen!", "Reeks voorbij: %u zeges", "REVANCHE", "REVANCHES %u/%u",
+    // the rhythm game, reworked (fork_parkgameui.h)
+    "VROEG", "LAAT", "MAX COMBO %u",
   },
 };
 

@@ -16,7 +16,7 @@ static const uint32_t DUTY[4] = {
 
 void GbSynth::note(uint8_t ch, uint16_t gbFreq, uint8_t duty, uint8_t vol,
                    int8_t envDir, uint8_t envPeriod, uint32_t ms) {
-  if (ch >= 2) return;
+  if (ch >= GB_VOICES) return;   // ch 2 is the noise voice, and may play a pulse when it is free
   GbVoice &g = v[ch];
   uint32_t hz = gbFreqHz(gbFreq);
   g.noise = false;
