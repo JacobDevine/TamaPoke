@@ -475,10 +475,13 @@ static void moveTaskToBack() {
 //
 // So it is MEASURED on the S24, with tools/rhythm_sync.py over a scrcpy
 // recording of a real round: 126 - 68 = 58. Each recording held its offset to
-// within 4 ms over the whole round, so it is a constant, not drift. Re-measure
-// after changing the audio path; another phone differs, and the rhythm game
-// learns the rest from the player's own taps (fork_parkgameui.h).
-#define AUDIO_TRACK_MS 58
+// within 4 ms over the whole round, so it is a constant, not drift. At 58 the
+// sound was on the notes at the mixer and 50 ms after them through the phone's
+// microphone, which adds its own input delay; +20 puts the speaker in the
+// middle of that, and the owner chose it by ear. Re-measure after changing the
+// audio path; another phone differs, and the rhythm game learns the rest from
+// the player's own taps (fork_parkgameui.h).
+#define AUDIO_TRACK_MS 78
 static SDL_AudioDeviceID g_audioDev = 0;
 
 static void audioOpen() {
