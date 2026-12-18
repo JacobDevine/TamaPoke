@@ -84,7 +84,7 @@ struct PgFx { uint32_t at; uint8_t lane, kind; };   // kind: RHY_J_*
 static PgFx pgFx[PG_FX_SLOTS];
 static uint8_t pgFxNext = 0;
 static uint32_t pgPressAt[RHY_LANES];   // the last press in each lane (+1, 0 = none)
-static uint64_t pgMissShown = 0;        // notes whose MISS has had its burst
+static uint8_t pgMissShown[(RHY_MAX_NOTES + 7) / 8];   // notes whose MISS has had its burst
 static uint32_t pgComboAt = 0;          // the combo last went up (+1, 0 = never)
 static uint32_t pgMilestoneAt = 0;      // the multiplier last went up (+1, 0 = never)
 static uint8_t pgMilestoneMul = 1;
@@ -199,7 +199,7 @@ void parkGameStart(uint8_t game) {
   memset(pgFx, 0, sizeof(pgFx));
   memset(pgPressAt, 0, sizeof(pgPressAt));
   pgFxNext = 0;
-  pgMissShown = 0;
+  memset(pgMissShown, 0, sizeof(pgMissShown));
   pgComboAt = pgMilestoneAt = 0;
   pgMilestoneMul = 1;
   audioRestartTrack(pgTune);   // from its first note, even if the park was already playing it
@@ -218,6 +218,11 @@ static void pgFinish() {
     if (pgPrevTrack != 0xFF) audioPlayTrack(pgPrevTrack);
     else audioMusic(MUS_NONE);
     const int8_t cal = (int8_t)(rhythmLearnCal(pgCalMs, pgRhy) / 2);
+    // where this round's taps landed, so a report of "off the beat" can be
+    // read back from the log rather than guessed at
+    printf("rhythm: %s tier %u, %u/%u/%u perfect/good/miss, taps %+ld ms on average over %u, offset %d -> %d ms\n",
+           audioTrackName(pgTune), pgTier, pgRhy.perfects, pgRhy.goods, pgRhy.misses,
+           pgRhy.offsetN ? (long)(pgRhy.offsetSum / pgRhy.offsetN) : 0L, pgRhy.offsetN, pgCalMs, 2 * cal);
     if (cal != forkData.st.rhyCal) {
       forkData.st.rhyCal = cal;
       forkData.markDirty();
@@ -277,7 +282,8 @@ bool parkGamePress(int16_t x, int16_t y) {
   pgFx[pgFxNext] = { t, lane, j };
   pgFxNext = (uint8_t)((pgFxNext + 1) % PG_FX_SLOTS);
   pgComboAt = t + 1;
-  audioHitTick(j == RHY_J_PERFECT);   // a slight click, over the music rather than instead of it
+  // a soft blip at the note's own pitch, over the music rather than instead of it
+  audioHitTick(pgRhy.notes[pgRhy.lastNote].freq, j == RHY_J_PERFECT);
   if (rhythmMultiplier(pgRhy.combo) > mulBefore) {
     pgMilestoneAt = t + 1;
     pgMilestoneMul = rhythmMultiplier(pgRhy.combo);
@@ -499,8 +505,8 @@ static void pgRenderRhythm(uint32_t now, uint16_t ink) {
   if (rhythmStep(pgRhy, t)) uiHaptic(HAPTIC_DENY);
   if (pgRhy.misses != missesBefore)   // each new miss gets its own burst, in its own lane
     for (uint8_t i = 0; i < pgRhy.count; i++)
-      if (pgRhy.notes[i].state == RHY_MISS && !(pgMissShown >> i & 1)) {
-        pgMissShown |= 1ull << i;
+      if (pgRhy.notes[i].state == RHY_MISS && !(pgMissShown[i / 8] >> (i % 8) & 1)) {
+        pgMissShown[i / 8] |= (uint8_t)(1u << (i % 8));
         pgFx[pgFxNext] = { t, pgRhy.notes[i].lane, RHY_J_MISS };
         pgFxNext = (uint8_t)((pgFxNext + 1) % PG_FX_SLOTS);
       }

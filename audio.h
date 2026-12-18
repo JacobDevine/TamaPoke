@@ -56,11 +56,13 @@ void audioRestartTrack(uint8_t track);
 #define AUDIO_POS_NONE ((int32_t)-0x40000000)
 #define AUDIO_POS_STARTING ((int32_t)-0x3FFFFFFF)
 int32_t audioMusicPosMs();
-// ANDROID FORK: the rhythm game's slight click on a hit, a little brighter for
-// a PERFECT. It sounds over the music instead of interrupting it (sfxPlay()
-// would pause the tune and pull it off the notes). audioTickMode(true) for a
-// round makes the audio task check for one every 10 ms instead of every 60.
-void audioHitTick(bool strong);
+// ANDROID FORK: the rhythm game's soft blip on a hit, an octave above `gbFreq`
+// (the tune's pitch at that note, Game Boy register; 0 for a fixed one), a
+// little louder for a PERFECT. It sounds over the music instead of
+// interrupting it (sfxPlay() would pause the tune and pull it off the notes).
+// audioTickMode(true) for a round makes the audio task check for one every
+// 10 ms instead of every 60.
+void audioHitTick(uint16_t gbFreq, bool strong);
 void audioTickMode(bool on);
 
 // 0..10. Stored, and applied as the square wave's amplitude; 0 is silence

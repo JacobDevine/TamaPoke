@@ -332,7 +332,8 @@ int32_t audioMusicPosMs() { return audioCurrentTrack() == 0xFF ? AUDIO_POS_NONE 
 // Counted, like sfxPlay(): whether a hit ASKS for its click is logic.
 int g_emuTicks = 0, g_emuStrongTicks = 0;
 bool g_emuTickMode = false;
-void audioHitTick(bool strong) { g_emuTicks++; g_emuStrongTicks += strong; }
+uint16_t g_emuTickFreq = 0;
+void audioHitTick(uint16_t gbFreq, bool strong) { g_emuTicks++; g_emuStrongTicks += strong; g_emuTickFreq = gbFreq; }
 void audioTickMode(bool on) { g_emuTickMode = on; }
 void audioSetVolume(uint8_t v) { g_emuVol = v > 10 ? 10 : v; }
 uint8_t audioVolume() { return g_emuVol; }

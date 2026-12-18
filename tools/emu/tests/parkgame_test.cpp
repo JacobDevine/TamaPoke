@@ -70,6 +70,7 @@ extern int32_t g_emuMusicPos;
 extern int g_emuRestarts;
 extern int g_emuTicks, g_emuStrongTicks, g_emuSfxCount;
 extern bool g_emuTickMode;
+extern uint16_t g_emuTickFreq;
 
 static const int H = 1010;
 static int fails = 0;
@@ -267,6 +268,43 @@ static void testRhythm() {
     }
   }
   CHECK(steady, "tier 0 keeps a steady pulse: each gap equals the last, or doubles or halves it (a rest)");
+
+  // ON THE BEAT, not just on the grid: a note's place in its beat, 0..1
+  auto inBeat = [](const RhythmState &z, uint8_t i) {
+    const int32_t d = (int32_t)z.notes[i].dueMs - (int32_t)z.beat0Ms;
+    const float b = (float)d / z.beatMs;
+    return b - (float)(int)(b + 1000.0f) + 1000.0f;   // fractional part, also below beat0
+  };
+  auto isOff = [&](const RhythmState &z, uint8_t i) { const float f = inBeat(z, i); return f > 0.12f && f < 0.88f; };
+  bool easyOnBeat = true, noOffRuns = true, mostlyOn = true, pitched = true;
+  for (uint8_t k = 0; k < uiParkTuneCount(); k++)
+    for (uint8_t t = 0; t < RHY_TIERS; t++) {
+      RhythmState z;
+      tuneRound(z, tunes[k], t, 7);
+      uint8_t off = 0;
+      for (uint8_t i = 0; i < z.count; i++) {
+        const bool o = isOff(z, i);
+        off += o;
+        if (t <= 1) easyOnBeat &= !o;
+        if (i && o && isOff(z, i - 1)) noOffRuns = false;
+        pitched &= z.notes[i].freq != 0;
+      }
+      mostlyOn &= off * 5 <= z.count * 2;
+      if (t >= 2) printf("     %s tier %u: %u of %u notes on an offbeat\n", audioTrackName(tunes[k]), t, off, z.count);
+    }
+  CHECK(easyOnBeat, "tiers 0 and 1: every note on a beat (the Pokemon Center's easy chart was all offbeats)");
+  CHECK(noOffRuns && mostlyOn, "tiers 2 and 3: offbeats only between beats, never two running, at most two notes in five");
+  CHECK(pitched, "and every note of a tune round carries the tune's pitch there, for its blip");
+  // Where the beat is comes from note LENGTH (the long notes start on it). Pinned
+  // here per tune: Pallet Town and the Center open on the beat; Route 1's long
+  // notes start an eighth in, after its "ta-ta" pickup. If one of these moves,
+  // listen to the tune before believing the new value.
+  RhythmState bR, bP, bC;
+  tuneRound(bR, TUNE_ROUTE1, 1, 7);
+  tuneRound(bP, TUNE_PALLET, 1, 7);
+  tuneRound(bC, TUNE_CENTER, 1, 7);
+  CHECK(bP.beat0Ms == 0 && bC.beat0Ms == 0 && bR.beat0Ms > 200 && bR.beat0Ms < 260,
+        "the beat: Pallet and the Center on their first note, Route 1 an eighth in (%u ms)", bR.beat0Ms);
   RhythmState x1, x2, x3;
   tuneRound(x1, TUNE_ROUTE1, 0, 77);
   tuneRound(x2, TUNE_ROUTE1, 0, 77);
@@ -306,6 +344,13 @@ static void testRhythm() {
   CHECK(c.offsetN == 10 && c.offsetSum == 1000, "each hit keeps how late it was: 10 hits, 100 ms late each");
   CHECK(rhythmLearnCal(0, c) == 50 && rhythmLearnCal(40, c) == 90, "and the offset moves HALFWAY there per round");
   CHECK(rhythmLearnCal(240, c) == RHY_CAL_MAX_MS, "never past %d ms", RHY_CAL_MAX_MS);
+  RhythmState nm;
+  rhythmInitRandom(nm, 3, 0);
+  for (uint8_t i = 0; i < 6; i++) rhythmTap(nm, nm.notes[i].lane, nm.notes[i].dueMs + 250);
+  CHECK(nm.score == 0 && nm.offsetN == 6 && nm.offsetSum == 1500,
+        "a tap 250 ms late is no hit, but still teaches where this player's taps land");
+  rhythmTap(nm, nm.notes[7].lane, nm.notes[7].dueMs + RHY_CAL_NEAR_MS + 1);
+  CHECK(nm.offsetN == 6, "past %u ms it is just a stray tap", RHY_CAL_NEAR_MS);
   RhythmState few;
   rhythmInitRandom(few, 3, 0);
   for (uint8_t i = 0; i < RHY_CAL_MIN_HITS - 1; i++) rhythmTap(few, few.notes[i].lane, few.notes[i].dueMs + 100);
@@ -513,6 +558,7 @@ static void testScreens() {
         "each hit clicks (%d), the PERFECT click, and never through an effect, which would pause the tune",
         g_emuTicks - ticks0);
   CHECK(g_emuTickMode, "the audio task listens for clicks closely during the round");
+  CHECK(g_emuTickFreq && g_emuTickFreq == r.notes[notes - 1].freq, "and the blip is at the pitch of the note that was hit");
   step(100);
   CHECK(uiParkGameOver() || !uiParkGameOpen(), "the round ends after its last note");
   CHECK(uiParkGamePaid().record && uiParkGamePaid().bond > 0 && uiParkGameScore() > 2 * notes,

@@ -114,7 +114,7 @@ int main() {
   audioPlayTrack(0);
   waitMs(200);
   int32_t p0 = gMusHeard;
-  for (int i = 0; i < 20; i++) { audioHitTick(i % 2); waitMs(50); }
+  for (int i = 0; i < 20; i++) { audioHitTick(1750, i % 2); waitMs(50); }
   const int32_t withTicks = gMusHeard - p0;
   printf("      1 s of a tune under 20 clicks: it moved %d ms\n", (int)withTicks);
   ck(withTicks > 700 && withTicks < 1300, "a hit click leaves the tune's clock running");

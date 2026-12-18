@@ -23,7 +23,7 @@
 // depend on the frame rate.
 
 #define RHY_LANES 3
-#define RHY_MAX_NOTES 64
+#define RHY_MAX_NOTES 96   // tier 3 fills a round with ~70; the pay caps at TOWN_GAME_FULL, not by note count
 #define RHY_LEADIN_MS 2000       // the first note is due no sooner: it must fall from the top
 #define RHY_ROUND_MS 30000
 #define RHY_LAST_NOTE_MS 28000   // no note is due later than this
@@ -34,8 +34,8 @@
 static const uint8_t RHY_PERFECT_MS[RHY_TIERS] = { 90, 80, 70, 60 };
 static const uint8_t RHY_GOOD_MS[RHY_TIERS]    = { 170, 150, 135, 120 };
 // The closest two notes may be, so the lanes never turn into a drum roll: a
-// floor under RHY_GRID / RHY_MIN_UNITS below, which do the real spacing on the
-// tune's own beat. The park's tunes have eighths of 226-251 ms, so tier 3 may
+// floor under the beat rules below (RHY_GRID), which do the real spacing on
+// the tune's own beat. The park's tunes have eighths of 226-251 ms, so tier 3 may
 // take two in a row and the others never.
 static const uint16_t RHY_GAP_MS[RHY_TIERS]    = { 700, 400, 400, 200 };
 
@@ -46,6 +46,7 @@ struct RhyNote {
   uint32_t dueMs;
   uint8_t lane;
   uint8_t state;   // RHY_*
+  uint16_t freq = 0;   // the tune's pitch there (Game Boy register), for the hit's blip; 0 = none
 };
 
 struct RhythmState {
@@ -66,7 +67,8 @@ struct RhythmState {
   uint16_t beatMs = 0;
   uint32_t beat0Ms = 0;
   int16_t lastOffsetMs = 0;   // the last hit's tap minus its note: + late, - early
-  int32_t offsetSum = 0;      // every hit's offset, summed, and how many: rhythmLearnCal()
+  uint8_t lastNote = 0;       // the note the last hit was on
+  int32_t offsetSum = 0;      // every hit's offset (and near miss's), summed, and how many: rhythmLearnCal()
   uint8_t offsetN = 0;
 };
 
@@ -99,6 +101,7 @@ inline void rhythmPush(RhythmState &s, uint32_t due, uint8_t lane) {
   s.notes[s.count].dueMs = due;
   s.notes[s.count].lane = lane;
   s.notes[s.count].state = RHY_PENDING;
+  s.notes[s.count].freq = 0;
   s.count++;
 }
 
@@ -211,20 +214,33 @@ inline void rhythmWalk(const RhyChannel &c, uint32_t eighth16, uint32_t limitMs,
   }
 }
 
-// How a tier reads the tune: notes only on every `grid`-th sixteenth (8 = the
-// half beats, 4 = every beat, 2 = the eighths), at least `minGap` sixteenths
-// apart, and at tier 3 never three eighths running. RHY_GAP_MS is a floor in
-// ms on top, so a fast tune cannot turn the lanes into a drum roll.
+// How a tier reads the tune, all of it anchored on the tune's BEAT:
+//   tier 0  every other beat (half notes), whichever of the two halves the
+//           tune fills more
+//   tier 1  every beat
+//   tier 2  every beat, and an offbeat only as a SYNCOPATION: a note the tune
+//           starts between two beats when the beat after it is silent
+//   tier 3  as 2, plus an offbeat straight after a beat -- never more than
+//           three eighths running (beat, offbeat, beat)
+// RHY_GRID is the step a gap is a whole number of (in sixteenths); RHY_GAP_MS
+// is a floor in ms on top, so a fast tune cannot turn into a drum roll.
 static const uint8_t RHY_GRID[RHY_TIERS] = { 8, 4, 2, 2 };
-static const uint8_t RHY_MIN_UNITS[RHY_TIERS] = { 8, 4, 4, 2 };
 
 // The notes of a tune, ON ITS BEAT. Every note is due on a moment where the
-// tune's melody (ch 0) or its bass (ch 1) starts a note, chosen on the tier's
-// grid, so what falls is what you hear -- the old chart took every melody note
-// that was far enough from the last, and a melody that syncopates gave gaps of
-// 3, 4 and 5 eighths in a row. The lane is the melody's pitch sounding then
-// (low, middle, high), or the bass's where the melody rests. The grid's phase
-// is whichever gives the most notes, for a tune that opens on an upbeat.
+// tune's melody (ch 0) or its bass (ch 1) starts a note, so what falls is what
+// you hear, and the tier says which of those moments are played (above).
+//
+// WHERE THE BEAT IS. A sixteenth grid has two candidate phases for the beat
+// (u % 4 == 0 or 2), and counting onsets cannot tell them apart -- a melody of
+// running eighths starts as many notes on the offbeats. What does tell them
+// apart is LENGTH: the long notes of a tune start on its beats, and the short
+// ones lead into them. So the phase is whichever has more note-length starting
+// on it, both channels summed. The first version picked the phase that gave the
+// most notes, and put every note of the Pokemon Center's easy chart on the
+// offbeat; the player hears that as "the notes do not match the music".
+//
+// The lane is the melody's pitch sounding then (low, middle, high), or the
+// bass's where the melody rests; the note keeps that pitch for its hit sound.
 inline void rhythmInitFromTracks(RhythmState &s, uint32_t seed, uint8_t tier, const RhyChannel *ch, uint8_t nch) {
   s = RhythmState();
   s.rng = seed ? seed : 0x5EED1u;
@@ -235,51 +251,60 @@ inline void rhythmInitFromTracks(RhythmState &s, uint32_t seed, uint8_t tier, co
   for (uint8_t k = 0; k < nch; k++) np[k] = rhythmPitches(ch[k], pitch[k]);
   const uint32_t e16 = nch ? rhythmEighth16(ch, nch) : 0;
   if (!nch || !np[0] || !e16) { rhythmInitRandom(s, seed, tier); return; }
-  // every sixteenth that starts a note in the round: its time and lane
+  // every sixteenth that starts a note in the round: its time, lane and pitch
   static const uint16_t SLOTS = 352;   // 28 s of sixteenths at the slowest eighth rhythmEighth16() allows (170 ms) is 330
-  struct Slot { uint32_t t; uint8_t lane, from; };   // from: 0 none, 1 melody, 2 bass
+  struct Slot { uint32_t t; uint16_t freq; uint8_t lane, from; };   // from: 0 none, 1 melody, 2 bass
   Slot slot[SLOTS];
-  for (uint16_t i = 0; i < SLOTS; i++) slot[i] = { 0, 0, 0 };
+  for (uint16_t i = 0; i < SLOTS; i++) slot[i] = { 0, 0, 0, 0 };
   uint16_t top = 0;
+  uint32_t weight[2] = { 0, 0 };   // note-length starting on each beat phase
   for (uint8_t k = 0; k < nch; k++) {
     if (!np[k]) continue;
+    int32_t openU = -1;   // the sounding note's start, to weigh it when it ends
     rhythmWalk(ch[k], e16, RHY_LAST_NOTE_MS, [&](uint32_t t, uint32_t u, uint16_t f) {
+      if (openU >= 0 && openU % 2 == 0) weight[(openU / 2) % 2] += u - (uint32_t)openU;
+      openU = f ? (int32_t)u : -1;
       if (!f || u >= SLOTS) return;
       if (slot[u].from && slot[u].from <= k + 1) return;   // the melody's lane wins a shared moment
-      slot[u] = { t, rhythmLaneOf(pitch[k], np[k], f), (uint8_t)(k + 1) };
+      slot[u] = { t, f, rhythmLaneOf(pitch[k], np[k], f), (uint8_t)(k + 1) };
       if (u + 1 > top) top = (uint16_t)(u + 1);
     });
   }
-  const uint8_t grid = RHY_GRID[s.tier], minU = RHY_MIN_UNITS[s.tier];
-  uint8_t bestPhase = 0, bestCount = 0;
-  for (uint8_t pass = 0; pass < 2; pass++) {
-    for (uint8_t ph = 0; ph < grid; ph += 2) {
-      if (pass && ph != bestPhase) continue;
-      RhythmState t = s;   // the phase's chart; the second pass keeps the best
-      int32_t lastU = -1000, prevGap = 0;
-      for (uint16_t u = ph; u < top && t.count < RHY_MAX_NOTES; u = (uint16_t)(u + grid)) {
-        if (!slot[u].from || slot[u].t < RHY_LEADIN_MS) continue;
-        const int32_t gap = (int32_t)u - lastU;
-        if (gap < minU) continue;
-        if (grid == 2 && gap == 2 && prevGap == 2) continue;   // never three eighths running
-        const uint8_t before = t.count;
-        rhythmPush(t, slot[u].t, slot[u].lane);
-        if (t.count == before) continue;   // under the ms floor
-        prevGap = gap;
-        lastU = u;
+  const uint16_t bp = weight[1] > weight[0] ? 2 : 0;
+  auto has = [&](int32_t u) { return u >= 0 && u < (int32_t)top && slot[u].from && slot[u].t >= RHY_LEADIN_MS; };
+  auto onBeat = [&](int32_t u) { return ((u - bp) % 4 + 4) % 4 == 0; };
+  // the chart of one half-beat phase (tier 0) or the whole beat (tiers 1-3)
+  auto build = [&](RhythmState &c, uint16_t half) {
+    int32_t last = -1000, before = -1000;
+    for (int32_t u = bp; u < (int32_t)top && c.count < RHY_MAX_NOTES; u += 2) {
+      if (!has(u)) continue;
+      const int32_t gap = u - last;
+      bool take;
+      if (c.tier == 0) take = (u - bp) % 8 == half && gap >= 8;
+      else if (onBeat(u)) take = gap >= (c.tier >= 3 ? 2 : 4);
+      else if (c.tier == 1) take = false;
+      else {
+        const bool syncopation = gap >= 4 && !has(u + 2);
+        const bool afterBeat = c.tier >= 3 && gap == 2 && last - before >= 4;
+        take = syncopation || afterBeat;
       }
-      if (!pass) {
-        if (t.count > bestCount) { bestCount = t.count; bestPhase = ph; }
-      } else {
-        s = t;
-      }
+      if (!take) continue;
+      const uint8_t n0 = c.count;
+      rhythmPush(c, slot[u].t, slot[u].lane);
+      if (c.count == n0) continue;   // under the ms floor
+      c.notes[c.count - 1].freq = slot[u].freq;
+      before = last;
+      last = u;
     }
+  };
+  if (s.tier == 0) {
+    RhythmState a = s, b = s;
+    build(a, 0);
+    build(b, 4);
+    s = b.count > a.count ? b : a;
+  } else {
+    build(s, 0);
   }
-  // the beat: whichever of the two quarter phases more notes of the tune start on
-  uint16_t on[2] = { 0, 0 };
-  for (uint16_t u = 0; u < top; u++)
-    if (slot[u].from && u % 2 == 0) on[(u / 2) % 2]++;
-  const uint16_t bp = on[1] > on[0] ? 2 : 0;
   s.beatMs = (uint16_t)((e16 * 2 + 8) / 16);
   s.beat0Ms = 0;
   for (uint16_t u = bp; u < top; u = (uint16_t)(u + 4))
@@ -301,6 +326,7 @@ inline uint32_t rhythmAbsDiff(uint32_t a, uint32_t b) { return a > b ? a - b : b
 
 // Judges a tap in `lane` at time tMs: the pending note of that lane closest to
 // its due time within the good window is hit. RHY_NONE for a stray tap.
+#define RHY_CAL_NEAR_MS 350
 inline uint8_t rhythmTap(RhythmState &s, uint8_t lane, uint32_t tMs) {
   if (s.done || lane >= RHY_LANES) return RHY_NONE;
   int best = -1;
@@ -313,7 +339,23 @@ inline uint8_t rhythmTap(RhythmState &s, uint8_t lane, uint32_t tMs) {
       best = i;
     }
   }
-  if (best < 0) return RHY_NONE;
+  if (best < 0) {
+    // Not a hit -- but a tap within RHY_CAL_NEAR_MS of a note in its lane is
+    // still a reading of how this player's taps land. Without it, a phone
+    // whose speaker runs further behind than the GOOD window misses
+    // everything and could never learn its way back.
+    int32_t nearOff = RHY_CAL_NEAR_MS + 1;
+    for (uint8_t i = 0; i < s.count; i++) {
+      if (s.notes[i].lane != lane || s.notes[i].state == RHY_PERFECT || s.notes[i].state == RHY_GOOD) continue;
+      const int32_t off = (int32_t)tMs - (int32_t)s.notes[i].dueMs;
+      if ((off < 0 ? -off : off) < (nearOff < 0 ? -nearOff : nearOff)) nearOff = off;
+    }
+    if (nearOff <= RHY_CAL_NEAR_MS && nearOff >= -RHY_CAL_NEAR_MS) {
+      s.offsetSum += nearOff;
+      if (s.offsetN < 255) s.offsetN++;
+    }
+    return RHY_NONE;
+  }
   const bool perfect = bestDiff <= RHY_PERFECT_MS[s.tier];
   s.notes[best].state = perfect ? RHY_PERFECT : RHY_GOOD;
   s.score = (uint16_t)(s.score + (perfect ? 2 : 1) * rhythmMultiplier(s.combo));
@@ -325,6 +367,7 @@ inline uint8_t rhythmTap(RhythmState &s, uint8_t lane, uint32_t tMs) {
   s.lastLane = lane;
   s.lastJudgeMs = tMs;
   s.lastOffsetMs = (int16_t)((int32_t)tMs - (int32_t)s.notes[best].dueMs);
+  s.lastNote = (uint8_t)best;
   s.offsetSum += s.lastOffsetMs;
   if (s.offsetN < 255) s.offsetN++;
   return s.lastJudge;

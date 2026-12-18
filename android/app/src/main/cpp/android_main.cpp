@@ -467,11 +467,15 @@ static void moveTaskToBack() {
 #define AUDIO_RATE 16000        // audio.cpp's SAMPLE_RATE and gbsynth's GB_RATE
 #define AUDIO_AHEAD_MS 60
 // What lies past SDL's queue on the way to the speaker: SDL's own device
-// buffer (measured from what the device was opened with) and Android's mixer,
-// which resamples our 16 kHz on its normal (not fast) path. The mixer's share
-// cannot be asked for through SDL2, so it is an estimate; the rhythm game
+// buffers (measured from what the device was opened with), then the Android
+// AudioTrack under OpenSL ES and the mixer behind it, which resamples our
+// 16 kHz on its normal (not fast) path. SDL2 cannot ask for that last part, so
+// AUDIO_TRACK_MS is what Android itself MEASURED for this stream on the S24:
+// `adb shell dumpsys media.audio_flinger`, the Latency column of the app's
+// 16 kHz track, read 126 ms. (A guess of 40 here had every rhythm note reach
+// its ring ~85 ms before it was heard.) Another phone differs; the rhythm game
 // learns the rest from the player's own taps (fork_parkgameui.h).
-#define AUDIO_MIXER_MS 40
+#define AUDIO_TRACK_MS 126
 static SDL_AudioDeviceID g_audioDev = 0;
 static uint32_t g_audioDevMs = 0;
 
@@ -500,7 +504,7 @@ static void audioOpen() {
 uint32_t hostAudioLatencyMs() {
   if (!g_audioDev) return 0;
   const uint32_t queued = SDL_GetQueuedAudioSize(g_audioDev) * 1000u / (AUDIO_RATE * 4);
-  return queued + g_audioDevMs + AUDIO_MIXER_MS;
+  return queued + g_audioDevMs + AUDIO_TRACK_MS;
 }
 
 size_t hostAudioWrite(const uint8_t *data, size_t length) {
