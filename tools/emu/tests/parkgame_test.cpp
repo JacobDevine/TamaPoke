@@ -68,6 +68,8 @@ uint8_t uiParkTune();
 int16_t uiParkRhythmCal();
 extern int32_t g_emuMusicPos;
 extern int g_emuRestarts;
+extern int g_emuTicks, g_emuStrongTicks, g_emuSfxCount;
+extern bool g_emuTickMode;
 
 static const int H = 1010;
 static int fails = 0;
@@ -496,6 +498,7 @@ static void testScreens() {
   CHECK(flushed(), "and its frame is flushed");
   const RhythmState &r = uiParkRhythm();
   const uint8_t notes = r.count;
+  const int ticks0 = g_emuTicks, strong0 = g_emuStrongTicks, sfx0 = g_emuSfxCount;
   int perfect = 0;
   for (uint8_t i = 0; i < notes; i++) {
     const uint32_t now = uiParkRhythmNow();
@@ -506,11 +509,16 @@ static void testScreens() {
     perfect += r.notes[i].state == RHY_PERFECT;
   }
   CHECK(perfect == notes, "a tap on each lane as its note lands: %d of %u PERFECT", perfect, notes);
+  CHECK(g_emuTicks - ticks0 == notes && g_emuStrongTicks - strong0 == notes && g_emuSfxCount == sfx0,
+        "each hit clicks (%d), the PERFECT click, and never through an effect, which would pause the tune",
+        g_emuTicks - ticks0);
+  CHECK(g_emuTickMode, "the audio task listens for clicks closely during the round");
   step(100);
   CHECK(uiParkGameOver() || !uiParkGameOpen(), "the round ends after its last note");
   CHECK(uiParkGamePaid().record && uiParkGamePaid().bond > 0 && uiParkGameScore() > 2 * notes,
         "a full combo scores past 2 a note (%u), a record, and bond", uiParkGameScore());
   CHECK(audioCurrentTrack() == 0xFF, "and the speaker is given back: nothing was playing before");
+  CHECK(!g_emuTickMode, "and stops listening for them once it is over");
   CHECK(forkData.st.rhyCal == 0, "taps right on the note teach no offset (%d)", forkData.st.rhyCal);
   step(400);
   CHECK(!uiParkGameOpen(), "the result screen closes by itself");
@@ -589,8 +597,9 @@ static void testScreens() {
   tap(x + w / 2, y + h / 2);
   int lx, ly;
   uiParkLanePoint(0, &lx, &ly);
+  const int strayTicks = g_emuTicks;
   tap(lx, ly);   // in the lead-in: no note near
-  CHECK(uiParkRhythm().score == 0 && uiParkGameOpen(), "a tap with no note near is nothing");
+  CHECK(uiParkRhythm().score == 0 && uiParkGameOpen() && g_emuTicks == strayTicks, "a tap with no note near is nothing, not even a click");
   const uint32_t now = uiParkRhythmNow();
   const RhyNote first = uiParkRhythm().notes[0];
   emuAdvanceMs(first.dueMs - now - 20);

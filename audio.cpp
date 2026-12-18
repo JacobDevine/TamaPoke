@@ -173,6 +173,12 @@ static volatile uint32_t gMusStamp = 0;    // millis() of that
 static volatile uint8_t gMusPosGen = 0;    // the restart it belongs to
 static volatile uint8_t gMusGen = 0;       // bumped by audioRestartTrack()
 static volatile bool gMusPosOk = false;    // a position has been published for gMusPosGen
+// ANDROID FORK: the rhythm game's hit click (audioHitTick()). It is played on
+// the NOISE voice, which no tune uses, and never through the effect queue: an
+// effect takes the voice the melody is on and stops the music's clock while
+// it plays, which would pull the song off the notes. 0 none, else 1 + strong.
+static volatile uint8_t gTickReq = 0;
+static volatile bool gTickMode = false;    // a rhythm round: step the music finely
 
 static uint8_t musicVol(uint8_t v) {
   if (!v) return 0;
@@ -186,6 +192,10 @@ static volatile uint8_t gVol = 7;
 static int16_t buf[256 * 2];  // estéreo intercalado (L=R)
 static int16_t mono[256];
 static GbSynth gSyn;
+static void playTick(uint8_t req) {
+  // a short, bright click that fades within a few frames
+  gSyn.noise(req > 1 ? 7 : 5, -1, 1, 40, 2);
+}
 
 // The SFX tables are written in Hz; the synth speaks the Game Boy's frequency
 // register. Converting here means the cues did not have to be rewritten.
@@ -332,6 +342,13 @@ static void audioTask(void *) {
       continue;
     }
 
+    if (m == MUS_NONE && gTickReq) {   // a click with no tune under it
+      const uint8_t tk = gTickReq;
+      gTickReq = 0;
+      syncAmp(true);
+      playTick(tk);
+      pump(40);
+    }
     if (m == MUS_NONE) {
       gSyn.allOff();
       gMusPosOk = false;
@@ -369,10 +386,12 @@ static void audioTask(void *) {
       else gSyn.silence(1);
       at2 = clock + n.ms;
     }
+    if (const uint8_t tk = gTickReq) { gTickReq = 0; playTick(tk); }
     uint32_t next = (at1 < at2) ? at1 : at2;
     if (next <= clock) next = clock + 5;
     uint32_t step = next - clock;
     if (step > 60) step = 60;                  // stay responsive to an effect
+    if (gTickMode && step > 10) step = 10;     // and in a rhythm round, to a hit's click
     pump(step);
     clock += step;
     gMusSeq = gMusSeq + 1;
@@ -411,6 +430,10 @@ int32_t audioMusicPosMs() {
   }
   return AUDIO_POS_STARTING;
 }
+void audioHitTick(bool strong) {
+  if (gOn && gReady) gTickReq = strong ? 2 : 1;
+}
+void audioTickMode(bool on) { gTickMode = on; }
 uint8_t audioTrackCount() { return MUSIC_TRACKS; }
 uint8_t audioCurrentTrack() {
   uint8_t m = gMusic;

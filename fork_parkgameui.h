@@ -203,6 +203,7 @@ void parkGameStart(uint8_t game) {
   pgComboAt = pgMilestoneAt = 0;
   pgMilestoneMul = 1;
   audioRestartTrack(pgTune);   // from its first note, even if the park was already playing it
+  audioTickMode(true);
 }
 
 // The score so far, and the rare fish landed.
@@ -213,6 +214,7 @@ static void pgFinish() {
   pgScore = pgScoreNow();
   townGamePay(pet, pgGame, pgScore, pgGame == TOWN_GAME_FISH ? pgFish.rares : 0, pgTier, &pgPaid);
   if (pgGame == TOWN_GAME_RHYTHM) {
+    audioTickMode(false);
     if (pgPrevTrack != 0xFF) audioPlayTrack(pgPrevTrack);
     else audioMusic(MUS_NONE);
     const int8_t cal = (int8_t)(rhythmLearnCal(pgCalMs, pgRhy) / 2);
@@ -275,6 +277,7 @@ bool parkGamePress(int16_t x, int16_t y) {
   pgFx[pgFxNext] = { t, lane, j };
   pgFxNext = (uint8_t)((pgFxNext + 1) % PG_FX_SLOTS);
   pgComboAt = t + 1;
+  audioHitTick(j == RHY_J_PERFECT);   // a slight click, over the music rather than instead of it
   if (rhythmMultiplier(pgRhy.combo) > mulBefore) {
     pgMilestoneAt = t + 1;
     pgMilestoneMul = rhythmMultiplier(pgRhy.combo);

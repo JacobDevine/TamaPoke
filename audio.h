@@ -56,6 +56,12 @@ void audioRestartTrack(uint8_t track);
 #define AUDIO_POS_NONE ((int32_t)-0x40000000)
 #define AUDIO_POS_STARTING ((int32_t)-0x3FFFFFFF)
 int32_t audioMusicPosMs();
+// ANDROID FORK: the rhythm game's slight click on a hit, a little brighter for
+// a PERFECT. It sounds over the music instead of interrupting it (sfxPlay()
+// would pause the tune and pull it off the notes). audioTickMode(true) for a
+// round makes the audio task check for one every 10 ms instead of every 60.
+void audioHitTick(bool strong);
+void audioTickMode(bool on);
 
 // 0..10. Stored, and applied as the square wave's amplitude; 0 is silence
 // without disabling the system, which is what a mute expects to do.

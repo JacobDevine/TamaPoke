@@ -107,6 +107,27 @@ int main() {
   audioMusic(MUS_NONE);
   ck(settle(2000), "MUS_NONE stops it");
 
+  // The rhythm game's click plays OVER a tune without stopping its clock.
+  // Twenty clicks in a second, and the tune still moves a second; the same
+  // twenty taps as effects (sfxPlay) stall it, which is why the click exists.
+  audioTickMode(true);
+  audioPlayTrack(0);
+  waitMs(200);
+  int32_t p0 = gMusHeard;
+  for (int i = 0; i < 20; i++) { audioHitTick(i % 2); waitMs(50); }
+  const int32_t withTicks = gMusHeard - p0;
+  printf("      1 s of a tune under 20 clicks: it moved %d ms\n", (int)withTicks);
+  ck(withTicks > 700 && withTicks < 1300, "a hit click leaves the tune's clock running");
+  ck(gTickReq == 0, "and every click was taken by the task");
+  p0 = gMusHeard;
+  for (int i = 0; i < 20; i++) { sfxPlay(SFX_TAP); waitMs(50); }
+  const int32_t withSfx = gMusHeard - p0;
+  printf("      the same under 20 effects: it moved %d ms\n", (int)withSfx);
+  ck(withSfx < withTicks - 200, "while effects would have stalled it (the reason for the click)");
+  audioTickMode(false);
+  audioMusic(MUS_NONE);
+  settle(2000);
+
   // Volume 0 keeps the timing and makes no sound.
   gVol = 0;
   s0 = gSamples; a0 = gAudible;
