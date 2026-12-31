@@ -1024,6 +1024,17 @@ int main() {
             hy, gy, sy, by);
       CHECK(gy - 330 > hy + 24 + 12 + 16, "the creature's box is taller than the pet screen's biggest, 330 px (ground %d)", gy);
     }
+    {
+      // An entry is one screen: the grid behind it used to page unseen, so the
+      // entry "scrolled forever" under its own scroll bar.
+      const int16_t was = galleryDetail;
+      int y0, y1, t0, tl;
+      CHECK(uiRimPages() == 1 && !uiPhoneBarRect(&y0, &y1, &t0, &tl),
+            "an entry does not page and has no scroll bar (%u views)", uiRimPages());
+      swipeUp(); swipeUp(); settle();
+      CHECK(galleryDetail == was && galleryPage == 1,
+            "swipes up leave the entry, and the grid behind it, where they were (#%d, page %u)", galleryDetail, galleryPage);
+    }
     // A tap anywhere goes back -- at the very bottom, under the hint, too.
     click(233, H - 30);
     CHECK(galleryOpen && !galleryDetail, "a tap at the bottom goes back to the grid");
@@ -1031,6 +1042,29 @@ int main() {
     CHECK(galleryDetail != 0, "the entry opens again");
     click(233, H / 2);   // back to the grid
     pump(2);
+    {
+      // Resting between two views, a tap on the LOWER one's cell opens it, and
+      // closing the entry finds the grid exactly where it was.
+      uiRimSetView(0);
+      pump(2);
+      held(200, H / 2 + 60, 200, H / 2 - 60);
+      settle();
+      const uint8_t pg = galleryPage;
+      const float fr = uiScrollFrac();
+      int bt, bb;
+      CHECK(uiScrollBandRect(&bt, &bb) && fr > 0.05f, "the grid rests between two views (%.2f)", fr);
+      const int seam = bb - (int)(fr * (bb - bt));
+      int c0x, c0y, c0w, c0h;
+      uiGalleryCellRect(0, &c0x, &c0y, &c0w, &c0h);
+      click(c0x + c0w / 2, seam + (c0y - bt) + c0h / 4);
+      CHECK(galleryDetail == galleryAt((uint16_t)((pg + 1) * per)),
+            "a tap under the seam opens the next view's first cell (#%d)", galleryDetail);
+      click(233, H / 2);
+      pump(2);
+      CHECK(!galleryDetail && galleryPage == pg && fabsf(uiScrollFrac() - fr) < 0.01f,
+            "and closing it leaves the grid where it was (page %u, %.2f; was %u, %.2f)",
+            galleryPage, uiScrollFrac(), pg, fr);
+    }
     int ft, fb;
     uiGalleryFilterBand(&ft, &fb);
     {

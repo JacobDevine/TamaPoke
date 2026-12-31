@@ -7572,7 +7572,12 @@ static uint8_t *uiRimTarget(uint8_t *pages) {
     case SCR_GYM:     p = &gymPage;     n = (TRAINER_COUNT + gymRowsPerPage() - 1) / gymRowsPerPage(); break;
     // galleryPages(), not GAL_PAGES: with a filter on, the grid is shorter than
     // the region, and paging past the filtered end draws an empty screen.
-    case SCR_GALLERY: p = &galleryPage; n = galleryPages(); break;
+    // ANDROID FORK: nor under an open entry on the phone, where a swipe turned
+    // the hidden grid's pages and the entry seemed to scroll forever. The board
+    // keeps its rim bar there.
+    case SCR_GALLERY:
+      if (gPanelRound || !galleryDetail) { p = &galleryPage; n = galleryPages(); }
+      break;
     case SCR_PLAYER:  p = &playerPage;  n = PLAYER_PAGES; break;
     case SCR_MEDALS:  p = &medalsPage;  n = medalsPageCount(); break;
     // Not under a creature's sheet either: it is one screen, and paging the
@@ -26694,6 +26699,10 @@ void uiScrollTap(int16_t x, int16_t y) {
   if (vv != v && uiCurrentScreen() == scr && uiRimPage() == vv) {
     uiRimSetView(v);
     gScroll.view = (uint8_t)uiRimPage();
+  } else if (vv != v && scr == SCR_GALLERY && uiCurrentScreen() == scr && galleryDetail) {
+    // The tap opened an entry, which does not page, so give the borrowed page
+    // back directly: closing the entry then finds the grid where it was.
+    galleryPage = (uint8_t)v;
   }
 }
 
