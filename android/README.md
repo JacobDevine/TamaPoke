@@ -536,8 +536,8 @@ exactly as upstream. What the rules add is which form, and for some, whether.
   low, middle, high); a tap within 90 ms of a note is PERFECT (2 points),
   170 ms GOOD (1), times the combo (x2 from 10 in a row, x3 from 25). Both
   harden by the training tier: fishing's windows shrink to 300 / 500 / 700 ms
-  at tier 3, rhythm's to 60 / 120 ms, and its notes come closer (the tune
-  moves from Route 1 to Pallet Town to the Pokemon Center). A round pays
+  at tier 3, rhythm's to 60 / 120 ms. Each round's tune is Route 1, Pallet Town
+  or the Pokemon Center, picked at random. A round pays
   `TOWN_GAME_JOY` (10) joy for a full one (12 fishing points, 60 rhythm), less
   pro rata, times the tier's pay (x1.25-1.75), out of the same
   `TOWN_PLAY_DAY` (20) as the fetch; halved when sick. Rhythm adds bond, 1 +
