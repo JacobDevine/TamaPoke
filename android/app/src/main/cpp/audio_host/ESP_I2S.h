@@ -36,6 +36,11 @@ inline void digitalWrite(int, int) {}   // the speaker amp's enable pin: nothing
 // Defined in android_main.cpp, which owns the SDL audio device. Blocks while
 // the device already holds enough to play; returns the bytes taken.
 size_t hostAudioWrite(const uint8_t *data, size_t length);
+// How far behind what has been written the speaker is, in ms: what SDL still
+// holds, its device buffer, and Android's mixer. audio.cpp subtracts it so
+// the rhythm game can know what is heard, not what was rendered.
+uint32_t hostAudioLatencyMs();
+#define AUDIO_OUT_LATENCY_MS() hostAudioLatencyMs()
 
 // One FreeRTOS queue: fixed-size items, a capacity, a sender that never waits
 // (audio.cpp sends with 0 ticks and drops on a full queue) and a receiver that

@@ -574,6 +574,10 @@ enum FStrId : uint16_t {   // uint16_t: the fork has passed 255 strings once mer
   FS_TW_TITLE, FS_TW_BUTTON, FS_TW_LOCKED_1, FS_TW_LOCKED_2, FS_TW_FLOOR_FMT, FS_TW_STREAK_FMT,
   FS_TW_NEXT_FMT, FS_TW_RULES, FS_TW_SMART, FS_TW_START, FS_TW_CONT, FS_TW_CLEARED_FMT,
   FS_TW_GOT_FMT, FS_TW_ENDED_FMT, FS_RM_PILL, FS_RM_COUNT_FMT,
+  // The park's rhythm game, reworked: EARLY/LATE the size 2 word under a GOOD
+  // (at most 9), MAXCOMBO_FMT a size 2 line of the result card (at most 18
+  // with a number of 2).
+  FS_PG_EARLY_HIT, FS_PG_LATE_HIT, FS_PG_MAXCOMBO_FMT,
   FS_COUNT
 };
 

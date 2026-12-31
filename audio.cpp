@@ -158,6 +158,29 @@ static volatile uint8_t gMusic = MUS_NONE;
 #ifndef TAMA_MUSIC_PCT
 #define TAMA_MUSIC_PCT 100
 #endif
+// ANDROID FORK: where the music is, as HEARD, for the park's rhythm game
+// (audioMusicPosMs()). The task publishes, after every chunk it pushes, the
+// ms of the current track it has rendered less what is still queued on the
+// way to the speaker, and the millis() it said so at; a reader adds the time
+// since. The board's DMA is short and has no hook: 0 there. The phone's
+// ESP_I2S.h defines AUDIO_OUT_LATENCY_MS() from SDL's queue.
+#ifndef AUDIO_OUT_LATENCY_MS
+#define AUDIO_OUT_LATENCY_MS() 0
+#endif
+static volatile uint32_t gMusSeq = 0;      // odd while the three below are being written
+static volatile int32_t gMusHeard = 0;     // ms into the track the speaker is at, at gMusStamp
+static volatile uint32_t gMusStamp = 0;    // millis() of that
+static volatile uint8_t gMusPosGen = 0;    // the restart it belongs to
+static volatile uint8_t gMusGen = 0;       // bumped by audioRestartTrack()
+static volatile bool gMusPosOk = false;    // a position has been published for gMusPosGen
+// ANDROID FORK: the rhythm game's hit blip (audioHitTick()). It is played on
+// the third voice, which no tune uses, and never through the effect queue: an
+// effect takes the voice the melody is on and stops the music's clock while
+// it plays, which would pull the song off the notes. 0 none, else bit 31 set,
+// bit 16 strong, the low 16 bits the pitch.
+static volatile uint32_t gTickReq = 0;
+static volatile bool gTickMode = false;    // a rhythm round: step the music finely
+
 static uint8_t musicVol(uint8_t v) {
   if (!v) return 0;
   const uint16_t s = (uint16_t)((v * TAMA_MUSIC_PCT + 50) / 100);
@@ -170,6 +193,16 @@ static volatile uint8_t gVol = 7;
 static int16_t buf[256 * 2];  // estéreo intercalado (L=R)
 static int16_t mono[256];
 static GbSynth gSyn;
+static void playTick(uint32_t req) {
+  // A soft, short pulse an octave above the note that was hit: in the tune's
+  // own key, so it reads as part of the music. (A noise click was tried
+  // first and sounded pasted on.) The octave is half the period: 2048 - f is
+  // the period in the Game Boy's register.
+  uint16_t f = (uint16_t)(req & 0xFFFF);
+  if (!f || f >= 2048) f = 1798;   // no pitch known: a C6
+  const uint16_t up = (uint16_t)(2048 - (2048 - f) / 2);
+  gSyn.note(2, up, 0, (req >> 16 & 1) ? 6 : 4, -1, 1, 70);
+}
 
 // The SFX tables are written in Hz; the synth speaks the Game Boy's frequency
 // register. Converting here means the cues did not have to be rewritten.
@@ -224,7 +257,7 @@ static void audioTask(void *) {
   // where each music channel has got to, and when its current note ends
   uint16_t mi1 = 0, mi2 = 0;
   uint32_t at1 = 0, at2 = 0, clock = 0;
-  uint8_t playing = MUS_NONE;
+  uint8_t playing = MUS_NONE, playingGen = 0;
   bool ampOn = false;
   // GPIO-only PA gating on Core 0 (never touch Wire/I2C from audioTask): keep the
   // amp off at master volume 0 even while pumping silent timing samples.
@@ -316,14 +349,26 @@ static void audioTask(void *) {
       continue;
     }
 
+    if (m == MUS_NONE && gTickReq) {   // a blip with no tune under it
+      const uint32_t tk = gTickReq;
+      gTickReq = 0;
+      syncAmp(true);
+      playTick(tk);
+      pump(70);
+    }
     if (m == MUS_NONE) {
       gSyn.allOff();
+      gMusPosOk = false;
       if (ampOn && !gSyn.busy()) { digitalWrite(PA, LOW); ampOn = false; }
       playing = MUS_NONE; mi1 = mi2 = 0; at1 = at2 = clock = 0;
       continue;
     }
 
-    if (m != playing) { playing = m; mi1 = mi2 = 0; at1 = at2 = clock = 0; }
+    const uint8_t gen = gMusGen;
+    if (m != playing || gen != playingGen) {
+      playing = m; playingGen = gen; mi1 = mi2 = 0; at1 = at2 = clock = 0;
+      gMusPosOk = false;
+    }
     syncAmp(true);
 
     // 0 = the gym leader battle, 3 = the victory fanfare. Anything from
@@ -348,12 +393,20 @@ static void audioTask(void *) {
       else gSyn.silence(1);
       at2 = clock + n.ms;
     }
+    if (const uint32_t tk = gTickReq) { gTickReq = 0; playTick(tk); }
     uint32_t next = (at1 < at2) ? at1 : at2;
     if (next <= clock) next = clock + 5;
     uint32_t step = next - clock;
     if (step > 60) step = 60;                  // stay responsive to an effect
+    if (gTickMode && step > 10) step = 10;     // and in a rhythm round, to a hit's blip
     pump(step);
     clock += step;
+    gMusSeq = gMusSeq + 1;
+    gMusHeard = (int32_t)clock - (int32_t)AUDIO_OUT_LATENCY_MS();
+    gMusStamp = millis();
+    gMusPosGen = playingGen;
+    gMusSeq = gMusSeq + 1;
+    gMusPosOk = true;
   }
 }
 
@@ -362,6 +415,33 @@ void audioMusic(uint8_t id) { gMusic = (id < 3) ? id : MUS_NONE; }
 void audioPlayTrack(uint8_t track) {
   gMusic = (track < MUSIC_TRACKS) ? (uint8_t)(MUS_TRACK0 + track) : MUS_NONE;
 }
+// ANDROID FORK: from its first note even when it is the tune already playing.
+void audioRestartTrack(uint8_t track) {
+  gMusPosOk = false;
+  gMusGen = (uint8_t)(gMusGen + 1);
+  audioPlayTrack(track);
+}
+int32_t audioMusicPosMs() {
+  if (!gOn || !gReady || audioCurrentTrack() == 0xFF) return AUDIO_POS_NONE;
+  for (int tries = 0; tries < 4; tries++) {
+    const uint32_t a = gMusSeq;
+    if (a & 1) continue;
+    const bool ok = gMusPosOk && gMusPosGen == gMusGen;
+    const int32_t heard = gMusHeard;
+    const uint32_t stamp = gMusStamp;
+    if (gMusSeq != a) continue;
+    if (!ok) return AUDIO_POS_STARTING;
+    uint32_t since = millis() - stamp;
+    if (since > 120) since = 120;   // the task has stalled (an effect has the voice): so has the tune
+    return heard + (int32_t)since;
+  }
+  return AUDIO_POS_STARTING;
+}
+uint32_t audioOutLatencyMs() { return (uint32_t)AUDIO_OUT_LATENCY_MS(); }
+void audioHitTick(uint16_t gbFreq, bool strong) {
+  if (gOn && gReady) gTickReq = 0x80000000u | (strong ? 0x10000u : 0) | gbFreq;
+}
+void audioTickMode(bool on) { gTickMode = on; }
 uint8_t audioTrackCount() { return MUSIC_TRACKS; }
 uint8_t audioCurrentTrack() {
   uint8_t m = gMusic;
@@ -371,16 +451,22 @@ const char *audioTrackName(uint8_t track) {
   return (track < MUSIC_TRACKS) ? MUSIC_TBL[track].name : "";
 }
 // ANDROID FORK: see audio.h. The emulator's copy is in tools/emu/host_impl.cpp.
-bool audioTrackMelody(uint8_t track, const uint16_t **freq, const uint16_t **ms,
-                      uint16_t *n, uint16_t *loop, uint16_t *stride) {
-  if (track >= MUSIC_TRACKS) return false;
+bool audioTrackChannel(uint8_t track, uint8_t ch, const uint16_t **freq, const uint16_t **ms,
+                       uint16_t *n, uint16_t *loop, uint16_t *stride) {
+  if (track >= MUSIC_TRACKS || ch > 1) return false;
   const MusicTrack &t = MUSIC_TBL[track];
-  *freq = &t.ch1[0].freq;
-  *ms = &t.ch1[0].ms;
-  *n = t.n1;
-  *loop = t.loop1 < t.n1 ? t.loop1 : 0;
+  const MusicNote *notes = ch ? t.ch2 : t.ch1;
+  const uint16_t count = ch ? t.n2 : t.n1, lp = ch ? t.loop2 : t.loop1;
+  *freq = &notes[0].freq;
+  *ms = &notes[0].ms;
+  *n = count;
+  *loop = lp < count ? lp : 0;
   *stride = (uint16_t)sizeof(MusicNote);
   return true;
+}
+bool audioTrackMelody(uint8_t track, const uint16_t **freq, const uint16_t **ms,
+                      uint16_t *n, uint16_t *loop, uint16_t *stride) {
+  return audioTrackChannel(track, 0, freq, ms, n, loop, stride);
 }
 
 void audioSetVolume(uint8_t v) {

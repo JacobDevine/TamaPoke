@@ -790,7 +790,22 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
       }
       r.bestCombo = r.combo;
       r.lastJudge = RHY_J_PERFECT; r.lastJudgeMs = 8900; r.lastLane = 1;
-      if (!strcmp(screen, "parkgameover")) { r.score = 64; r.endMs = 8000; }
+      // a PERFECT bursting in the middle lane, a miss fading on the left
+      extern void uiParkShotFx(uint8_t, uint8_t, uint32_t);
+      extern uint32_t uiParkRhythmNow();
+      const uint32_t at = uiParkRhythmNow();
+      uiParkShotFx(0, RHY_J_MISS, at - 300);
+      uiParkShotFx(1, RHY_J_PERFECT, at - 120);
+      if (!strcmp(screen, "parkgameover")) {
+        // a round of the notes so far, settled on its card: an A
+        extern uint32_t gParkShotOverAge;
+        uint8_t judged = 0;
+        while (judged < r.count && r.notes[judged].dueMs < 9000) judged++;
+        r.count = judged;
+        r.goods = 2; r.perfects = (uint8_t)(judged - 2); r.misses = 0;
+        r.score = 64; r.endMs = 8000;
+        gParkShotOverAge = 2000;
+      }
     }
   }
   // The Center (phase 5): a sick pet with today's free cure on offer, and the

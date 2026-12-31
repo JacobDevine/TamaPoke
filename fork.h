@@ -136,7 +136,11 @@ void forkSetFeatures(bool on);
 // predates it reads 0, which is "nothing shown yet" -- the safe direction: an
 // existing player sees each tip once, never a missing one.
 #define FORK_OFF_TIPS       143    // u8:  FORK_TIP_*
-#define FORK_BODY_LEN     144
+// The park's rhythm game: how late this player's taps land on this phone, in
+// 2 ms steps, learned from rounds played (fork_parkgameui.h). The PLAYER's. A
+// save that predates it reads 0: nothing learned yet.
+#define FORK_OFF_RHY_CAL    144    // i8
+#define FORK_BODY_LEN     145
 
 // FORK_OFF_FLAGS bits. A save that predates a bit reads it as 0, so a bit
 // that turns something OFF is how a setting defaults to on.
@@ -206,6 +210,7 @@ struct ForkState {
   uint32_t meltanSteps = 0;
   uint8_t fps = 0;   // FORK_FPS_*, as chosen (forkFrameRate() is what applies)
   uint8_t tips = 0;  // FORK_TIP_*, the one-time tips already given (section 22)
+  int8_t rhyCal = 0; // the rhythm game's learned tap offset, 2 ms a step (FORK_OFF_RHY_CAL)
 };
 
 // Is accessory a owned in s: bit (a - 1) of accOwned for the first sixteen,

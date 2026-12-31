@@ -48,7 +48,9 @@ struct GbVoice {
 
 class GbSynth {
  public:
-  // A pulse note. `ch` is 0 or 1; `ms` is how long it sounds for.
+  // A pulse note. `ch` is 0 or 1, or 2 to borrow the noise voice for a pulse
+  // while nothing is using it (the rhythm game's hit blip); `ms` is how long
+  // it sounds for.
   void note(uint8_t ch, uint16_t gbFreq, uint8_t duty, uint8_t vol,
             int8_t envDir, uint8_t envPeriod, uint32_t ms);
   // Percussion. `period` is samples between clocks of the shift register:
