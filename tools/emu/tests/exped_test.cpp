@@ -188,6 +188,22 @@ int main() {
   gfx->frameReady = false;
   render();
   ck(gfx->frameReady, "the expedition tab flushes");
+  {
+    // The two unopened tabs' labels leave their sides clear: measured at
+    // 6 px a letter, EXPEDITION and ADVENTURE ran into each other.
+    int ink = 0;
+    for (int t = 0; t < 3; t += 2) {
+      int x, y, w, h;
+      uiExploreTabRect(t, &x, &y, &w, &h);
+      for (int yy = y + 8; yy < y + h - 8; yy++)
+        for (int k = 6; k < 10; k++) {
+          if (gfx->buffer()[(size_t)yy * 466 + x + k] != 0xF77C) ink++;
+          if (gfx->buffer()[(size_t)yy * 466 + x + w - 1 - k] != 0xF77C) ink++;
+        }
+    }
+    ck(ink == 0, "the explore tabs' labels leave their sides clear");
+    if (ink) printf("  (%d px of ink)\n", ink);
+  }
   forkExpSite = 0; forkExpLen = 0;
   onTap(70 + 10, (int16_t)(regY + regH / 2));   // the site row's left arrow
   ck(forkExpSite == FORK_EXP_FOREST, "the site row's left arrow wraps to the last site");

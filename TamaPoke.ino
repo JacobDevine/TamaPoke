@@ -2742,6 +2742,14 @@ uint8_t uiCtaAt(int x, int sy) {
 #define PT_PLATE_Y 40
 #define PT_PLATE_H 152   // the name and typing, the mood, the level bar, the minutes to the next
 #define PT_PLATE_MENU 58 // the plate's menu button, top right
+struct PlateHead {   // the plate's first line (uiPlateHead)
+  char name[24];
+  uint8_t ns, cs, chips, type[2];   // name size, chip size
+  int nameY, chipY, chipX[2], chipW[2];
+};
+void uiPlateHead(struct PlateHead *h);
+int uiPlateTextMaxW();
+int uiTypeChipW(uint8_t type, int s);
 struct PetTallLayout {
   int hdrOy;     // translation of the square's header block (below the cutout)
   int sceneOy;   // translation of the square's scene
@@ -8551,15 +8559,13 @@ void drawForkExploreTabs() {
   gfx->fillRoundRect(L.titleX + forkExploreTab() * half, L.titleY, half, L.titleH, 14, UI_INK);
   gfx->drawRoundRect(L.titleX, L.titleY, L.titleW, L.titleH, 14, UI_INK);
   const char *lab[3] = { T(S_EXPLORE), FT(FS_EXP_TITLE), FT(FS_ADV_TITLE) };
+  // one size for all three, measured in the face that is drawn: a fixed
+  // 6 px a character let EXPEDITION and ADVENTURE run into each other
+  const uint8_t tier = uiUniformTier(UIT_MID, UIT_MICRO, lab, 3, half - 16);
   for (int i = 0; i < 3; i++) {
     const bool on = i == forkExploreTab();
-    int ts = 3;
-    while (ts > 1 && (int)strlen(lab[i]) * 6 * ts > half - 16) ts--;
-    gfx->setTextSize(ts);
-    gfx->setTextColor(on ? UI_BG_DAY : UI_INK);
-    gfx->setCursor(L.titleX + i * half + half / 2 - (int)strlen(lab[i]) * 3 * ts,
-                   L.titleY + (L.titleH - 8 * ts) / 2);
-    gfx->print(lab[i]);
+    uiDrawTextCenter(L.titleX + i * half + half / 2, L.titleY, L.titleH, half - 16, tier, tier, lab[i],
+                     on ? UI_BG_DAY : UI_INK);
   }
 }
 
@@ -8579,12 +8585,61 @@ static void forkExpBackIn(char *b, size_t n) {
   snprintf(b, n, FT(FS_EXP_BACK_IN_FMT), (unsigned)(left / 60), (unsigned)(left % 60));
 }
 
+static int uiTextW(int ts, const char *t);
+// The size a line is drawn at: ts, dropping while it is too wide for w.
+static int forkExpFit(const char *t, int ts, int w) {
+  while (ts > 1 && uiTextW(ts, t) > w) ts--;   // what is drawn, not 6 px a letter
+  return ts;
+}
 // A centred line at size ts, dropping a size while it is too wide for w.
 static void forkExpLine(const char *t, int y, int ts, int w) {
-  while (ts > 1 && (int)strlen(t) * 6 * ts > w) ts--;
+  ts = forkExpFit(t, ts, w);
   gfx->setTextSize(ts);
-  gfx->setCursor(CX - (int)strlen(t) * 3 * ts, y);
+  gfx->setCursor(CX - (int)strlen(t) * 3 * ts, y);   // print() centres the face in that box
   gfx->print(t);
+}
+
+// The middle's text: the walking bonus, or (out) the site and the countdown.
+static void forkExpMiddle(bool away, uint8_t site, uint8_t len, char *b, size_t n,
+                          char *name, size_t nn) {
+  if (away) {
+    snprintf(name, nn, "%s", forkExpSiteName(site));
+    forkExpBackIn(b, n);
+  } else {
+    name[0] = 0;
+    snprintf(b, n, FT(FS_EXP_WALK_FMT), (unsigned)FORK_EXP_WALK[len]);
+  }
+}
+// The card the middle's text sits on, on the phone: there the scene fills the
+// sky, and free text landed on whatever the biome draws (the volcano's smoke
+// column). False on the board, which keeps its bare line. The drawing and
+// exped_test read this.
+#define FORK_EXP_CARD_PAD 20
+bool uiExpCardRect(int *x, int *y, int *w, int *h) {
+  const ExploreLayout L = exploreLayout();
+  if (L.groundY < 0) return false;
+  const bool away = forkAway(pet);
+  char b[40], name[24];
+  forkExpMiddle(away, away ? forkData.st.expSite : forkExpSite, away ? forkData.st.expLen : forkExpLen,
+                b, sizeof(b), name, sizeof(name));
+  const int cy = L.iconY + 8 * L.iconScale, room = L.regW - 2 * FORK_EXP_CARD_PAD;
+  int tw;
+  if (away) {
+    tw = uiTextW(forkExpFit(name, 3, room), name);
+    // as wide as the widest the countdown can read, or the card would twitch
+    // a pixel or two every second as its digits changed width
+    for (unsigned d = 0; d < 10; d++) {
+      snprintf(b, sizeof(b), FT(FS_EXP_BACK_IN_FMT), d * 11, d * 11);
+      tw = max(tw, uiTextW(forkExpFit(b, 3, room), b));
+    }
+    *y = cy - 34 - 16; *h = 40 + 24 + 32;
+  } else {
+    tw = uiTextW(forkExpFit(b, 2, room), b);
+    *y = cy - 8 - 14; *h = 16 + 28;
+  }
+  *w = tw + 2 * FORK_EXP_CARD_PAD;
+  *x = CX - *w / 2;
+  return true;
 }
 
 void renderForkExpedition() {
@@ -8598,18 +8653,20 @@ void renderForkExpedition() {
   if (L.groundY >= 0) uiOrigin(0);
   drawForkExploreTabs();
 
-  char b[40];
+  char b[40], name[24];
+  forkExpMiddle(away, site, len, b, sizeof(b), name, sizeof(name));
   // the middle: what walking earns, or the countdown while it is out
   const int cy = L.iconY + 8 * L.iconScale;
-  const uint16_t ink = gNight ? UI_INK_NIGHT : UI_INK;
-  gfx->setTextColor(ink);
+  int kx, ky, kw, kh;
+  const bool card = uiExpCardRect(&kx, &ky, &kw, &kh);
+  if (card) uiBoxDraw(kx, ky, kw, kh, 16, UI_BG_DAY);
+  const int lineW = card ? L.regW - 2 * FORK_EXP_CARD_PAD : L.regW;
+  gfx->setTextColor(card ? UI_INK : gNight ? UI_INK_NIGHT : UI_INK);
   if (away) {
-    forkExpLine(forkExpSiteName(site), cy - 34, 3, L.regW);
-    forkExpBackIn(b, sizeof(b));
-    forkExpLine(b, cy + 6, 3, L.regW);
+    forkExpLine(name, cy - 34, 3, lineW);
+    forkExpLine(b, cy + 6, 3, lineW);
   } else {
-    snprintf(b, sizeof(b), FT(FS_EXP_WALK_FMT), (unsigned)FORK_EXP_WALK[len]);
-    forkExpLine(b, cy - 8, 2, L.regW);
+    forkExpLine(b, cy - 8, 2, lineW);
   }
 
   // the site row, explore's region row
@@ -14350,14 +14407,19 @@ void renderCardStats() {
 // A filled chip in the type's own colour, label in whichever of black/white
 // reads on it. Returns its width so a caller can lay out beside it.
 // s is the text size: 1 on the board, 2 for a full-height row.
+// The width drawTypeChip() will draw, so a layout can ask before it draws.
+int uiTypeChipW(uint8_t type, int s) {
+  const uint8_t tier = s >= 2 ? UIT_SMALL : UIT_MICRO;
+  const int w = uiTextWidth(tier, typeName(type)) + 12 * s;
+  return w < 42 * s ? 42 * s : w;
+}
 int drawTypeChip(int x, int y, uint8_t type, int s) {
   const char *nm = typeName(type);
   // the board's chip is upstream's (MICRO, 17 tall); the full-height one keeps
   // the 15 * s height its rows were laid out around
   const uint8_t tier = s >= 2 ? UIT_SMALL : UIT_MICRO;
   const int h = s >= 2 ? 15 * s : 17;
-  int w = uiTextWidth(tier, nm) + 12 * s;
-  if (w < 42 * s) w = 42 * s;
+  const int w = uiTypeChipW(type, s);
   gfx->fillRoundRect(x, y, w, h, 5 * s, typeColor(type));
   uiDrawTextCenter(x + w / 2, y, h, w - 6 * s, tier, tier, nm,
                    typeColorIsLight(type) ? UI_INK : UI_WHITE);
@@ -16007,6 +16069,8 @@ uint8_t uiBtlEvLines() { return btlPlayOn() && btlMsgCount ? btlEvLines() : 0; }
 bool uiBtlEvHolds() { return btlPlayOn() && btlMsgCount && btlEvHolds(); }
 int uiBtlQuake() { return btlQuake(millis()); }
 bool uiBtlMonDrawn(uint8_t who) { return btlMonDrawn[who & 1]; }
+// Where a creature was last drawn: its centre and its feet (sceneclear_test).
+void uiBtlMonFeet(uint8_t who, int *cx, int *feet) { *cx = btlMonCx[who & 1]; *feet = btlMonFeet[who & 1]; }
 // movefx_test: what a move looks like and when it lands (fork_movefx.h), and
 // the shape the last frames drew (cleared on reading; FXS_NONE if none).
 uint8_t uiMoveFxShape(uint8_t mv) { return moveFxShape(mv); }
@@ -16122,13 +16186,46 @@ bool uiBtlPlateRect(uint8_t who, int *x, int *y, int *w, int *h) {
   return true;
 }
 
+// Where your creature's feet go so its idle frame clears your own plate. The
+// sprite is fitted by its HEIGHT, never its width, so a wide one (CORVIKNIGHT's
+// wings) ran under the plate at its right. Each painted row that reaches the
+// plate's left edge must end above the plate's top; a creature that clears it
+// keeps `feet`, and none is ever lifted past the plate's top edge, where all of
+// it is clear.
+static int btlYouFeetClear(int cx, int feet, int fitH) {
+  int px, py, pw, ph;
+  if (!uiBtlPlateRect(0, &px, &py, &pw, &ph)) return feet;
+  PmdMon &m = btlPmd[0];
+  if (!m.loaded || !m.has(PMD_IDLE)) return feet;
+  const PmdAct &a = m.acts[PMD_IDLE];
+  if (!a.data || !a.w || !a.h) return feet;
+  gFitLine = true;
+  const int s = pmdFitScale(m, 6, fitH);
+  gFitLine = false;
+  const int gap = 6, base = a.base ? a.base : a.h, x0 = cx - a.w * s / 2;
+  int best = feet;
+  for (int r = 0; r < a.h && r < base; r++) {
+    int right = -1;   // the rightmost painted column in this row, any frame
+    for (uint8_t f = 0; f < a.frames; f++) {
+      const uint8_t *row = a.data + (uint32_t)f * a.w * a.h + (uint32_t)r * a.w;
+      for (int c = a.w - 1; c > right; c--)
+        if (row[c] != 0xFF) { right = c; break; }
+    }
+    if (right < 0 || x0 + (right + 1) * s <= px - gap) continue;
+    const int need = py - gap + (base - r - 1) * s;   // this row's bottom on the plate's top
+    if (need < best) best = need;
+  }
+  return best < py - gap ? py - gap : best;
+}
+
 // The scene above the grid: both creatures, what hits them, both plates.
 static void btlPhoneScene(const BtlLayout &BL) {
   const uint32_t now = millis();
   const int top = btlBackTop();
   // the foe a little past the middle of the scene, on the art's ground; you
   // at the front, nearer the viewer and larger
-  const int foeFeet = top + (BL.sceneBot - top) * 57 / 100, youFeet = BL.sceneBot - 34;
+  const int foeFeet = top + (BL.sceneBot - top) * 57 / 100;
+  const int youFeet = btlYouFeetClear(128, BL.sceneBot - 34, 210);
   btlPhoneMon(1, 334, foeFeet, 170, now);
   btlPhoneMon(0, 128, youFeet, 210, now);
   btlPhoneFx(now, top, BL.sceneBot);
@@ -20267,7 +20364,7 @@ static CardHead cardHead() {
   H.heroY = H.top + 4;
   H.heroH = 236;
   H.renH = 52;
-  H.renW = (int)strlen(FT(FS_CARD_RENAME)) * 12 + 36;
+  H.renW = uiTextW(2, FT(FS_CARD_RENAME)) + 36;   // the face that is drawn, not 12 px a letter
   H.renX = CARD_HERO_X + CARD_HERO_W - 14 - H.renW;
   H.renY = H.heroY + 12;
   H.tabY = H.heroY + H.heroH + UI_CHUNK_SHADOW + 12;
@@ -20330,9 +20427,8 @@ static void drawCardHead() {
   // RENAME, top right
   uiChunkyBox(H.renX, H.renY, H.renW, H.renH, 16, UI_WHITE, false);
   gfx->setTextColor(UI_INK);
-  gfx->setTextSize(2);
-  gfx->setCursor(H.renX + (H.renW - (int)strlen(FT(FS_CARD_RENAME)) * 12) / 2, H.renY + (H.renH - 3 - 16) / 2);
-  gfx->print(FT(FS_CARD_RENAME));
+  btlTextAt(H.renX + (H.renW - uiTextW(2, FT(FS_CARD_RENAME))) / 2, H.renY + (H.renH - 3 - 16) / 2, 2,
+            FT(FS_CARD_RENAME));
 
   // the name, then level and typing, then temperament and berry, down the left
   const int lx = CARD_HERO_X + 22, maxW = sx - 78 - lx;
@@ -20400,20 +20496,22 @@ static void drawCardHead() {
     btlTextAt(lx + uiTextW(bs, berry) + sp, y, bs, tasteTxt);
   }
 
-  // the tabs: the open one dark, the others white
+  // the tabs: the open one dark, the others white, their labels one size,
+  // measured in the face that is drawn (12 px a letter let GROWTH touch
+  // both edges of its tab)
   const uint8_t cur = uiCardTab();
+  const char *tabLbl[CARD_TABS];
+  for (uint8_t t = 0; t < CARD_TABS; t++) tabLbl[t] = FT(CARD_TAB_NAME[t]);
+  int tw0, th0, tx0, ty0;
+  uiCardTabRect(0, &tx0, &ty0, &tw0, &th0);
+  const uint8_t tabTier = uiUniformTier(UIT_SMALL, UIT_MICRO, tabLbl, CARD_TABS, tw0 - 16);
   for (uint8_t t = 0; t < CARD_TABS; t++) {
     int x, ty, w, h;
     uiCardTabRect(t, &x, &ty, &w, &h);
     const bool on = t == cur;
     uiChunkyBox(x, ty, w, h, 16, on ? UI_PHONE_NAVY : UI_WHITE, on);
-    const char *lbl = FT(CARD_TAB_NAME[t]);
-    const int s = (int)strlen(lbl) * 12 <= w - 8 ? 2 : 1;
-    gfx->setTextSize(s);
-    gfx->setTextColor(on ? UI_WHITE : UI_INK);
     const int oy = on ? UI_CHUNK_SHADOW - 1 : 0;
-    gfx->setCursor(x + (w - (int)strlen(lbl) * 6 * s) / 2, ty + oy + (h - 3 - 8 * s) / 2);
-    gfx->print(lbl);
+    uiDrawTextCenter(x + w / 2, ty + oy, h - 3, w - 16, tabTier, tabTier, tabLbl[t], on ? UI_WHITE : UI_INK);
   }
 }
 
@@ -23910,6 +24008,46 @@ void uiPlateBarRect(int *x, int *y, int *w, int *h) {
   *w = 466 - PT_PLATE_X - 22 - *x;
   *h = 18;
 }
+// How wide the plate's top two lines may run: to the menu button, less a gap.
+int uiPlateTextMaxW() {
+  int mx, my, mw, mh;
+  uiMenuChevronRect(&mx, &my, &mw, &mh);
+  return mx - 12 - (PT_PLATE_X + 22);
+}
+// The plate's first line: the name, then a chip per type (a kept fusion's, as
+// it fights: 12f), in canvas coordinates. The chips have to end before the
+// menu button: a long name beside two types (DEWPIDER, WATER, BUG) used to put
+// the second chip under it, because the fit was checked against the type's
+// TEXT width while the chip drawn is wider. So the line is tried at
+// decreasing sizes until all of it fits -- name 3 with full chips, name 2 with
+// full chips, name 2 with small chips -- and every typing is always shown.
+void uiPlateHead(struct PlateHead *h) {
+  const DexEntry &d = DEX_TBL[pet.speciesId];
+  Combatant fv;
+  combatantFromPet(fv, pet);
+  forkSquadForm(fv, forkCreatureKey(pet));
+  h->type[0] = fv.typed ? fv.type1 : d.type1;
+  h->type[1] = fv.typed ? fv.type2 : d.type2;
+  h->chips = h->type[1] != T_NONE ? 2 : 1;
+  snprintf(h->name, sizeof(h->name), "%s%s", pet.shiny ? "*" : "", pet.nick[0] ? pet.nick : d.name);
+  const int lx = PT_PLATE_X + 22, maxW = uiPlateTextMaxW();
+  const int ny = petTall().hdrOy + PT_PLATE_Y + 18;
+  static const uint8_t TRY[][2] = { { 3, 2 }, { 2, 2 }, { 2, 1 }, { 1, 1 } };
+  for (const auto &t : TRY) {
+    h->ns = t[0]; h->cs = t[1];
+    int w = uiTextW(h->ns, h->name) + 12;
+    for (uint8_t i = 0; i < h->chips; i++) w += uiTypeChipW(h->type[i], h->cs) + (i ? 6 : 0);
+    if (w <= maxW) break;
+  }
+  h->nameY = ny + (h->ns == 3 ? 0 : 4);
+  h->chipY = ny - 3 + (h->cs == 2 ? 0 : 6);   // a small chip centred on the line
+  int cx = lx + uiTextW(h->ns, h->name) + 12;
+  for (uint8_t i = 0; i < h->chips; i++) {
+    h->chipX[i] = cx;
+    h->chipW[i] = uiTypeChipW(h->type[i], h->cs);
+    cx += h->chipW[i] + 6;
+  }
+}
 void drawPetPlate() {
   const DexEntry &d = DEX_TBL[pet.speciesId];
   const int px = PT_PLATE_X, pw = 466 - 2 * PT_PLATE_X, py = PT_PLATE_Y;
@@ -23926,27 +24064,19 @@ void drawPetPlate() {
   for (int k = 0; k < 3; k++)
     gfx->fillRoundRect(mx + 15, my + 13 + k * 11, mw - 30, 5, 2, UI_WHITE);
 
-  // name and typing (a kept fusion's, as it fights: 12f)
-  Combatant fv;
-  combatantFromPet(fv, pet);
-  forkSquadForm(fv, forkCreatureKey(pet));
-  const uint8_t ty1 = fv.typed ? fv.type1 : d.type1, ty2 = fv.typed ? fv.type2 : d.type2;
-  char nm[24];
-  snprintf(nm, sizeof(nm), "%s%s", pet.shiny ? "*" : "", pet.nick[0] ? pet.nick : d.name);
-  const int nameMax = mx - 12 - lx;
-  const int ns = uiTextW(3, nm) <= nameMax - 90 ? 3 : 2;
-  const int ny = py + 18;
+  // name and typing, laid out by uiPlateHead() so the chips stop short of
+  // the menu button
+  PlateHead ph;
+  uiPlateHead(&ph);
   gfx->setTextColor(lerp565(d.accent, UI_INK, 2, 5));
-  btlTextAt(lx, ny + (ns == 3 ? 0 : 4), ns, nm);
-  int cx = lx + uiTextW(ns, nm) + 12;
-  if (cx + uiTextW(2, typeName(ty1)) + 10 <= mx - 8) {
-    cx += drawTypeChip(cx, ny - 3, ty1, 2) + 6;
-    if (ty2 != T_NONE && cx + uiTextW(2, typeName(ty2)) + 10 <= mx - 8) drawTypeChip(cx, ny - 3, ty2, 2);
-  }
+  btlTextAt(lx, ph.nameY - petTall().hdrOy, ph.ns, ph.name);
+  for (uint8_t i = 0; i < ph.chips; i++)
+    drawTypeChip(ph.chipX[i], ph.chipY - petTall().hdrOy, ph.type[i], ph.cs);
 
-  // the mood
+  // the mood, a size smaller when it would run under the menu button
   gfx->setTextColor(UI_INK);
-  btlTextAt(lx, py + 54, 2, statusMsg());
+  const char *mood = statusMsg();
+  btlTextAt(lx, py + 54, uiTextW(2, mood) <= uiPlateTextMaxW() ? 2 : 1, mood);
 
   // the level and the way to the next one
   char lv[12];

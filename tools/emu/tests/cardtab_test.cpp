@@ -204,6 +204,26 @@ int main() {
   onSwipe(-1);
   CHECK(cardOpen && uiCardTab() == 3, "at STYLE it bumps the other way");
 
+  // ---- every label clear of its tab's sides ----
+  // Each tab's label must leave a margin on both sides: measured at 12 px a
+  // letter, GROWTH ran from border to border. Checked in the pixels, on the
+  // white (unopened) tabs, 6..10 px in from each side over the middle rows.
+  for (uint8_t open = 0; open < 2; open++) {
+    openCard(open ? uiCardWardrobePage() : 0);
+    int ink = 0;
+    for (uint8_t t = 0; t < 4; t++) {
+      if (t == uiCardTab()) continue;
+      int x, y, w, h;
+      uiCardTabRect(t, &x, &y, &w, &h);
+      for (int yy = y + 12; yy < y + h - 16; yy++)
+        for (int k = 6; k < 10; k++) {
+          if (gfx->buffer()[(size_t)yy * 466 + x + k] != 0xFFFF) ink++;
+          if (gfx->buffer()[(size_t)yy * 466 + x + w - 1 - k] != 0xFFFF) ink++;
+        }
+    }
+    CHECK(ink == 0, "every white tab's label leaves its sides clear (%d px of ink)", ink);
+  }
+
   // ---- switch off: the phone keeps the old stacked column, untabbed ----
   forkSetFeatures(false);
   openCard(0);
