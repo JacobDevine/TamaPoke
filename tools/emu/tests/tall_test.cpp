@@ -1479,6 +1479,52 @@ int main() {
     uiPickButtonRect(true, &bx, &by, &bw, &bh);
     CHECK(bh >= uiTapFinger() && by > cy0 + ch && by + bh >= H - gInsetBot - 80,
           "FIGHT is finger-sized, under the grid, by the bottom edge (y=%d h=%d)", by, bh);
+    {
+      // Names stay inside their card: a long one was drawn from left of its
+      // cursor, over the card's border. Every candidate chosen, so every card
+      // has its order disc on the right as well.
+      const char *longest[6] = { "ARAQUANID", "RAYQUAZA", "POLTCHAGEIST", "FLETCHINDER", "MEDICHAM", "BLAZIKEN" };
+      PartyMon was[6];
+      const uint16_t maskWas = squadMask;
+      for (int i = 0; i < 6; i++) {
+        was[i] = party.slots[i];
+        for (int d = 1; d <= DEX_COUNT; d++)
+          if (!strcmp(DEX_TBL[d].name, longest[i])) party.slots[i].dex = (int16_t)d;
+        if (i == 4) strcpy(party.slots[i].nick, "WWWWWWWWWWW");
+      }
+      squadMask = 0x7F;
+      pump(3);
+      for (int i = 1; i <= 6; i++) {
+        int x, y, w, h;
+        uiPickCellRect(i, &x, &y, &w, &h);
+        const uint16_t *fb = gfx->buffer();
+        const uint16_t card = fb[(size_t)(y + 32) * 466 + x + 7];   // bare card, under the name
+        auto inkIn = [&](int x0, int x1, int y0, int y1) {
+          int n = 0;
+          for (int r = y0; r < y1; r++)
+            for (int c = x0; c < x1; c++) if (fb[(size_t)r * 466 + c] != card) n++;
+          return n;
+        };
+        const int left = inkIn(x + 5, x + 11, y + 12, y + 30);
+        const int disc = inkIn(x + w - 40, x + w - 36, y + 8, y + 30);
+        const int name = inkIn(x + 12, x + w - 40, y + 8, y + 30);
+        const int right = inkIn(x + w - 7, x + w - 4, y + 38, y + h - 14);
+        CHECK(name > 40 && !left && !disc && !right,
+              "card %d's name (%s) keeps its margins (ink %d; left %d, by the disc %d, right %d)",
+              i, party.slots[i - 1].nick[0] ? party.slots[i - 1].nick : longest[i - 1], name, left, disc, right);
+        // the level and the type start in one column
+        const int tx = x + w - 106;
+        auto firstInk = [&](int y0) {
+          for (int c = tx - 6; c < x + w - 8; c++) if (inkIn(c, c + 1, y0, y0 + 16)) return c - tx;
+          return 99;
+        };
+        const int a = firstInk(y + 40), b = firstInk(y + 68);
+        CHECK(abs(a - b) <= 2 && a >= -1, "and its level and type line up (%d, %d)", a, b);
+      }
+      for (int i = 0; i < 6; i++) party.slots[i] = was[i];
+      squadMask = maskWas;
+      pump(3);
+    }
     // the seventh candidate, at its bottom-right corner: off the board's page
     click(cx0 + cw - 3, cy0 + ch - 3);
     CHECK((squadMask & (1 << 6)) && pickChosen() == 3, "the 7th card answers at its corner (chosen %u)", pickChosen());

@@ -18161,27 +18161,22 @@ static void drawPickCellTall(int x, int y, int w, int h, bool on, int16_t dex, u
   if (!on) gThumbFade = UI_TRACK;
   if (th) drawThumb(th, (x + tx) / 2 - 40, (body + y + h) / 2 - 40, 3, false);
   gThumbFade = -1;
-  gfx->setTextColor(on ? UI_INK : 0x8410);
-  gfx->setTextSize(2);
-  char name[16];
-  snprintf(name, sizeof(name), "%s", nm);
-  const int maxChars = (w - 12 - 40) / 12;   // clear of the tick
-  if ((int)strlen(name) > maxChars) name[maxChars] = 0;
-  gfx->setCursor(x + 12, y + 12);
-  gfx->print(name);
+  // Drawn from the measured left edge: print() centres the face in the board's
+  // fixed-width box, so a long name spilled left onto the card's border and the
+  // level and types under it each started somewhere else.
+  const uint16_t ink = on ? UI_INK : 0x8410;
+  const int nameW = w - 12 - 35 - 6;   // clear of the order disc
+  uiDrawTextLeft(x + 12, y + 12, 16, nameW, UIT_SMALL, UIT_MICRO, nm, ink);
+  const int colW = w - 8 - (tx - x);
   char l[16];
-  snprintf(l, sizeof(l), "Lv.%u", (unsigned)lvl);
-  gfx->setCursor(tx, body + 6);
-  gfx->print(l);
-  if (shiny) gfx->print("*");
+  snprintf(l, sizeof(l), "Lv.%u%s", (unsigned)lvl, shiny ? "*" : "");
+  uiDrawTextLeft(tx, body + 6, 16, colW, UIT_SMALL, UIT_MICRO, l, ink);
   const DexEntry &d = DEX_TBL[dex];
-  gfx->setTextColor(on ? d.accent : 0x8410);
-  gfx->setCursor(tx, body + 34);
-  gfx->print(typeName(d.type1));
-  if (d.type2 != T_NONE) {
-    gfx->setCursor(tx, body + 58);
-    gfx->print(typeName(d.type2));
-  }
+  const uint16_t tcol = on ? d.accent : 0x8410;
+  uiDrawTextLeft(tx, body + 34, 16, colW, UIT_SMALL, UIT_MICRO, typeName(d.type1), tcol);
+  if (d.type2 != T_NONE)
+    uiDrawTextLeft(tx, body + 58, 16, colW, UIT_SMALL, UIT_MICRO, typeName(d.type2), tcol);
+  gfx->setTextSize(2);
   if (on) {   // ANDROID FORK: its place in the fight, 1 leads
     char o[4];
     snprintf(o, sizeof(o), "%u", (unsigned)order);
